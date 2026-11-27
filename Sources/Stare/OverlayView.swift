@@ -383,8 +383,9 @@ class OverlayView: NSView {
     private var groupPreviews: [Stroke] = []
 
     /// What a drag on the selected mark does. The handle decides: the body
-    /// moves, a corner resizes uniformly, the knob rotates. The shape never
-    /// changes — that is `MarkTransform`'s contract.
+    /// moves, a corner resizes, the knob rotates. A corner drag deforms the mark
+    /// — each axis follows the pointer on its own — and holding ⇧ holds the
+    /// shape it had. That rule is `MarkTransform`'s.
     private enum SelectionDrag {
         case move(start: CGPoint)
         case scale(handle: MarkHandle)
@@ -923,7 +924,10 @@ class OverlayView: NSView {
                 return
             }
             if selectionDrag != nil {
-                updateSelectionPreview(at: pagePoint(convert(event.locationInWindow, from: nil)))
+                updateSelectionPreview(
+                    at: pagePoint(convert(event.locationInWindow, from: nil)),
+                    keepingShape: event.modifierFlags.contains(.shift)
+                )
                 return
             }
             return
@@ -1014,7 +1018,10 @@ class OverlayView: NSView {
             if marqueeOrigin != nil {
                 finishMarqueeSelection(at: convert(event.locationInWindow, from: nil))
             } else {
-                updateSelectionPreview(at: pagePoint(convert(event.locationInWindow, from: nil)))
+                updateSelectionPreview(
+                    at: pagePoint(convert(event.locationInWindow, from: nil)),
+                    keepingShape: event.modifierFlags.contains(.shift)
+                )
                 commitSelectionDrag()
             }
             return
@@ -1142,15 +1149,28 @@ class OverlayView: NSView {
         viewTransform.pageLength(MarkSelection.defaultRotationHandleOffset)
     }
 
-    /// A click with the edit cursor. With ⇧ held: the topmost mark under the
-    /// pointer toggles in or out of the selection (T6/S8), and an empty canvas
-    /// starts an additive marquee. Without ⇧: a handle of the already selected
-    /// mark wins, then the topmost mark under the pointer (newest first) arms
-    /// its move drag right away — select-and-move is one gesture — and empty
-    /// canvas starts the marquee selection instead, so a drag over an area
-    /// selects every mark it intersects when it ends. A marquee that never
-    /// decides at the start: the selection only changes at release.
+    /// A click with the edit cursor. A handle of the already selected mark wins
+    /// first, ⇧ or not: ⇧ is the shape-preserving resize, so a ⇧-press on a
+    /// corner edits the mark instead of dropping it out of the selection. Then
+    /// ⇧ on the body toggles the mark in or out of the selection (T6/S8) and an
+    /// empty canvas starts an additive marquee; without ⇧ the topmost mark under
+    /// the pointer (newest first) arms its move drag right away —
+    /// select-and-move is one gesture — and empty canvas starts the marquee
+    /// selection instead, so a drag over an area selects every mark it
+    /// intersects when it ends. A marquee that never decides at the start: the
+    /// selection only changes at release.
     private func beginSelection(at point: CGPoint, viewPoint: CGPoint, shift: Bool) {
+        if let id = selectedMarkID, let selected = session.strokes.first(where: { $0.id == id }),
+           let handle = MarkSelection(stroke: selected).handle(
+               at: point,
+               handleSize: selectionHandleSize,
+               rotationHandleOffset: selectionRotationHandleOffset
+           ),
+           handle != .body || !shift {
+            startSelectionDrag(handle, on: selected, at: point)
+            return
+        }
+
         if shift {
             // ⇧ on a mark toggles it; ⇧ on empty canvas arms an additive
             // marquee. The selection only grows or shrinks one step here.
@@ -1166,17 +1186,6 @@ class OverlayView: NSView {
                 beginMarquee(at: viewPoint, additive: true)
             }
             return
-        }
-
-        if let id = selectedMarkID, let selected = session.strokes.first(where: { $0.id == id }) {
-            if let handle = MarkSelection(stroke: selected).handle(
-                at: point,
-                handleSize: selectionHandleSize,
-                rotationHandleOffset: selectionRotationHandleOffset
-            ) {
-                startSelectionDrag(handle, on: selected, at: point)
-                return
-            }
         }
 
         guard let hit = session.strokes.last(where: {
@@ -1300,8 +1309,9 @@ class OverlayView: NSView {
         }
     }
 
-    /// One preview frame from the untouched snapshot.
-    private func updateSelectionPreview(at point: CGPoint) {
+    /// One preview frame from the untouched snapshot. ⇧ is the shape-preserving
+    /// gesture: the corner drag deforms the mark unless it is held.
+    private func updateSelectionPreview(at point: CGPoint, keepingShape: Bool) {
         guard let drag = selectionDrag, let original = selectionOriginal else { return }
         switch drag {
         case let .move(start):
@@ -1313,7 +1323,12 @@ class OverlayView: NSView {
                 groupPreviews = groupOriginals.map { MarkTransform.translated($0, by: delta) }
             }
         case let .scale(handle):
-            selectionPreview = MarkTransform.scaled(original, dragging: handle, to: point)
+            selectionPreview = MarkTransform.scaled(
+                original,
+                dragging: handle,
+                to: point,
+                keepingShape: keepingShape
+            )
         case let .rotate(startAngle):
             let anchor = original.anchor
             let angle = atan2(point.y - anchor.y, point.x - anchor.x) - startAngle

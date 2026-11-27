@@ -4,6 +4,10 @@ Each `## <version>` section becomes that version's GitHub release notes
 (`Scripts/release.sh --upload`). Keep each bullet one short line about what a
 user gets.
 
+## Unreleased
+
+- Drawing: the pointer tool deforms a mark instead of only scaling it — drag a corner and each axis follows the pointer on its own, so a rectangle can be squeezed narrow, stretched wide or pulled out of shape, and holding `⇧` while dragging a corner gives back the shape the mark had (one uniform resize, the proportions it started with); the opposite corner stays put whichever way the drag goes, a numbered step keeps its badge round, and a text mark stretches and squeezes with its width like the font it draws with
+
 ## 0.4.0
 
 - Bar: the tools that are not the main ones move behind a more button (three dots), so the bar stops growing — most of all when it stands vertical. A fresh install keeps the pointer, pen, highlighter, arrow, rectangle, ellipse, text and eraser on the bar, and line, numbered step, blur, spotlight and laser hide behind it: click it and a small panel opens beside the bar, toward the middle of the screen instead of off the edge it is docked to; pick a tool and the panel closes with that tool's icon left on the button, so the bar always says which tool is armed. Every tool keeps its own key wherever it lives, and Settings decides what sits on the bar and what hides behind the button

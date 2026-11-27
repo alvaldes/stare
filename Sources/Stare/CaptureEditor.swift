@@ -2015,8 +2015,8 @@ final class CaptureEditorCanvas: NSView {
     private var selectionReach: CGFloat { OverlayView.selectionHitRadius }
 
     /// The drag on the selected mark. The handle decides, exactly as the
-    /// overlay's does: the body moves, a corner resizes uniformly, the knob
-    /// rotates.
+    /// overlay's does: the body moves, a corner resizes — deforming the mark,
+    /// unless ⇧ asks for the shape it had — and the knob rotates.
     private enum MarkSelectionDrag {
         case move(start: CGPoint)
         case scale(handle: MarkHandle)
@@ -2128,8 +2128,9 @@ final class CaptureEditorCanvas: NSView {
     }
 
     /// One preview frame from the untouched snapshot, evaluated in the
-    /// mark's own space.
-    private func updateSelectionPreview(at viewPoint: CGPoint) {
+    /// mark's own space. ⇧ is the shape-preserving gesture, the same one every
+    /// other resize in the editor uses.
+    private func updateSelectionPreview(at viewPoint: CGPoint, keepingShape: Bool) {
         guard let drag = selectionDrag, let original = selectionOriginal,
             let markSpace = selectionSpace else { return }
         let current = displaySpace(armed: false)
@@ -2139,7 +2140,12 @@ final class CaptureEditorCanvas: NSView {
             selectionPreview = MarkTransform.translated(
                 original, by: CGPoint(x: point.x - start.x, y: point.y - start.y))
         case let .scale(handle):
-            selectionPreview = MarkTransform.scaled(original, dragging: handle, to: point)
+            selectionPreview = MarkTransform.scaled(
+                original,
+                dragging: handle,
+                to: point,
+                keepingShape: keepingShape
+            )
         case let .rotate(startAngle):
             let anchor = original.anchor
             let angle = atan2(point.y - anchor.y, point.x - anchor.x) - startAngle
@@ -2321,7 +2327,7 @@ final class CaptureEditorCanvas: NSView {
         // S3: a selection drag previews the transform through the same
         // MarkTransform rules the overlay previews with.
         if selectionDrag != nil, selectionOriginal != nil {
-            updateSelectionPreview(at: point)
+            updateSelectionPreview(at: point, keepingShape: event.modifierFlags.contains(.shift))
             return
         }
 
