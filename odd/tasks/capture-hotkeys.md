@@ -48,23 +48,24 @@ They are rebindable in Settings like every other global shortcut.
 - T1 — S1, S5. The capture seam outside `activate()`: one entry point that
   arms what a single capture needs, captures one display id, delivers through the
   existing tail and tears down restoring focus — callable with the overlay not
-  already showing. Route: `OverlayController`. Commit: _pending_.
+  already showing. Route: `OverlayController`. Commit: 6a42d45.
 - T2 — S1, S4. Hotkey model: three new `HotkeyAction` cases with `⌃⇧1/2/3`
   defaults, their `CodingKeys`, titles, Settings details, the handler map and the
   tests; `⌃⇧1` goes through T1 for the display it decides, `⌃⇧3` arms the `⇧S`
   area gesture. Route: `StareCore/Hotkey.swift`, `AppDelegate`, `SettingsView`,
-  `OverlayController` + tests. Commit: _pending_.
+  `OverlayController` + tests. Commit: 6a42d45.
 - T3 — S2. Display picker: capture the only display immediately; with several,
   one thumbnail per display and a click to capture that one, `Esc` to cancel.
-  Route: `StareCore` decision + app picker window. Commit: _pending_.
+  Route: `StareCore` decision + app picker window. Commit: 6a42d45.
 - T4 — S3. App picker: highlight the window under the pointer and capture it on
   click, from the existing on-screen window enumeration, `Esc` to cancel. Route:
-  `StareCore` resolution + app picker window. Commit: _pending_.
+  `StareCore` resolution + app picker window. Commit: 6a42d45.
 - T5 — S1. Settings, README and CHANGELOG: the three rows, the shortcut tables
-  and one bullet under `## Unreleased`. Route: docs. Commit: _pending_.
+  and one bullet under `## Unreleased`. Route: docs. Commit: 6a42d45.
 - T6 — S1–S6. Verification: unit tests per task, the in-app self-test section,
   and a real end-to-end press of each of the three shortcuts on the installed
-  build. Route: tests + `SelfTest`. Commit: _pending_.
+  build. Route: tests + `SelfTest`. Commit: 6a42d45 (build, install, self-test); the
+  real press is the owner's and is still pending.
 
 ## Log
 
@@ -107,3 +108,23 @@ They are rebindable in Settings like every other global shortcut.
 - L10 (evidence): `SelfTest`'s hotkey section iterates `HotkeyAction.allCases`, so the
   three new defaults are registered through the real Carbon path without a new section;
   only its stale "the four defaults" comment was corrected.
+- L11 (evidence, T6): one work-unit commit `6a42d45` on `feat/capture-hotkeys`
+  (parent `ff8636b` on `feat/v-tool-deform`), 19 files. Verified: full suite **963
+  tests, 0 failures, exit 0**; `--selftest` registers all **8/8** defaults through
+  the real Carbon path (`captureFullDisplay=⌃⇧1 captureApp=⌃⇧2 captureArea=⌃⇧3`)
+  with no `FAIL` and no `ok=false`; installed to `/Applications/Stare.app` from
+  this tree with the Apple Development identity and relaunched.
+- L12 (review, RDD): lineage `review-3ff0ece8607a6998`, tier medium, lenses risk +
+  reliability, approved and its receipt burned. Six advisory findings, all
+  informational and none blocking: (R3-001/R3-002) an overlay opened *while* a
+  picker is up makes the next card/ring click a silent refusal; (R3-003) `⌃⇧3`
+  pressed inside a live drawing session repurposes that session's canvases
+  instead of refusing like the other two routes; (R3-004) a ring click whose
+  target build fails does nothing and says nothing; (R3-005) the pointer poll
+  re-enumerates the window list at 60 Hz while the picker is up; (R3-006)
+  `ordered(_:)` sorts by `frame.origin.y` ascending, which with NSScreen's
+  bottom-left origin lists displays bottom-to-top, not top-to-bottom as its doc
+  comment says (presentational only; ids travel with their display).
+- L13 (pending, not started): the R3-001..R3-006 cleanups above are separate
+  later work by the protocol's own instruction, not a reason to re-review this
+  candidate.
