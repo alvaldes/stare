@@ -3197,10 +3197,10 @@ enum SelfTest {
                 + "result=\(toolsPassed ? "PASS" : "FAIL")"
         )
 
-        // Global hotkeys through the real Carbon path: the four defaults
-        // register (the same registration the app performs at launch), a
-        // changed binding re-registers, and a modifier-less key is refused
-        // with the previous binding left registered.
+        // Global hotkeys through the real Carbon path: every default registers
+        // (the same registration the app performs at launch), a changed binding
+        // re-registers, and a modifier-less key is refused with the previous
+        // binding left registered.
         let manager = GlobalHotkeyManager()
         var handlers: [HotkeyAction: () -> Void] = [:]
         for action in HotkeyAction.allCases { handlers[action] = {} }

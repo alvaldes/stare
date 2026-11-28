@@ -1285,11 +1285,23 @@ final class OverlayController {
     /// the same display capture every other path uses, so the marks land exactly
     /// where they were drawn; the window only decides what gets cropped out.
     func captureFrontWindow() {
-        guard let target = WindowCaptureTarget.frontWindow() else {
+        let target = frontWindowTarget()
+        guard let target else {
             canvasUnderPointer()?.view.showHint("No window to capture · press S for the display", seconds: 3.5)
             Diag.log("window capture skipped: no eligible window")
             return
         }
+        runWindowCapture(target)
+    }
+
+    /// The one window-delivery body every window-target capture path shares —
+    /// the drawing mode's ⌥S front-window path and the app picker's chosen
+    /// window (T4/S3) alike: the crop is the WINDOW's rect on its own
+    /// display (clamped by `WindowCaptureGeometry.cropRect` at the display's
+    /// edge, so a partly off-screen window delivers what its rect truly
+    /// holds — never a display-padded region), and `deliver` runs the same
+    /// tail every capture runs. Callers must already have their canvases up.
+    private func runWindowCapture(_ target: WindowCaptureTarget) {
         guard let canvas = canvases[target.displayID] else {
             Diag.log("window capture skipped: no canvas for display \(target.displayID)")
             return
@@ -1313,6 +1325,335 @@ final class OverlayController {
         }
         Diag.log("window capture window=\(target.windowID) crop=\(crop)")
         deliver(result, area: nil, canvas: canvas, displayID: target.displayID)
+    }
+
+    /// The window the ⌥S path shoots. Production is the real
+    /// `WindowCaptureTarget.frontWindow()` lookup; internal and injectable so
+    /// the handler-map test can name a target without relying on some other
+    /// app's window being frontmost during the run (headless harnesses have
+    /// only Stare's own windows, and those are excluded by policy).
+    var frontWindowTarget: () -> WindowCaptureTarget? = { WindowCaptureTarget.frontWindow() }
+
+    /// T1 (capture-hotkeys S5): ONE full-display capture from outside the
+    /// drawing mode — the seam the global hotkeys reach with a display id.
+    /// It arms exactly what one capture needs (canvases for the displays,
+    /// including the requested one whatever the drawing scope says), captures
+    /// that display, and delivers through the same `deliver` tail every
+    /// overlay capture uses — crop, identity registration, session history,
+    /// folder or clipboard per the user's preference, history record and
+    /// card — then tears the canvases back down.
+    ///
+    /// The "already showing" rule: when any overlay surface is up, this entry
+    /// point refuses cleanly and never touches the live canvases — it must
+    /// never tear down an overlay it did not build. Because the drawing mode
+    /// is never entered, no focus is ever taken, so the app that had focus
+    /// keeps it; the card that appears is a non-activating panel, so nothing
+    /// needs restoring.
+    ///
+    /// One call is one capture and one history entry: an unknown display id,
+    /// a failed composition or a missing permission leaves nothing running
+    /// (the `defer` tears down whatever was built) and nothing delivered.
+    func captureFullDisplay(displayID: CGDirectDisplayID) {
+        guard !isAnyOverlaySurfaceActive else {
+            Diag.log("display capture skipped: an overlay surface is already showing")
+            return
+        }
+        // An unknown display has nothing to build and nothing to tear down:
+        // refuse before any canvas exists.
+        guard screen(for: displayID) != nil else {
+            Diag.log("display capture skipped: unknown display \(displayID)")
+            return
+        }
+        buildCanvases(forceAllScreens: true)
+        defer { tearDownCanvases() }
+        guard let canvas = canvases[displayID] else { return }
+        // The permission gate lives in `composedOverlayMarks`, the one every
+        // other capture path runs through: no Screen Recording, no capture,
+        // no crash when it is missing.
+        guard let composed = composedOverlayMarks(canvas, displayID: displayID) else { return }
+        deliver(composed, area: nil, canvas: canvas, displayID: displayID)
+    }
+
+    /// T3 (capture-hotkeys S2): what ⌃⇧1 runs — the S2 decision, replacing
+    /// the T2 shortcut-scope rule. Exactly one attached display: the capture
+    /// happens immediately through `captureFullDisplay(displayID:)` with NO UI
+    /// at all — no picker, no window, nothing between the press and the
+    /// delivery. Two or more: the display picker, one thumbnail card per
+    /// display, one click on a card captures that display, Escape
+    /// cancels with nothing captured (see `DisplayPickerWindow` for the
+    /// thumbnail decision). No attached display at all: a logged refusal.
+    /// The displays come from `displayPickerDisplays` — the real screens in
+    /// production, injectable in the tests — and `captureFullDisplay` stays
+    /// the one capture entry: the picker is a chooser in front of it, never a
+    /// second capture path, and the delivery tail keeps being the one every
+    /// other capture shares.
+    func captureFullDisplayFromShortcut() {
+        let attached = displayPickerDisplays()
+        switch DisplayPickerLayout.route(for: attached.map(\.display)) {
+        case .refused:
+            Diag.log("display capture skipped: no attached display")
+        case let .capture(display):
+            if let target = attached.first(where: { $0.display == display }) {
+                captureFullDisplay(displayID: target.displayID)
+            }
+        case let .choose(_):
+            presentDisplayPicker(attached)
+        }
+    }
+
+    // MARK: - Display picker (T3, capture-hotkeys S2)
+
+    /// The attached displays as ⌃⇧1 sees them, each joined to the display id
+    /// the capture seam answers to — `NSScreen.screens` in production;
+    /// injectable so the route tests drive one-display and several-display
+    /// presses without real hardware.
+    var displayPickerDisplays: () -> [AttachedDisplay] = {
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return [] }
+        return screens.compactMap { screen -> AttachedDisplay? in
+            guard let number = screen.deviceDescription[key] as? NSNumber else { return nil }
+            return AttachedDisplay(
+                displayID: CGDirectDisplayID(number.uint32Value),
+                display: PickerDisplay(
+                    name: screen.localizedName,
+                    frame: screen.frame,
+                    isPrimary: screen == primary))
+        }
+    }
+
+    /// The picker the ⌃⇧1 route opened, while it is up. Present for the tests
+    /// to inspect and clean; nil whenever no picker is showing.
+    private(set) var displayPickerController: DisplayPickerController?
+
+    /// Shows the multi-display picker on the host screen. The picker is NOT an
+    /// overlay surface (`isAnyOverlaySurfaceActive` stays false while it is
+    /// up), so a chosen card's `captureFullDisplay(displayID:)` run is never
+    /// refused for the picker's sake — and the picker itself refuses when an
+    /// overlay surface IS up, exactly as every other outside-the-mode entry
+    /// does. Thumbnails are one capture per display at open, the chooser's
+    /// map only (the delivery is a fresh capture at click time —
+    /// `DisplayPickerWindow`'s doc comment); a failed thumbnail renders as a
+    /// dim card that still captures.
+    private func presentDisplayPicker(_ attached: [AttachedDisplay]) {
+        guard !isAnyOverlaySurfaceActive else {
+            Diag.log("display picker skipped: an overlay surface is already showing")
+            return
+        }
+        guard displayPickerController?.isShowing != true else {
+            Diag.log("display picker skipped: one is already showing")
+            return
+        }
+        // The other picker kind's surface must never be up at the same time
+        // as one of these: an app-picker press while this picker is showing
+        // is refused cleanly (S3: never two pickers over the user).
+        guard appPickerController?.isShowing != true else {
+            Diag.log("display picker skipped: an app picker is showing")
+            return
+        }
+        guard let host = screenUnderPointer() ?? NSScreen.main ?? NSScreen.screens.first else {
+            Diag.log("display picker skipped: no host screen")
+            return
+        }
+        let displays = DisplayPickerLayout.ordered(attached.map(\.display))
+        let ordered = orderedAttached(attached, in: displays)
+        // Thumbnail captures at open; the same one-shot service call every
+        // capture path uses.
+        let thumbnails: [CGImage?] = ordered
+            .map { try? captureService.captureDisplay($0.displayID) }
+        let picker = DisplayPickerController(
+            cardFrames: DisplayPickerLayout.cardFrames(for: displays, in: host.visibleFrame),
+            displayIDs: ordered.map(\.displayID),
+            titles: DisplayPickerLayout.cardTitles(for: displays),
+            thumbnails: thumbnails,
+            onSelect: { [weak self] displayID in
+                // The picker has already closed itself (its `choose` closes
+                // first); drop it entirely, then capture through the one seam.
+                self?.displayPickerController = nil
+                self?.captureFullDisplay(displayID: displayID)
+            },
+            onCancel: { [weak self] in self?.displayPickerController = nil })
+        displayPickerController = picker
+        picker.show()
+        Diag.log("display picker shown displays=\(displays.count) host=\(host.localizedName)")
+    }
+
+    /// The attached displays reordered into the picker's order, ids kept
+    /// paired with their own display value.
+    private func orderedAttached(
+        _ attached: [AttachedDisplay], in displays: [PickerDisplay]
+    ) -> [AttachedDisplay] {
+        displays.compactMap { display in attached.first { $0.display == display } }
+    }
+
+    // MARK: - App picker (T4, capture-hotkeys S3)
+
+    /// The process id Stare's own windows carry — the exclusion key every
+    /// eligibility flow (`AppPickerResolution.windowAt`, the front-window
+    /// selection) runs against. A stored constant so tests can read it.
+    let ownPID: Int32 = ProcessInfo.processInfo.processIdentifier
+
+    /// The candidates the app picker resolves and clicks against; injectable
+    /// for the route tests (the display picker's `displayPickerDisplays`
+    /// pattern), with the same real list the front-window capture enumerates.
+    var appPickerWindows: () -> [WindowCandidate] = { FrontWindowLocator.windowCandidates() }
+
+    /// The T4 target a chosen window becomes: the same resolution the
+    /// front-window target uses (the candidate's own screen behind its
+    /// bounds, the display id behind that screen) — injectable for the route
+    /// tests like `appPickerWindows` is.
+    var appPickerTargetBuilder: (WindowCandidate) -> WindowCaptureTarget? = { candidate in
+        guard let screen = FrontWindowLocator.screen(forWindowBounds: candidate.bounds),
+              let displayID = DisplayCanvas.displayID(of: screen)
+        else { return nil }
+        return WindowCaptureTarget(
+            windowID: candidate.windowID,
+            bounds: candidate.bounds,
+            displayID: displayID)
+    }
+
+    /// The picker the ⌃⇧2 route opened, while it is up. Present for the
+    /// tests to inspect and clean; nil whenever no picker is showing. Opened
+    /// and landed on from OUTSIDE the drawing mode; the panel doc records
+    /// why it is NOT an overlay surface.
+    private(set) var appPickerController: AppPickerController?
+
+    /// Shows the app picker on every attached screen, hosted by the screen
+    /// the pointer is on, as `presentDisplayPicker` hosts its picker there.
+    /// The picker is NOT an overlay surface (`isAnyOverlaySurfaceActive`
+    /// stays false while it is up), so a chosen window's capture run is
+    /// never refused for the picker's sake — and the picker itself refuses
+    /// when an overlay surface IS up, exactly as every other
+    /// outside-the-mode entry does. Only on-screen windows resolve beyond it
+    /// (S6): Stare's own windows are excluded from resolution (S6), and the
+    /// picker closes ALL its panels FIRST on a delivering click, so nothing
+    /// of it is ever in the pixels (S6). While it is up the two pickers
+    /// never stack: an app-picker press is refused when the display picker
+    /// is showing, for the display picker's own mirror-guard reason.
+    private func presentAppPicker() {
+        guard !isAnyOverlaySurfaceActive else {
+            Diag.log("app picker skipped: an overlay surface is already showing")
+            return
+        }
+        guard appPickerController?.isShowing != true else {
+            Diag.log("app picker skipped: one is already showing")
+            return
+        }
+        guard displayPickerController?.isShowing != true else {
+            Diag.log("app picker skipped: a display picker is showing")
+            return
+        }
+        // A press with nothing eligible shows nothing at all — T2's refusal
+        // semantics ("no eligible window, nothing captured"). `frontmost`
+        // returns the first candidate that passes every eligibility filter,
+        // so non-nil here probes exactly "at least one eligible window
+        // exists" — one function, no duplicated eligibility rules.
+        guard FrontWindowSelection.frontmost(in: appPickerWindows(), excluding: ownPID) != nil else {
+            Diag.log("app picker skipped: no eligible window")
+            return
+        }
+        guard let host = screenUnderPointer() ?? NSScreen.main ?? NSScreen.screens.first else {
+            Diag.log("app picker skipped: no host screen")
+            return
+        }
+        // The resolution and every click re-resolve against this LIVE list
+        // (the panel doc's hover decision), Stare's own windows excluded.
+        appPickerController = AppPickerController(
+            screenFrames: NSScreen.screens.map(\.frame),
+            candidates: { [weak self] in
+                guard let self else { return [] }
+                return self.appPickerWindows()
+            },
+            ownPID: ownPID,
+            primaryScreenTop: NSScreen.screens.first?.frame.maxY ?? 0,
+            makeTarget: { [weak self] window in self?.appPickerTargetBuilder(window) },
+            onSelect: { [weak self] target in
+                guard let self else { return }
+                appPickerController = nil
+                captureChosenWindow(target)
+            },
+            onCancel: { [weak self] in self?.appPickerController = nil })
+        appPickerController?.show(hostFrame: host.frame)
+        Diag.log("app picker shown host=\(host.localizedName)")
+    }
+
+    /// The `Esc` path while the picker is up — routed through the same
+    /// `cancel` the panel's keyDown uses, so the behavior is one path.
+    func cancelAppPickerIfShowing() {
+        appPickerController?.cancel()
+    }
+
+    /// T4 (capture-hotkeys S3): the ⌃⇧2 route — the app picker. The press
+    /// refuses while any overlay surface is up (T1's already-showing rule:
+    /// never a second surface over a live one), otherwise opens the picker
+    /// (`presentAppPicker`). The picker resolves the window under the
+    /// pointer by `AppPickerResolution` (topmost at the point, on-screen
+    /// only, Stare's own windows never offered — S6), highlights it and
+    /// delivers exactly one chosen window through `captureChosenWindow`,
+    /// which runs the same tail every capture runs; `Esc` cancels cleanly
+    /// (nothing captured, nothing delivered) and a click over nothing
+    /// eligible neither captures nor cancels — the picker stays up until
+    /// Esc or a real choice.
+    func captureAppFromShortcut() {
+        presentAppPicker()
+    }
+
+    /// T4 (capture-hotkeys S3): the app picker's one delivery seam. The
+    /// picker HAS ALREADY CLOSED all of its panels before this runs (its
+    /// `click` closes first — the display picker's same closing rule), so
+    /// nothing of it is ever in the pixels; the own-window exclusion
+    /// (`ScreenContent.excludesOwnWindow`) stays in force for every
+    /// capture, and the app picker is not an overlay surface, so nothing
+    /// here is blocked by `isAnyOverlaySurfaceActive`.
+    ///
+    /// The delivered image is the WINDOW's rect on its OWN display: the
+    /// candidate's CG window-list bounds name the window's exact corner
+    /// rects, `FrontWindowDisplay.displayIndex` picks the display whose
+    /// frame contains or overlaps it most (the crossover display rule the
+    /// front-window capture and the boundary tests already pin), and
+    /// `WindowCaptureGeometry.cropRect`'s clamp does the rest — so the
+    /// two-display rule here is the front-page rule: a window spanning two
+    /// displays of one recognition delivers the piece that its own bounds
+    /// and its DOMINANT display's edge both contain — a display-padded
+    /// region is never delivered; the choice is by pixels the window truly
+    /// covers, the rest simply falls outside the one capture the delivery is.
+    func captureChosenWindow(_ target: WindowCaptureTarget) {
+        guard !isAnyOverlaySurfaceActive else {
+            Diag.log("window capture skipped: an overlay surface is already showing")
+            return
+        }
+        buildCanvases(forceAllScreens: true)
+        defer { tearDownCanvases() }
+        runWindowCapture(target)
+    }
+
+    /// T2 (capture-hotkeys S4): what ⌃⇧3 runs — the ⇧S area gesture, armed
+    /// from outside the overlay. The gesture itself is never duplicated:
+    /// `activate` arms the drawing mode exactly as ⌥⇧A does — the frozen
+    /// frame is stocked by the activation it always does, Esc cancels and a
+    /// stray click disarms through the view's own rules — and then the canvas
+    /// under the pointer starts the SAME `beginAreaSelection` a ⇧S press
+    /// starts. The one change out of the ordinary: the capture the drag's end
+    /// runs is wrapped so the session comes back down after the delivery —
+    /// S5: the shortcut never leaves the user inside a drawing session, and
+    /// `deactivate` hands focus back to the app the user was in.
+    func beginAreaCaptureFromShortcut() {
+        if !isActive { activate() }
+        guard isActive, let canvas = canvasUnderPointer() else {
+            Diag.log("area capture skipped: no overlay to arm")
+            return
+        }
+        for liveCanvas in canvases.values {
+            let displayID = liveCanvas.displayID
+            liveCanvas.view.onCaptureRequest = { [weak self] area in
+                self?.capture(displayID: displayID, area: area)
+                // The delivery through the capture tail has run; the shortcut
+                // session ends here, exactly one press ending one capture.
+                self?.deactivate()
+            }
+        }
+        canvas.view.beginAreaSelection()
+        Diag.log("area capture armed from shortcut canvases=\(canvases.count)")
     }
 
     /// Captures one full frame of the display for a running area drag or to
@@ -1690,11 +2031,13 @@ final class OverlayController {
         NSCursor.crosshair.set()
     }
 
-    private func buildCanvases() {
+    private func buildCanvases(forceAllScreens: Bool = false) {
         // "active" limits drawing to the display the pointer is on when the
-        // session starts; "all" is the documented default.
+        // session starts; "all" is the documented default. The one-shot display
+        // capture (T1) ignores the drawing scope: the hotkeys pick any display,
+        // so the scope's pointer rule must never gate their canvas.
         let screens: [NSScreen]
-        if state.overlayScopeValue == .active, let active = screenUnderPointer() {
+        if !forceAllScreens, state.overlayScopeValue == .active, let active = screenUnderPointer() {
             screens = [active]
         } else {
             screens = NSScreen.screens

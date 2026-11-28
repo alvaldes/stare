@@ -133,13 +133,21 @@ public struct HotkeyBinding: Codable, Hashable, Sendable {
 
 /// A global hotkey the app registers. The defaults reproduce today's
 /// bindings exactly (S7): ⌥⇧A draw, ⌥⇧M pointer, ⌥⇧P pin, ⌥⇧W whiteboard —
-/// plus ⌥⇧I for the capture history (T2a/S2).
+/// plus ⌥⇧I for the capture history (T2a/S2), and ⌃⇧1/2/3 for the three
+/// capture hotkeys (T2/capture-hotkeys S1, S4; L4 chose control+shift over
+/// the requested ⌘⇧, which macOS's own screenshot shortcuts own). The five
+/// original actions keep their defaults, order and persisted values.
 public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
     case drawOverlay
     case pointerHighlight
     case pin
     case whiteboard
     case captureHistory
+    /// The three capture hotkeys (T2/capture-hotkeys S1, S4): full display,
+    /// one app, and an area, reached without entering any drawing mode.
+    case captureFullDisplay
+    case captureApp
+    case captureArea
 
     /// Human-readable name shown in Settings.
     public var title: String {
@@ -149,6 +157,9 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
         case .pin: "Pin"
         case .whiteboard: "Whiteboard"
         case .captureHistory: "Capture History"
+        case .captureFullDisplay: "Capture Display"
+        case .captureApp: "Capture App"
+        case .captureArea: "Capture Area"
         }
     }
 
@@ -161,6 +172,12 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
         case .pin: HotkeyBinding(key: .p, modifiers: [.option, .shift])
         case .whiteboard: HotkeyBinding(key: .w, modifiers: [.option, .shift])
         case .captureHistory: HotkeyBinding(key: .i, modifiers: [.option, .shift])
+        // L4: the requested ⌘⇧1/2/3 collide with macOS's own screenshot
+        // shortcuts, so the defaults ship as ⌃⇧1/2/3 — same digits, no system
+        // collision — and stay rebindable.
+        case .captureFullDisplay: HotkeyBinding(key: .one, modifiers: [.control, .shift])
+        case .captureApp: HotkeyBinding(key: .two, modifiers: [.control, .shift])
+        case .captureArea: HotkeyBinding(key: .three, modifiers: [.control, .shift])
         }
     }
 }
@@ -218,6 +235,7 @@ public struct HotkeyBindings: Codable, Equatable, Sendable {
 
     private enum ActionKey: String, CodingKey {
         case drawOverlay, pointerHighlight, pin, whiteboard, captureHistory
+        case captureFullDisplay, captureApp, captureArea
     }
 
     /// Encodes each action's binding at the top level, the shape

@@ -1281,6 +1281,9 @@ private struct ShortcutsPane: View {
         case .pin: "Keeps the drawing on screen while you work in other apps."
         case .whiteboard: "Opens the opaque whiteboard."
         case .captureHistory: "Opens the capture history; picking one copies it to the clipboard."
+        case .captureFullDisplay: "Captures a whole display in one press, without entering drawing."
+        case .captureApp: "Captures the front window of the app on screen."
+        case .captureArea: "Frames an area with a drag, like drawing's ⇧S; Esc cancels."
         }
     }
 }

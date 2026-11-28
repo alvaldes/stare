@@ -6,6 +6,8 @@ user gets.
 
 ## Unreleased
 
+- Capture: three global shortcuts that capture without entering a mode — `⌃⇧1` captures a whole display (one display and it goes straight away, several and you pick from a thumbnail per display), `⌃⇧2` captures one window by highlighting it under the pointer and taking the one you click, and `⌃⇧3` drags an area the way `⇧S` does inside drawing mode; every one of them delivers like any other capture — clipboard or folder, the history, the card — and `Esc` cancels before anything is written. The defaults are `⌃⇧` rather than the `⌘⇧` you may expect because macOS already owns `⇧⌘3`/`⇧⌘4`, and they are rebindable in Settings
+
 - Drawing: the pointer tool deforms a mark instead of only scaling it — drag a corner and each axis follows the pointer on its own, so a rectangle can be squeezed narrow, stretched wide or pulled out of shape, and holding `⇧` while dragging a corner gives back the shape the mark had (one uniform resize, the proportions it started with); the opposite corner stays put whichever way the drag goes, a numbered step keeps its badge round, and a text mark stretches and squeezes with its width like the font it draws with
 
 ## 0.4.0

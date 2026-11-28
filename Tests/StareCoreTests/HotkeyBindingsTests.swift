@@ -65,7 +65,10 @@ final class HotkeyBindingsTests: XCTestCase {
     }
 
     func testEveryActionIsPresentInStandard() {
-        XCTAssertEqual(HotkeyAction.allCases.count, 5)
+        // T2 (capture-hotkeys): the five original actions plus the three capture
+        // hotkeys — the count is pinned on purpose, so a silently dropped or
+        // silently added action fails here.
+        XCTAssertEqual(HotkeyAction.allCases.count, 8)
         for action in HotkeyAction.allCases {
             XCTAssertEqual(HotkeyBindings.standard[action], action.defaultBinding)
             XCTAssertFalse(action.title.isEmpty)
@@ -85,6 +88,54 @@ final class HotkeyBindingsTests: XCTestCase {
         // a pairwise distinct binding.
         let values = HotkeyAction.allCases.map { standard[$0] }
         XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)
+    }
+
+    // MARK: The capture hotkeys (T2/capture-hotkeys S1, S4)
+
+    func testCaptureHotkeysDefaultToControlShift123() {
+        // L4: the requested ⌘⇧1/2/3 collide with macOS's own screenshot
+        // shortcuts, so the defaults ship as ⌃⇧1/2/3 — same digits, no system
+        // collision — and stay rebindable.
+        let standard = HotkeyBindings.standard
+        let controlShift: HotkeyModifiers = [.control, .shift]
+
+        XCTAssertEqual(standard[.captureFullDisplay], HotkeyBinding(key: .one, modifiers: controlShift))
+        XCTAssertEqual(standard[.captureApp], HotkeyBinding(key: .two, modifiers: controlShift))
+        XCTAssertEqual(standard[.captureArea], HotkeyBinding(key: .three, modifiers: controlShift))
+
+        // The exact registration data, by value: the ANSI digit codes and the
+        // Carbon controlKey + shiftKey flags.
+        XCTAssertEqual(HotkeyAction.captureFullDisplay.defaultBinding.key.keyCode, 18)
+        XCTAssertEqual(HotkeyAction.captureApp.defaultBinding.key.keyCode, 19)
+        XCTAssertEqual(HotkeyAction.captureArea.defaultBinding.key.keyCode, 20)
+        XCTAssertEqual(controlShift.carbonFlags, UInt32(16384 + 512))
+    }
+
+    func testTheCaptureHotkeysDoNotCollideWithTheExistingDefaults() {
+        // ⌥⇧A/M/P/W/I and ⌥⇧O (the fixed one) versus ⌃⇧1/2/3: every default is
+        // pairwise distinct, so the standard map stays conflict-free.
+        let values = HotkeyAction.allCases.map { HotkeyBindings.standard[$0] }
+        XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)
+    }
+
+    func testAnOldStoredBlobBeforeTheCaptureHotkeysYieldsTheNewDefaults() throws {
+        // A preferences blob written before the three capture actions existed:
+        // exactly the pre-capture five keys. Lenient decoding must give the
+        // new actions their defaults, never drop them.
+        let json = """
+        {
+          "drawOverlay": {"key": "a", "modifiers": 10},
+          "pointerHighlight": {"key": "m", "modifiers": 10},
+          "pin": {"key": "p", "modifiers": 10},
+          "whiteboard": {"key": "w", "modifiers": 10},
+          "captureHistory": {"key": "i", "modifiers": 10}
+        }
+        """
+        let decoded = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded[.captureFullDisplay], HotkeyAction.captureFullDisplay.defaultBinding)
+        XCTAssertEqual(decoded[.captureApp], HotkeyAction.captureApp.defaultBinding)
+        XCTAssertEqual(decoded[.captureArea], HotkeyAction.captureArea.defaultBinding)
     }
 
     func testAnOldStoredBlobWithoutTheCaptureHistoryKeyDecodesWithTheDefault() throws {
