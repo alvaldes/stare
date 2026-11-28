@@ -255,3 +255,22 @@ They are rebindable in Settings like every other global shortcut.
   T7's lean area gesture is confirmed by the owner with a real mouse, which closes
   L18's open verification. Specs S8, S9, S10; tasks T8, T9. S9 supersedes S2's
   thumbnail picker; S2's single-display behaviour stays.
+- L21 (delivery shape, recorded because the branch is past one review slice):
+  work units on `feat/capture-hotkeys` are `8c0f97f` (the Carbon modifier mask
+  and the shipped-default migration, with their tests) and `c28b5d9` (the lean
+  area arm, its route tests and the session-store guard tests). Together with
+  the earlier commits the branch carries ~4.9k authored lines, so publishing it
+  as one PR would break the review budget: the delivery shape is a chain, one PR
+  per unit, when it is published.
+- L22 (native review of the hotkey + area work): the reviewer refused three
+  submissions for incomplete JSON (risk twice, then reliability) before both
+  lenses were admitted; it then **approved** with three advisory findings
+  (R3-007 the lean arm skips `activate()`'s invariants, R3-008 `Esc` with
+  `isSelectingArea == false`, R3-009 the migration's duplicate-entry
+  interaction), all informational and none blocking. The closing acknowledgement
+  never ran: by then the working tree had drifted (the picker work in flight), so
+  the lineage `review-705443b83d36da55` ends up bound to a superseded candidate
+  with its authority unconsumed. Reclaim of it reported `native-operation-failed`
+  with an unknown mutation outcome and STATUS re-offered the same collect, so it
+  is recorded here rather than retried again. The picker work will be reviewed as
+  its own committed range, which is a smaller candidate.
