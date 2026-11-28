@@ -82,10 +82,12 @@ final class DisplayPickerWindow: NSPanel {
 }
 
 /// One display's surface: the panel covers the display's own frame, and the
-/// border view draws the blue border around THAT display (S9) — square
-/// corners, a display is a rectangle — over the real screen showing through.
-/// A display the pointer is over carries the light wash and the shared hover
-/// pill; a click anywhere on it delivers that display.
+/// border view draws the blue border around THAT display (S9) over the real
+/// screen showing through — an external display's border stays square; the
+/// built-in panel's border follows that panel's rounded corners, from the
+/// one `DisplayBorderShape` decision (S12, T10). A display the pointer is
+/// over carries the light wash and the shared hover pill; a click anywhere
+/// on it delivers that display.
 final class DisplayPickerBorderView: NSView {
     let controller: DisplayPickerController
     let displayID: CGDirectDisplayID
@@ -116,26 +118,46 @@ final class DisplayPickerBorderView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         // S9: every display shows its blue border, always; the light wash is
         // the hover's own addition, so the real screen behind stays readable.
+        // S12 (T10): the border's shape is the ONE `DisplayBorderShape`
+        // decision — square on an external display, the built-in panel's
+        // rounded corners on the built-in one — and the hover's wash fills
+        // exactly the same path it belongs to (S14's clip rule, carried by
+        // the same one path).
+        // The ring is inset by the stroke's own half-width on both passes, so
+        // the full stroke stays inside the panel's glass instead of half of it
+        // falling on the display's edge.
+        let ring = DisplayBorderShape.borderPath(
+            for: bounds.insetBy(dx: 4, dy: 4), displayID: displayID)
         if isHovering {
             NSColor.black.withAlphaComponent(0.15).setFill()
-            dirtyRect.fill()
+            ring.fill()
         }
+        // L27: the accent alone reads thinner where it crosses a light
+        // backdrop (the menu bar at the top of the built-in panel) than where
+        // it crosses a dark one, even at an identical 2 pt. A dark bed under
+        // the accent evens the two out: the line is the same weight against
+        // anything beneath it.
+        ring.lineWidth = 4
+        NSColor.black.withAlphaComponent(0.45).setStroke()
+        ring.stroke()
+        ring.lineWidth = 2
         NSColor.controlAccentColor.setStroke()
-        let border = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
-        border.lineWidth = 2
-        border.stroke()
+        ring.stroke()
     }
 
     /// The hover's refresh — what the controller's poll asks of every border.
     /// The hovered display carries the shared pill, centred inside the
-    /// display it describes; the others are bare borders.
+    /// display it describes (S11: the pill's anchor is the region's centre
+    /// on both axes); the region is the same inset of the border's own
+    /// rounded shape, so a built-in panel's pill clears the corners too.
+    /// The others are bare borders.
     func refreshHover() {
         let hovering = controller.hoveredDisplayID == displayID
         guard hovering != isHovering else { return }
         isHovering = hovering
         if hovering {
             hover.isHidden = false
-            hover.fit(inside: bounds.insetBy(dx: 8, dy: 8))
+            hover.fit(inside: DisplayBorderShape.hoverRegion(in: bounds, displayID: displayID))
         } else {
             hover.isHidden = true
         }

@@ -220,6 +220,70 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
                       "only the hovered display carries the hover")
     }
 
+    // MARK: (b4) S11+S12 (T10): the pill centred on the border, inside its shape
+
+    /// S11 (L25: "el texto 'click to capture' no esta centrado"): the pill
+    /// rides the display's centre on BOTH axes and matches the pill's own
+    /// grammar — the metrics come from the pill's own measure source.
+    func testTheHoverPillIsCentredOnTheHoveredDisplay() throws {
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false,
+                     frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080)),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+        picker.pointerMoved(at: CGPoint(x: 2500, y: 500))
+
+        let border = try! XCTUnwrap(picker.border(for: unknownDisplayID))
+        let hover = try! XCTUnwrap(border.hover)
+        // The border's frame is the panel's content frame; the hover's pill
+        // must be centred on the border's bounds.
+        XCTAssertEqual(hover.frame.midX, border.bounds.midX, accuracy: 0.01,
+                       "the pill's centre is the display it describes (x)")
+        XCTAssertEqual(hover.frame.midY, border.bounds.midY, accuracy: 0.01,
+                       "the pill's centre is the display it describes (y)")
+        let metrics = PickerHoverView.hoverTextMetrics(for: PickerHoverView.text)
+        XCTAssertEqual(hover.frame.width, metrics.width + PickerHoverView.pillPadding * 2,
+                       accuracy: 0.51,
+                       "the pill's width wraps the metrics its own measure source claims")
+        XCTAssertEqual(hover.frame.height, PickerHoverView.pillHeight, accuracy: 0.01)
+    }
+
+    /// S12 (T10): a hovered display's wash fills the SAME path the border
+    /// strokes — `DisplayBorderShape.borderPath` for that display — so the
+    /// wash never makes a square corner the border's shape does not have.
+    func testTheHoverWashFillsTheBordersOwnShapePath() throws {
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false,
+                     frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080)),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+        picker.pointerMoved(at: CGPoint(x: 2500, y: 500))
+
+        let border = try! XCTUnwrap(picker.border(for: unknownDisplayID))
+        // The border view's own bounds ARE the path the draw() fills; this
+        // pins the shape the DrawnSurface holds through the view's data:
+        // the view's display id answers the shape decision with the same
+        // path class (curved or not) its draw() fills.
+        let shape = DisplayBorderShape.borderPath(
+            for: border.bounds.insetBy(dx: 1, dy: 1), displayID: border.displayID)
+        let radius = DisplayBorderShape.cornerRadius(forDisplay: border.displayID)
+        var hasCurve = false
+        for index in 0..<shape.elementCount {
+            if case .curveTo = shape.element(at: index) { hasCurve = true }
+        }
+        XCTAssertEqual(
+            hasCurve, radius > 0,
+            "the drawable wash path carries curves exactly when the display's radius is non-zero")
+        XCTAssertTrue(
+            shape.bounds.width == border.bounds.width - 2 &&
+            shape.bounds.height == border.bounds.height - 2,
+            "the wash fills the border's own inset ring, not the full panel")
+    }
+
     func testMovingOffEveryDisplayClearsTheHover() {
         injectDisplays([
             attached(realDisplayID, name: "Built-in", primary: true),

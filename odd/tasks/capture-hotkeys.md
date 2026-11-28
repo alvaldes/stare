@@ -74,6 +74,29 @@ They are rebindable in Settings like every other global shortcut.
   que lo tengan las app para su captura.» The window highlight of S3 shows the
   same hover treatment with the same text, on the window under the pointer.
 
+- **S11** The hover text is centred, verbatim: «el texto "click to capture" no
+  esta centrado». The pill's text sits centred in its pill, and the pill centred
+  on what it describes (the hovered window, the hovered display).
+
+- **S12** The display border follows the display's own shape, verbatim: «el borde
+  azul de la pantalla esta bien para mi monitor externo pero para mi pantalla de
+  la mac no porque la pantalla no es cuadrada tienes que ver eso.» An external
+  display's border stays as it is; the built-in display's border follows that
+  panel's rounded corners instead of drawing a square rectangle over them. Tested
+  where the shape decision lives, not by eyeballing one machine.
+
+- **S13** Drawing mode and the whiteboard's edge frame follow the same rule,
+  verbatim: «tambien el borde del modo dibujo y el modo pizarra porque en el
+  externo esta bien asi pero en el de la mac no tiene el mismo radio el borde
+  superior». The armed edge frame around the built-in display carries the same
+  corner radius as the display; the external display's frame is unchanged.
+
+- **S14** The window highlight's wash stays inside the window's outline, verbatim:
+  «el borde de la captura de la app esta bien pero el blackdrop se pasa de los
+  bordes y parace un mal recorte.» The dimmed wash of the highlight is clipped to
+  the same rounded path the border traces — no square corner of wash outside the
+  ring.
+
 ## Tasks
 
 - T1 — S1, S5. The capture seam outside `activate()`: one entry point that
@@ -113,6 +136,15 @@ They are rebindable in Settings like every other global shortcut.
   that display, `Esc` cancelling. The one-display path keeps capturing with no UI
   at all. Route: the display picker window, `DisplayPickerLayout` and the tests
   that pinned the thumbnails. Commit: (pending).
+
+- T10 — S11, S12, S13. One display-shape decision: an external display keeps a
+  square border, the built-in panel's border and the drawing/whiteboard edge frame
+  follow that panel's corner radius, from a single documented constant with the
+  built-in detection in one place. The hover pill's text is centred in its pill.
+  Route: the picker/drawing border views + a shape test. Commit: (pending).
+- T11 — S14. The window highlight's wash is clipped to the rounded border path it
+  belongs to, so no square corner of wash shows outside the ring. Route: the app
+  picker window. Commit: (pending).
 
 ## Log
 
@@ -290,3 +322,34 @@ They are rebindable in Settings like every other global shortcut.
   real multi-monitor press still wants a fresh hands-on check: borders on each
   display, the hover following the pointer, a click capturing the one under it.
   Tests assert the behaviour; only the pixels need eyes.
+- L25 (user, verbatim, four visual defects on the installed build): «el texto
+  "click to capture" no esta centrado» / «el borde azul de la pantalla esta bien
+  para mi monitor externo pero para mi pantalla de la mac no porque la pantalla no
+  es cuadrada tienes que ver eso.» / «tambien el borde del modo dibujo y el modo
+  pizarra porque en el externo esta bien asi pero en el de la mac no tiene el
+  mismo radio el borde superior» / «el borde de la captura de la app esta bien
+  pero el blackdrop se pasa de los bordes y parace un mal recorte. corrige eso
+  porque parece una chapuza». Specs S11–S14; tasks T10, T11. These are visual
+  defects: each fix is verified by looking at a real capture, not only by tests.
+- L26 (S11, after the owner still saw the text high): an `NSTextField` draws its
+  line against the TOP of its frame, so a label as tall as the pill put the text
+  above the black capsule. The label now takes the font's own line box, centred in
+  the pill on both axes (`PickerHoverView.placeLabel`), and it is re-placed on
+  every `layout()`, so both pickers inherit the fix from the one shared view.
+- L27 (S9/S12, the owner's "el borde superior se ve poco comparado con el
+  inferior"): measured on the built-in panel, the accent stroke was already 4
+  physical px at the top and at the bottom, at the same distance from the edge —
+  the geometry was even, the CONTRAST was not: the top of that panel crosses the
+  menu bar's light backdrop, where a 2 pt accent line reads thinner than the same
+  line over dark content. The border now strokes a dark bed under the accent and
+  insets the ring by the stroke's half-width, so the line has one weight against
+  any backdrop and never half-falls on the display's glass. Verified by sampling
+  the pixel columns: the accent sits at the same offset (6-9 px) from both edges.
+- L28 (machine hygiene, owner's instruction, applies to every future step here):
+  «esta es mi maquina personal asi que es importante que este limpia y que todas
+  las cosas que hagas se limpien». Verification runs must leave nothing behind:
+  scratch scripts and screenshots in a temp path that is deleted in the same step,
+  `xctest` / test-runner processes checked and killed after a run, no app copies
+  and no backups left in the temp directory, and any capture the automated presses
+  put in the app's own history removed. One cleanup pass of 169 stale entries plus
+  4 history captures was done when this was raised.

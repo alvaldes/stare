@@ -19,7 +19,39 @@ final class PickerHoverTests: XCTestCase {
             "the owner's own words: 'un hove con un texto como click to capture o algo asi'")
     }
 
-    // MARK: (b) The pill grammar
+    // MARK: (b) S11: the pill's metrics are the exact advance of the text
+
+    /// S11 (L25: "el texto 'click to capture' no esta centrado") — the pill's
+    /// measure source is the string's ADVANCE under the pill's one font, so
+    /// the width it claims is the width the text occupies. A designer-font
+    /// layout bound (the line fragment height's line spacing) must never
+    /// appear in the advance: the pill's height rule stays with `pillHeight`.
+    func testTheHoverTextMetricsAreTheStringsAdvanceUnderThePillFont() {
+        let metrics = PickerHoverView.hoverTextMetrics(for: PickerHoverView.text)
+
+        let advance = (PickerHoverView.text as NSString).size(
+            withAttributes: [.font: PickerHoverView.font])
+        XCTAssertEqual(
+            metrics.width, advance.width, accuracy: 0.5,
+            "the pill's width is the text's own advance — the pillnever claims a width the text does not occupy")
+        XCTAssertGreaterThan(
+            metrics.width, 0,
+            "the pill is measured from real text, never a default zero")
+    }
+
+    /// The metrics are font-parameterised and deterministic: the same font
+    /// object (the pill's one constant) twice gives the same answer.
+    func testTheHoverTextMetricsAreStableAcrossMeasurements() {
+        let first = PickerHoverView.hoverTextMetrics(for: PickerHoverView.text)
+        let second = PickerHoverView.hoverTextMetrics(for: PickerHoverView.text)
+
+        XCTAssertEqual(first, second, "one string, one font, one answer")
+        XCTAssertEqual(
+            PickerHoverView.hoverTextMetrics(for: "").width, 0, accuracy: 0.5,
+            "an empty string occupies nothing")
+    }
+
+    // MARK: (c) The pill grammar
 
     func testTheHoverPillCentersInsideItsRegionAndWrapsItsText() {
         let rect = NSRect(x: 0, y: 0, width: 300, height: 200)
@@ -50,7 +82,7 @@ final class PickerHoverTests: XCTestCase {
         XCTAssertEqual(pill.height, tiny.height, accuracy: 0.01)
     }
 
-    // MARK: (c) The view carries the shared text through
+    // MARK: (d) The view carries the shared text through
 
     func testTheHoverViewCarriesTheSharedTextAndStartsHidden() {
         let hover = PickerHoverView()

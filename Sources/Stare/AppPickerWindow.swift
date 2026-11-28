@@ -34,6 +34,19 @@ enum AppPickerWindowShape {
         path.lineWidth = borderWidth
         return path
     }
+
+    /// S14 (capture-hotkeys, L25): the same rounded ring as a FILL path —
+    /// the wash's clip. The dimmed wash is painted through this, so no
+    /// square corner of it shows outside the ring («el backdrop se pasa de
+    /// los bordes y parece un mal recorte»): the wash's outline IS the
+    /// border's outline, one path, one shape decision.
+    static func washPath(for windowRect: NSRect) -> NSBezierPath {
+        let wash = borderPath(for: windowRect)
+        // The wash sits under the ring: the ring strokes half its line
+        // width outside its own path, so the wash fills the SAME path — the
+        // stroke's inner half covers the hairline gap, no wash outside.
+        return wash
+    }
 }
 
 /// T4/S3 (capture-hotkeys): the app picker surface — a transparent,
@@ -150,8 +163,19 @@ final class AppPickerContentView: NSView {
             primaryScreenTop: controller.primaryScreenTop)
         let local = global.offsetBy(dx: -windowOrigin.x, dy: -windowOrigin.y)
 
-        NSColor.black.withAlphaComponent(0.15).setFill()
-        local.fill()
+        // S14 (T11): the wash is clipped to the SAME rounded path the border
+        // traces — the wash's outline is the ring's outline, one path, so
+        // no square corner of wash shows outside it (all esmalte dentro del
+        // anillo). The clip is saved/restored around the wash fill, so the
+        // refusal pill (drawn earlier on other visits of `draw`) and the
+        // ring stroke never inherit a clip they did not ask for.
+        if let context = NSGraphicsContext.current {
+            context.saveGraphicsState()
+            AppPickerWindowShape.washPath(for: local).setClip()
+            NSColor.black.withAlphaComponent(0.15).setFill()
+            local.fill()
+            context.restoreGraphicsState()
+        }
         NSColor.controlAccentColor.setStroke()
         // S8: the ring is the window's own rounded outline, not a rectangle.
         AppPickerWindowShape.borderPath(for: local).stroke()

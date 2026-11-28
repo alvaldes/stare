@@ -450,6 +450,106 @@ final class AppPickerCaptureRouteTests: XCTestCase {
         XCTAssertEqual(AppPickerWindowShape.standardWindowCornerRadius, 10)
     }
 
+    // MARK: (i2) S14: the wash is clipped to the rounded border path
+
+    /// S14 (T11, L25): the dimmed wash is painted through the SAME rounded
+    /// path the border traces — one path, one shape decision — so no square
+    /// corner of wash shows outside the ring («el backdrop se pasa de los
+    /// bordes y parece un mal recorte»).
+    func testTheHighlightWashPathIsTheBorderPathExactly() {
+        let windowRect = CGRect(x: 20, y: 30, width: 300, height: 200)
+
+        let wash = AppPickerWindowShape.washPath(for: windowRect)
+        let border = AppPickerWindowShape.borderPath(for: windowRect)
+
+        XCTAssertEqual(
+            wash.bounds.minX, border.bounds.minX, accuracy: 0.01,
+            "the wash's outline IS the border's outline — one path, one shape")
+        XCTAssertEqual(
+            wash.bounds.minY, border.bounds.minY, accuracy: 0.01)
+        XCTAssertEqual(
+            wash.bounds.width, border.bounds.width, accuracy: 0.01)
+        XCTAssertEqual(
+            wash.bounds.height, border.bounds.height, accuracy: 0.01)
+        var hasCurve = false
+        for index in 0..<wash.elementCount {
+            if case .curveTo = wash.element(at: index) { hasCurve = true }
+        }
+        XCTAssertTrue(
+            hasCurve,
+            "the wash path carries the window's rounded corners, not a square rect")
+    }
+
+    /// The wash can never escape a window's rect's rounded corners: the
+    /// path's corner behaviour equals the border's, so a pixel outside the
+    /// ring is also outside the clip (verified structurally — the two paths
+    /// are the same construction for the same rect).
+    func testTheHighlightWashPathNeverExceedsTheBorderPath() {
+        for rect in [
+            CGRect(x: 0, y: 0, width: 300, height: 200),
+            CGRect(x: 10, y: 10, width: 40, height: 20),
+            CGRect(x: 100, y: 100, width: 1600, height: 900),
+        ] {
+            let wash = AppPickerWindowShape.washPath(for: rect).bounds
+            let border = AppPickerWindowShape.borderPath(for: rect).bounds
+            XCTAssertEqual(wash.minX, border.minX, accuracy: 0.01)
+            XCTAssertEqual(wash.minY, border.minY, accuracy: 0.01,
+                           "the wash is clipped to the ring's own path for every rect")
+            XCTAssertEqual(wash.width, border.width, accuracy: 0.01)
+            XCTAssertEqual(wash.height, border.height, accuracy: 0.01)
+        }
+    }
+
+    /// The clip's reach: a view-level render asserts the WASH paints inside
+    /// the rounded ring's bounds — the wash's painted extent never exceeds
+    /// the highlight's own rect (the pixels are the clip's own proof, not
+    /// an eyeball check: the painted bitmap is read as data).
+    func testTheHighlightWashPaintedExtentStaysInsideTheHighlightRect() throws {
+        pressOneWindow(bounds: CGRect(x: 60, y: 60, width: 280, height: 180))
+        let picker = try! XCTUnwrap(controller.appPickerController)
+        picker.pointerMoved(at: CGPoint(x: 200, y: 150))
+        let view = try! XCTUnwrap(picker.contentViewsForTesting().first)
+
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 300,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        view.cacheDisplay(in: NSRect(x: 0, y: 0, width: 400, height: 300), to: rep)
+
+        // The highlighted window occupies AppKit-local y (300 - 60-180)..(300-60)
+        // = 60..240 in the render's top-left pixels; the wash's dark pixels
+        // must sit inside the ring's rounded corners: no dark pixel above
+        // the highlight rect's TOP minus the radius, outside the corner arc.
+        let radius = AppPickerWindowShape.standardWindowCornerRadius
+        let topPx = 300 - 240   // render y of the window's AppKit top edge
+        // The probe reads the corner box around the ring's top-left arc: a
+        // square wash paints the box's outer corner dark; a clipped one
+        // leaves the arc's outside untouched (white, 1.0). The probe counts
+        // pixels in the WASH's own density band (0.75..0.95 — dimmer than
+        // the untouched surface, lighter than the ring's stroke) that sit
+        // outside the arc: those pixels can only be wash remnants.
+        let radiusInt = Int(radius)
+        let scan = radiusInt + 2
+        // The path is inset by 1 (the ring's seat, `borderPath`), so the
+        // arc's centre sits at (left+1+r, top+1+r) in TOP-LEFT pixels.
+        let centre = (x: 60 + 1 + radiusInt, y: topPx + 1 + radiusInt)
+        var outsideCorner = 0
+        for py in topPx..<(topPx + scan) {
+            for px in 60..<(60 + scan) {
+                let ddx = Double(centre.x - px), ddy = Double(centre.y - py)
+                let insideArc = ddx * ddx + ddy * ddy <= Double(radiusInt * radiusInt)
+                if !insideArc {
+                    let c = rep.colorAt(x: px, y: py)!
+                    let lum = c.brightnessComponent
+                    if lum < 0.95 && lum > 0.75 { outsideCorner += 1 }
+                }
+            }
+        }
+        XCTAssertEqual(
+            outsideCorner, 0,
+            "no wash pixels outside the ring's arc — the wash is clipped to the border's path")
+    }
+
     // MARK: (j) S10: the app highlight carries the shared hover
 
     func testTheAppHighlightCarriesTheCaptureHoverOnTheWindowUnderThePointer() {

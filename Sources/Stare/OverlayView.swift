@@ -2194,19 +2194,23 @@ class OverlayView: NSView {
 
     /// A thin frame in the current ink marks every armed display for the whole
     /// drawing session, so it is always clear which screens will take a mark.
+    /// S13 (T10): the frame's corners follow the one `DisplayBorderShape`
+    /// decision — an external display keeps its 10 pt frame untouched; the
+    /// built-in panel's frame carries that panel's corner radius instead of
+    /// a fixed rounding that never matched the glass («en el externo esta
+    /// bien asi pero en el de la mac no tiene el mismo radio el borde
+    /// superior»). The whiteboard's board view inherits this through its
+    /// `showsEdgeFrame` override (same rule, same single decision).
     func drawDrawingFrame(in context: CGContext) {
         guard showsEdgeFrame else { return }
         let rect = bounds.insetBy(dx: 3, dy: 3)
         context.setStrokeColor(state.ink.cgColor(alpha: 0.45))
         context.setLineWidth(3)
-        context.addPath(
-            CGPath(
-                roundedRect: rect,
-                cornerWidth: 10,
-                cornerHeight: 10,
-                transform: nil
-            )
-        )
+        let path = DisplayBorderShape.edgeFramePath(
+            for: rect,
+            displayID: displayID,
+            fallbackRadius: 10)
+        context.addPath(path)
         context.strokePath()
     }
 
