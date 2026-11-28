@@ -407,6 +407,80 @@ final class AppPickerCaptureRouteTests: XCTestCase {
             "real movement re-enumerates at once")
         XCTAssertNil(picker.highlighted, "and the highlight stays honest after it")
     }
+    // MARK: (i) S8: the highlight ring follows the window's own rounded corners
+
+    func testTheHighlightBorderFollowsTheWindowsOwnRoundedCorners() {
+        // S8/L20: the blue border reads as the window's own outline — the
+        // same rounded corners a standard AppKit window carries — and never
+        // a square rectangle drawn around it.
+        let windowRect = CGRect(x: 20, y: 30, width: 300, height: 200)
+
+        let path = AppPickerWindowShape.borderPath(for: windowRect)
+
+        var hasCurve = false
+        for index in 0..<path.elementCount {
+            if case .curveTo = path.element(at: index) { hasCurve = true }
+        }
+        XCTAssertTrue(
+            hasCurve,
+            "the border path carries the window's rounded corners — it is not a square")
+        XCTAssertEqual(
+            path.lineWidth, AppPickerWindowShape.borderWidth,
+            "the border keeps the ring's own width")
+        for (value, edge) in [
+            (path.bounds.minX, windowRect.minX), (path.bounds.maxX, windowRect.maxX),
+            (path.bounds.minY, windowRect.minY), (path.bounds.maxY, windowRect.maxY),
+        ] {
+            XCTAssertEqual(
+                value, edge, accuracy: 1.5,
+                "the ring sits just inside the window's own rect (arc control points included)")
+        }
+    }
+
+    func testTheRoundedBorderClampsToATinyWindowInsteadOfBreaking() {
+        let path = AppPickerWindowShape.borderPath(for: CGRect(x: 0, y: 0, width: 6, height: 4))
+
+        XCTAssertNotNil(path, "a window narrower than the corner radius still gets its ring")
+    }
+
+    func testTheDocumentedStandardWindowCornerRadiusIsPinneInOnePlace() {
+        // macOS publishes no API for a window's own corner radius; the one
+        // documented constant claims the standard windows' 10 pt (macOS 11+).
+        // Correct it here AND in its test when a measurement improves it.
+        XCTAssertEqual(AppPickerWindowShape.standardWindowCornerRadius, 10)
+    }
+
+    // MARK: (j) S10: the app highlight carries the shared hover
+
+    func testTheAppHighlightCarriesTheCaptureHoverOnTheWindowUnderThePointer() {
+        pressOneWindow(bounds: CGRect(x: 20, y: 30, width: 300, height: 200))
+        let picker = try! XCTUnwrap(controller.appPickerController)
+        picker.pointerMoved(at: CGPoint(x: 150, y: 100))
+        XCTAssertNotNil(picker.highlighted, "the window under the pointer is highlighted")
+
+        let carrying = picker.contentViewsForTesting().first { !$0.hoverView.isHidden }
+        let hover = try! XCTUnwrap(carrying?.hoverView,
+                                   "the highlight carries its hover (S10)")
+
+        XCTAssertEqual(hover.hoverText, PickerHoverView.text,
+                       "S10: the app picker's hover is the same hover, the same text")
+        XCTAssertTrue(carrying!.bounds.contains(hover.frame),
+                      "the pill sits on the window it describes, never outside it")
+    }
+
+    func testTheAppHoverLeavesWhenTheHighlightDoes() {
+        pressOneWindow(bounds: CGRect(x: 20, y: 30, width: 300, height: 200))
+        let picker = try! XCTUnwrap(controller.appPickerController)
+        picker.pointerMoved(at: CGPoint(x: 150, y: 100))
+        XCTAssertNotNil(picker.highlighted)
+
+        picker.pointerMoved(at: CGPoint(x: 700, y: 700))
+
+        XCTAssertNil(picker.highlighted, "a point over no eligible window clears the highlight")
+        XCTAssertTrue(
+            picker.contentViewsForTesting().allSatisfy { $0.hoverView.isHidden },
+            "and the hover leaves with it")
+    }
 }
 
 /// The same in-memory store the display-picker route tests use, so the model

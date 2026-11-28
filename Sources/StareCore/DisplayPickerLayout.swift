@@ -16,8 +16,8 @@ public struct PickerDisplay: Equatable {
 }
 
 /// What the ⌘⇧1 press should do. Kept pure so the S2 rule — exactly one
-/// display captures immediately with no UI at all, several displays offer one
-/// thumbnail card each, none captures — is one tested function.
+/// display captures immediately with no UI at all, several displays offer
+/// one border each (S9), none captures — is one tested function.
 public enum DisplayPickerRoute: Equatable {
     /// Exactly one display: capture it immediately, no picker, no window.
     case capture(PickerDisplay)
@@ -27,10 +27,10 @@ public enum DisplayPickerRoute: Equatable {
     case refused
 }
 
-/// The pure decisions behind the ⌘⇧1 display picker (T3/S2 — capture-hotkeys):
-/// whether the press shows a picker at all, and if it does, the picker's own
-/// geometry. Pure CoreGraphics — the app side reads the real screens and
-/// windows; nothing here touches AppKit.
+/// The pure decisions behind the ⌘⇧1 display picker (T3/T9 — capture-hotkeys
+/// S2, S9): whether the press shows a picker at all, and if it does, the
+/// picker's own geometry. Pure CoreGraphics — the app side reads the real
+/// screens and windows; nothing here touches AppKit.
 public enum DisplayPickerLayout {
     /// The stable picker order, read the way the desk is seen: the primary
     /// display first, then top-to-bottom, left-to-right — the user's top
@@ -53,7 +53,7 @@ public enum DisplayPickerLayout {
     /// The S2 route for one ⌘⇧1 press given the attached displays:
     /// - exactly one display → `capture` — never a picker, never a window;
     /// - zero displays → `refused`;
-    /// - two or more → `choose`, one card per display.
+    /// - two or more → `choose`, one border per display (S9).
     public static func route(for displays: [PickerDisplay]) -> DisplayPickerRoute {
         switch ordered(displays).count {
         case 0:
@@ -65,126 +65,21 @@ public enum DisplayPickerLayout {
         }
     }
 
-    /// One card frame per display, in `ordered(_:)` order: cards laid out in
-    /// rows (as many per row as fit), none overlapping, each card keeping its
-    /// own display's aspect ratio, and the whole block centred inside the
-    /// visible frame of the screen the picker opens on. Cards shrink — by
-    /// wrapping into more rows, then by scaling the block down — rather than
-    /// ever leaving `visibleFrame`, so a large desktop never loses a card out
-    /// of reach. One frame per input display, same count, same order.
+    /// One border frame per display, in `ordered(_:)` order: the display's
+    /// OWN frame, absolute (NSScreen coordinates). S9 (capture-hotkeys, log
+    /// L20) superseded the thumbnail cards the T3 picker once arranged along
+    /// this geometry: the picker now draws a blue border around each display
+    /// itself — the real screen behind the transparent panel is the
+    /// chooser's map — so the geometry the border needs is exactly what the
+    /// desktop already shows, and nothing is arranged, wrapped or scaled any
+    /// more. The `visibleFrame` argument stays in the signature because the
+    /// call site has always passed it; a border never depends on the host
+    /// screen. One frame per input display, same count, same order.
     public static func cardFrames(
         for displays: [PickerDisplay],
         in visibleFrame: CGRect
     ) -> [CGRect] {
-        let displays = ordered(displays)
-        guard !displays.isEmpty, visibleFrame.width > 0, visibleFrame.height > 0 else {
-            return displays.map { _ in visibleFrame }
-        }
-
-        let inset = min(visibleFrame.width, visibleFrame.height) * 0.08
-        let gap = min(visibleFrame.width, visibleFrame.height) * 0.03
-        let availableWidth = visibleFrame.width - inset * 2
-        let availableHeight = visibleFrame.height - inset * 2
-        let aspects = displays.map { aspect(of: $0.frame) }
-
-        // Try every rows/columns configuration, widest first, and keep the one
-        // showing the largest card: wrap more displays per row as long as the
-        // whole block still fits the available height.
-        var best: Layout? = nil
-        for columns in stride(from: displays.count, through: 1, by: -1) {
-            let layout = layoutForColumns(
-                columns, aspects: aspects,
-                availableWidth: availableWidth,
-                availableHeight: availableHeight, gap: gap)
-            if best == nil || layout.maxCardHeight > best!.maxCardHeight {
-                best = layout
-            }
-        }
-        guard let chosen = best else { return displays.map { _ in visibleFrame } }
-
-        // Place: rows stacked and centred vertically, cards centred per row.
-        var frames: [CGRect] = []
-        var y = visibleFrame.midY - chosen.totalHeight / 2
-        var cardIndex = 0
-        for row in chosen.rows {
-            var x = visibleFrame.midX - row.width / 2
-            for _ in row.cardIndices {
-                let frame = CGRect(
-                    x: x, y: y,
-                    width: row.height * aspects[cardIndex],
-                    height: row.height)
-                frames.append(frame)
-                x += row.height * aspects[cardIndex] + gap
-                cardIndex += 1
-            }
-            y += row.height + gap
-        }
-        return frames
-    }
-
-    // MARK: - Card geometry internals
-
-    private struct Row {
-        let cardIndices: [Int]
-        let height: CGFloat
-        let width: CGFloat
-    }
-
-    private struct Layout {
-        let rows: [Row]
-        let totalHeight: CGFloat
-        var maxCardHeight: CGFloat { rows.map(\.height).max() ?? 0 }
-    }
-
-    /// One candidate arrangement: cards chunked into rows of `columns`, each
-    /// row's height capped by the width budget (Σ aspect × height must fit the
-    /// row) and the whole block then scaled down to fit the height budget.
-    private static func layoutForColumns(
-        _ columns: Int,
-        aspects: [CGFloat],
-        availableWidth: CGFloat,
-        availableHeight: CGFloat,
-        gap: CGFloat
-    ) -> Layout {
-        // Chunk the displays into rows of `columns` cards.
-        var chunks: [[(aspect: CGFloat, index: Int)]] = []
-        for (index, aspect) in aspects.enumerated() {
-            if index % columns == 0 { chunks.append([]) }
-            chunks[chunks.count - 1].append((aspect, index))
-        }
-
-        // Per row: the largest height with Σ(aspect × height) within the width.
-        var rows: [Row] = []
-        for chunk in chunks {
-            let aspectSum = chunk.map(\.aspect).reduce(0, +)
-            // The gaps between the row's cards are plain points; the cards
-            // themselves share the rest of the width budget in proportion to
-            // their aspects.
-            let rowGap = gap * CGFloat(chunk.count - 1)
-            let height = (availableWidth - rowGap) / max(aspectSum, 1)
-            rows.append(Row(
-                cardIndices: chunk.map(\.index),
-                height: height,
-                width: aspectSum * height + rowGap))
-        }
-
-        // Scale the whole block down to the height budget: aspect ratios are
-        // kept because heights and widths scale together.
-        let totalHeight = rows.map(\.height).reduce(0, +) + gap * CGFloat(max(rows.count - 1, 0))
-        if totalHeight > availableHeight {
-            let scale = availableHeight / totalHeight
-            rows = rows.map { row in
-                Row(cardIndices: row.cardIndices, height: row.height * scale, width: row.width * scale)
-            }
-        }
-        return Layout(rows: rows, totalHeight: min(totalHeight, availableHeight))
-    }
-
-    /// A display frame's width/height ratio; a degenerate frame never crashes
-    /// the layout, it reads as square.
-    private static func aspect(of frame: CGRect) -> CGFloat {
-        guard frame.width > 0, frame.height > 0 else { return 1 }
-        return frame.width / frame.height
+        ordered(displays).map(\.frame)
     }
 
     // MARK: - Card titles
@@ -194,6 +89,10 @@ public enum DisplayPickerLayout {
     /// the picker); displays sharing one exact name keep the name on the first
     /// card and read "Name (2)", "Name (3)"… on the later ones, so every card
     /// presents a title the user can tell from the others by reading alone.
+    ///
+    /// S9 removed the picker's on-screen titles along with the thumbnails
+    /// (the hover's one text is "Click to capture"); the call site still
+    /// passes titles down, so the decision stays here, tested.
     public static func cardTitles(for displays: [PickerDisplay]) -> [String] {
         let displays = ordered(displays)
         var seen: [String: Int] = [:]

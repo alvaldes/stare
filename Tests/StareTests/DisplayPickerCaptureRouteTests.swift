@@ -4,13 +4,15 @@ import XCTest
 @testable import Stare
 import StareCore
 
-/// T3 (capture-hotkeys S2): the ⌘⇧1 route with an INJECTED set of displays —
-/// the decision the T2 shortcut used to make with the overlay scope is
-/// replaced by "the only display, or the picker". One display goes straight
+/// T9 (capture-hotkeys S2, S9): the ⌘⇧1 route with an INJECTED set of
+/// displays — the decision the T2 shortcut used to make with the overlay scope
+/// is replaced by "the only display, or the picker". One display goes straight
 /// through to a capture with no picker shown at all; several shows the picker
-/// and captures nothing until a card is chosen, delivering through the exact
-/// T1 seam (`captureFullDisplay(displayID:)`) so folder-vs-clipboard, history,
-/// identity and card stay identical.
+/// — now BORDERS, NOT THUMBNAILS (S9 superseded S2's thumbnail cards): one
+/// blue border per display over the real screen, a hover reading "Click to
+/// capture", a click on the display delivering that display through the
+/// exact T1 seam (`captureFullDisplay(displayID:)`) so folder-vs-clipboard,
+/// history, identity and card stay identical.
 ///
 /// What these tests CAN drive in xctest: the controller's click path and Esc
 /// path (the same methods the window's `mouseDown` and `keyDown` route
@@ -112,13 +114,13 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         controller.displayPickerDisplays = { displays }
     }
 
-    private func attached(_ id: CGDirectDisplayID, name: String, primary: Bool) -> AttachedDisplay {
+    private func attached(
+        _ id: CGDirectDisplayID, name: String, primary: Bool,
+        frame: CGRect = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    ) -> AttachedDisplay {
         AttachedDisplay(
             displayID: id,
-            display: PickerDisplay(
-                name: name,
-                frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
-                isPrimary: primary))
+            display: PickerDisplay(name: name, frame: frame, isPrimary: primary))
     }
 
     // MARK: (a) One display: straight through to the capture, NO UI at all
@@ -158,9 +160,90 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         XCTAssertEqual(controller.interactiveCanvasCount, 0)
     }
 
-    // MARK: (c) Choosing a card captures THAT display, and only once
+    // MARK: (b2) S9: the picker shows borders, not thumbnails
 
-    func testChoosingACardCapturesTheDisplayTheCardNames() {
+    func testThePickerShowsOneBlueBorderPerDisplayAndNoPreviewThumbnails() {
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false,
+                     frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080)),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+
+        XCTAssertEqual(
+            picker.displayFrames,[
+                CGRect(x: 0, y: 0, width: 1920, height: 1080),
+                CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+            ],
+            "S9: each display's border is the display itself — one frame per display, in the picker's order")
+        // Settle the hover deterministically first: the open-time resolution
+        // read the real pointer, and the route tests answer for the set the
+        // pointer is driven into, not where the mouse happened to sit.
+        picker.pointerMoved(at: CGPoint(x: -10_000, y: -10_000))
+        XCTAssertNil(picker.hoveredDisplayID)
+        for id in [realDisplayID, unknownDisplayID] {
+            let border = try! XCTUnwrap(
+                picker.border(for: id),
+                "S9: every display shows its border, click on it captures that display")
+            XCTAssertFalse(
+                border.subviews.contains { $0 is NSImageView },
+                "S9: no preview thumbnails any more — the real screen behind the panel is the chooser's map")
+            XCTAssertTrue(border.hover.isHidden,
+                          "a display nobody hovers over shows only its border")
+        }
+        XCTAssertFalse(controller.isActive)
+        XCTAssertEqual(controller.interactiveCanvasCount, 0)
+    }
+
+    // MARK: (b3) S9: hovering a display shows the shared capture hover
+
+    func testHoveringADisplayShowsTheCaptureHoverOnThatDisplay() {
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false,
+                     frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080)),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+
+        picker.pointerMoved(at: CGPoint(x: 2500, y: 500))
+
+        XCTAssertEqual(picker.hoveredDisplayID, unknownDisplayID,
+                       "the display the pointer is over is the hovered one")
+        let hover = try! XCTUnwrap(picker.border(for: unknownDisplayID)?.hover,
+                                   "the hovered display carries its hover")
+        XCTAssertFalse(hover.isHidden)
+        XCTAssertEqual(hover.hoverText, PickerHoverView.text,
+                       "S9/S10: the same hover, the same text 'Click to capture'")
+        XCTAssertTrue(picker.border(for: realDisplayID)?.hover.isHidden == true,
+                      "only the hovered display carries the hover")
+    }
+
+    func testMovingOffEveryDisplayClearsTheHover() {
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false,
+                     frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080)),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+        picker.pointerMoved(at: CGPoint(x: 2500, y: 500))
+        XCTAssertNotNil(picker.hoveredDisplayID)
+
+        picker.pointerMoved(at: CGPoint(x: 100, y: 5000))
+
+        XCTAssertNil(picker.hoveredDisplayID, "a point over no display's border hovers nothing")
+        XCTAssertTrue(
+            [realDisplayID, unknownDisplayID]
+                .compactMap { picker.border(for: $0)?.hover }
+                .allSatisfy(\.isHidden),
+            "every hover hides when the pointer stops hovering a display")
+    }
+
+    // MARK: (c) Choosing a display captures THAT display, and only once
+
+    func testChoosingADisplayCapturesTheDisplayItsBorderNames() {
         injectDisplays([
             attached(unknownDisplayID, name: "External", primary: false),
             attached(realDisplayID, name: "Built-in", primary: true),
@@ -171,7 +254,7 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         picker.choose(displayID: realDisplayID)
 
         XCTAssertEqual(fake.capturedDisplayIDs.last, realDisplayID,
-                       "the display the CHOSEN card names is the one captured")
+                       "the display the CHOSEN border names is the one captured")
         XCTAssertEqual(history.entries.count, 1, "delivered through the shared tail")
         XCTAssertEqual(controller.captureCardsForTesting.openCards.count, 1, "the card the tail shows")
         XCTAssertTrue(picker.isClosed,
@@ -180,7 +263,7 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         XCTAssertEqual(controller.interactiveCanvasCount, 0, "nothing was left armed")
     }
 
-    func testChoosingAPickerCardDeliversNothingTwice() {
+    func testChoosingAPickerDisplayDeliversNothingTwice() {
         injectDisplays([
             attached(realDisplayID, name: "Built-in", primary: true),
             attached(unknownDisplayID, name: "External", primary: false),
@@ -205,8 +288,9 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
         let picker = try! XCTUnwrap(controller.displayPickerController)
 
-        // Esc: a clean cancel. Whatever the picker's thumbnails captured at
-        // open time, nothing more runs and nothing is delivered.
+        // Esc: a clean cancel. Whatever the call site captured at open time
+        // (its superseded preview captures, S9 — the picker uses none of
+        // them), nothing more runs and nothing is delivered.
         let capturesAtCancel = fake.captureCount
         picker.cancel()
 

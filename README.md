@@ -91,7 +91,7 @@ reopen it any time from the menu bar with **Setup Guide…**.
 | `⌥⇧P` | Pin your marks so clicks pass through |
 | `⌥⇧I` | Open the capture history — pick one to copy it to the clipboard; with the whiteboard open, the pick pastes it onto the current page instead |
 | `⌥⇧O` | Recognise the text and QR code in an area you drag — on-device, straight to the clipboard; the screen dims the moment you press, the pointer becomes the same crosshair the area capture uses, and a magnifier follows the drag so the exact pixel edge is visible; `Esc` or a second press cancels it |
-| `⌘⇧1` | Capture a whole display without entering any mode: one display and it captures it straight away, several and one thumbnail per display waits for your click. `Esc` cancels, and nothing from Stare is ever in the picture |
+| `⌘⇧1` | Capture a whole display without entering any mode: one display and it captures it straight away, several and every display is marked with a blue border, hovering one says “Click to capture” and a click captures that display. `Esc` cancels, and nothing from Stare is ever in the picture |
 | `⌘⇧2` | Capture one window: the pointer highlights the window under it and a click captures that one — only what is on screen can be chosen, and clicking where nothing is leaves the picker up. `Esc` cancels |
 | `⌘⇧4` | Drag an area to capture, exactly the gesture `⇧S` gives you inside drawing mode — frozen frame, magnifier, `Esc` to cancel — reached without entering the overlay first |
 | `P` `H` `A` `L` `R` `O` | Pen, highlighter, arrow, line, rectangle, ellipse |

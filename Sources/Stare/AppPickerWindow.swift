@@ -2,6 +2,40 @@ import AppKit
 
 import StareCore
 
+/// S8 (capture-hotkeys, log L20): the shape the app picker's blue border
+/// follows — the highlighted window's own rounded outline, never the square
+/// rectangle it used to be. («se crea un borde azul pero debe de tener el
+/// mismo borde redondeado que las app».)
+enum AppPickerWindowShape {
+    /// The corner radius the border follows. macOS publishes no API for a
+    /// window's own corner radius (it is only reachable through private
+    /// frameworks), so the border uses this documented constant instead —
+    /// the radius a standard macOS window's corners carry (macOS 11 and
+    /// later; a plain title-bar window measures 10 pt). This is THE ONE
+    /// PLACE for the value, so a later, better measurement can correct it
+    /// in a single edit. The border is drawn around the whole window rect
+    /// with one shared radius — per-window geometry is never guessed.
+    static let standardWindowCornerRadius: CGFloat = 10
+
+    /// The border's own width: the ring the picker has always drawn.
+    static let borderWidth: CGFloat = 2
+
+    /// The border ring for a window's own rect in the panel's local space:
+    /// inset by half the line width so the stroke sits just inside the
+    /// window's edges, and rounded with the window's own corners (S8).
+    /// A window narrower or shorter than its corner radius clamps the
+    /// radius instead of handing `roundedRect` a negative one.
+    static func borderPath(for windowRect: NSRect) -> NSBezierPath {
+        let ring = windowRect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2)
+        let radius = max(
+            min(standardWindowCornerRadius, ring.width / 2, ring.height / 2),
+            0)
+        let path = NSBezierPath(roundedRect: ring, xRadius: radius, yRadius: radius)
+        path.lineWidth = borderWidth
+        return path
+    }
+}
+
 /// T4/S3 (capture-hotkeys): the app picker surface — a transparent,
 /// borderless, NON-ACTIVATING panel covering one attached screen's whole
 /// frame. The configuration is the display picker's (`DisplayPickerWindow`),
@@ -79,15 +113,23 @@ final class AppPickerWindow: NSPanel {
 /// the accent ring (and a light wash inside it) around the highlighted
 /// window's own rect when there is one, and nothing when there is not — a
 /// point over no eligible window resolves to nothing, so the highlight
-/// clears (S3).
+/// clears (S3). The ring follows the window's own rounded corners (S8),
+/// and the shared hover (S10) rides the same highlight on the same window.
 final class AppPickerContentView: NSView {
     let controller: AppPickerController
+
+    /// The hover that rides the highlight (S10): the shared pill over the
+    /// window the ring is around. Hidden whenever there is no highlight —
+    /// it rides it, never shows by itself.
+    let hoverView = PickerHoverView()
 
     init(controller: AppPickerController) {
         self.controller = controller
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        hoverView.isHidden = true
+        addSubview(hoverView)
     }
 
     @available(*, unavailable)
@@ -111,9 +153,33 @@ final class AppPickerContentView: NSView {
         NSColor.black.withAlphaComponent(0.15).setFill()
         local.fill()
         NSColor.controlAccentColor.setStroke()
-        let ring = NSBezierPath(rect: local.insetBy(dx: 1, dy: 1))
-        ring.lineWidth = 2
-        ring.stroke()
+        // S8: the ring is the window's own rounded outline, not a rectangle.
+        AppPickerWindowShape.borderPath(for: local).stroke()
+    }
+
+    /// The highlight's own refresh — what the controller's repaint asks of
+    /// every panel. S10: the hover rides the same highlight, so the shared
+    /// pill (the same hover, the same text) is placed centred on the part of
+    /// the highlighted window THIS panel covers, and hidden whenever there
+    /// is no highlight (or no cover on this panel at all).
+    func refreshHighlight() {
+        var hoveredRegion: NSRect?
+        if let highlight = controller.highlighted,
+           let windowOrigin = window?.frame.origin {
+            let global = FrontWindowDisplay.appKitFrame(
+                cgWindowBounds: highlight.bounds,
+                primaryScreenTop: controller.primaryScreenTop)
+            let local = global.offsetBy(dx: -windowOrigin.x, dy: -windowOrigin.y)
+            let covered = local.intersection(bounds)
+            if !covered.isEmpty { hoveredRegion = covered }
+        }
+        if let hoveredRegion {
+            hoverView.isHidden = false
+            hoverView.fit(inside: hoveredRegion)
+        } else {
+            hoverView.isHidden = true
+        }
+        needsDisplay = true
     }
 
     /// R3-004: the unbuildable-ring click said why — this pill, in the show
@@ -192,6 +258,11 @@ final class AppPickerController {
     /// showing (the click's own panel draws it in the showHint pill's style).
     /// Test surface and drawn state in one; nil whenever nothing was refused.
     private(set) var refusalMessage: String?
+
+    /// Test surface: each open panel's content view, in the panels' own
+    /// order — the ring (S8) and the hover riding it (S10) are read through
+    /// these views in the route tests.
+    func contentViewsForTesting() -> [AppPickerContentView] { contentViews }
 
     /// R3-005: the pointer poll's clock seam — injectable so the route tests
     /// pin the throttling without waiting on real time.
@@ -300,10 +371,11 @@ final class AppPickerController {
         }
     }
 
-    /// The highlight's repaint for a change: every panel's view redraws, so
-    /// a window's ring shows on every screen it touches.
+    /// The highlight's repaint for a change: every panel's view re-resolves
+    /// its ring and the hover riding it (S10), so a window's highlight — ring
+    /// and hover alike — shows on every screen it touches.
     private func repaint() {
-        for view in contentViews { view.needsDisplay = true }
+        for view in contentViews { view.refreshHighlight() }
     }
 
     /// The timer tick's own throttle (R3-005, the review's 60 Hz finding):

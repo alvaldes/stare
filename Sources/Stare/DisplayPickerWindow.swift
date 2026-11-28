@@ -2,9 +2,9 @@ import AppKit
 
 import StareCore
 
-/// One attached display joined to the id the picker's cards answer to.
+/// One attached display joined to the id the picker's borders answer to.
 /// `PickerDisplay` is the pure StareCore value the S2 decisions test with; the
-/// app side reads `NSScreen.screens` and carries the pair, so a chosen card
+/// app side reads `NSScreen.screens` and carries the pair, so a chosen border
 /// names the exact `CGDirectDisplayID` `OverlayController.captureFullDisplay`
 /// captures.
 struct AttachedDisplay: Equatable {
@@ -12,28 +12,36 @@ struct AttachedDisplay: Equatable {
     let display: PickerDisplay
 }
 
-/// T3/S2 (capture-hotkeys): the multi-display capture picker. A borderless,
-/// NON-ACTIVATING panel — the configuration Spotlight's HUD uses, which can
-/// become key without activating Stare — so the app the user was in keeps its
-/// focus and the capture never changes what the user is about to shoot beyond
-/// what the drawing overlay already does. One `DisplayPickerCardView` per
-/// display, one click on a card captures that display, `Esc` cancels with
-/// nothing captured, nothing written, no history entry and no card.
+/// T9/S9 (capture-hotkeys, log L20): the multi-display capture picker —
+/// BORDERS, NOT THUMBNAILS. S9 superseded S2's thumbnail picker («no quiero
+/// que sea seleccionado esos preview que salen sino que quiero que se muestre
+/// un borde azul en las pantallas»): one borderless, NON-ACTIVATING panel per
+/// attached display — the configuration Spotlight's HUD uses, which can
+/// become key without activating Stare — covering that display's own frame
+/// and drawing a blue border around it. The REAL screen showing through the
+/// transparent panel is the chooser's map; there is no preview capture left
+/// to go stale (the fresh-at-click-time capture rule is unchanged, L7).
+/// Hovering a display adds the shared hover (「Click to capture」 — S9, the
+/// same hover the app picker carries, S10) and a click on that display
+/// delivers it; `Esc` cancels with nothing captured, nothing written, no
+/// history entry and no card. The one-display path never reaches this picker
+/// at all (S2: capture immediately, no UI at all).
 ///
-/// THUMBNAIL DECISION: the delivered image is a FRESH full-resolution capture
-/// taken at click time — never the bigger capture whose downscaled preview
-/// the user saw. Reason: the preview is a photograph of a moment that is
-/// already over. Between the panel opening and the user's click an unbounded
-/// time passes in which windows move and content updates; a user who saw one
-/// thing on a card must get the pixels that were on that display when they
-/// clicked, not when the card was drawn — the preview is only the chooser's
-/// map. The card's thumbnail is captured once at open, downscaled for
-/// drawing, then thrown away. On click the picker closes FIRST — so it is
-/// never in the captured pixels even if the own-window exclusion
-/// (`ScreenContent.excludesOwnWindow`, which stays in force for every
-/// capture) were out of the picture — and
-/// `OverlayController.captureFullDisplay(displayID:)`, the one capture entry,
-/// delivers that display at full resolution.
+/// THE DELIVERED IMAGE IS A FRESH FULL-RESOLUTION CAPTURE TAKEN AT CLICK
+/// TIME (L7's decision, unchanged): the border is only the chooser's map.
+/// On click the picker closes FIRST — so it is never in the captured pixels
+/// even if the own-window exclusion (`ScreenContent.excludesOwnWindow`,
+/// which stays in force for every capture) were out of the picture — and
+/// `OverlayController.captureFullDisplay(displayID:)`, the one capture
+/// entry, delivers that display at full resolution.
+///
+/// HOVER DECISION: `mouseMoved` is only delivered to the KEY window — the
+/// app picker's own precedent — so the controller polls the pointer with a
+/// timer while it is up (`NSEvent.mouseLocation`, permission-free) and moves
+/// the hover across the panels. The poll is a 60 Hz containment check
+/// against the panels' own frames: no window-list enumeration, nothing to
+/// throttle (`AppPickerPointerPoll` is the app picker's concern — its
+/// answer here is always "the panel under the pointer").
 final class DisplayPickerWindow: NSPanel {
     init(contentFrame: NSRect) {
         super.init(
@@ -54,6 +62,7 @@ final class DisplayPickerWindow: NSPanel {
         hidesOnDeactivate = false
         animationBehavior = .none
         ignoresMouseEvents = false
+        acceptsMouseMovedEvents = true
     }
 
     override var canBecomeKey: Bool { true }
@@ -65,120 +74,103 @@ final class DisplayPickerWindow: NSPanel {
     /// window's responder chain (see the picker controller tests' note).
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
-            (contentView as? DisplayPickerContentView)?.controller.cancel()
+            (contentView as? DisplayPickerBorderView)?.controller.cancel()
         } else {
             super.keyDown(with: event)
         }
     }
 }
 
-/// The picker's content: one card per display over a translucent backdrop.
-/// Card frames arrive absolute (host-screen coordinates); the content lives
-/// on the panel's backing union of them.
-final class DisplayPickerContentView: NSView {
+/// One display's surface: the panel covers the display's own frame, and the
+/// border view draws the blue border around THAT display (S9) — square
+/// corners, a display is a rectangle — over the real screen showing through.
+/// A display the pointer is over carries the light wash and the shared hover
+/// pill; a click anywhere on it delivers that display.
+final class DisplayPickerBorderView: NSView {
     let controller: DisplayPickerController
+    let displayID: CGDirectDisplayID
 
-    init(controller: DisplayPickerController, frame: NSRect) {
-        self.controller = controller
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
-        layer?.cornerRadius = 14
-    }
+    /// The shared hover (S9/S10), sitting inside the display's own frame
+    /// while the pointer is over this border — one text, the same as the app
+    /// picker's hover. Hidden whenever this display is not hovered.
+    let hover = PickerHoverView()
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-}
-
-/// One card: the thumbnail of its display with the display's name on a strip
-/// at its base. The card keeps the display's own aspect ratio, so the
-/// captured full image fills it exactly; a failed thumbnail renders as a dim
-/// fill, and the card still captures when clicked.
-final class DisplayPickerCardView: NSView {
-    private let controller: DisplayPickerController
-    private let displayID: CGDirectDisplayID
-    private var isHovering = false {
-        didSet { needsDisplay = true }
-    }
+    private var isHovering = false
 
     init(
-        frame: NSRect, displayID: CGDirectDisplayID, title: String,
-        thumbnail: CGImage?, controller: DisplayPickerController
+        frame: NSRect, displayID: CGDirectDisplayID,
+        controller: DisplayPickerController
     ) {
         self.displayID = displayID
         self.controller = controller
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 10
-
-        if let thumbnail {
-            let imageView = NSImageView(frame: bounds)
-            imageView.autoresizingMask = [.width, .height]
-            imageView.image = NSImage(
-                cgImage: thumbnail,
-                size: NSSize(width: thumbnail.width, height: thumbnail.height))
-            imageView.imageScaling = .scaleProportionallyUpOrDown
-            imageView.wantsLayer = true
-            imageView.layer?.cornerRadius = 9
-            imageView.layer?.masksToBounds = true
-            addSubview(imageView)
-        }
-
-        let label = NSTextField(labelWithString: title)
-        label.frame = CGRect(x: 6, y: 6, width: bounds.width - 12, height: 20)
-        label.font = .systemFont(ofSize: 12, weight: .medium)
-        label.alignment = .center
-        label.textColor = .white
-        label.wantsLayer = true
-        label.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
-        label.layer?.cornerRadius = 4
-        addSubview(label)
+        layer?.backgroundColor = NSColor.clear.cgColor
+        hover.isHidden = true
+        addSubview(hover)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
-    override func mouseExited(with event: NSEvent) { isHovering = false }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow],
-            owner: self))
-    }
-
     override func draw(_ dirtyRect: NSRect) {
-        // Base fill so a nil thumbnail is still a card the user can aim at;
-        // the ring marks the card the click will take.
-        NSColor.black.withAlphaComponent(isHovering ? 0.85 : 0.55).setFill()
-        dirtyRect.fill()
+        // S9: every display shows its blue border, always; the light wash is
+        // the hover's own addition, so the real screen behind stays readable.
         if isHovering {
-            NSColor.controlAccentColor.setStroke()
-            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
-            ring.lineWidth = 2
-            ring.stroke()
+            NSColor.black.withAlphaComponent(0.15).setFill()
+            dirtyRect.fill()
         }
+        NSColor.controlAccentColor.setStroke()
+        let border = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
+        border.lineWidth = 2
+        border.stroke()
     }
 
-    /// The card's one job: the click routes to the controller's choose path —
-    /// the SAME method the tests drive — which closes the picker before the
-    /// capture entry runs.
+    /// The hover's refresh — what the controller's poll asks of every border.
+    /// The hovered display carries the shared pill, centred inside the
+    /// display it describes; the others are bare borders.
+    func refreshHover() {
+        let hovering = controller.hoveredDisplayID == displayID
+        guard hovering != isHovering else { return }
+        isHovering = hovering
+        if hovering {
+            hover.isHidden = false
+            hover.fit(inside: bounds.insetBy(dx: 8, dy: 8))
+        } else {
+            hover.isHidden = true
+        }
+        needsDisplay = true
+    }
+
+    /// The click path: one click on the border routes to the controller's
+    /// choose path — the SAME method the tests drive — which closes the
+    /// picker before the capture entry runs.
     override func mouseDown(with event: NSEvent) {
         controller.choose(displayID: displayID)
     }
+
+    /// The belt behind the poll: when the key panel does receive a
+    /// `mouseMoved`, resolve the same way (the app picker's rule).
+    override func mouseMoved(with event: NSEvent) {
+        controller.pointerMoved(at: screenPoint(from: event))
+    }
+
+    private func screenPoint(from event: NSEvent) -> CGPoint {
+        let local = convert(event.locationInWindow, from: nil)
+        let origin = window?.frame.origin ?? .zero
+        return CGPoint(x: origin.x + local.x, y: origin.y + local.y)
+    }
 }
 
-/// T3/S2 (see `DisplayPickerWindow` for the thumbnail decision and the
-/// closing-before-delivery rule). The controller owns the panel and its
-/// cards; the OverlayController installs the two outcomes at open time, so
-/// this class knows nothing about delivery: `choose` closes and hands the
-/// display id back, `cancel` closes and hands an empty result back.
+/// T9/S9 (see `DisplayPickerWindow` for the borders-not-thumbnails decision,
+/// the hover and the closing-before-delivery rule). The controller owns one
+/// panel per display; the OverlayController installs the two outcomes at
+/// open time, so this class knows nothing about delivery: `choose` closes and
+/// hands the display id back, `cancel` closes and hands an empty result back.
 final class DisplayPickerController {
-    private let panel: DisplayPickerWindow
-    private var contentView: DisplayPickerContentView!
-    private var cards: [CGDirectDisplayID: DisplayPickerCardView] = [:]
+    private var panels: [CGDirectDisplayID: DisplayPickerWindow] = [:]
+    private var borders: [CGDirectDisplayID: DisplayPickerBorderView] = [:]
+    private var pointerTimer: Timer?
 
     var onSelect: (CGDirectDisplayID) -> Void
     var onCancel: () -> Void
@@ -186,57 +178,80 @@ final class DisplayPickerController {
     private(set) var isShowing = false
     private(set) var isClosed = false
 
-    /// The panels' backing frame, for the window-clipping probe the tests make.
-    private(set) var contentFrame: NSRect
-    private(set) var cardFrames: [CGRect]
-    private let titles: [String]
-    private let thumbnails: [CGImage?]
-    private let displayIDs: [CGDirectDisplayID]
+    /// The displays' own frames, in the call site's order — the geometry S9's
+    /// borders are drawn around (one frame per display, absolute), and the
+    /// route tests' surface for "one border per display".
+    private(set) var displayFrames: [CGRect]
+
+    /// The display the pointer is over right now, or nil when it is over no
+    /// display's border — the hovered display carries the shared hover
+    /// (S9). Test surface: what the user sees hovered.
+    private(set) var hoveredDisplayID: CGDirectDisplayID?
 
     init(
         cardFrames: [CGRect],
         displayIDs: [CGDirectDisplayID],
-        titles: [String],
-        thumbnails: [CGImage?],
         onSelect: @escaping (CGDirectDisplayID) -> Void,
         onCancel: @escaping () -> Void
     ) {
-        self.cardFrames = cardFrames
-        self.displayIDs = displayIDs
-        self.titles = titles
-        self.thumbnails = thumbnails
+        displayFrames = cardFrames
         self.onSelect = onSelect
         self.onCancel = onCancel
-
-        // The panel backs the cards plus a soft padding margin; card frames
-        // arrive absolute, so the content view lives at the panel's origin
-        // and every card converts into the panel's own coordinates at show.
-        let union = cardFrames.reduce(CGRect.null) { $0.union($1) }
-        let padding: CGFloat = 20
-        contentFrame = union.insetBy(dx: -padding, dy: -padding)
-        panel = DisplayPickerWindow(contentFrame: contentFrame)
-        contentView = DisplayPickerContentView(
-            controller: self,
-            frame: NSRect(origin: .zero, size: contentFrame.size))
+        // S9: no title and no thumbnail travel with a display any more — the
+        // hover's one text is the shared "Click to capture" (S9/S10) and no
+        // preview is ever shown. Opening the picker therefore costs no
+        // capture: the only capture is the fresh one at click time.
+        for (index, frame) in cardFrames.enumerated() where index < displayIDs.count {
+            let displayID = displayIDs[index]
+            let panel = DisplayPickerWindow(contentFrame: frame)
+            panel.contentView = DisplayPickerBorderView(
+                frame: NSRect(origin: .zero, size: frame.size),
+                displayID: displayID,
+                controller: self)
+            panels[displayID] = panel
+            borders[displayID] = panel.contentView as? DisplayPickerBorderView
+        }
     }
 
     func show() {
-        guard contentView.superview == nil else { return }
-        for (index, frame) in cardFrames.enumerated() {
-            let card = DisplayPickerCardView(
-                frame: frame.offsetBy(dx: -contentFrame.origin.x, dy: -contentFrame.origin.y),
-                displayID: displayIDs[index],
-                title: titles[index],
-                thumbnail: thumbnails[index],
-                controller: self)
-            contentView.addSubview(card)
-            cards[displayIDs[index]] = card
+        guard !isShowing else { return }
+        for panel in panels.values { panel.orderFrontRegardless() }
+        // The panel the pointer already rests on takes key focus, so Esc
+        // works without a click first; the others are reachable by click,
+        // and their hovers move via the poll.
+        let mouse = NSEvent.mouseLocation
+        let host = panels.first { $0.value.frame.contains(mouse) } ?? panels.first
+        host?.value.makeKeyAndOrderFront(nil)
+        if let host {
+            host.value.makeFirstResponder(borders[host.key])
         }
-        panel.contentView = contentView
         isShowing = true
         isClosed = false
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(contentView)
+        startPointerTimer()
+        // The open-time resolution is its own act: the hover is where the
+        // pointer already is from the moment the panels appear.
+        pointerMoved(at: mouse)
+    }
+
+    /// The hover's one resolution act: which border's frame holds the
+    /// pointer. The point arrives in AppKit's global space —
+    /// `NSEvent.mouseLocation`'s own, the same space the display frames are
+    /// absolute coordinates in — and the route tests drive it directly.
+    /// A point over no display's border hovers nothing and every hover hides.
+    func pointerMoved(at point: CGPoint) {
+        guard isShowing, !isClosed else { return }
+        let hovered = panels.first { $0.value.frame.contains(point) }?.key
+        guard hovered != hoveredDisplayID else { return }
+        hoveredDisplayID = hovered
+        for border in borders.values { border.refreshHover() }
+    }
+
+    private func startPointerTimer() {
+        guard pointerTimer == nil else { return }
+        pointerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self, self.isShowing, !self.isClosed else { return }
+            self.pointerMoved(at: NSEvent.mouseLocation)
+        }
     }
 
     /// The click path — and the test path. Closes the picker FIRST, so the
@@ -263,11 +278,15 @@ final class DisplayPickerController {
     func close() {
         isShowing = false
         isClosed = true
-        panel.orderOut(nil)
+        hoveredDisplayID = nil
+        pointerTimer?.invalidate()
+        pointerTimer = nil
+        for panel in panels.values { panel.orderOut(nil) }
     }
 
-    /// Test surface: the card a user would click through.
-    func card(for displayID: CGDirectDisplayID) -> DisplayPickerCardView? {
-        cards[displayID]
+    /// Test surface: the border a user would click through, keyed by the
+    /// display id the border answers to.
+    func border(for displayID: CGDirectDisplayID) -> DisplayPickerBorderView? {
+        borders[displayID]
     }
 }

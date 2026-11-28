@@ -3,12 +3,13 @@ import XCTest
 
 @testable import StareCore
 
-/// T3 (capture-hotkeys S2): the pure display-picker decisions. No AppKit
-/// screen is attached anywhere here — the displays are plain values — so the
-/// whole S2 rule is pinned headless: exactly one display never needs a picker,
-/// several displays offer one non-overlapping aspect-true card each inside the
-/// host screen, and names the system never charged (empty or duplicated)
-/// always present distinct cards.
+/// T3/T9 (capture-hotkeys S2, S9): the pure display-picker decisions. No
+/// AppKit screen is attached anywhere here — the displays are plain values —
+/// so the whole rule is pinned headless: exactly one display never needs a
+/// picker, several displays come as one border frame per display — the
+/// display's OWN frame (S9 superseded the thumbnail cards; the border is
+/// drawn around the display itself) — and names the system never charged
+/// (empty or duplicated) always present distinct titles.
 final class DisplayPickerLayoutTests: XCTestCase {
     private func display(
         _ name: String, x: CGFloat = 0, y: CGFloat = 0,
@@ -75,9 +76,10 @@ final class DisplayPickerLayoutTests: XCTestCase {
             "the top of the desk presents first")
     }
 
-    // MARK: (b) Card geometry
+    // MARK: (b) Border geometry: one frame per display — the display itself
+    //      (S9: borders, not thumbnails)
 
-    func testCardsMatchDisplaysOneToOneInOrderWithoutOverlapping() {
+    func testBorderFramesAreTheDisplaysOwnFramesOneToOneInOrder() {
         let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let displays = [
             display("Built-in", width: 1440, height: 900, primary: true),
@@ -87,65 +89,52 @@ final class DisplayPickerLayoutTests: XCTestCase {
 
         let frames = DisplayPickerLayout.cardFrames(for: displays, in: visible)
 
-        XCTAssertEqual(frames.count, displays.count, "one card per display")
-        for (card, display) in zip(frames, DisplayPickerLayout.ordered(displays)) {
-            let aspect = card.width / card.height
-            let displayAspect = display.frame.width / display.frame.height
-            XCTAssertEqual(
-                aspect, displayAspect, accuracy: 0.01,
-                "\(display.name)'s card keeps its display's aspect ratio")
-        }
+        XCTAssertEqual(frames.count, displays.count, "one border frame per display")
+        XCTAssertEqual(
+            frames, DisplayPickerLayout.ordered(displays).map(\.frame),
+            "S9: the border geometry is each display's own frame — the border is \n             drawn around the display itself, never a arranged card")
         for i in 0..<frames.count {
             for j in (i + 1)..<frames.count {
                 XCTAssertFalse(frames[i].intersects(frames[j]),
-                               "cards never overlap (pair \(i)/\(j))")
+                               "displays never overlap, so their borders never do (pair \(i)/\(j))")
             }
         }
     }
 
-    func testCardsStayInsideTheHostScreen() {
-        // A stack the picker did not plan for: three very wide displays picked
-        // over a small host screen — wrapping then downscaling must keep every
-        // card fully inside it.
-        let visible = CGRect(x: 100, y: 50, width: 1200, height: 700)
+    func testBorderFramesDependOnNothingButTheDisplays() {
+        // The host screen used to arrange and scale cards inside its visible
+        // frame; S9 removed that: the borders are the displays themselves, so
+        // the host screen changes nothing at all.
+        let tinyHost = CGRect(x: 100, y: 50, width: 10, height: 10)
         let displays = [
             display("Built-in", primary: true),
             display("External", x: -1920, primary: false),
             display("Second", x: 1920, primary: false),
         ]
+        let frames = DisplayPickerLayout.cardFrames(for: displays, in: tinyHost)
 
-        let frames = DisplayPickerLayout.cardFrames(for: displays, in: visible)
-
-        XCTAssertFalse(frames.isEmpty)
-        for frame in frames {
-            XCTAssertTrue(
-                visible.contains(frame),
-                "card \(frame) must sit entirely inside the host's visible frame \(visible)")
-        }
+        XCTAssertEqual(frames, DisplayPickerLayout.ordered(displays).map(\.frame),
+                       "a host screen too small for anything changes no border frame")
     }
 
-    func testWideDisplaysWrapIntoRowsInsteadOfOverlapping() {
+    func testFiveDisplaysCarryOneBorderEachWithoutAnyWrapping() {
+        // The card layout used to wrap wide stacks into rows; with borders
+        // every display simply keeps its own frame, however many there are.
         let visible = CGRect(x: 0, y: 0, width: 1600, height: 1000)
-        let displays = [
-            display("Built-in", primary: true),
-            display("Second", x: 1920, primary: false),
-            display("Third", x: 3840, primary: false),
-            display("Fourth", x: 5760, primary: false),
-            display("Fifth", x: 7680, primary: false),
-        ]
+        let displays = (0..<5).map { index in
+            display("Display \(index)", x: CGFloat(index) * 1920, primary: index == 0)
+        }
 
         let frames = DisplayPickerLayout.cardFrames(for: displays, in: visible)
 
-        XCTAssertEqual(frames.count, displays.count, "wrap never drops a card")
-        for i in 0..<frames.count {
-            for j in (i + 1)..<frames.count {
-                XCTAssertFalse(frames[i].intersects(frames[j]))
-            }
-        }
+        XCTAssertEqual(frames, displays.map(\.frame),
+                       "S9: one border per display, in the picker's order, no wrap ever")
+        XCTAssertEqual(frames.count, displays.count, "wrap never dropped a card; borders never drop a display")
     }
 
-    func testCardMatchesItsDisplayWithinARow() {
-        // Mixed aspects in one row: each card keeps its own display's ratio.
+    func testPortraitAndWideDisplaysEachKeepTheirOwnFrame() {
+        // Mixed aspects in one desktop: every display's border is its own
+        // frame, aspect untouched (a display is never squeezed into a card).
         let visible = CGRect(x: 0, y: 0, width: 2000, height: 1000)
         let displays = [
             display("Portrait", width: 1080, height: 1920, primary: true),
@@ -154,12 +143,7 @@ final class DisplayPickerLayoutTests: XCTestCase {
 
         let frames = DisplayPickerLayout.cardFrames(for: displays, in: visible)
 
-        for (frame, display) in zip(frames, DisplayPickerLayout.ordered(displays)) {
-            XCTAssertEqual(
-                frame.width / frame.height,
-                display.frame.width / display.frame.height,
-                accuracy: 0.01)
-        }
+        XCTAssertEqual(frames, displays.map(\.frame))
     }
 
     // MARK: (c) Card titles the user can tell apart

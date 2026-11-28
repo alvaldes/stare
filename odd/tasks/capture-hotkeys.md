@@ -274,3 +274,19 @@ They are rebindable in Settings like every other global shortcut.
   with an unknown mutation outcome and STATUS re-offered the same collect, so it
   is recorded here rather than retried again. The picker work will be reviewed as
   its own committed range, which is a smaller candidate.
+- L23 (T8/T9 delivered): the display picker no longer shows previews — one
+  transparent panel per attached display drawing a 2 pt accent border, a shared
+  hover reading "Click to capture" under the pointer, a click capturing that
+  display through the unchanged seam, `Esc` cancelling. Opening it now costs no
+  capture at all (the parent closed the leftover per-display thumbnail captures
+  and the two dead constructor parameters the worker left behind). The window
+  picker's ring follows the window's own rounded outline through
+  `AppPickerWindowShape.borderPath`, whose radius is the documented constant
+  `standardWindowCornerRadius = 10` pt (macOS publishes no window corner radius;
+  it lives in one place so a better measurement is a one-edit correction), and
+  both pickers share `PickerHoverView`'s single text. README and CHANGELOG no
+  longer say "thumbnail per display".
+- L24 (open, owner-side): S9's picker changed shape twice since L17, so the
+  real multi-monitor press still wants a fresh hands-on check: borders on each
+  display, the hover following the pointer, a click capturing the one under it.
+  Tests assert the behaviour; only the pixels need eyes.

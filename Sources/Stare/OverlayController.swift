@@ -1486,10 +1486,9 @@ final class OverlayController {
     /// up), so a chosen card's `captureFullDisplay(displayID:)` run is never
     /// refused for the picker's sake — and the picker itself refuses when an
     /// overlay surface IS up, exactly as every other outside-the-mode entry
-    /// does. Thumbnails are one capture per display at open, the chooser's
-    /// map only (the delivery is a fresh capture at click time —
-    /// `DisplayPickerWindow`'s doc comment); a failed thumbnail renders as a
-    /// dim card that still captures.
+    /// does. S9: the chooser costs no capture at all — each display carries a
+    /// border instead of a preview, and the delivery is the fresh capture at
+    /// click time (`DisplayPickerWindow`'s doc comment).
     private func presentDisplayPicker(_ attached: [AttachedDisplay]) {
         guard !isAnyOverlaySurfaceActive else {
             Diag.log("display picker skipped: an overlay surface is already showing")
@@ -1512,15 +1511,9 @@ final class OverlayController {
         }
         let displays = DisplayPickerLayout.ordered(attached.map(\.display))
         let ordered = orderedAttached(attached, in: displays)
-        // Thumbnail captures at open; the same one-shot service call every
-        // capture path uses.
-        let thumbnails: [CGImage?] = ordered
-            .map { try? captureService.captureDisplay($0.displayID) }
         let picker = DisplayPickerController(
             cardFrames: DisplayPickerLayout.cardFrames(for: displays, in: host.visibleFrame),
             displayIDs: ordered.map(\.displayID),
-            titles: DisplayPickerLayout.cardTitles(for: displays),
-            thumbnails: thumbnails,
             onSelect: { [weak self] displayID in
                 // The picker has already closed itself (its `choose` closes
                 // first); drop it entirely, then capture through the one seam.
