@@ -633,6 +633,10 @@ class OverlayView: NSView {
         stockCaptureInFlight = false
         areaMemory.clear()
         areaPointerPoint = nil
+        // The lean ⌘⇧4 session's flag goes with the canvases it armed (S7):
+        // a clear is a session boundary either way, and a stale flag must
+        // never colour a later ⇧-armed gesture in a real drawing session.
+        isLeanAreaSession = false
         noteBlurInterestChanged()
         noteSessionChanged()
         needsDisplay = true
@@ -999,6 +1003,10 @@ class OverlayView: NSView {
                 if isAreaCaptureCanvas { areaMemory.confirm(rect) }
             } else {
                 Diag.log("capture area too small, ignored")
+                // S7/T7: a lean one-gesture session has nothing left after a
+                // release that captured nothing — it closes the way Esc does,
+                // never parked as an inert, tool-cursored drawing surface.
+                if isLeanAreaSession { onEscape?() }
             }
             // Released on capture and on a stray click alike: the frozen base
             // never outlives the drag.
@@ -1736,7 +1744,15 @@ class OverlayView: NSView {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
             if isSelectingArea {
+                // S7/T7: the lean ⌘⇧4 session has no drawing session behind it
+                // — Esc closes the whole lean session through the same
+                // `onEscape` every overlay window's `deactivate` runs, so
+                // nothing is captured and the screen goes back to the app that
+                // had focus. A ⇧S gesture in drawing mode has a session to hand
+                // control back to: only the gesture cancels, exactly as before.
+                let leanSession = isLeanAreaSession
                 cancelAreaSelection()
+                if leanSession { onEscape?() }
                 return
             }
             // With marks selected, Escape first gives the selection up instead
@@ -1884,6 +1900,13 @@ class OverlayView: NSView {
             self?.needsDisplay = true
         }
         Diag.log("hint: \(message)")
+    }
+
+    /// Read by the route tests (S7/T7): whether the drawing-mode hint pill is
+    /// up right now — the pill `showHint` put there, before it expires.
+    var isHintShowing: Bool {
+        guard let until = hintUntil else { return false }
+        return Date() < until
     }
 
     /// A thick translucent band with a bright edge on both sides and a soft
@@ -2160,8 +2183,14 @@ class OverlayView: NSView {
 
     /// Which preference decides the frame at this layer's edges: the drawing
     /// overlay follows the drawing frame, the whiteboard its own border
-    /// preference (S2) — the two are never coupled.
-    var showsEdgeFrame: Bool { state.showArmedFrame }
+    /// preference (S2) — the two are never coupled. The frame is chrome of
+    /// the DRAWING session ("displays armed for the whole session"), so it
+    /// stays off on the lean ⌘⇧4 area-session canvases (S7/T7): the gesture's
+    /// arms show only the crosshair, the frozen frame and the magnifier, and
+    /// drawing mode and the board never set the lean flag, so their own
+    /// surfaces answer exactly as before.
+    var isLeanAreaSession = false
+    var showsEdgeFrame: Bool { !isLeanAreaSession && state.showArmedFrame }
 
     /// A thin frame in the current ink marks every armed display for the whole
     /// drawing session, so it is always clear which screens will take a mark.

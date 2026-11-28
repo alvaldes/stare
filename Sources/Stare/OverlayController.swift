@@ -228,6 +228,15 @@ final class OverlayController {
         redoOrder.removeAll { self.namesMark($0, ofDisplay: displayID, in: retired) }
     }
     private var toolbar: ToolbarPanel?
+    /// Whether the exiting mode may write the session archive (S11/T7).
+    /// Drawing mode and the board restore exactly what they store, so their
+    /// opens set true; the ⌘⇧4 lean arm (S7) sets false — it owns no marks,
+    /// so its exits never touch the archive (`saveSession` reads this guard,
+    /// which termination routes through too), and every later open restores
+    /// the mode that can store. Reset at every exit so a mode that follows a
+    /// lean session never inherits the lean rule.
+    private var storesSessionOnExit = true
+
     /// The hidden tools' own window (T6), alive only while the bar asks for it.
     private var overflowPanel: ToolbarOverflowPanel?
     /// Closes the extras panel on the first interaction that is not one of its
@@ -1011,6 +1020,8 @@ final class OverlayController {
         if isBoardActive { closeBoard() }
         if isPointerActive { stopPointerMode() }
         isActive = true
+        // A real drawing session stores like it restores (S11/T7).
+        storesSessionOnExit = true
 
         // The drawing layer has to be the thing receiving clicks and keys. As an
         // accessory app Stare shows no Dock icon and no window, so activating it
@@ -1135,6 +1146,9 @@ final class OverlayController {
         if restoringFocus { restoreFrontmostApplication() }
         NSCursor.arrow.set()
         cancelActivationRetry()
+        // The lean ⌘⇧4 session's rule never follows it into a later mode:
+        // whatever opens next stores like a mode again (S11/T7).
+        storesSessionOnExit = true
         Diag.log("deactivate")
     }
 
@@ -1147,7 +1161,12 @@ final class OverlayController {
     /// skipped write never blocks, never crashes and leaves the in-memory
     /// session exactly as it was. With the persisted switch off nothing is
     /// stored, and anything already stored is dropped (S11).
+    /// The lean ⌘⇧4 area session (S7/T7) never stores: it holds no marks of
+    /// its own, and its exits (deactivate) must never overwrite the display
+    /// entries the user's last real drawing session archived with empty
+    /// ones — a lean session neither reads nor writes the archive.
     func saveSession() {
+        guard storesSessionOnExit else { return }
         guard let sessionStore else { return }
         guard sessionPersistenceEnabled else {
             sessionStore.drop()
@@ -1218,6 +1237,9 @@ final class OverlayController {
         if isActive { deactivate(restoringFocus: false) }
         if isPointerActive { stopPointerMode() }
         isBoardActive = true
+        // A board stores its pages like a drawing session stores its marks
+        // (S11/T7).
+        storesSessionOnExit = true
 
         rememberFrontmostApplication()
         NSApp.activate(ignoringOtherApps: true)
@@ -1661,16 +1683,25 @@ final class OverlayController {
         runWindowCapture(target)
     }
 
-    /// T2 (capture-hotkeys S4): what ⌘⇧4 runs — the ⇧S area gesture, armed
-    /// from outside the overlay. The gesture itself is never duplicated:
-    /// `activate` arms the drawing mode exactly as ⌥⇧A does — the frozen
-    /// frame is stocked by the activation it always does, Esc cancels and a
-    /// stray click disarms through the view's own rules — and then the canvas
-    /// under the pointer starts the SAME `beginAreaSelection` a ⇧S press
-    /// starts. The one change out of the ordinary: the capture the drag's end
-    /// runs is wrapped so the session comes back down after the delivery —
-    /// S5: the shortcut never leaves the user inside a drawing session, and
-    /// `deactivate` hands focus back to the app the user was in.
+    /// T7 (capture-hotkeys S4, S7): what ⌘⇧4 runs — the ⇧S area gesture armed
+    /// from outside the overlay, and NOTHING ELSE WITH IT. The gesture itself
+    /// is never duplicated: the canvas under the pointer starts the SAME
+    /// `beginAreaSelection` a ⇧S press starts, on a frozen frame the arm
+    /// stocked before the drag can begin (the same per-canvas stock `activate`
+    /// arms). But the lean arming runs only what ONE gesture needs — the
+    /// panels that hold the screen, the pointer display's key window, the
+    /// crosshair — and leaves everything drawing mode's `activate` adds
+    /// behind: no toolbar, no intro hint, no session restore (restored marks
+    /// would sit on the canvases AND be composited into the captured area),
+    /// and no armed edge frame (the view's lean-session flag keeps drawing
+    /// mode's own surface chrome off while the gesture lasts). The delivery
+    /// keeps S5 exactly: the wrapped `onCaptureRequest` runs the one capture
+    /// tail — crop, identity, history, destination, card — and the delivery's
+    /// standing exit-when-active rule tears the lean session down with focus
+    /// restored; `Esc` (the view's own cancel) and a release that captures
+    /// nothing close it the same way, because a lean session has no drawing
+    /// sessions behind it to hand control back to. One press is one capture,
+    /// and the screen goes back to the app the user was in.
     func beginAreaCaptureFromShortcut() {
         guard !isAnyOverlaySurfaceActive else {
             // R3-003 (review-3ff0ece8607a6998): the area route refuses while
@@ -1686,11 +1717,32 @@ final class OverlayController {
             showCaptureRefusal(Self.surfaceShowingRefusal)
             return
         }
-        if !isActive { activate() }
-        guard isActive, let canvas = canvasUnderPointer() else {
+        guard !NSScreen.screens.isEmpty else {
             showCaptureRefusal("Capture skipped · no display to aim at")
             return
         }
+        // The lean arm: exactly what the panels need to hold the screen and
+        // the keyboard (Esc has to arrive), in the remember-then-activate
+        // order every mode open runs — the previous app is remembered BEFORE
+        // Stare activates, so every exit below can hand it back.
+        rememberFrontmostApplication()
+        NSApp.activate(ignoringOtherApps: true)
+        isActive = true
+        storesSessionOnExit = false
+        buildCanvases()
+        for canvas in canvases.values {
+            canvas.view.syncPreferences()
+            canvas.panel.orderFrontRegardless()
+            canvas.panel.makeFirstResponder(canvas.view)
+            // The drag's frozen base is stocked in the background right now —
+            // the same per-canvas stock activate arms, so the drag starts on
+            // a frame that already exists.
+            canvas.view.stockAreaFrame()
+            canvas.view.isLeanAreaSession = true
+        }
+        let host = canvasUnderPointer()
+        host?.panel.makeKey()
+        let hostDisplayID = host?.displayID
         for liveCanvas in canvases.values {
             let displayID = liveCanvas.displayID
             liveCanvas.view.onCaptureRequest = { [weak self] area in
@@ -1699,9 +1751,18 @@ final class OverlayController {
                 // session ends here, exactly one press ending one capture.
                 self?.deactivate()
             }
+            // S7: only the display the gesture is armed on serves it. The
+            // other panels go click-through, so no tool can behave anywhere —
+            // none is armed.
+            liveCanvas.panel.ignoresMouseEvents = liveCanvas.displayID != hostDisplayID
         }
-        canvas.view.beginAreaSelection()
-        Diag.log("area capture armed from shortcut canvases=\(canvases.count)")
+        host?.view.beginAreaSelection()
+        Diag.log("area capture armed from shortcut canvases=\(canvases.count) lean host=\(host?.displayID ?? 0)")
+
+        // Same activation settlement `activate` runs: the ordering is
+        // asynchronous and the keyboard only arrives while the panel really
+        // is key.
+        assertActivation()
     }
 
     /// Captures one full frame of the display for a running area drag or to
@@ -2047,6 +2108,16 @@ final class OverlayController {
         // work; the sheet is re-placed first, whatever else is active.
         captureHistoryPanel.repositionIfVisible()
         guard isActive || isBoardActive else { return }
+        // S7 (T7): the lean ⌘⇧4 session was aimed at the layout that just went
+        // away. Rebuilding it as a drawing session would bring the chrome back
+        // and leave the gesture with no live selection to cancel, so the session
+        // ends here instead — nothing was captured, and the screen goes back to
+        // the app it came from.
+        if isActive, !storesSessionOnExit {
+            Diag.log("area capture closed: screen parameters changed")
+            deactivate(restoringFocus: true)
+            return
+        }
         if isBoardActive {
             rebuildBoardCanvases()
             return
@@ -2602,6 +2673,11 @@ final class OverlayController {
     }
 
     private var toolbarMode: String?
+
+    /// Read by the route tests (S7/T7): whether a drawing-mode toolbar panel
+    /// is on screen right now. The ⌘⇧4 lean arm never builds one; drawing
+    /// mode does — the regression tests read it through the same question.
+    var isToolbarShowing: Bool { toolbar?.isVisible == true }
 
     private func hideToolbar() {
         removeToolbarCursorMonitor()

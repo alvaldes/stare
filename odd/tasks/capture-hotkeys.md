@@ -32,6 +32,16 @@ They are rebindable in Settings like every other global shortcut.
   frozen frame with the magnifier, `Esc` cancels, `Return` confirms a stocked
   area — reached from the global shortcut instead of from inside the overlay.
 
+- **S7** The area shortcut shows no drawing-mode chrome, verbatim: «⌘⇧4 funciona
+  pero no quiero entrar a modo dibjo solo quiero que eso capture una parte pero
+  sin mistrar el tool bar y demas cosas del modo dibujo.» Pressing `⌘⇧4` shows
+  only what the area gesture itself needs — the crosshair, the frozen frame and
+  the magnifier — and none of drawing mode's surfaces: no tool bar, no capture
+  card, no drawing hint, no tool is armed. `Esc` cancels with nothing captured
+  and the screen goes back to the app that had focus; a completed drag captures
+  exactly the framed area through S5's delivery and leaves nothing of the
+  gesture behind.
+
 - **S5** Delivery is the one the overlay already has: crop to the captured
   region, register the identity, add to the session history, write to the folder
   or the clipboard per the user's preference, record the history entry and show
@@ -43,6 +53,26 @@ They are rebindable in Settings like every other global shortcut.
   Stare's own windows are excluded from what is captured, exactly as
   `ScreenContent.excludesOwnWindow` decides today, so the pickers never offer
   Stare itself and no shortcut can capture Stare's own overlay.
+
+- **S8** The app highlight follows the window's own shape, verbatim: «para la
+  captura de app se crea un borde azul pero debe de tener el mismo borde
+  redondeado que las app.» The blue border drawn around the window under the
+  pointer uses that window's corner radius instead of a square rectangle, so it
+  reads as the window's outline and not as a box around it.
+
+- **S9** The display capture chooses with borders, not thumbnails, verbatim:
+  «para la captura de la pantalla no quiero que sea seleccionado esos preview
+  que salen sino que quiero que se muestre un borde azul en las pantallas y que
+  al pasar el mouse sobre este se agregue un hove con un texto como click to
+  capture o algo asi.» With more than one display there are no preview
+  thumbnails: every display shows a blue border, hovering one adds a hover with
+  a text like "Click to capture", and a click on that display captures it.
+  `Esc` cancels with nothing captured. S2's thumbnail picker is superseded; its
+  one-display behaviour (capture immediately, no UI at all) is unchanged.
+
+- **S10** The app capture carries the same hover, verbatim: «este mismo hover haz
+  que lo tengan las app para su captura.» The window highlight of S3 shows the
+  same hover treatment with the same text, on the window under the pointer.
 
 ## Tasks
 
@@ -67,6 +97,22 @@ They are rebindable in Settings like every other global shortcut.
   and a real end-to-end press of each of the three shortcuts on the installed
   build. Route: tests + `SelfTest`. Commit: 6a42d45 (build, install, self-test); the
   real press is the owner's and is still pending.
+
+- T7 — S4, S5, S7. The area shortcut arms the selection gesture and nothing
+  else: no tool bar, no card, no drawing hint, no armed tool — the frozen frame,
+  crosshair and magnifier the `⇧S` drag already has, then the one delivery and
+  teardown. Route: `OverlayController` + the canvas view + a route test.
+  Commit: (pending).
+
+- T8 — S8, S10. The app picker's highlight: the blue border follows the window's
+  own rounded corners, and the hover with the capture text rides the same
+  highlight on the window under the pointer. Route: the app picker window + its
+  resolution. Commit: (pending).
+- T9 — S9. The display picker: no preview thumbnails; one blue border per display,
+  a hover with the capture text on the one under the pointer, a click capturing
+  that display, `Esc` cancelling. The one-display path keeps capturing with no UI
+  at all. Route: the display picker window, `DisplayPickerLayout` and the tests
+  that pinned the thumbnails. Commit: (pending).
 
 ## Log
 
@@ -136,3 +182,76 @@ They are rebindable in Settings like every other global shortcut.
   and `⌘⇧4` is macOS's own area shortcut, so it is the one most likely to be
   refused at registration — the self-test's real Carbon registration is what
   answers that, and a refusal keeps the last working binding and says so.
+- L15 (user, verbatim): «tengo la app instalada pero no hace nada ninguno de los
+ 3». Report on the delivered build: none of `⌘⇧1` / `⌘⇧2` / `⌘⇧4` fires on the
+  installed app. Root cause found in the owner's own persisted
+  `preferences.v1`: the document still carried `captureFullDisplay` key `1`,
+  `captureApp` key `2` and `captureArea` key `3` with `modifiers: 12`
+  (control + shift) — the defaults L4 shipped — because `HotkeyBindings` decode
+  preserved every stored entry that differed from the new default and only
+  filled in *missing* actions. So the app registered `⌃⇧1/2/3` and nothing
+  answered `⌘⇧`. Fix: the document carries a shipped-defaults version and a
+  stored binding equal to a default this build replaced follows the current
+  default, once — a deliberate rebind made after the migration is kept. S1's
+  defaults are unchanged; the migration is what reaches an existing install.
+  Evidence: `hotkeys armed=… captureFullDisplay=⇧⌘1 captureApp=⇧⌘2
+  captureArea=⇧⌘4 refused=none` from the installed bundle, and 974 tests green.
+- L16 (diagnosis, after L15 shipped and the shortcuts still did nothing):
+  «ninguno de los 3 hizo nada, ninguno capturo». Measured, not guessed: the
+  Carbon handler now logs every kEventHotKeyPressed it receives, and posting
+  real HID events from a trusted process showed `⌥⇧A` arriving
+  (`hotkey pressed id=2 action=drawOverlay`) while `⌘⇧1`, `⌘⇧2` and a custom
+  `⌘⌥⇧9` never arrived at all — registration returned `noErr`, so the system
+  accepted them and then never delivered them. A bare AppKit process receiving
+  the same `⌘⌥⇧` combination, and a direct `RegisterEventHotKey` call inside
+  Stare's own process, both DID arrive — so the wrapper was the difference.
+  Root cause: `HotkeyModifiers.carbonFlags` sent `4096` for Command and `16384`
+  for Control, which are Carbon's `controlKey` and `rightOptionKey`. Carbon's
+  constants are `cmdKey` 256, `shiftKey` 512, `optionKey` 2048, `controlKey`
+  4096. So every Command shortcut was registered as its Control twin (`⌘⇧1`
+  became `⌃⇧1`), the pane advertised a combination the system had not been
+  given, and the only shortcuts that ever worked were the `⌥⇧` ones, whose two
+  flags happened to be right. The test that should have caught it pinned the
+  wrong literals with a comment calling them the Carbon constants; it now
+  compares against `cmdKey` / `shiftKey` / `optionKey` / `controlKey` imported
+  from Carbon. L15's migration was a real second bug (a saved default never
+  followed a change) and stays; this one is what made the keys silent.
+  Evidence after the fix: `⌘⇧1` posts → `hotkey pressed action=captureFullDisplay`
+  → `capture display=… pixels=…`.
+- L17 (user, verbatim): «⌘⇧1, ⌘⇧2, funciona bien para 1 monitor despues tengo que
+  probar para varios, anota eso». Single-display delivery of S2 and S3 is
+  confirmed by the owner with the real shortcuts. S2's multi-display branch (one
+  thumbnail per display, click to choose) is VERIFIED BY TESTS ONLY and still
+  needs a real multi-monitor press — pending, not a defect.
+- L18 (user, verbatim): «⌘⇧4 funciona pero no quiero entrar a modo dibjo solo
+  quiero que eso capture una parte pero sin mistrar el tool bar y demas cosas del
+  modo dibujo.» The route works (a real press armed the area gesture and captured)
+  but it reaches it through `activate()`, so drawing mode's chrome comes up with
+  it. S7 is the requirement; T7 is the work. This is a defect against S4's intent
+  — the shortcut is meant to capture without entering drawing mode at all (S1, L1)
+  — so it is fixed now, not deferred.
+- L19 (verification of T7, independent): PASS with one reproduced defect, now
+  fixed. **A1** — a display-parameter change while the gesture was armed rebuilt
+  the canvases without the lean flag, so drawing chrome came back and `Esc` had
+  nothing live to cancel: the session stranded. `screenParametersChanged` now
+  ends a lean session (`area capture closed: screen parameters changed`) instead
+  of rebuilding it into a drawing one, and
+  `Tests/StareTests/AreaSessionStoreGuardTests.swift::testScreenParameterChangeMidGesture…`
+  pins it (RED before the fix, green after). **A2** — the `storesSessionOnExit`
+  guard had no committed coverage; that same new file now pins drawing
+  store/restore, the lean session leaving the archive byte-identical, and a board
+  after a lean session still storing. Still open, recorded not fixed: the
+  `screenParametersChanged` staleness for drawing mode itself is pre-existing and
+  out of this spec; `A4` the "no display to aim at" refusal is gone from the lean
+  arm (theoretical); `A5` some comments cite "S11/T7" where this spec only has
+  S1–S7.
+- L20 (user, verbatim, three requests after a real area-capture test): «para la
+  captura de app se crea un borde azul pero debe de tener el mismo borde redondeado
+  que las app.» / «para la captura de la pantalla no quiero que sea seleccionado
+  esos preview que salen sino que quiero que se muestre un borde azul en las
+  pantallas y que al pasar el mouse sobre este se agregue un hove con un texto
+  como click to capture o algo asi.» / «este mismo hover haz que lo tengan las app
+  para su captura.» Plus: «probe la captura de area y asi funciona perfecto» —
+  T7's lean area gesture is confirmed by the owner with a real mouse, which closes
+  L18's open verification. Specs S8, S9, S10; tasks T8, T9. S9 supersedes S2's
+  thumbnail picker; S2's single-display behaviour stays.
