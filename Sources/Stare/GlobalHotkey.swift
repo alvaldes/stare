@@ -6,6 +6,11 @@ import StareCore
 /// the C function pointer below captures nothing.
 private enum HotkeyRegistry {
     static var actions: [UInt32: () -> Void] = [:]
+    /// The action behind each id, for the diagnostic line only: a report that
+    /// "the shortcut does nothing" has to separate "the system never delivered
+    /// it" from "the handler ran and the route did nothing", and the id alone
+    /// says neither.
+    static var labels: [UInt32: String] = [:]
     static var nextID: UInt32 = 1
     static var installedHandler: EventHandlerRef?
     static let signature: OSType = 0x5354_4152 // 'STAR'
@@ -32,6 +37,7 @@ final class GlobalHotkey {
     init?(
         keyCode: UInt32,
         carbonModifiers: UInt32,
+        label: String? = nil,
         action: @escaping () -> Void
     ) {
         guard Self.installSharedHandlerIfNeeded() else { return nil }
@@ -40,6 +46,7 @@ final class GlobalHotkey {
         HotkeyRegistry.nextID += 1
         self.id = id
         HotkeyRegistry.actions[id] = action
+        if let label { HotkeyRegistry.labels[id] = label }
 
         var reference: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: HotkeyRegistry.signature, id: id)
@@ -54,6 +61,8 @@ final class GlobalHotkey {
 
         guard status == noErr, let reference else {
             HotkeyRegistry.actions[id] = nil
+            HotkeyRegistry.labels[id] = nil
+            Diag.log("hotkey refused keyCode=\(keyCode) modifiers=\(carbonModifiers) label=\(label ?? "-") status=\(status)")
             return nil
         }
         self.reference = reference
@@ -62,6 +71,7 @@ final class GlobalHotkey {
     deinit {
         if let reference { UnregisterEventHotKey(reference) }
         HotkeyRegistry.actions[id] = nil
+        HotkeyRegistry.labels[id] = nil
     }
 
     private static func installSharedHandlerIfNeeded() -> Bool {
@@ -89,9 +99,11 @@ final class GlobalHotkey {
                 )
                 guard parameterStatus == noErr,
                       let action = HotkeyRegistry.actions[hotKeyID.id] else {
+                    Diag.log("hotkey pressed id=\(hotKeyID.id) unmapped status=\(parameterStatus)")
                     return OSStatus(eventNotHandledErr)
                 }
 
+                Diag.log("hotkey pressed id=\(hotKeyID.id) action=\(HotkeyRegistry.labels[hotKeyID.id] ?? "-")")
                 DispatchQueue.main.async(execute: action)
                 return noErr
             },
@@ -135,7 +147,14 @@ final class GlobalHotkeyManager {
     @discardableResult
     func apply(_ binding: HotkeyBinding, to action: HotkeyAction, handler: @escaping () -> Void) -> Bool {
         if let current = registered[action], current.binding == binding { return true }
-        guard binding.isValid, let hotkey = GlobalHotkey(binding: binding, action: handler) else {
+        guard binding.isValid,
+              let hotkey = GlobalHotkey(
+                  keyCode: binding.key.keyCode,
+                  carbonModifiers: binding.modifiers.carbonFlags,
+                  label: action.rawValue,
+                  action: handler
+              )
+        else {
             return false
         }
         registered[action] = (hotkey, binding)

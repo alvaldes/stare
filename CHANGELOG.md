@@ -6,6 +6,10 @@ user gets.
 
 ## Unreleased
 
+- Shortcuts: every Command shortcut now registers the combination it shows. The modifier bits were wrong — Command was sent as Control and Control as right-Option — so `⌘⇧1` / `⌘⇧2` / `⌘⇧4` were really registered as `⌃⇧` and pressing what the app advertised did nothing, while the `⌥⇧` shortcuts worked only because their bits happened to be right. A shortcut you rebind to `⌃` now answers too
+
+- Shortcuts: an install that had already saved Stare's settings now picks up the `⌘⇧1` / `⌘⇧2` / `⌘⇧4` capture shortcuts — before, a copy of a default this app no longer ships stayed in the saved bindings, so those three shortcuts did nothing until you rebound them by hand. Saved bindings now follow a default that changed, once: every other binding you picked stays as you picked it, and moving one of these three back by hand keeps it where you put it
+
 - Capture: three global shortcuts that capture without entering a mode — `⌘⇧1` captures a whole display (one display and it goes straight away, several and you pick from a thumbnail per display), `⌘⇧2` captures one window by highlighting it under the pointer and taking the one you click, and `⌘⇧4` drags an area the way `⇧S` does inside drawing mode; every one of them delivers like any other capture — clipboard or folder, the history, the card — and `Esc` cancels before anything is written. The digits skip `⌘⇧3` because macOS keeps that one for its own full-screen capture, they are rebindable in Settings, and if macOS refuses one of them the app says so instead of pretending: it keeps the last binding that worked
 
 - Drawing: the pointer tool deforms a mark instead of only scaling it — drag a corner and each axis follows the pointer on its own, so a rectangle can be squeezed narrow, stretched wide or pulled out of shape, and holding `⇧` while dragging a corner gives back the shape the mark had (one uniform resize, the proportions it started with); the opposite corner stays put whichever way the drag goes, a numbered step keeps its badge round, and a text mark stretches and squeezes with its width like the font it draws with

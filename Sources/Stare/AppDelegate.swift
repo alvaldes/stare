@@ -305,6 +305,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             preferences.hotkeyRejection = nil
         }
+        // What the system actually answers to after this pass, which is the
+        // only thing a "the shortcut does nothing" report can be checked
+        // against: the armed map, not the requested one.
+        let armed = HotkeyAction.allCases.compactMap { action -> String? in
+            guard let binding = hotkeyManager.registeredBindings[action] else { return nil }
+            return "\(action.rawValue)=\(binding.displayTitle)"
+        }
+        Diag.log(
+            "hotkeys armed=\(armed.joined(separator: " ")) "
+                + "refused=\(refused.map { "\($0.action.rawValue)=\($0.binding.displayTitle)" } ?? "none")"
+        )
     }
 
     /// S7: the ONE open path the keyboard's ⌘, shares with the status bar's

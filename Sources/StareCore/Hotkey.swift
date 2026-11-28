@@ -16,13 +16,19 @@ public struct HotkeyModifiers: OptionSet, Codable, Hashable, Sendable {
     public static let shift = HotkeyModifiers(rawValue: 1 << 3)
 
     /// Carbon event-flag mask for `RegisterEventHotKey`, built from the plain
-    /// `EventModifiers` constants: `cmdKey` 4096, `optionKey` 2048,
-    /// `controlKey` 16384, `shiftKey` 512.
+    /// `EventModifiers` constants this file cannot import: `cmdKey` 256,
+    /// `shiftKey` 512, `optionKey` 2048, `controlKey` 4096.
+    ///
+    /// The values are checked against Carbon itself by
+    /// `testCarbonFlagsMatchTheCarbonConstants` — an earlier version of this
+    /// mapping sent 4096 for command (which is `controlKey`) and 16384 for
+    /// control (which is `rightOptionKey`), so `⌘⇧1` registered as `⌃⇧1` and
+    /// every Command shortcut the app showed did nothing when pressed.
     public var carbonFlags: UInt32 {
         var flags: UInt32 = 0
-        if contains(.command) { flags |= 4096 } // cmdKey
+        if contains(.command) { flags |= 256 } // cmdKey
         if contains(.option) { flags |= 2048 } // optionKey
-        if contains(.control) { flags |= 16384 } // controlKey
+        if contains(.control) { flags |= 4096 } // controlKey
         if contains(.shift) { flags |= 512 } // shiftKey
         return flags
     }
@@ -198,6 +204,11 @@ public enum HotkeyAssignmentError: Error, Equatable, Sendable {
 /// no two actions share one — after decoding as well as after assignment.
 public struct HotkeyBindings: Codable, Equatable, Sendable {
     private var bindings: [HotkeyAction: HotkeyBinding]
+    /// The shipped-defaults version this map has been reconciled with. It is
+    /// persisted with the map so a migration runs once: an install that stored
+    /// a replaced default is moved to the new one, and a later deliberate
+    /// rebind to that same combination is never stomped.
+    private var defaultsVersion: Int
 
     public init() {
         self = .standard
@@ -205,7 +216,24 @@ public struct HotkeyBindings: Codable, Equatable, Sendable {
 
     private init(bindings: [HotkeyAction: HotkeyBinding]) {
         self.bindings = bindings
+        self.defaultsVersion = HotkeyBindings.currentDefaultsVersion
     }
+
+    /// The version of `HotkeyAction.defaultBinding` this build ships. Bump it
+    /// and append the replaced binding to `supersededDefaults` whenever a
+    /// shipped default changes, or installs that saved the old one keep it.
+    static let currentDefaultsVersion = 2
+
+    /// Shipped defaults that no longer ship, per action: entry `i` was the
+    /// default of shipped-defaults version `i + 1`. A stored binding equal to
+    /// one of them is a saved copy of a default this build replaced, never a
+    /// choice about a combination nobody ships, so decoding follows the
+    /// current default instead of preserving it.
+    static let supersededDefaults: [HotkeyAction: [HotkeyBinding]] = [
+        .captureFullDisplay: [HotkeyBinding(key: .one, modifiers: [.control, .shift])],
+        .captureApp: [HotkeyBinding(key: .two, modifiers: [.control, .shift])],
+        .captureArea: [HotkeyBinding(key: .three, modifiers: [.control, .shift])],
+    ]
 
     /// Every action bound to its `defaultBinding`, reproducing today's
     /// ⌥⇧A / ⌥⇧M / ⌥⇧P / ⌥⇧W.
@@ -241,32 +269,54 @@ public struct HotkeyBindings: Codable, Equatable, Sendable {
         case captureFullDisplay, captureApp, captureArea
     }
 
+    private enum VersionKey: String, CodingKey {
+        case defaultsVersion
+    }
+
     /// Encodes each action's binding at the top level, the shape
-    /// `init(from:)` reads.
+    /// `init(from:)` reads, plus the shipped-defaults version the map was
+    /// reconciled with.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: ActionKey.self)
         for action in HotkeyAction.allCases {
             guard let key = ActionKey(rawValue: action.rawValue) else { continue }
             try container.encode(self[action], forKey: key)
         }
+        var version = encoder.container(keyedBy: VersionKey.self)
+        try version.encode(defaultsVersion, forKey: .defaultsVersion)
     }
 
     /// Lenient decoding: a missing or corrupt entry, or one carrying an
     /// invalid binding, falls back to the action's default; a duplicate entry
     /// whose binding is already taken yields to the action holding it and
-    /// falls back to its own default. The result is always complete and
-    /// conflict-free.
+    /// falls back to its own default; an entry still carrying a replaced
+    /// shipped default follows the current one. A map written before this
+    /// version existed carries no version key and counts as version 1. The
+    /// result is always complete, conflict-free, and reconciled with the
+    /// defaults this build ships.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: ActionKey.self)
+        let storedVersion = Self.storedDefaultsVersion(from: decoder)
+        let migrating = storedVersion < Self.currentDefaultsVersion
         var loaded: [HotkeyAction: HotkeyBinding] = [:]
         for action in HotkeyAction.allCases {
             guard let key = ActionKey(rawValue: action.rawValue),
                   let binding = try? container.decode(HotkeyBinding.self, forKey: key),
                   binding.isValid
             else { continue }
+            if migrating, Self.supersededDefaults[action]?.contains(binding) == true { continue }
             loaded[action] = binding
         }
         self = HotkeyBindings(resolving: loaded)
+    }
+
+    /// The shipped-defaults version a document was written with; a document
+    /// that predates the key carries version 1.
+    private static func storedDefaultsVersion(from decoder: Decoder) -> Int {
+        guard let version = try? decoder.container(keyedBy: VersionKey.self),
+              let stored = try? version.decode(Int.self, forKey: .defaultsVersion)
+        else { return 1 }
+        return stored
     }
 
     /// Restores completeness and conflict-freedom from leniently loaded
@@ -288,5 +338,6 @@ public struct HotkeyBindings: Codable, Equatable, Sendable {
             taken.insert(binding)
         }
         bindings = resolved
+        defaultsVersion = HotkeyBindings.currentDefaultsVersion
     }
 }
