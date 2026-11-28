@@ -353,3 +353,10 @@ They are rebindable in Settings like every other global shortcut.
   and no backups left in the temp directory, and any capture the automated presses
   put in the app's own history removed. One cleanup pass of 169 stale entries plus
   4 history captures was done when this was raised.
+  L28a (the mistake that pass made, and the rule it produced): the capture files
+  were deleted while the app was still running, so the app kept listing the
+  deleted entries in its in-memory session history and pointed at files that no
+  longer existed. The app's history is session-scoped in memory: clear it with the
+  APP QUIT, then relaunch, and never delete behind a running app. Better still,
+  never complete a capture during verification — press the shortcut, look, press
+  `Esc` — so nothing enters that history in the first place.
