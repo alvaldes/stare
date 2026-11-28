@@ -245,9 +245,14 @@ final class HotkeyHandlerMapTests: XCTestCase {
         let view = try XCTUnwrap(controller.selfTestViews.first)
         var witnessCalls = 0
         view.onCaptureRequest = { _ in witnessCalls += 1 }
+        var refusal: String?
+        controller.showCaptureRefusal = { refusal = $0 }
 
         handlers()[.captureArea]?()
 
+        XCTAssertEqual(
+            refusal, OverlayController.surfaceShowingRefusal,
+            "the refusal speaks: it is the same message the display and window routes say, not a silent no-op")
         XCTAssertEqual(
             history.entries.count, 0,
             "nothing was captured or delivered (the fake's raw counter also counts the activation's own async stock-frame captures, so the refusal reads through the delivery tail)")

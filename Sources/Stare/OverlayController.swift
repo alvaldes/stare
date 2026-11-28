@@ -1680,13 +1680,15 @@ final class OverlayController {
             // onCaptureRequest was overwritten with the deliver-then-
             // deactivate tail, so the user's own session was repurposed and
             // ended by the repurposed delivery. Nothing is touched, nothing
-            // captured: the session is left exactly as it was.
-            Diag.log("area capture skipped: an overlay surface is already showing")
+            // captured: the session is left exactly as it was, and the refusal
+            // says so through the same seam the other two routes speak with
+            // (R3-area-refusal-not-surfaced).
+            showCaptureRefusal(Self.surfaceShowingRefusal)
             return
         }
         if !isActive { activate() }
         guard isActive, let canvas = canvasUnderPointer() else {
-            Diag.log("area capture skipped: no overlay to arm")
+            showCaptureRefusal("Capture skipped · no display to aim at")
             return
         }
         for liveCanvas in canvases.values {
