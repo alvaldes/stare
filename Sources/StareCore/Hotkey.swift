@@ -133,10 +133,11 @@ public struct HotkeyBinding: Codable, Hashable, Sendable {
 
 /// A global hotkey the app registers. The defaults reproduce today's
 /// bindings exactly (S7): ⌥⇧A draw, ⌥⇧M pointer, ⌥⇧P pin, ⌥⇧W whiteboard —
-/// plus ⌥⇧I for the capture history (T2a/S2), and ⌃⇧1/2/3 for the three
-/// capture hotkeys (T2/capture-hotkeys S1, S4; L4 chose control+shift over
-/// the requested ⌘⇧, which macOS's own screenshot shortcuts own). The five
-/// original actions keep their defaults, order and persisted values.
+/// plus ⌥⇧I for the capture history (T2a/S2), and ⌘⇧1 / ⌘⇧2 / ⌘⇧4 for the
+/// three capture hotkeys (T2/capture-hotkeys S1, S4; L14 asked for command
+/// instead of control, and keeps off ⌘⇧3 because macOS's own full-screen
+/// shortcut owns it). The five original actions keep their defaults, order and
+/// persisted values.
 public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
     case drawOverlay
     case pointerHighlight
@@ -172,12 +173,14 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
         case .pin: HotkeyBinding(key: .p, modifiers: [.option, .shift])
         case .whiteboard: HotkeyBinding(key: .w, modifiers: [.option, .shift])
         case .captureHistory: HotkeyBinding(key: .i, modifiers: [.option, .shift])
-        // L4: the requested ⌘⇧1/2/3 collide with macOS's own screenshot
-        // shortcuts, so the defaults ship as ⌃⇧1/2/3 — same digits, no system
-        // collision — and stay rebindable.
-        case .captureFullDisplay: HotkeyBinding(key: .one, modifiers: [.control, .shift])
-        case .captureApp: HotkeyBinding(key: .two, modifiers: [.control, .shift])
-        case .captureArea: HotkeyBinding(key: .three, modifiers: [.control, .shift])
+        // L14: the digits the owner asked for with ⌘⇧, skipping ⌘⇧3, which
+        // macOS's own full-screen screenshot shortcut owns. ⌘⇧4 is macOS's
+        // area shortcut, so it is the one that may be refused at registration;
+        // a refusal keeps the previous binding live and reports itself in
+        // Settings, and every one of these stays rebindable.
+        case .captureFullDisplay: HotkeyBinding(key: .one, modifiers: [.command, .shift])
+        case .captureApp: HotkeyBinding(key: .two, modifiers: [.command, .shift])
+        case .captureArea: HotkeyBinding(key: .four, modifiers: [.command, .shift])
         }
     }
 }

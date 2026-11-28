@@ -57,6 +57,24 @@ final class DisplayPickerLayoutTests: XCTestCase {
         XCTAssertEqual(route.displays.map(\.name), ["Built-in", "Left", "Right"])
     }
 
+    // MARK: (a2) The picker reads the desk the way the user sees it (R3-006)
+
+    func testOrderReadsTheDeskTopToBottomThenLeftToRight() {
+        // NSScreen's origin is bottom-left, so the display ABOVE another
+        // carries the LARGER y. The vertical read must therefore be
+        // DESCENDING — the top of the desk first, the way the user sees the
+        // desks arranged — never the bottom of the desk upwards.
+        let route = DisplayPickerLayout.route(for: [
+            display("Lower", y: -1080),
+            display("Upper", y: 0),
+            display("Built-in", y: 0, primary: true),
+        ])
+
+        XCTAssertEqual(
+            route.displays.map(\.name), ["Built-in", "Upper", "Lower"],
+            "the top of the desk presents first")
+    }
+
     // MARK: (b) Card geometry
 
     func testCardsMatchDisplaysOneToOneInOrderWithoutOverlapping() {

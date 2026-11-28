@@ -94,6 +94,9 @@ final class AppPickerContentView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let refusal = controller.refusalMessage {
+            drawRefusalPill(refusal)
+        }
         guard let highlight = controller.highlighted,
               let windowOrigin = window?.frame.origin else { return }
         // The candidate's bounds arrive in the CG window list's global space
@@ -111,6 +114,26 @@ final class AppPickerContentView: NSView {
         let ring = NSBezierPath(rect: local.insetBy(dx: 1, dy: 1))
         ring.lineWidth = 2
         ring.stroke()
+    }
+
+    /// R3-004: the unbuildable-ring click said why — this pill, in the show
+    /// hint's own visual vocabulary (a dark rounded caption over the
+    /// surface), near the top of the screen the panel covers.
+    private func drawRefusalPill(_ message: String) {
+        let text = message as NSString
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let size = text.size(
+            withAttributes: [.font: font, .foregroundColor: NSColor.white])
+        let pill = CGRect(
+            x: bounds.midX - size.width / 2 - 12,
+            y: bounds.maxY - 44,
+            width: size.width + 24,
+            height: 26)
+        NSColor.black.withAlphaComponent(0.8).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: 13, yRadius: 13).fill()
+        text.draw(
+            at: CGPoint(x: pill.minX + 12, y: pill.midY - size.height / 2),
+            withAttributes: [.font: font, .foregroundColor: NSColor.white])
     }
 
     /// The point conversion the panel's routes share: NSEvent coordinates
@@ -165,8 +188,24 @@ final class AppPickerController {
     var onSelect: (WindowCaptureTarget) -> Void
     var onCancel: () -> Void
 
+    /// R3-004: the refusal the last unbuildable-ring click said, while it is
+    /// showing (the click's own panel draws it in the showHint pill's style).
+    /// Test surface and drawn state in one; nil whenever nothing was refused.
+    private(set) var refusalMessage: String?
+
+    /// R3-005: the pointer poll's clock seam — injectable so the route tests
+    /// pin the throttling without waiting on real time.
+    var pollTickClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
     private(set) var isShowing = false
     private(set) var isClosed = false
+
+    /// R3-005: the poll's throttle history — where the last enumeration ran
+    /// in the window list's space, and when (the injectable clock's own
+    /// units). Both nil until the poll's first tick so that the open-time
+    /// resolution is not a poll tick — the first tick always enumerates.
+    private var lastEnumeratedPoint: CGPoint?
+    private var lastEnumeratedClock: TimeInterval?
 
     /// The primary screen's top edge in AppKit coordinates, the one constant
     /// that maps the CG window list's top-left space into AppKit's. Read by
@@ -218,29 +257,47 @@ final class AppPickerController {
         isShowing = true
         isClosed = false
         startPointerTimer()
-        followPointer()
+        // The open-time resolution is its own act, not a poll tick: the
+        // throttle's history belongs to the poll's ticks, so the first tick
+        // after open re-enumerates even if the pointer has not moved (the
+        // answer does not exist yet) — but the ring is honest from the
+        // moment the panels appear.
+        resolveHighlight(at: pollPointer())
     }
 
-    /// The pointer tick: re-resolve against the LIVE window list and
-    /// repaint the views whose ring may have changed. A point over no
-    /// eligible window clears the highlight (the resolution answers nil).
-    private func followPointer() {
+    /// The pointer in the window list's global top-left space, as the poll
+    /// sees it. `NSEvent.mouseLocation` is AppKit global (bottom-left
+    /// origin); one constant joins the two.
+    private func pollPointer() -> CGPoint {
         let location = NSEvent.mouseLocation
-        // NSEvent.mouseLocation is AppKit global (bottom-left origin); the
-        // window list is top-left. One constant joins the two.
-        pointerMoved(at: CGPoint(x: location.x, y: primaryScreenTop - location.y))
-    }
-
-    private func startPointerTimer() {
-        guard pointerTimer == nil else { return }
-        pointerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.followPointer()
-        }
+        return CGPoint(x: location.x, y: primaryScreenTop - location.y)
     }
 
     private func stopPointerTimer() {
         pointerTimer?.invalidate()
         pointerTimer = nil
+    }
+
+    private func startPointerTimer() {
+        guard pointerTimer == nil else { return }
+        pointerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self, self.isShowing, !self.isClosed else { return }
+            self.pointerMoved(at: self.pollPointer())
+        }
+    }
+
+    /// The highlight's one resolution act: re-enumerate the live list and
+    /// repaint the views whose ring may have changed. A point over no
+    /// eligible window clears the highlight (the resolution answers nil) —
+    /// and a moved ring takes the unbuildable-ring refusal with it, since
+    /// the pill only ever described the ring it sat on.
+    private func resolveHighlight(at point: CGPoint) {
+        let window = AppPickerResolution.windowAt(point, in: windows(), excluding: ownPID)
+        if window?.windowID != highlighted?.windowID {
+            highlighted = window
+            refusalMessage = nil
+            repaint()
+        }
     }
 
     /// The highlight's repaint for a change: every panel's view redraws, so
@@ -249,15 +306,28 @@ final class AppPickerController {
         for view in contentViews { view.needsDisplay = true }
     }
 
-    /// The hover path — and the test path. Resolves `point` (already in the
-    /// CG window-list's global space) against the live list.
+    /// The timer tick's own throttle (R3-005, the review's 60 Hz finding):
+    /// the poll used to re-enumerate the live window list every tick for the
+    /// whole time the picker was up. Now `pointerMoved` — the tick's one
+    /// entry — first asks the pure `AppPickerPointerPoll` whether the answer
+    /// it holds can have changed: a pointer settled where the last
+    /// enumeration already answered (inside the ring it drew, or over
+    /// nothing at all) re-enumerates none of the 60 Hz ticks; real movement
+    /// past the highlight's own resolution, a pointer outside a stale ring,
+    /// or the idle staleness tick does.
     func pointerMoved(at point: CGPoint) {
         guard isShowing, !isClosed else { return }
-        let window = AppPickerResolution.windowAt(point, in: windows(), excluding: ownPID)
-        if window?.windowID != highlighted?.windowID {
-            highlighted = window
-            repaint()
-        }
+        let now = pollTickClock()
+        let sinceLast = lastEnumeratedClock.map { now - $0 }
+        guard AppPickerPointerPoll.shouldEnumerate(
+            pointer: point,
+            highlightedRect: highlighted?.bounds,
+            lastEnumeratedPoint: lastEnumeratedPoint,
+            secondsSinceLastEnumeration: sinceLast)
+        else { return }
+        lastEnumeratedPoint = point
+        lastEnumeratedClock = now
+        resolveHighlight(at: point)
     }
 
     /// The click path — and the test path. A point over an eligible window
@@ -265,10 +335,24 @@ final class AppPickerController {
     /// built target to the capture seam; a point over nothing eligible (or
     /// an eligible window whose bounds no display holds) does NOTHING — no
     /// capture, no cancel, the picker stays up (S3).
+    ///
+    /// R3-004 (review-3ff0ece8607a6998): the second of those was two cases
+    /// sharing one silence. A click over nothing eligible is honest — there
+    /// was no ring, so nothing was promised. A click on a ring whose target
+    /// cannot be built used to return exactly the same: the promise broke
+    /// with nothing said. Now that ring is dropped and the refusal is said
+    /// (`unbuildableTargetRefusal`, drawn by the panel's content view), the
+    /// picker staying up exactly as the honest nothing-click does.
     func click(at point: CGPoint) {
         guard !isClosed else { return }
         let window = AppPickerResolution.windowAt(point, in: windows(), excluding: ownPID)
-        guard let window, let target = makeTarget(window) else { return }
+        guard let window else { return }
+        guard let target = makeTarget(window) else {
+            highlighted = nil
+            refusalMessage = OverlayController.unbuildableTargetRefusal
+            repaint()
+            return
+        }
         close()
         onSelect(target)
     }

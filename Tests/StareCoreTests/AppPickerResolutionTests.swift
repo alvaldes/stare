@@ -3,7 +3,7 @@ import XCTest
 
 @testable import StareCore
 
-/// T4 (capture-hotkeys S3): the pure decision behind the ⌃⇧2 app picker —
+/// T4 (capture-hotkeys S3): the pure decision behind the ⌘⇧2 app picker —
 /// which window the pointer is over. The rules are the ones the picker
 /// offers by: only on-screen windows qualify (S3), Stare's own windows are
 /// never eligible (S6), and the point decides — the TOPMOST eligible window
@@ -196,5 +196,94 @@ final class AppPickerResolutionTests: XCTestCase {
             bounds: bounds,
             isOnScreen: onScreen
         )
+    }
+}
+
+/// R3-005 (review-3ff0ece8607a6998): while the picker is up, the pointer
+/// poll used to re-enumerate the live window list at 60 Hz, the whole time,
+/// useful to nobody. The "should this tick re-enumerate" decision is the
+/// pure `AppPickerPointerPoll`: a pointer settled where the last
+/// enumeration already answered — inside the ring it drew, or over nothing
+/// at all — needs no re-enumeration; real movement past the highlight's own
+/// resolution, or the idle staleness tick, does. All coordinates and rects
+/// speak the window list's own top-left space, exactly as
+/// `WindowCandidate.bounds` and the pointer both arrive.
+final class AppPickerPointerPollTests: XCTestCase {
+    private let highlight = CGRect(x: 100, y: 200, width: 800, height: 600)
+    private let settledPoint = CGPoint(x: 500, y: 500)
+
+    func testTheFirstTickEnumerates() {
+        XCTAssertTrue(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: settledPoint,
+                highlightedRect: highlight,
+                lastEnumeratedPoint: nil,
+                secondsSinceLastEnumeration: nil),
+            "never enumerated: the answer does not exist yet")
+    }
+
+    func testASettledPointerInsideTheCurrentHighlightSkipsTheEnumeration() {
+        XCTAssertFalse(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: settledPoint,
+                highlightedRect: highlight,
+                lastEnumeratedPoint: settledPoint,
+                secondsSinceLastEnumeration: 0.01),
+            "the pointer stands where the last enumeration answered, inside the ring")
+    }
+
+    func testASettledPointerOverNothingHighlightedSkipsTheEnumeration() {
+        XCTAssertFalse(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: settledPoint,
+                highlightedRect: nil,
+                lastEnumeratedPoint: settledPoint,
+                secondsSinceLastEnumeration: 0.01),
+            "nothing has changed since the last answer said nothing")
+    }
+
+    func testTheIdleTickKeepsASettledPointerHonest() {
+        // Windows move, stack and vanish without the pointer ever moving:
+        // the idle re-enumeration bounds how long a settled answer can go
+        // stale, so the highlight still feels live.
+        XCTAssertTrue(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: settledPoint,
+                highlightedRect: highlight,
+                lastEnumeratedPoint: settledPoint,
+                secondsSinceLastEnumeration: AppPickerPointerPoll.idleReenumerationInterval),
+            "the idle staleness tick re-enumerates")
+    }
+
+    func testJitterWithinTheHighlightResolutionStillSkips() {
+        // Sub-point jitter inside the ring is not movement the highlight
+        // could answer differently about.
+        XCTAssertFalse(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: settledPoint,
+                highlightedRect: highlight,
+                lastEnumeratedPoint: CGPoint(x: 501, y: 499),
+                secondsSinceLastEnumeration: 0.01))
+    }
+
+    func testMovementPastTheResolutionReenumerates() {
+        XCTAssertTrue(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: CGPoint(x: 300, y: 300),
+                highlightedRect: highlight,
+                lastEnumeratedPoint: settledPoint,
+                secondsSinceLastEnumeration: 0.01),
+            "the pointer moved past the highlight's own resolution")
+    }
+
+    func testASettledPointerOutsideAStaleHighlightReenumerates() {
+        // The highlight rect only changes when an enumeration runs, so a
+        // settled pointer that no longer sits inside it is a stale ring.
+        XCTAssertTrue(
+            AppPickerPointerPoll.shouldEnumerate(
+                pointer: CGPoint(x: 5, y: 5),
+                highlightedRect: highlight,
+                lastEnumeratedPoint: CGPoint(x: 5, y: 5),
+                secondsSinceLastEnumeration: 0.01))
     }
 }

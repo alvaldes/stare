@@ -15,7 +15,7 @@ public struct PickerDisplay: Equatable {
     }
 }
 
-/// What the ⌃⇧1 press should do. Kept pure so the S2 rule — exactly one
+/// What the ⌘⇧1 press should do. Kept pure so the S2 rule — exactly one
 /// display captures immediately with no UI at all, several displays offer one
 /// thumbnail card each, none captures — is one tested function.
 public enum DisplayPickerRoute: Equatable {
@@ -27,26 +27,30 @@ public enum DisplayPickerRoute: Equatable {
     case refused
 }
 
-/// The pure decisions behind the ⌃⇧1 display picker (T3/S2 — capture-hotkeys):
+/// The pure decisions behind the ⌘⇧1 display picker (T3/S2 — capture-hotkeys):
 /// whether the press shows a picker at all, and if it does, the picker's own
 /// geometry. Pure CoreGraphics — the app side reads the real screens and
 /// windows; nothing here touches AppKit.
 public enum DisplayPickerLayout {
-    /// The stable picker order: the primary display first, then left-to-right,
-    /// top-to-bottom by frame origin, so one-to-one sorted input round-trips
-    /// and multi-display arrangements present the way the desks are arranged.
+    /// The stable picker order, read the way the desk is seen: the primary
+    /// display first, then top-to-bottom, left-to-right — the user's top
+    /// row is the higher y in the coordinate system `frame` arrives in
+    /// (NSScreen's bottom-left origins), so the sort is on DESCENDING y, not
+    /// ascending (R3-006, review-3ff0ece8607a6998: the picker used to list
+    /// bottom-to-top while calling it top-to-bottom). One-to-one sorted
+    /// input round-trips, so a single display input is unchanged.
     public static func ordered(_ displays: [PickerDisplay]) -> [PickerDisplay] {
         displays.enumerated().sorted { lhs, rhs in
             let (l, li) = (lhs.element, lhs.offset)
             let (r, ri) = (rhs.element, rhs.offset)
             if l.isPrimary != r.isPrimary { return l.isPrimary }
-            if l.frame.origin.y != r.frame.origin.y { return l.frame.origin.y < r.frame.origin.y }
+            if l.frame.origin.y != r.frame.origin.y { return l.frame.origin.y > r.frame.origin.y }
             if l.frame.origin.x != r.frame.origin.x { return l.frame.origin.x < r.frame.origin.x }
             return li < ri
         }.map(\.element)
     }
 
-    /// The S2 route for one ⌃⇧1 press given the attached displays:
+    /// The S2 route for one ⌘⇧1 press given the attached displays:
     /// - exactly one display → `capture` — never a picker, never a window;
     /// - zero displays → `refused`;
     /// - two or more → `choose`, one card per display.

@@ -454,6 +454,16 @@ final class OverlayController {
             }
             .store(in: &cancellables)
         }
+        // The refused-capture feedback seam (R3-001/R3-002): the showHint pill
+        // on the surface that is up — the one vocabulary the app already says
+        // a refused capture with. Tests inject a witness instead.
+        self.showCaptureRefusal = { [weak self] message in
+            guard let self else { return }
+            if let canvas = self.activeCanvasUnderPointer(), self.isAnyOverlaySurfaceActive {
+                canvas.view.showHint(message, seconds: 3.5)
+            }
+            Diag.log("capture refused: \(message)")
+        }
     }
 
     // MARK: Round four S7: the history close's focus rule (CORRECTED)
@@ -514,6 +524,22 @@ final class OverlayController {
         for canvas in canvases.values { canvas.view.clearSelection() }
         for canvas in boardCanvases.values { canvas.view.clearSelection() }
     }
+
+    /// The refusal feedback seam (R3-001/R3-002): how a refused capture-hotkey
+    /// click says why. Injectable so the route tests pin the surfacing without
+    /// drawing a pill (the `frontWindowTarget` pattern).
+    var showCaptureRefusal: (String) -> Void = { _ in }
+
+    /// The one message a refused capture-hotkey click says (R3-001/R3-002): the
+    /// vocabulary the overlay's own `showHint` pill already carries — a click
+    /// on a picker card or a highlight ring while an overlay surface is up
+    /// either captures or says why, never dies in silence.
+    static let surfaceShowingRefusal = "Capture skipped · a capture surface is already open"
+
+    /// The one message a highlight-ring click whose capture target cannot be
+    /// built says (R3-004): the situation the delivery tail's own crop refusal
+    /// names, named the way the delivery tail names it.
+    static let unbuildableTargetRefusal = "That window isn't on a display"
 
     /// The canvases that are live right now: the drawing overlay, or the
     /// whiteboard while it replaces it. History entries always route here.
@@ -1345,16 +1371,23 @@ final class OverlayController {
     ///
     /// The "already showing" rule: when any overlay surface is up, this entry
     /// point refuses cleanly and never touches the live canvases — it must
-    /// never tear down an overlay it did not build. Because the drawing mode
-    /// is never entered, no focus is ever taken, so the app that had focus
-    /// keeps it; the card that appears is a non-activating panel, so nothing
-    /// needs restoring.
+    /// never tear down an overlay it did not build. The refusal is said out
+    /// loud (R3-001, review-3ff0ece8607a6998): a card click that lands here
+    /// with a surface showing went through the picker's own closing rule
+    /// first (the picker is gone, its controller reference dropped with it),
+    /// so nothing is left over the live surface, and the click speaks through
+    /// the refusal feedback seam — the showHint vocabulary the app already
+    /// has — instead of dying in silence. Because the drawing mode is never
+    /// entered, no focus is ever taken, so the app that had focus keeps it;
+    /// the card that appears is a non-activating panel, so nothing needs
+    /// restoring.
     ///
     /// One call is one capture and one history entry: an unknown display id,
     /// a failed composition or a missing permission leaves nothing running
     /// (the `defer` tears down whatever was built) and nothing delivered.
     func captureFullDisplay(displayID: CGDirectDisplayID) {
         guard !isAnyOverlaySurfaceActive else {
+            showCaptureRefusal(Self.surfaceShowingRefusal)
             Diag.log("display capture skipped: an overlay surface is already showing")
             return
         }
@@ -1374,7 +1407,7 @@ final class OverlayController {
         deliver(composed, area: nil, canvas: canvas, displayID: displayID)
     }
 
-    /// T3 (capture-hotkeys S2): what ⌃⇧1 runs — the S2 decision, replacing
+    /// T3 (capture-hotkeys S2): what ⌘⇧1 runs — the S2 decision, replacing
     /// the T2 shortcut-scope rule. Exactly one attached display: the capture
     /// happens immediately through `captureFullDisplay(displayID:)` with NO UI
     /// at all — no picker, no window, nothing between the press and the
@@ -1403,7 +1436,7 @@ final class OverlayController {
 
     // MARK: - Display picker (T3, capture-hotkeys S2)
 
-    /// The attached displays as ⌃⇧1 sees them, each joined to the display id
+    /// The attached displays as ⌘⇧1 sees them, each joined to the display id
     /// the capture seam answers to — `NSScreen.screens` in production;
     /// injectable so the route tests drive one-display and several-display
     /// presses without real hardware.
@@ -1422,7 +1455,7 @@ final class OverlayController {
         }
     }
 
-    /// The picker the ⌃⇧1 route opened, while it is up. Present for the tests
+    /// The picker the ⌘⇧1 route opened, while it is up. Present for the tests
     /// to inspect and clean; nil whenever no picker is showing.
     private(set) var displayPickerController: DisplayPickerController?
 
@@ -1512,7 +1545,7 @@ final class OverlayController {
             displayID: displayID)
     }
 
-    /// The picker the ⌃⇧2 route opened, while it is up. Present for the
+    /// The picker the ⌘⇧2 route opened, while it is up. Present for the
     /// tests to inspect and clean; nil whenever no picker is showing. Opened
     /// and landed on from OUTSIDE the drawing mode; the panel doc records
     /// why it is NOT an overlay surface.
@@ -1583,7 +1616,7 @@ final class OverlayController {
         appPickerController?.cancel()
     }
 
-    /// T4 (capture-hotkeys S3): the ⌃⇧2 route — the app picker. The press
+    /// T4 (capture-hotkeys S3): the ⌘⇧2 route — the app picker. The press
     /// refuses while any overlay surface is up (T1's already-showing rule:
     /// never a second surface over a live one), otherwise opens the picker
     /// (`presentAppPicker`). The picker resolves the window under the
@@ -1619,6 +1652,7 @@ final class OverlayController {
     /// covers, the rest simply falls outside the one capture the delivery is.
     func captureChosenWindow(_ target: WindowCaptureTarget) {
         guard !isAnyOverlaySurfaceActive else {
+            showCaptureRefusal(Self.surfaceShowingRefusal)
             Diag.log("window capture skipped: an overlay surface is already showing")
             return
         }
@@ -1627,7 +1661,7 @@ final class OverlayController {
         runWindowCapture(target)
     }
 
-    /// T2 (capture-hotkeys S4): what ⌃⇧3 runs — the ⇧S area gesture, armed
+    /// T2 (capture-hotkeys S4): what ⌘⇧4 runs — the ⇧S area gesture, armed
     /// from outside the overlay. The gesture itself is never duplicated:
     /// `activate` arms the drawing mode exactly as ⌥⇧A does — the frozen
     /// frame is stocked by the activation it always does, Esc cancels and a
@@ -1638,6 +1672,18 @@ final class OverlayController {
     /// S5: the shortcut never leaves the user inside a drawing session, and
     /// `deactivate` hands focus back to the app the user was in.
     func beginAreaCaptureFromShortcut() {
+        guard !isAnyOverlaySurfaceActive else {
+            // R3-003 (review-3ff0ece8607a6998): the area route refuses while
+            // any overlay surface is up, exactly like the display and app
+            // routes — pressing it inside a live session used to re-run
+            // activation's wiring over the live canvases: every canvas's
+            // onCaptureRequest was overwritten with the deliver-then-
+            // deactivate tail, so the user's own session was repurposed and
+            // ended by the repurposed delivery. Nothing is touched, nothing
+            // captured: the session is left exactly as it was.
+            Diag.log("area capture skipped: an overlay surface is already showing")
+            return
+        }
         if !isActive { activate() }
         guard isActive, let canvas = canvasUnderPointer() else {
             Diag.log("area capture skipped: no overlay to arm")

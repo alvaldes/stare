@@ -4,7 +4,7 @@ import XCTest
 @testable import Stare
 import StareCore
 
-/// T3 (capture-hotkeys S2): the ⌃⇧1 route with an INJECTED set of displays —
+/// T3 (capture-hotkeys S2): the ⌘⇧1 route with an INJECTED set of displays —
 /// the decision the T2 shortcut used to make with the overlay scope is
 /// replaced by "the only display, or the picker". One display goes straight
 /// through to a capture with no picker shown at all; several shows the picker
@@ -231,6 +231,44 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         XCTAssertEqual(history.entries.count, 0, "nothing delivered")
         XCTAssertNil(controller.displayPickerController, "and no picker for nothing")
         XCTAssertFalse(controller.isActive)
+    }
+
+    // MARK: (g) A card click while an overlay surface is up says why (R3-001/R3-002)
+
+    func testACardClickWhileASurfaceIsShowingSurfacesTheRefusalAndLeavesNothingBehind() {
+        // The review's scenario: the picker is up, and an overlay surface is
+        // opened OVER it (nothing closes a picker that is already showing).
+        // The next card click used to die in silence — the picker vanished
+        // and no capture, no card, no message ever came. Now: the click is
+        // the showHint refusal the app already has, and nothing is taken.
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+        controller.activate()
+        XCTAssertTrue(controller.isActive, "an overlay surface is now showing over the picker")
+        var refusal: String?
+        controller.showCaptureRefusal = { refusal = $0 }
+
+        picker.choose(displayID: realDisplayID)
+
+        // The fake's raw capture counter also counts the activation's own
+        // async stock-frame captures, so the refusal reads through the
+        // delivery tail: nothing delivered, nothing recorded, no card.
+        XCTAssertEqual(history.entries.count, 0, "nothing was recorded")
+        XCTAssertNil(board.data(forType: .png), "the delivery tail never ran")
+        XCTAssertEqual(controller.captureCardsForTesting.openCards.count, 0, "no card appeared")
+        XCTAssertEqual(
+            refusal, OverlayController.surfaceShowingRefusal,
+            "the click said why it did not capture — the refusal the app already has")
+        XCTAssertTrue(picker.isClosed,
+                      "the picker closed itself with its own choose rule — never a picker left over a live surface")
+        XCTAssertNil(controller.displayPickerController, "no stale picker reference is left behind")
+        XCTAssertTrue(controller.isActive, "the live surface is exactly the one activate built")
+        XCTAssertEqual(controller.interactiveCanvasCount, controller.selfTestViews.count,
+                       "no canvases were added or torn down by the refused click")
     }
 }
 

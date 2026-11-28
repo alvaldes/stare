@@ -4,7 +4,7 @@ import XCTest
 @testable import Stare
 import StareCore
 
-/// T4 (capture-hotkeys S3): the ⌃⇧2 app-picker route with an INJECTED set of
+/// T4 (capture-hotkeys S3): the ⌘⇧2 app-picker route with an INJECTED set of
 /// on-screen window candidates. The press shows the picker the drawing
 /// overlay never enters; a click over a window delivers THAT window's rect —
 /// the delivered image is the window border crop, not the display — through
@@ -192,11 +192,16 @@ final class AppPickerCaptureRouteTests: XCTestCase {
         ])
         AppDelegate.hotkeyHandlers(overlay: controller)[.captureApp]?()
         let picker = try! XCTUnwrap(controller.appPickerController)
+        picker.pollTickClock = { 0 }
 
         picker.pointerMoved(at: CGPoint(x: 100, y: 100))
         XCTAssertEqual(picker.highlighted?.windowID, 81, "Stare itself is never offered")
         injectWindows([otherWindow(80, bounds: CGRect(x: 0, y: 0, width: 500, height: 500),
                                    ownerPID: ProcessInfo.processInfo.processIdentifier)])
+        // The pointer has not moved, so the throttled poll (R3-005) skips the
+        // 60 Hz ticks — but the idle staleness tick bounds how long the ring
+        // can stay stale: the next read drops the vanished window.
+        picker.pollTickClock = { AppPickerPointerPoll.idleReenumerationInterval }
         picker.pointerMoved(at: CGPoint(x: 100, y: 100))
         XCTAssertNil(picker.highlighted, "only Stare's own window at the point: the highlight clears")
     }
@@ -300,6 +305,107 @@ final class AppPickerCaptureRouteTests: XCTestCase {
 
         XCTAssertNil(controller.appPickerController, "Stare is never offered to itself (S6)")
         XCTAssertEqual(fake.captureCount, 0)
+    }
+
+    // MARK: (g) A click while an overlay surface is up says why (R3-001/R3-002)
+
+    func testAClickWhileASurfaceIsShowingSurfacesTheRefusalAndLeavesNothingBehind() throws {
+        // The review's scenario: the picker is up, and an overlay surface is
+        // opened OVER it. The next ring click used to die in silence — the
+        // picker vanished and no capture, no card, no message ever came.
+        pressOneWindow(bounds: CGRect(x: 20, y: 30, width: 300, height: 200))
+        let picker = try XCTUnwrap(controller.appPickerController)
+        controller.activate()
+        XCTAssertTrue(controller.isActive, "an overlay surface is now showing over the picker")
+        var refusal: String?
+        controller.showCaptureRefusal = { refusal = $0 }
+
+        picker.click(at: CGPoint(x: 150, y: 150))
+
+        // The fake's raw capture counter also counts the activation's own
+        // async stock-frame captures, so the refusal reads through the
+        // delivery tail: nothing delivered, nothing recorded, no card.
+        XCTAssertEqual(history.entries.count, 0, "nothing was recorded")
+        XCTAssertNil(board.data(forType: .png), "the delivery tail never ran")
+        XCTAssertEqual(controller.captureCardsForTesting.openCards.count, 0, "no card appeared")
+        XCTAssertEqual(
+            refusal, OverlayController.surfaceShowingRefusal,
+            "the click said why it did not capture — the refusal the app already has")
+        XCTAssertTrue(picker.isClosed,
+                      "the picker closed itself with its own click rule — never a picker left over a live surface")
+        XCTAssertNil(controller.appPickerController, "no stale picker reference is left behind")
+        XCTAssertTrue(controller.isActive, "the live surface is exactly the one activate built")
+        XCTAssertEqual(controller.interactiveCanvasCount, controller.selfTestViews.count,
+                       "no canvases were added or torn down by the refused click")
+    }
+
+    // MARK: (h) A ring whose target cannot be built says why (R3-004)
+
+    func testAClickOnARingWhoseTargetCannotBeBuiltSaysWhyInsteadOfDyingSilently() throws {
+        // A visible highlight ring was a promise the click could not keep:
+        // the target build fails (no display holds the window's bounds),
+        // and the click used to return with nothing said. Now: the ring the
+        // click could not keep is dropped, the picker says why with the
+        // same refusal vocabulary the delivery tail uses, and the picker
+        // stays up exactly as a click over nothing eligible does.
+        pressOneWindow(bounds: CGRect(x: 20, y: 30, width: 300, height: 200))
+        let picker = try XCTUnwrap(controller.appPickerController)
+        picker.pointerMoved(at: CGPoint(x: 150, y: 150))
+        XCTAssertNotNil(picker.highlighted, "the ring is showing — the promise the click would break")
+        controller.appPickerTargetBuilder = { _ in nil }
+
+        picker.click(at: CGPoint(x: 150, y: 150))
+
+        XCTAssertEqual(fake.capturedDisplayIDs, [], "nothing was captured")
+        XCTAssertEqual(history.entries.count, 0, "nothing was recorded")
+        XCTAssertNil(board.data(forType: .png), "the delivery tail never ran")
+        XCTAssertEqual(controller.captureCardsForTesting.openCards.count, 0, "no card appeared")
+        XCTAssertNil(picker.highlighted, "the ring the click could not keep is down")
+        XCTAssertEqual(
+            picker.refusalMessage, OverlayController.unbuildableTargetRefusal,
+            "the picker said why — no more silence")
+        XCTAssertTrue(picker.isShowing, "nothing was captured or cancelled: the picker stays up, as a click over nothing eligible does")
+        XCTAssertFalse(picker.isClosed)
+        XCTAssertFalse(controller.isActive, "no drawing session was ever entered")
+    }
+
+    // MARK: (i) The pointer poll does not re-enumerate uselessly (R3-005)
+
+    func testThePointerPollSkipsEnumerationWhileNothingThePointerCanChangeHappened() throws {
+        var enumerations = 0
+        let candidates = [otherWindow(77, bounds: CGRect(x: 20, y: 30, width: 300, height: 200))]
+        controller.appPickerWindows = { enumerations += 1; return candidates }
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureApp]?()
+        let picker = try XCTUnwrap(controller.appPickerController)
+        let atPress = enumerations
+        XCTAssertGreaterThanOrEqual(
+            atPress, 1, "the press's own eligibility probe read the list once")
+        // A frozen clock, so the runs between steps cannot depend on real
+        // time. The pointer stands inside the highlighted window.
+        picker.pollTickClock = { 10 }
+        let point = CGPoint(x: 150, y: 150)
+
+        picker.pointerMoved(at: point)
+        let afterFirstMove = enumerations
+        XCTAssertEqual(afterFirstMove, atPress + 1, "the first tick enumerates: the answer does not exist yet")
+
+        for _ in 0..<120 { picker.pointerMoved(at: point) }  // two seconds of 60 Hz ticks
+        XCTAssertEqual(
+            enumerations, afterFirstMove,
+            "a pointer settled inside its highlight re-enumerates none of the 60 Hz ticks")
+        XCTAssertNotNil(picker.highlighted, "the highlight survives the skipped ticks")
+
+        picker.pollTickClock = { 100 }
+        picker.pointerMoved(at: point)
+        XCTAssertEqual(
+            enumerations, afterFirstMove + 1,
+            "the idle staleness tick re-enumerates a settled pointer")
+
+        picker.pointerMoved(at: CGPoint(x: 700, y: 700))
+        XCTAssertEqual(
+            enumerations, afterFirstMove + 2,
+            "real movement re-enumerates at once")
+        XCTAssertNil(picker.highlighted, "and the highlight stays honest after it")
     }
 }
 

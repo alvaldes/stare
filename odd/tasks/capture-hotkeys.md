@@ -9,7 +9,8 @@ They are rebindable in Settings like every other global shortcut.
 - **S1** The user's request, verbatim: «quiero que stare haga capturas de pantalla
   con keybinds sin tener que estar en un modo especifico.» Three new global
   shortcuts exist, registered like the current ones (`RegisterEventHotKey`), with
-  defaults `⌃⇧1`, `⌃⇧2`, `⌃⇧3`. They are rebindable in Settings → Shortcuts, they
+  defaults `⌘⇧1`, `⌘⇧2`, `⌘⇧4` (L14 supersedes L4). They are rebindable in
+  Settings → Shortcuts, they
   follow the same validation as the existing five (at least one modifier, no
   intra-app duplicate) and the same refusal UI when macOS refuses a combo.
   They must not collide with the app's own `⌥⇧A`, `⌥⇧M`, `⌥⇧P`, `⌥⇧W`, `⌥⇧I`
@@ -128,3 +129,10 @@ They are rebindable in Settings like every other global shortcut.
 - L13 (pending, not started): the R3-001..R3-006 cleanups above are separate
   later work by the protocol's own instruction, not a reason to re-review this
   candidate.
+- L14 (user, verbatim): «en lo que resuelves los que dejo el review cambia a
+  cmd+shift+1/2/4 a ver quetal con esas combinaciones». S1's defaults become
+  `⌘⇧1`, `⌘⇧2`, `⌘⇧4`; L4's `⌃⇧` choice is superseded and stays above as
+  history. `⌘⇧3` is still avoided because macOS owns it for full-screen capture,
+  and `⌘⇧4` is macOS's own area shortcut, so it is the one most likely to be
+  refused at registration — the self-test's real Carbon registration is what
+  answers that, and a refusal keeps the last working binding and says so.

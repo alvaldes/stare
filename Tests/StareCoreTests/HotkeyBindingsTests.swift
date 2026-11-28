@@ -92,27 +92,29 @@ final class HotkeyBindingsTests: XCTestCase {
 
     // MARK: The capture hotkeys (T2/capture-hotkeys S1, S4)
 
-    func testCaptureHotkeysDefaultToControlShift123() {
-        // L4: the requested ⌘⇧1/2/3 collide with macOS's own screenshot
-        // shortcuts, so the defaults ship as ⌃⇧1/2/3 — same digits, no system
-        // collision — and stay rebindable.
+    func testCaptureHotkeysDefaultToCommandShift124() {
+        // L14: the owner asked for ⌘⇧ digits, keeping off ⌘⇧3 because macOS's
+        // own full-screen shortcut owns it. ⌘⇧4 is macOS's area shortcut, so it
+        // is the one that may be refused at registration — a refusal leaves the
+        // previous binding live and says so in Settings, and all three stay
+        // rebindable.
         let standard = HotkeyBindings.standard
-        let controlShift: HotkeyModifiers = [.control, .shift]
+        let commandShift: HotkeyModifiers = [.command, .shift]
 
-        XCTAssertEqual(standard[.captureFullDisplay], HotkeyBinding(key: .one, modifiers: controlShift))
-        XCTAssertEqual(standard[.captureApp], HotkeyBinding(key: .two, modifiers: controlShift))
-        XCTAssertEqual(standard[.captureArea], HotkeyBinding(key: .three, modifiers: controlShift))
+        XCTAssertEqual(standard[.captureFullDisplay], HotkeyBinding(key: .one, modifiers: commandShift))
+        XCTAssertEqual(standard[.captureApp], HotkeyBinding(key: .two, modifiers: commandShift))
+        XCTAssertEqual(standard[.captureArea], HotkeyBinding(key: .four, modifiers: commandShift))
 
         // The exact registration data, by value: the ANSI digit codes and the
-        // Carbon controlKey + shiftKey flags.
+        // Carbon cmdKey + shiftKey flags.
         XCTAssertEqual(HotkeyAction.captureFullDisplay.defaultBinding.key.keyCode, 18)
         XCTAssertEqual(HotkeyAction.captureApp.defaultBinding.key.keyCode, 19)
-        XCTAssertEqual(HotkeyAction.captureArea.defaultBinding.key.keyCode, 20)
-        XCTAssertEqual(controlShift.carbonFlags, UInt32(16384 + 512))
+        XCTAssertEqual(HotkeyAction.captureArea.defaultBinding.key.keyCode, 21)
+        XCTAssertEqual(commandShift.carbonFlags, UInt32(4096 + 512))
     }
 
     func testTheCaptureHotkeysDoNotCollideWithTheExistingDefaults() {
-        // ⌥⇧A/M/P/W/I and ⌥⇧O (the fixed one) versus ⌃⇧1/2/3: every default is
+        // ⌥⇧A/M/P/W/I and ⌥⇧O (the fixed one) versus ⌘⇧1/2/4: every default is
         // pairwise distinct, so the standard map stays conflict-free.
         let values = HotkeyAction.allCases.map { HotkeyBindings.standard[$0] }
         XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)

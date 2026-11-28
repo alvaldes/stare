@@ -7,10 +7,10 @@ import StareCore
 /// T2 (capture-hotkeys S1, S4) + T4 (S3, S6): the hotkey handler map's
 /// routes. The map is the AppDelegate's own factory; these tests build it
 /// against a real `OverlayController` driven by a fake capture service and
-/// pin what each of the three new actions leads to: ⌃⇧1 the full-display
-/// capture seam (T1), ⌃⇧2 the app picker (the window under the pointer
+/// pin what each of the three new actions leads to: ⌘⇧1 the full-display
+/// capture seam (T1), ⌘⇧2 the app picker (the window under the pointer
 /// highlights, a click delivers THAT window through the shared tail, Esc
-/// cancels — and Stare is never offered), ⌃⇧3 the ⇧S area gesture armed
+/// cancels — and Stare is never offered), ⌘⇧4 the ⇧S area gesture armed
 /// from OUTSIDE the drawing mode — and every capture ends through the
 /// shared delivery tail, never leaving the user inside a drawing session
 /// (S5). It also pins that the five original handlers are unchanged.
@@ -106,7 +106,7 @@ final class HotkeyHandlerMapTests: XCTestCase {
             clickCount: 1, pressure: 1)!
     }
 
-    // MARK: (a) ⌃⇧1 — the full-display seam
+    // MARK: (a) ⌘⇧1 — the full-display seam
 
     func testFullDisplayActionCapturesOnceDeliversOnceAndNeverEntersDrawingMode() {
         // T3 replaced the T2 display decision with "the only display, or the
@@ -133,7 +133,7 @@ final class HotkeyHandlerMapTests: XCTestCase {
         XCTAssertEqual(controller.interactiveCanvasCount, 0, "nothing was left armed")
     }
 
-    // MARK: (b) ⌃⇧2 — the app picker (T4/S3)
+    // MARK: (b) ⌘⇧2 — the app picker (T4/S3)
 
     private func appWindow(
         _ id: CGWindowID,
@@ -160,7 +160,7 @@ final class HotkeyHandlerMapTests: XCTestCase {
         handlers()[.captureApp]?()
 
         let picker = try XCTUnwrap(controller.appPickerController,
-                                   "⌃⇧2 opens the picker, not a front-window capture path")
+                                   "⌘⇧2 opens the picker, not a front-window capture path")
         XCTAssertTrue(picker.isShowing)
         XCTAssertEqual(fake.captureCount, 0, "the press itself runs no capture")
         XCTAssertEqual(controller.interactiveCanvasCount, 0, "no canvases were armed")
@@ -191,7 +191,7 @@ final class HotkeyHandlerMapTests: XCTestCase {
         XCTAssertEqual(controller.interactiveCanvasCount, 0, "nothing was left armed")
     }
 
-    // MARK: (c) ⌃⇧3 — the ⇧S area gesture, armed from outside the overlay
+    // MARK: (c) ⌘⇧4 — the ⇧S area gesture, armed from outside the overlay
 
     func testCaptureAreaActionArmsTheAreaGestureAndTheDragDeliversThenLeavesTheMode() throws {
         // The capture happens on the drag's end, exactly as ⇧S does today: the
@@ -227,6 +227,40 @@ final class HotkeyHandlerMapTests: XCTestCase {
         let location = NSEvent.mouseLocation
         return controller.selfTestViews.first { $0.window?.frame.contains(location) == true }
             ?? controller.selfTestViews.first
+    }
+
+    // MARK: (c2) ⌘⇧4 while a surface is showing refuses (R3-003)
+
+    func testCaptureAreaActionWhileASurfaceIsShowingRefusesAndLeavesTheLiveSessionUntouched() throws {
+        // The review's R3-003: pressed inside a live drawing session, the
+        // area route used to run `activate`'s wiring over the live canvases —
+        // every canvas's onCaptureRequest was overwritten with the
+        // deliver-then-deactivate tail, putting the user's own session away
+        // when the repurposed delivery ended. Now: the route refuses exactly
+        // like the display and app routes, and the session keeps everything
+        // it had — its marks, its canvases, and its own capture wiring.
+        controller.activate()
+        XCTAssertTrue(controller.isActive, "a live session is showing")
+        let canvasesBefore = controller.interactiveCanvasCount
+        let view = try XCTUnwrap(controller.selfTestViews.first)
+        var witnessCalls = 0
+        view.onCaptureRequest = { _ in witnessCalls += 1 }
+
+        handlers()[.captureArea]?()
+
+        XCTAssertEqual(
+            history.entries.count, 0,
+            "nothing was captured or delivered (the fake's raw counter also counts the activation's own async stock-frame captures, so the refusal reads through the delivery tail)")
+        XCTAssertNil(board.data(forType: .png), "the delivery tail never ran")
+        XCTAssertTrue(controller.isActive, "the live session is exactly the one the user had")
+        XCTAssertEqual(
+            controller.interactiveCanvasCount, canvasesBefore,
+            "the live canvases are untouched")
+        view.onCaptureRequest?(nil)
+        XCTAssertEqual(
+            witnessCalls, 1,
+            "the session's own capture wiring survived the refused press — the route did not repurpose it")
+        XCTAssertTrue(controller.isActive, "and running the session's own wiring did not end the session")
     }
 
     // MARK: (d) The five original handlers are unchanged

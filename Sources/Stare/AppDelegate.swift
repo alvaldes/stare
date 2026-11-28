@@ -258,10 +258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// T2 + T3 + T4 (capture-hotkeys S1–S6): the ONE handler map the
     /// registration runs from, rebuilt on every preference change exactly
     /// as before. The five original actions keep their routes; the three
-    /// capture hotkeys add theirs: ⌃⇧1 the S2 display route, ⌃⇧2 the S3
+    /// capture hotkeys add theirs: ⌘⇧1 the S2 display route, ⌘⇧2 the S3
     /// app-picker route (the window under the pointer highlights, a click
     /// captures that window, `Esc` cancels — the picker never in the pixels,
-    /// the same tail every capture runs), ⌃⇧3 the ⇧S area gesture armed from
+    /// the same tail every capture runs), ⌘⇧4 the ⇧S area gesture armed from
     /// outside the overlay, whose delivery ends the session it armed (S5).
     /// Internal (not private) so the handler-map tests build the same map
     /// against a real OverlayController and drive the routing instead of

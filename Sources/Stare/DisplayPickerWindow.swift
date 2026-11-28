@@ -241,7 +241,11 @@ final class DisplayPickerController {
 
     /// The click path — and the test path. Closes the picker FIRST, so the
     /// fresh capture the selection runs never sees this picker, then hands
-    /// the display id to the capture seam.
+    /// the display id to the capture seam. The same closing rule holds when
+    /// the capture is later refused by the "already showing" rule (R3-001):
+    /// the click said what it wanted, the refusal is surfaced, and no picker
+    /// is ever left floating over a live surface — its controller reference
+    /// was dropped with the close, so no stale pointer survives either.
     func choose(displayID: CGDirectDisplayID) {
         guard !isClosed else { return }
         close()
