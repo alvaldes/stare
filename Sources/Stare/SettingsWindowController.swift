@@ -9,6 +9,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model: PreferencesModel
     private let permissionProbe: PermissionProbe
+    /// Reopens the setup guide from Settings — the one route left to it once
+    /// the menu stopped carrying a first-run tour. Supplied by the app
+    /// delegate, which owns the guide and its first-run flag.
+    private let onShowGuide: () -> Void
 
     /// The title the window carries. Owned by the capture filter (`ScreenContent`,
     /// S8), whose exclusion keys on the title the window server reports for the
@@ -47,9 +51,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         aboveOverlay ? overlaySurfaceLevel : .normal
     }
 
-    init(model: PreferencesModel, permission: ScreenRecordingPermission) {
+    init(
+        model: PreferencesModel,
+        permission: ScreenRecordingPermission,
+        onShowGuide: @escaping () -> Void = {}
+    ) {
         self.model = model
         self.permissionProbe = PermissionProbe(permission: permission)
+        self.onShowGuide = onShowGuide
         super.init()
     }
 
@@ -204,7 +213,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingView(rootView: SettingsView(
             model: model,
             permission: permissionProbe,
-            minimumContentSize: Self.minimumContentSize
+            minimumContentSize: Self.minimumContentSize,
+            onShowGuide: onShowGuide
         ))
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]

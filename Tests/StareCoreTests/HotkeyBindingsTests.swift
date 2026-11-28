@@ -131,7 +131,7 @@ final class HotkeyBindingsTests: XCTestCase {
     }
 
     func testTheCaptureHotkeysDoNotCollideWithTheExistingDefaults() {
-        // ⌥⇧A/M/P/W/I and ⌥⇧O (the fixed one) versus ⌘⇧1/2/4: every default is
+        // ⌥⇧A/M/P/W/I and ⌘⇧0 (the fixed one) versus ⌘⇧1/2/4: every default is
         // pairwise distinct, so the standard map stays conflict-free.
         let values = HotkeyAction.allCases.map { HotkeyBindings.standard[$0] }
         XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)

@@ -6,7 +6,7 @@ import XCTest
 /// observations become the clipboard string, the plan for the selection
 /// (stray click dismissed, oversize downscaled), the crop of a screen
 /// selection into display pixels, the user-facing copy, and the fixed
-/// `⌥⇧O` binding's freedom from every other shortcut.
+/// `⌘⇧0` binding's freedom from every other shortcut.
 final class TextRecognitionTests: XCTestCase {
     private func observation(
         _ payload: String,
@@ -138,15 +138,20 @@ final class TextRecognitionTests: XCTestCase {
     // MARK: - The fixed shortcut is free
 
     func testTheOcrShortcutDoesNotCollideWithAnyOtherShortcut() {
-        // ⌥⇧O became fixed for real; the pin's ⌥⇧L is gone (T4 pin fix, and
-        // its dead constants removed in the T5 follow-up), so ⌥⇧L is free —
-        // and must stay that way if it ever comes back.
+        // ⌘⇧0 is fixed for real and sits beside the three ⌘⇧ captures, so the
+        // neighbours are part of what it must stay clear of. The pin's ⌥⇧L is
+        // gone (T4 pin fix, and its dead constants removed in the T5
+        // follow-up), so ⌥⇧L is free — and must stay that way if it ever comes
+        // back.
         let taken: [HotkeyBinding] = [
             HotkeyAction.drawOverlay.defaultBinding, // ⌥⇧A
             HotkeyAction.pointerHighlight.defaultBinding, // ⌥⇧M
             HotkeyAction.pin.defaultBinding, // ⌥⇧P
             HotkeyAction.whiteboard.defaultBinding, // ⌥⇧W
             HotkeyAction.captureHistory.defaultBinding, // ⌥⇧I
+            HotkeyAction.captureFullDisplay.defaultBinding, // ⌘⇧1
+            HotkeyAction.captureApp.defaultBinding, // ⌘⇧2
+            HotkeyAction.captureArea.defaultBinding, // ⌘⇧4
             HotkeyBinding(key: .s, modifiers: [.option]), // ⌥S
             HotkeyBinding(key: .s, modifiers: [.shift]), // ⇧S
             HotkeyBinding(key: .s, modifiers: [.option, .shift]), // ⌥⇧S
@@ -154,12 +159,12 @@ final class TextRecognitionTests: XCTestCase {
         ]
         XCTAssertFalse(
             taken.contains(TextRecognitionHotkeyDefaults.binding),
-            "⌥⇧O must stay free for OCR")
+            "⌘⇧0 must stay free for OCR")
         XCTAssertFalse(
             taken.contains(HotkeyBinding(key: .l, modifiers: [.option, .shift])),
             "⌥⇧L stays free: the pin's lock is the 🔒 control, the shortcut exists no more")
-        XCTAssertEqual(TextRecognitionHotkeyDefaults.displayName, "⌥⇧O")
-        XCTAssertEqual(TextRecognitionHotkeyDefaults.binding, HotkeyBinding(key: .o, modifiers: [.option, .shift]))
+        XCTAssertEqual(TextRecognitionHotkeyDefaults.displayName, "⌘⇧0")
+        XCTAssertEqual(TextRecognitionHotkeyDefaults.binding, HotkeyBinding(key: .zero, modifiers: [.command, .shift]))
     }
 
     // MARK: - The surface state machine

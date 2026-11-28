@@ -109,22 +109,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Settings shell now observes the single preferences owner and the
     /// shared permission model directly (T6 slice 2); it no longer goes
     /// through the overlay editor's mirrored state.
-    @MainActor private lazy var settings = SettingsWindowController(
+    @MainActor private lazy var settings: SettingsWindowController = SettingsWindowController(
         model: preferences,
-        permission: screenRecording
+        permission: screenRecording,
+        // The setup guide lost its menu entry (the menu carries commands, not
+        // a first-run tour), so Settings is where it reopens from.
+        onShowGuide: { [weak self] in self?.onboarding.show() }
     )
     /// One permission model for the whole app; the onboarding guide drives it.
     @MainActor private lazy var screenRecording = ScreenRecordingPermission(
         client: SystemScreenRecordingClient(captureService: captureService)
     )
-    /// The OCR/QR gesture (T5/S7): ⌥⇧O, its own selection surface, on-device
+    /// The OCR/QR gesture (T5/S7): ⌘⇧0, its own selection surface, on-device
     /// Vision, clipboard copy. Works with no drawing session; the recogniser
     /// reuses the capture service's permission preflight so the gesture never
     /// prompts mid-way.
     @MainActor private lazy var recognitionFlow = TextRecognitionFlow(
         client: TextRecognitionClient(captureService: captureService)
     )
-    @MainActor private lazy var onboarding = OnboardingWindowController(
+    @MainActor private lazy var onboarding: OnboardingWindowController = OnboardingWindowController(
         permission: screenRecording,
         onDismissOverlay: { [weak self] in
             guard let self else { return }
@@ -166,21 +169,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onDraw: { [weak self] in self?.overlay.toggle() },
             onClear: { [weak self] in self?.overlay.clearAll() },
             onPointerToggle: { [weak self] in self?.overlay.togglePointer() },
-            onPinToggle: { [weak self] in self?.overlay.togglePin() },
             onBoardToggle: { [weak self] in self?.overlay.toggleBoard() },
             onOpenSettings: { [weak self] in self?.settings.show() },
-            onOpenOnboarding: { [weak self] in self?.onboarding.show() },
             onRecognizeText: { [weak self] in self?.recognitionFlow.begin() },
-            isPinned: { [weak self] in self?.overlay.isPinned ?? false },
-            // Whiteboard page actions (T12/S9): the enablement queries and the
-            // actions all route through the controller to the display under
-            // the pointer.
-            isBoardOpen: { [weak self] in self?.overlay.isBoardActive ?? false },
-            boardPageState: { [weak self] in self?.overlay.boardPageState },
-            onDeleteBoardPage: { [weak self] in self?.overlay.deleteBoardPage() },
-            onMoveBoardPageLeft: { [weak self] in self?.overlay.moveBoardPageLeft() },
-            onMoveBoardPageRight: { [weak self] in self?.overlay.moveBoardPageRight() },
-            onResetBoardPan: { [weak self] in self?.overlay.resetBoardPan() }
+            // The three captures run the same routes their hotkeys run
+            // (`hotkeyHandlers`), so the menu and the keyboard never diverge.
+            onCaptureFullDisplay: { [weak self] in self?.overlay.captureFullDisplayFromShortcut() },
+            onCaptureApp: { [weak self] in self?.overlay.captureAppFromShortcut() },
+            onCaptureArea: { [weak self] in self?.overlay.beginAreaCaptureFromShortcut() },
+            // The menu draws each shortcut as a key equivalent, so it reads the
+            // binding that is live instead of a string.
+            hotkeyBinding: { [weak self] action in
+                self?.preferences.hotkeys[action] ?? action.defaultBinding
+            }
         )
 
         registerGlobalHotkeys(from: preferences.hotkeys)
@@ -411,8 +412,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.saveSession()
     }
 
-    /// Marks the guide as seen, once. Idempotent, so reopening it from the
-    /// menu never flips the flag (S3); writing through the preferences model
+    /// Marks the guide as seen, once. Idempotent, so reopening it from Settings
+    /// never flips the flag (S3); writing through the preferences model
     /// also carries the legacy per-key migration into the blob on the first
     /// save.
     @MainActor

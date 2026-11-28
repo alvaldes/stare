@@ -278,7 +278,7 @@ final class TextSelectionWindowTests: XCTestCase {
             XCTAssertTrue(window.isDismissed)
             XCTAssertTrue(sameCursor(NSCursor.current, baseline), "the idle timeout restores the previous cursor")
         }
-        // A second ⌥⇧O while the surface is up: a visible cancel.
+        // A second ⌘⇧0 while the surface is up: a visible cancel.
         do {
             let window = makeWindow(pointerFrame: frame)
             let baseline = NSCursor.current

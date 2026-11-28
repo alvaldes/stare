@@ -9,75 +9,51 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let onDraw: () -> Void
     private let onClear: () -> Void
     private let onPointerToggle: () -> Void
-    private let onPinToggle: () -> Void
     private let onBoardToggle: () -> Void
     private let onOpenSettings: () -> Void
-    /// The fixed ⌥⇧O gesture (T5/S7): drag an area, recognise its text and
+    /// The three captures that need no mode (capture-hotkeys S1–S6): the same
+    /// routes the ⌘⇧1 / ⌘⇧2 / ⌘⇧4 hotkeys run, reached from the menu.
+    private let onCaptureFullDisplay: () -> Void
+    private let onCaptureApp: () -> Void
+    private let onCaptureArea: () -> Void
+    /// The fixed ⌘⇧0 gesture (T5/S7): drag an area, recognise its text and
     /// QR payload on device, copy the result. No Settings pane, like the
     /// pinned image's fixed shortcuts.
     private let onRecognizeText: () -> Void
-    /// Reopens the setup guide at any time; it must not reset the first-run
-    /// flag, which the caller guarantees (S3).
-    private let onOpenOnboarding: () -> Void
-    /// Asked when the menu opens, so a checkmark never shows a stale pin state.
-    private let isPinned: () -> Bool
-    /// Whiteboard page state for the page actions' enablement (T12/S9): nil
-    /// when the board is closed, otherwise (current, total) of the display the
-    /// pointer is on.
-    private let isBoardOpen: () -> Bool
-    private let boardPageState: () -> (current: Int, total: Int)?
-    private let onDeleteBoardPage: () -> Void
-    private let onMoveBoardPageLeft: () -> Void
-    private let onMoveBoardPageRight: () -> Void
-    private let onResetBoardPan: () -> Void
-    private let pointerItem = NSMenuItem(title: "Pointer Highlight  ⌥⇧M", action: nil, keyEquivalent: "")
-    private let pinItem = NSMenuItem(title: "Pin Drawing  ⌥⇧P", action: nil, keyEquivalent: "")
-    // The pinned image (T4/S6): floats the session's latest capture as a
-    // borderless always-on-top window. Its own action, never the drawing pin.
-    private let pinImageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// The binding each command answers to right now. The menu shows it as a
+    /// key equivalent, and it is re-read on every open, so a shortcut rebound
+    /// in Settings reaches the menu without a relaunch.
+    private let hotkeyBinding: (HotkeyAction) -> HotkeyBinding
     /// The one fixed global registration of the OCR/QR gesture (T5/S7):
-    /// ⌥⇧O opens its own selection surface, never the drawing overlay.
+    /// ⌘⇧0 opens its own selection surface, never the drawing overlay.
     private var recognitionHotkey: GlobalHotkey?
-    // Whiteboard page actions (T12/S9): their shortcuts exist in the board view
-    // itself; the menu items carry the same keys and are enabled only when the
-    // action can apply.
-    private let deletePageItem = NSMenuItem(title: "Delete Page", action: nil, keyEquivalent: "")
-    private let movePageLeftItem = NSMenuItem(title: "Move Page Left", action: nil, keyEquivalent: "")
-    private let movePageRightItem = NSMenuItem(title: "Move Page Right", action: nil, keyEquivalent: "")
-    private let resetPanItem = NSMenuItem(title: "Reset Pan", action: nil, keyEquivalent: "")
+    /// The menu's rows mapped onto AppKit items: one lookup by command, built
+    /// once from `StatusBarMenuSpec`, which owns the order, the titles and the
+    /// shortcuts.
+    private var items: [StatusBarMenuItem.Command: NSMenuItem] = [:]
 
     init(
         onDraw: @escaping () -> Void,
         onClear: @escaping () -> Void,
         onPointerToggle: @escaping () -> Void,
-        onPinToggle: @escaping () -> Void,
         onBoardToggle: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
-        onOpenOnboarding: @escaping () -> Void,
         onRecognizeText: @escaping () -> Void = {},
-        isPinned: @escaping () -> Bool,
-        isBoardOpen: @escaping () -> Bool = { false },
-        boardPageState: @escaping () -> (current: Int, total: Int)? = { nil },
-        onDeleteBoardPage: @escaping () -> Void = {},
-        onMoveBoardPageLeft: @escaping () -> Void = {},
-        onMoveBoardPageRight: @escaping () -> Void = {},
-        onResetBoardPan: @escaping () -> Void = {}
+        onCaptureFullDisplay: @escaping () -> Void = {},
+        onCaptureApp: @escaping () -> Void = {},
+        onCaptureArea: @escaping () -> Void = {},
+        hotkeyBinding: @escaping (HotkeyAction) -> HotkeyBinding = { $0.defaultBinding }
     ) {
         self.onDraw = onDraw
         self.onClear = onClear
         self.onPointerToggle = onPointerToggle
-        self.onPinToggle = onPinToggle
         self.onBoardToggle = onBoardToggle
         self.onOpenSettings = onOpenSettings
-        self.onOpenOnboarding = onOpenOnboarding
         self.onRecognizeText = onRecognizeText
-        self.isPinned = isPinned
-        self.isBoardOpen = isBoardOpen
-        self.boardPageState = boardPageState
-        self.onDeleteBoardPage = onDeleteBoardPage
-        self.onMoveBoardPageLeft = onMoveBoardPageLeft
-        self.onMoveBoardPageRight = onMoveBoardPageRight
-        self.onResetBoardPan = onResetBoardPan
+        self.onCaptureFullDisplay = onCaptureFullDisplay
+        self.onCaptureApp = onCaptureApp
+        self.onCaptureArea = onCaptureArea
+        self.hotkeyBinding = hotkeyBinding
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
@@ -86,44 +62,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             button.image?.isTemplate = true
         }
 
-        let menu = NSMenu()
-        menu.addItem(menuItem(title: "Draw Over Screen  ⌥⇧A", action: #selector(draw)))
-
-        pointerItem.action = #selector(togglePointer)
-        pointerItem.target = self
-        menu.addItem(pointerItem)
-
-        pinItem.action = #selector(togglePin)
-        pinItem.target = self
-        menu.addItem(pinItem)
-
-        pinImageItem.title = "Pin Image"
-        pinImageItem.action = #selector(pinImage)
-        pinImageItem.target = self
-        menu.addItem(pinImageItem)
-
-        menu.addItem(menuItem(
-            title: "Recognise Text  \(TextRecognitionHotkeyDefaults.displayName)",
-            action: #selector(recogniseText)
-        ))
-
-        menu.addItem(menuItem(title: "Whiteboard  \(HotkeyDefaults.whiteboardDisplayName)", action: #selector(toggleBoard)))
-
-        // Page actions (T12/S9): the equivalent draws the same shortcut the
-        // board view itself answers to. The Delete key press delivers
-        // "\u{7F}" (keyCode 51) — a "\u{8}" binding never fires, which the
-        // selftest's menu-key probe proves with a synthetic key event.
-        menu.addItem(pageItem(deletePageItem, key: "\u{7F}", modifiers: .command, action: #selector(deleteBoardPage)))
-        menu.addItem(pageItem(movePageLeftItem, key: "\u{F702}", modifiers: .option, action: #selector(moveBoardPageLeft)))
-        menu.addItem(pageItem(movePageRightItem, key: "\u{F703}", modifiers: .option, action: #selector(moveBoardPageRight)))
-        menu.addItem(pageItem(resetPanItem, key: "0", modifiers: .command, action: #selector(resetBoardPan)))
-
-        menu.addItem(menuItem(title: "Clear Drawing", action: #selector(clear)))
-        menu.addItem(.separator())
-        menu.addItem(menuItem(title: "Setup Guide…", action: #selector(openOnboarding)))
-        menu.addItem(menuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
-        menu.addItem(.separator())
-        menu.addItem(menuItem(title: "Quit Stare", action: #selector(quit), keyEquivalent: "q"))
+        let menu = buildMenu()
         menu.delegate = self
         statusItem.menu = menu
 
@@ -159,7 +98,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     /// Registers the OCR/QR gesture's one fixed shortcut (T5/S7). It sits
     /// outside the remappable four-action map by decision — no new Settings
     /// pane — registering directly through `GlobalHotkey`, exactly the way
-    /// the pinned image's fixed shortcut does. ⌥⇧O was reserved for this
+    /// the pinned image's fixed shortcut does. ⌘⇧0 was reserved for this
     /// feature by contract and is pinned free
     /// against every other shortcut in the collision test. A refused
     /// registration is logged and leaves the app without that shortcut
@@ -171,62 +110,62 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         Diag.log("text recognition hotkey armed count=\(recognitionHotkey == nil ? 0 : 1)")
     }
 
-    /// The pin is toggled from the menu, so the checkmark is read when
-    /// the menu opens instead of being kept in sync by hand.
+    /// The shortcuts are re-read when the menu opens: they are rebindable, and a
+    /// menu that showed the launch-time binding would lie after a rebind.
     func menuWillOpen(_ menu: NSMenu) {
-        pinItem.state = isPinned() ? .on : .off
+        refreshShortcuts()
     }
 
-    /// The page actions only make sense while the board is open, and only
-    /// where they can apply: delete is refused on the last remaining page and
-    /// a move is refused at the ends, so those cases stay disabled.
-    /// The pin action only makes sense with something captured this session.
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        switch menuItem {
-        case pinImageItem:
-            return !CaptureHistory.shared.entries.isEmpty
-        case deletePageItem:
-            return isBoardOpen() && (boardPageState()?.total ?? 1) > 1
-        case movePageLeftItem:
-            return boardPageState().map { $0.current > 1 } ?? false
-        case movePageRightItem:
-            return boardPageState().map { $0.current < $0.total } ?? false
-        case resetPanItem:
-            return boardPageState() != nil
-        default:
-            return true
+    /// Maps `StatusBarMenuSpec`'s rows onto the menu: one item per row, one
+    /// selector per command, and every shortcut a real key equivalent so
+    /// AppKit draws it right-aligned the way `Delete Page`'s `⌘⌫` reads.
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        for row in StatusBarMenuSpec.rows(hotkeys: hotkeyBinding) {
+            switch row {
+            case .separator:
+                menu.addItem(.separator())
+            case .item(let spec):
+                let item = NSMenuItem(
+                    title: spec.title,
+                    action: Self.selector(for: spec.command),
+                    keyEquivalent: spec.keyEquivalent
+                )
+                item.keyEquivalentModifierMask = spec.modifiers
+                item.target = self
+                items[spec.command] = item
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    /// Re-applies the current rows to the items already on screen, so the
+    /// shortcut a row draws is the one that is live.
+    private func refreshShortcuts() {
+        for row in StatusBarMenuSpec.rows(hotkeys: hotkeyBinding) {
+            guard case .item(let spec) = row, let item = items[spec.command] else { continue }
+            item.title = spec.title
+            item.keyEquivalent = spec.keyEquivalent
+            item.keyEquivalentModifierMask = spec.modifiers
         }
     }
 
-    /// Wires a page item's key equivalent, target and action once, at build
-    /// time. The target is the controller, so `validateMenuItem` sees the
-    /// enablement queries.
-    private func pageItem(
-        _ item: NSMenuItem,
-        key: String,
-        modifiers: NSEvent.ModifierFlags,
-        action: Selector
-    ) -> NSMenuItem {
-        item.keyEquivalent = key
-        item.keyEquivalentModifierMask = modifiers
-        item.target = self
-        item.action = action
-        return item
-    }
-
-    @objc private func deleteBoardPage() { onDeleteBoardPage() }
-    @objc private func moveBoardPageLeft() { onMoveBoardPageLeft() }
-    @objc private func moveBoardPageRight() { onMoveBoardPageRight() }
-    @objc private func resetBoardPan() { onResetBoardPan() }
-
-    private func menuItem(
-        title: String,
-        action: Selector,
-        keyEquivalent: String = ""
-    ) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
-        item.target = self
-        return item
+    /// The selector each command is wired to, always with this controller as
+    /// the target.
+    private static func selector(for command: StatusBarMenuItem.Command) -> Selector {
+        switch command {
+        case .draw: #selector(StatusBarController.draw)
+        case .pointerHighlight: #selector(StatusBarController.togglePointer)
+        case .whiteboard: #selector(StatusBarController.toggleBoard)
+        case .captureDisplay: #selector(StatusBarController.captureFullDisplay)
+        case .captureApp: #selector(StatusBarController.captureApp)
+        case .captureArea: #selector(StatusBarController.captureArea)
+        case .recogniseText: #selector(StatusBarController.recogniseText)
+        case .clearDrawing: #selector(StatusBarController.clear)
+        case .settings: #selector(StatusBarController.openSettings)
+        case .quit: #selector(StatusBarController.quit)
+        }
     }
 
     /// The status item's canvas side, in points — one of the two named constants
@@ -365,21 +304,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func draw() { onDraw() }
     @objc private func clear() { onClear() }
     @objc private func togglePointer() { onPointerToggle() }
-    @objc private func togglePin() { onPinToggle() }
-    /// T4/S6: pins the session's latest capture as a floating image — and
-    /// takes the frontmost pin down again on the next press, so the
-    /// keyboard can never stack what it cannot dismiss. The menu and the
-    /// ⌥⇧I hotkey run the same path.
-    @objc private func pinImage() {
-        PinnedImageCoordinator.shared.togglePin(from: CaptureHistory.shared)
-    }
+    @objc private func captureFullDisplay() { onCaptureFullDisplay() }
+    @objc private func captureApp() { onCaptureApp() }
+    @objc private func captureArea() { onCaptureArea() }
 
-    /// T5/S7: the menu entry runs the same gesture the ⌥⇧O hotkey does.
+    /// T5/S7: the menu entry runs the same gesture the ⌘⇧0 hotkey does.
     @objc private func recogniseText() {
         onRecognizeText()
     }
     @objc private func toggleBoard() { onBoardToggle() }
     @objc private func openSettings() { onOpenSettings() }
-    @objc private func openOnboarding() { onOpenOnboarding() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

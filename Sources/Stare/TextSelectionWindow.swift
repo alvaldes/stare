@@ -2,7 +2,7 @@ import AppKit
 import StareCore
 
 /// The OCR selection surface (T5/S7): its own lightweight window — a drag
-/// over the screen with nothing else attached — opened by the fixed ⌥⇧O
+/// over the screen with nothing else attached — opened by the fixed ⌘⇧0
 /// global shortcut. It is deliberately **not** the drawing overlay rewired:
 /// it owns no session, no toolbar and no marks, it never touches overlay
 /// state, and it lives and dies with one gesture.
@@ -500,7 +500,7 @@ final class TextRecognitionHintView: NSView {
     }
 }
 
-/// The gesture's owner (T5/S7): one ⌥⇧O press, one selection surface, one
+/// The gesture's owner (T5/S7): one ⌘⇧0 press, one selection surface, one
 /// recognition, one clipboard copy — everything else the user did before and
 /// after is untouched. It works with no drawing session at all: no overlay is
 /// opened, and an overlay that happens to be open keeps exactly the state it

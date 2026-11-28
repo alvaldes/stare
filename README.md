@@ -79,7 +79,7 @@ notices the grant on its own, enables **Continue**, and Continue opens
 Settings. If macOS granted the permission but the running session cannot see
 it yet, the guide offers a **Restart Stare** button. Closing the guide without
 granting still marks it as seen — it never reopens by itself — and you can
-reopen it any time from the menu bar with **Setup Guide…**.
+reopen it any time from Settings → Permissions → **Open the Guide**.
 
 ## Every tool is one key away
 
@@ -90,7 +90,7 @@ reopen it any time from the menu bar with **Setup Guide…**.
 | `⌥⇧M` | Point at things with the pointer highlight |
 | `⌥⇧P` | Pin your marks so clicks pass through |
 | `⌥⇧I` | Open the capture history — pick one to copy it to the clipboard; with the whiteboard open, the pick pastes it onto the current page instead |
-| `⌥⇧O` | Recognise the text and QR code in an area you drag — on-device, straight to the clipboard; the screen dims the moment you press, the pointer becomes the same crosshair the area capture uses, and a magnifier follows the drag so the exact pixel edge is visible; `Esc` or a second press cancels it |
+| `⌘⇧0` | Recognise the text and QR code in an area you drag — on-device, straight to the clipboard; the screen dims the moment you press, the pointer becomes the same crosshair the area capture uses, and a magnifier follows the drag so the exact pixel edge is visible; `Esc` or a second press cancels it |
 | `⌘⇧1` | Capture a whole display without entering any mode: one display and it captures it straight away, several and every display is marked with a blue border, hovering one says “Click to capture” and a click captures that display. `Esc` cancels, and nothing from Stare is ever in the picture |
 | `⌘⇧2` | Capture one window: the pointer highlights the window under it and a click captures that one — only what is on screen can be chosen, and clicking where nothing is leaves the picker up. `Esc` cancels |
 | `⌘⇧4` | Drag an area to capture, exactly the gesture `⇧S` gives you inside drawing mode — frozen frame, magnifier, `Esc` to cancel — reached without entering the overlay first |
@@ -134,7 +134,7 @@ decides what sits on the bar and what hides behind the button.
 All of these — the eight global shortcuts and each tool's key — can be
 rebound in Settings. The card's own pin button is what floats a capture and
 keeps it on screen — press it again to take it down — while `⌥⇧I` opens the
-capture history and `⌥⇧O` recognises text and QR codes where you drag
+capture history and `⌘⇧0` recognises text and QR codes where you drag
 on-device.
 The pin's lock has no key: it is the 🔒 on the pin itself, which stays
 drawn and clickable even while locked. A fixed shortcut that cannot act

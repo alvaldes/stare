@@ -256,7 +256,7 @@ final class PinnedImageTests: XCTestCase {
         for action in HotkeyAction.allCases where action != .captureHistory {
             XCTAssertNotEqual(action.defaultBinding, optionShiftI)
         }
-        // ⌥⇧O stays reserved for the OCR gesture.
+        // ⌘⇧0 stays reserved for the OCR gesture.
         XCTAssertNotEqual(HotkeyAction.captureHistory.defaultBinding.key, .o)
     }
 }

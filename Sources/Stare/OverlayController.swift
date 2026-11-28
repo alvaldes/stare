@@ -2444,38 +2444,6 @@ final class OverlayController {
         state.whiteboardPage = (current: board.currentIndex + 1, total: board.count)
     }
 
-    // MARK: - Board page actions (T12/S9)
-
-    /// The current page and total of the display the pointer is on, nil when
-    /// the board is closed. The menu and the toolbar read this to enable and
-    /// disable the page actions.
-    var boardPageState: (current: Int, total: Int)? {
-        guard isBoardActive,
-              let view = boardCanvasUnderPointer()?.boardView else { return nil }
-        return (current: view.board.currentIndex + 1, total: view.board.count)
-    }
-
-    /// ⌘⌫ — deletes the current page on the display the pointer is on. Refused
-    /// while one page remains, so the board never goes empty.
-    func deleteBoardPage() {
-        boardCanvasUnderPointer()?.boardView?.deleteCurrentPage()
-    }
-
-    /// ⌥← — moves the current page one slot to the left.
-    func moveBoardPageLeft() {
-        boardCanvasUnderPointer()?.boardView?.moveCurrentPageLeft()
-    }
-
-    /// ⌥→ — moves the current page one slot to the right.
-    func moveBoardPageRight() {
-        boardCanvasUnderPointer()?.boardView?.moveCurrentPageRight()
-    }
-
-    /// ⌘0 — resets the current page's pan and zoom together (T5/S5).
-    func resetBoardPan() {
-        boardCanvasUnderPointer()?.boardView?.resetPageView()
-    }
-
     private func boardCanvasUnderPointer() -> DisplayCanvas? {
         let location = NSEvent.mouseLocation
         if let canvas = boardCanvases.values.first(where: { $0.panel.frame.contains(location) }) {

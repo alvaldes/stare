@@ -1883,8 +1883,11 @@ class OverlayView: NSView {
     /// Drawing mode is an invisible layer by design, so the first moment of the
     /// session needs a visible signal: a pill that names the way out.
     func showIntroHint() {
+        // The two shortcuts come from the bindings themselves, so this hint
+        // cannot drift from what the app answers to: `displayTitle` is the same
+        // ⌃⌥⇧⌘-ordered formatter Settings uses.
         showHint(
-            "Drawing · esc to clear · \(HotkeyDefaults.pinDisplayName) pin · \(HotkeyDefaults.displayName) exit",
+            "Drawing · esc to clear · \(HotkeyAction.pin.defaultBinding.displayTitle) pin · \(HotkeyAction.drawOverlay.defaultBinding.displayTitle) exit",
             seconds: 2.2
         )
     }

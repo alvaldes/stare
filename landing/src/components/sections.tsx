@@ -184,7 +184,7 @@ const faqs = [
   },
   {
     q: 'Can it copy the text on my screen?',
-    a: 'Yes. Press ⌥⇧O and drag over any text or QR code, and it lands on your clipboard as plain text. Recognition runs on your Mac, so nothing is uploaded.',
+    a: 'Yes. Press ⌘⇧0 and drag over any text or QR code, and it lands on your clipboard as plain text. Recognition runs on your Mac, so nothing is uploaded.',
   },
   {
     q: 'Can I try it before installing?',
