@@ -8,13 +8,13 @@ import Foundation
 /// (`Stare/TextRecognitionClient.swift`); nothing here runs a network call —
 /// Vision recognition is on-device by construction (S8).
 ///
-/// Nothing collides with anything else this app answers to. The pinned-image
-/// contract already reserved ⌥⇧O for OCR; this
-/// feature takes it, and the collision test in `TextRecognitionTests` pins
-/// that it stays free.
+/// Nothing collides with anything else this app answers to: `⌘⇧0` sits beside
+/// the three `⌘⇧` captures (`1`, `2`, `4`) and the three digits macOS keeps
+/// (`3`, `5`) it never touches, and the collision test in
+/// `TextRecognitionTests` pins that it stays free.
 public enum TextRecognitionHotkeyDefaults {
-    public static let binding = HotkeyBinding(key: .o, modifiers: [.option, .shift])
-    public static let displayName = "⌥⇧O"
+    public static let binding = HotkeyBinding(key: .zero, modifiers: [.command, .shift])
+    public static let displayName = "⌘⇧0"
 }
 
 /// One recognition observation: a text line or a QR payload, with the centre

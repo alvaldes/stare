@@ -144,15 +144,22 @@ struct SettingsView: View {
     /// the root lays out to the same number `contentMinSize` stops the drag at.
     let minimumContentSize: CGSize
 
+    /// Reopens the setup guide. Called from the Permissions pane, so the guide
+    /// stays reachable after the menu stopped offering it; the selftest renders
+    /// panes without one, which is why it defaults to nothing.
+    let onShowGuide: () -> Void
+
     init(
         model: PreferencesModel,
         permission: PermissionProbe,
         initialArea: SettingsArea = .general,
-        minimumContentSize: CGSize = SettingsWindowController.minimumContentSize
+        minimumContentSize: CGSize = SettingsWindowController.minimumContentSize,
+        onShowGuide: @escaping () -> Void = {}
     ) {
         self.model = model
         self.permission = permission
         self.minimumContentSize = minimumContentSize
+        self.onShowGuide = onShowGuide
         _area = State(initialValue: initialArea)
     }
 
@@ -173,7 +180,8 @@ struct SettingsView: View {
                     for: area,
                     width: cardsWidth(in: proxy.size.width),
                     model: model,
-                    permission: permission
+                    permission: permission,
+                    onShowGuide: onShowGuide
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -300,7 +308,8 @@ struct SettingsView: View {
         for area: SettingsArea,
         width: CGFloat,
         model: PreferencesModel,
-        permission: PermissionProbe
+        permission: PermissionProbe,
+        onShowGuide: @escaping () -> Void = {}
     ) -> some View {
         switch area {
         case .general: GeneralPane(model: model, cardsWidth: width)
@@ -312,7 +321,7 @@ struct SettingsView: View {
         case .capture: CapturePane(model: model, cardsWidth: width)
         case .history: HistoryPane(model: model)
         case .whiteboard: WhiteboardPane(model: model, cardsWidth: width)
-        case .permissions: PermissionsPane(permission: permission)
+        case .permissions: PermissionsPane(permission: permission, onShowGuide: onShowGuide)
         case .about: AboutPane()
         }
     }
@@ -1281,6 +1290,9 @@ private struct ShortcutsPane: View {
         case .pin: "Keeps the drawing on screen while you work in other apps."
         case .whiteboard: "Opens the opaque whiteboard."
         case .captureHistory: "Opens the capture history; picking one copies it to the clipboard."
+        case .captureFullDisplay: "Captures a whole display in one press, without entering drawing."
+        case .captureApp: "Captures the front window of the app on screen."
+        case .captureArea: "Frames an area with a drag, like drawing's ⇧S; Esc cancels."
         }
     }
 }
@@ -2056,6 +2068,7 @@ private struct WhiteboardPane: View {
 /// model and the T5 client.
 private struct PermissionsPane: View {
     @ObservedObject var permission: PermissionProbe
+    let onShowGuide: () -> Void
 
     var body: some View {
         SettingsPane(title: "Permissions", subtitle: "What Stare needs from macOS.") {
@@ -2082,6 +2095,18 @@ private struct PermissionsPane: View {
                     }
                 }
                 .onAppear { permission.refresh() }
+            }
+            .settingsSingleColumn()
+
+            // The guide's only home now that the menu does not carry it: the
+            // first-run tour of what Stare does, the shortcuts it uses and the
+            // grant above.
+            SettingsCard(title: "Setup Guide", symbol: "sparkles") {
+                SettingRow(
+                    title: "Show the guide again",
+                    detail: "The first-run tour: what Stare does, the shortcuts it uses and the Screen Recording grant.",
+                    content: Button("Open the Guide") { onShowGuide() }
+                )
             }
             .settingsSingleColumn()
         }

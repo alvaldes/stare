@@ -88,7 +88,7 @@ function SceneHistory() {
   )
 }
 
-/** ⌥⇧O: a drag over text, a scan line, and plain text on the clipboard. */
+/** ⌘⇧0: a drag over text, a scan line, and plain text on the clipboard. */
 function SceneText() {
   return (
     <svg viewBox="0 0 320 180" class="step-anim block w-full" aria-hidden="true">
@@ -187,7 +187,7 @@ const cards: { scene: () => Child; keys?: string; title: string; body: Child }[]
   },
   {
     scene: SceneText,
-    keys: '⌥⇧O',
+    keys: '⌘⇧0',
     title: 'Copy the text, not a picture',
     body: 'Drag over any text or QR code and it lands on your clipboard as plain text. Recognition runs on your Mac.',
   },

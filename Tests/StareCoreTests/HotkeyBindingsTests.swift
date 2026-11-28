@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import XCTest
 
@@ -18,13 +19,29 @@ final class HotkeyBindingsTests: XCTestCase {
     // MARK: Carbon flags
 
     func testCarbonFlagsMatchTheCarbonConstants() {
-        // EventModifiers constants: cmdKey 4096, optionKey 2048,
-        // controlKey 16384, shiftKey 512.
-        XCTAssertEqual(HotkeyModifiers.command.carbonFlags, 4096)
-        XCTAssertEqual(HotkeyModifiers.option.carbonFlags, 2048)
-        XCTAssertEqual(HotkeyModifiers.control.carbonFlags, 16384)
-        XCTAssertEqual(HotkeyModifiers.shift.carbonFlags, 512)
-        XCTAssertEqual(HotkeyModifiers([.option, .shift]).carbonFlags, 2048 + 512)
+        // Compared against Carbon itself, never against literals: an earlier
+        // version of this test pinned 4096 for command and 16384 for control,
+        // which are `controlKey` and `rightOptionKey` — so `⌘⇧1` was registered
+        // as `⌃⇧1` and pressing the shortcut the app advertised did nothing.
+        // The constants are the only authority here.
+        XCTAssertEqual(UInt32(cmdKey), 256)
+        XCTAssertEqual(UInt32(shiftKey), 512)
+        XCTAssertEqual(UInt32(optionKey), 2048)
+        XCTAssertEqual(UInt32(controlKey), 4096)
+
+        XCTAssertEqual(HotkeyModifiers.command.carbonFlags, UInt32(cmdKey))
+        XCTAssertEqual(HotkeyModifiers.option.carbonFlags, UInt32(optionKey))
+        XCTAssertEqual(HotkeyModifiers.control.carbonFlags, UInt32(controlKey))
+        XCTAssertEqual(HotkeyModifiers.shift.carbonFlags, UInt32(shiftKey))
+        XCTAssertEqual(
+            HotkeyModifiers([.option, .shift]).carbonFlags,
+            UInt32(optionKey | shiftKey)
+        )
+        // The three capture shortcuts travel as exactly what the pane says.
+        XCTAssertEqual(
+            HotkeyModifiers([.command, .shift]).carbonFlags,
+            UInt32(cmdKey | shiftKey)
+        )
     }
 
     // MARK: Virtual key codes
@@ -65,7 +82,10 @@ final class HotkeyBindingsTests: XCTestCase {
     }
 
     func testEveryActionIsPresentInStandard() {
-        XCTAssertEqual(HotkeyAction.allCases.count, 5)
+        // T2 (capture-hotkeys): the five original actions plus the three capture
+        // hotkeys — the count is pinned on purpose, so a silently dropped or
+        // silently added action fails here.
+        XCTAssertEqual(HotkeyAction.allCases.count, 8)
         for action in HotkeyAction.allCases {
             XCTAssertEqual(HotkeyBindings.standard[action], action.defaultBinding)
             XCTAssertFalse(action.title.isEmpty)
@@ -85,6 +105,112 @@ final class HotkeyBindingsTests: XCTestCase {
         // a pairwise distinct binding.
         let values = HotkeyAction.allCases.map { standard[$0] }
         XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)
+    }
+
+    // MARK: The capture hotkeys (T2/capture-hotkeys S1, S4)
+
+    func testCaptureHotkeysDefaultToCommandShift124() {
+        // L14: the owner asked for ⌘⇧ digits, keeping off ⌘⇧3 because macOS's
+        // own full-screen shortcut owns it. ⌘⇧4 is macOS's area shortcut, so it
+        // is the one that may be refused at registration — a refusal leaves the
+        // previous binding live and says so in Settings, and all three stay
+        // rebindable.
+        let standard = HotkeyBindings.standard
+        let commandShift: HotkeyModifiers = [.command, .shift]
+
+        XCTAssertEqual(standard[.captureFullDisplay], HotkeyBinding(key: .one, modifiers: commandShift))
+        XCTAssertEqual(standard[.captureApp], HotkeyBinding(key: .two, modifiers: commandShift))
+        XCTAssertEqual(standard[.captureArea], HotkeyBinding(key: .four, modifiers: commandShift))
+
+        // The exact registration data, by value: the ANSI digit codes and the
+        // Carbon cmdKey + shiftKey flags.
+        XCTAssertEqual(HotkeyAction.captureFullDisplay.defaultBinding.key.keyCode, 18)
+        XCTAssertEqual(HotkeyAction.captureApp.defaultBinding.key.keyCode, 19)
+        XCTAssertEqual(HotkeyAction.captureArea.defaultBinding.key.keyCode, 21)
+        XCTAssertEqual(commandShift.carbonFlags, UInt32(cmdKey | shiftKey))
+    }
+
+    func testTheCaptureHotkeysDoNotCollideWithTheExistingDefaults() {
+        // ⌥⇧A/M/P/W/I and ⌘⇧0 (the fixed one) versus ⌘⇧1/2/4: every default is
+        // pairwise distinct, so the standard map stays conflict-free.
+        let values = HotkeyAction.allCases.map { HotkeyBindings.standard[$0] }
+        XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)
+    }
+
+    func testAnOldStoredBlobBeforeTheCaptureHotkeysYieldsTheNewDefaults() throws {
+        // A preferences blob written before the three capture actions existed:
+        // exactly the pre-capture five keys. Lenient decoding must give the
+        // new actions their defaults, never drop them.
+        let json = """
+        {
+          "drawOverlay": {"key": "a", "modifiers": 10},
+          "pointerHighlight": {"key": "m", "modifiers": 10},
+          "pin": {"key": "p", "modifiers": 10},
+          "whiteboard": {"key": "w", "modifiers": 10},
+          "captureHistory": {"key": "i", "modifiers": 10}
+        }
+        """
+        let decoded = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded[.captureFullDisplay], HotkeyAction.captureFullDisplay.defaultBinding)
+        XCTAssertEqual(decoded[.captureApp], HotkeyAction.captureApp.defaultBinding)
+        XCTAssertEqual(decoded[.captureArea], HotkeyAction.captureArea.defaultBinding)
+    }
+
+    // MARK: Migrating a replaced shipped default
+
+    func testAStoredBlobCarryingTheReplacedControlShiftDefaultsIsMigratedToTheShippedCommandShift() throws {
+        // The exact document an install that ran the build before the ⌘⇧ change
+        // saved: modifiers 12 is control + shift, keys 1 / 2 / 3. The shipped
+        // defaults became ⌘⇧1 / ⌘⇧2 / ⌘⇧4, so a stored entry that merely repeats
+        // the replaced default must follow it instead of preserving it — that is
+        // why the three shortcuts looked dead on that install.
+        let json = """
+        {
+          "drawOverlay": {"key": "a", "modifiers": 10},
+          "pointerHighlight": {"key": "m", "modifiers": 10},
+          "pin": {"key": "p", "modifiers": 10},
+          "whiteboard": {"key": "w", "modifiers": 10},
+          "captureHistory": {"key": "i", "modifiers": 10},
+          "captureFullDisplay": {"key": "1", "modifiers": 12},
+          "captureApp": {"key": "2", "modifiers": 12},
+          "captureArea": {"key": "3", "modifiers": 12}
+        }
+        """
+        let decoded = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded[.captureFullDisplay], HotkeyBinding(key: .one, modifiers: [.command, .shift]))
+        XCTAssertEqual(decoded[.captureApp], HotkeyBinding(key: .two, modifiers: [.command, .shift]))
+        XCTAssertEqual(decoded[.captureArea], HotkeyBinding(key: .four, modifiers: [.command, .shift]))
+        // The actions whose default never changed keep their stored values.
+        XCTAssertEqual(decoded[.drawOverlay], HotkeyBinding(key: .a, modifiers: [.option, .shift]))
+        XCTAssertEqual(decoded[.captureHistory], HotkeyBinding(key: .i, modifiers: [.option, .shift]))
+    }
+
+    func testAReconciledBlobKeepsADeliberateRebindToTheOldCombination() throws {
+        // The migration runs once. A map written after it — here with the user
+        // deliberately putting the area shortcut back on ⌃⇧3 — is left alone,
+        // so rebinding to an old default still means what it says.
+        var bindings = HotkeyBindings.standard
+        let oldArea = HotkeyBinding(key: .three, modifiers: [.control, .shift])
+        XCTAssertTrue(bindings.assigning(oldArea, to: .captureArea).isOk)
+
+        let data = try JSONEncoder().encode(bindings)
+        let decoded = try JSONDecoder().decode(HotkeyBindings.self, from: data)
+
+        XCTAssertEqual(decoded[.captureArea], oldArea)
+    }
+
+    func testAStoredCaptureBindingThatWasNeverAShippedDefaultIsKept() throws {
+        // Only the exact replaced defaults migrate. A binding the owner chose
+        // himself — ⌃⇧9 was never shipped — survives the migration untouched.
+        let json = """
+        {"captureArea": {"key": "9", "modifiers": 12}}
+        """
+        let decoded = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+
+        XCTAssertEqual(decoded[.captureArea], HotkeyBinding(key: .nine, modifiers: [.control, .shift]))
+        XCTAssertEqual(decoded[.captureFullDisplay], HotkeyAction.captureFullDisplay.defaultBinding)
     }
 
     func testAnOldStoredBlobWithoutTheCaptureHistoryKeyDecodesWithTheDefault() throws {

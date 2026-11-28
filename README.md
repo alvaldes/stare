@@ -79,7 +79,7 @@ notices the grant on its own, enables **Continue**, and Continue opens
 Settings. If macOS granted the permission but the running session cannot see
 it yet, the guide offers a **Restart Stare** button. Closing the guide without
 granting still marks it as seen — it never reopens by itself — and you can
-reopen it any time from the menu bar with **Setup Guide…**.
+reopen it any time from Settings → Permissions → **Open the Guide**.
 
 ## Every tool is one key away
 
@@ -90,7 +90,10 @@ reopen it any time from the menu bar with **Setup Guide…**.
 | `⌥⇧M` | Point at things with the pointer highlight |
 | `⌥⇧P` | Pin your marks so clicks pass through |
 | `⌥⇧I` | Open the capture history — pick one to copy it to the clipboard; with the whiteboard open, the pick pastes it onto the current page instead |
-| `⌥⇧O` | Recognise the text and QR code in an area you drag — on-device, straight to the clipboard; the screen dims the moment you press, the pointer becomes the same crosshair the area capture uses, and a magnifier follows the drag so the exact pixel edge is visible; `Esc` or a second press cancels it |
+| `⌘⇧0` | Recognise the text and QR code in an area you drag — on-device, straight to the clipboard; the screen dims the moment you press, the pointer becomes the same crosshair the area capture uses, and a magnifier follows the drag so the exact pixel edge is visible; `Esc` or a second press cancels it |
+| `⌘⇧1` | Capture a whole display without entering any mode: one display and it captures it straight away, several and every display is marked with a blue border, hovering one says “Click to capture” and a click captures that display. `Esc` cancels, and nothing from Stare is ever in the picture |
+| `⌘⇧2` | Capture one window: the pointer highlights the window under it and a click captures that one — only what is on screen can be chosen, and clicking where nothing is leaves the picker up. `Esc` cancels |
+| `⌘⇧4` | Drag an area to capture, exactly the gesture `⇧S` gives you inside drawing mode — frozen frame, magnifier, `Esc` to cancel — reached without entering the overlay first |
 | `P` `H` `A` `L` `R` `O` | Pen, highlighter, arrow, line, rectangle, ellipse |
 | `T` `C` `B` `D` `F` `E` | Text, numbered step, blur, spotlight, laser, eraser |
 | `T` `C` `F` `B` `E` | Text, numbered step, laser, blur (hides content — pixelate instead, below), eraser |
@@ -118,6 +121,7 @@ decides what sits on the bar and what hides behind the button.
 | Drawing | The `⇧S` area capture remembers the last rectangle for the session: press `⇧S` again and the old area is already framed — `Return` captures it as is, dragging chooses a new one — and leaving the overlay forgets it |
 | Drawing | `Esc` clears the marks, and `⌘Z` brings back everything it cleared |
 | Drawing | `9` toggles whether the next rectangle or ellipse is drawn filled or as an outline, and `0` cycles the next arrow's head between the plain open head and a solid one — the style is a property of the mark, so each shape keeps whatever it was drawn with through undo, redo and the capture. The next text mark also starts with the style the last one was typed at (its size and ink) for the session, and leaving the overlay forgets it |
+| Drawing | `V` selects what you painted: drag the body to move it, a corner to **deform** it — each axis follows the pointer on its own, so you can squeeze it narrow, stretch it wide or pull it out of shape — and hold `⇧` while dragging a corner for the shape it had, the one uniform resize that keeps its proportions. The knob above the mark rotates it. A text mark's font follows its box width, so its height follows that width too: its text stretches and squeezes sideways instead of turning tall and thin |
 | Drawing | `D` arms the spotlight: drag a region and everything outside it dims — the region's ellipse stays clear and the dim fades away from it in one soft gradient, wider on a large region and tighter on a small one, settling at its deepest shade far from the light. While you are still dragging, the mark previews as a plain ellipse outline — the ellipse tool's own look, no dim on screen — and the dim paints the moment the mark is committed, so a capture always carries it. The spotlight is a mark like any other: undo, redo, the eraser, the pointer tool's move and the capture editor all treat it as one, it works on the whiteboard too, and it has no ink of its own — the number keys keep choosing inks while it is selected |
 | Whiteboard | `⌘←` `⌘→` change page (going past the last one adds a page) · `⌘B` flips the page between white and black · hold space and drag to pan (the pointer becomes a grabbing hand) · pinch, `⌘` + scroll or `⌘+`/`⌘−` zooms, `⌘0` resets pan and zoom |
 | Whiteboard | `S` captures the marks over the page colour, no Screen Recording needed · `Esc` closes the board and keeps the pages for the session |
@@ -127,10 +131,10 @@ decides what sits on the bar and what hides behind the button.
 | Capture history | Arrows move between captures · `↵` picks one (copies it to the clipboard) · `Esc` closes · Clear empties it |
 | Editor | Same tools and inks · `⌘Z` undo · `⇧⌘Z` redo · zoom and pan to annotate a fine detail: `⌘+`/`⌘−` zoom, `⌘0` resets to the fit, `⌘` + scroll or pinch zooms about the pointer, plain scroll or space-drag pans (the pointer becomes a hand) · tool keys never change · `Esc` cancels a crop, then closes · an applied crop stays editable: drag its edges to adjust it, and `⌘Z` returns the previous crop · drop or paste an image onto the window to stack it over the capture: hold `⌥` and drag to move it or a corner to resize it, `⌥`-click selects it, `⌫` removes it, `[` and `]` restack it, and what the canvas shows is exactly what saves — every step is one `⌘Z` (or `⇧⌘Z`) away |
 
-All of these — the four global shortcuts and each tool's key — can be
+All of these — the eight global shortcuts and each tool's key — can be
 rebound in Settings. The card's own pin button is what floats a capture and
 keeps it on screen — press it again to take it down — while `⌥⇧I` opens the
-capture history and `⌥⇧O` recognises text and QR codes where you drag
+capture history and `⌘⇧0` recognises text and QR codes where you drag
 on-device.
 The pin's lock has no key: it is the 🔒 on the pin itself, which stays
 drawn and clickable even while locked. A fixed shortcut that cannot act
@@ -147,7 +151,7 @@ applies immediately. The sections:
 
 - **General** — the drawing frame, which displays to draw on, where the palette opens, the toolbar's orientation and which screen edge it docks to, which tools it shows (on the bar or hidden behind its more button) and in which order, how long the laser lasts, whether marks and board pages survive quitting Stare (until the machine restarts, on by default), launch at login, and update checks.
 - **Tools** — the ink drawing starts with, a shortcut for each tool, what a blur mark paints over what it covers (the audited gaussian blur or a randomized pixelate), and the palette's position reset.
-- **Shortcuts** — the five global shortcuts (`⌥⇧A`, `⌥⇧M`, `⌥⇧P`, `⌥⇧W`, `⌥⇧I`) with a key recorder and conflict checks.
+- **Shortcuts** — the eight global shortcuts (`⌥⇧A`, `⌥⇧M`, `⌥⇧P`, `⌥⇧W`, `⌥⇧I`, `⌘⇧1`, `⌘⇧2`, `⌘⇧4`) with a key recorder and conflict checks.
 - **Pointer Highlight** — the style of the `⌥⇧M` highlight: five shapes (Ring, Squircle, Rhombus, Dot, Spotlight), size up to 240 pt, band width, border style (Solid or Dashed), opacity, glow, the click animation (Scale or Rotate), colour and idle fade, with a live preview drawn by the same renderer the overlay uses.
 - **Capture** — where captures go (the clipboard or a folder), the file format for folder saves, the file-name prefix and a name template for folder saves — leave the template empty for the prefix-based name, or build it from the tokens `{date}` (2026-11-21), `{time}` (14-05-33), `{app}` (the app you captured) and `{display}` (the display you captured); literal text may use letters, numbers, hyphen, underscore and dot, the extension (`.png`/`.jpg`) is added automatically, and an unknown token, an unsafe character, or an app or display name that isn't there falls back to the prefix-based name — no template can move the file out of the destination folder — whether a save is downscaled — off by default: a Retina capture can be written at its logical size (1×) or scaled down to a maximum width, the file only, never an upscale, and the clipboard always carries the full capture — whether a save carries a backdrop — off by default: optional padding (a transparent margin in pixels, 0–128), rounded corners (0–64, never more than half the capture) and a fixed soft shadow around the capture, composed before any downscale so the padding is never resampled on its own, the file only, and the clipboard always carries the capture exactly as it was — and the History pane: every capture the session delivered, newest first, each reopening in the editor by an Open click. The history is kept in memory only — nothing is saved to disk, and quitting Stare forgets it.
 - **Whiteboard** — the page colour a new board opens with — White, Black or System, which opens pages white in light mode and black in dark mode — how many pages it opens with, which displays the board covers (every one or only the active display), and whether its border is drawn.

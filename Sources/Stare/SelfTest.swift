@@ -2069,9 +2069,10 @@ enum SelfTest {
 
         _ = renderView(view, to: "/tmp/stare-select-selected.png")
 
-        // Scale from the bottom-right corner handle: exactly 2×, and the shape
-        // keeps its proportions (measured on the geometry, whose box has no
-        // constant padding).
+        // Scale from the bottom-right corner handle: a proportional drag is
+        // exactly 2× on both axes (measured on the geometry, whose box has no
+        // constant padding). The same drag off the diagonal would deform the
+        // mark, and holding ⇧ is what keeps the shape.
         let handles = MarkSelection(stroke: mark).handlePoints(
             rotationHandleOffset: MarkSelection.defaultRotationHandleOffset
         )
@@ -3196,10 +3197,10 @@ enum SelfTest {
                 + "result=\(toolsPassed ? "PASS" : "FAIL")"
         )
 
-        // Global hotkeys through the real Carbon path: the four defaults
-        // register (the same registration the app performs at launch), a
-        // changed binding re-registers, and a modifier-less key is refused
-        // with the previous binding left registered.
+        // Global hotkeys through the real Carbon path: every default registers
+        // (the same registration the app performs at launch), a changed binding
+        // re-registers, and a modifier-less key is refused with the previous
+        // binding left registered.
         let manager = GlobalHotkeyManager()
         var handlers: [HotkeyAction: () -> Void] = [:]
         for action in HotkeyAction.allCases { handlers[action] = {} }

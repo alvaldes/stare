@@ -94,6 +94,146 @@ final class SelectionAndTransformTests: XCTestCase {
         )
     }
 
+    // S5: a corner drag deforms the mark — each axis follows the pointer on
+    // its own, so dragging sideways stretches the width and leaves the height
+    // where it was. Keeping the shape is the ⇧ gesture, never the default.
+    func testACornerDragDeformsTheMarkOneAxisAtATime() {
+        let rect = Stroke(
+            tool: .rectangle,
+            ink: .red,
+            points: [CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60)]
+        )
+        let handles = MarkSelection(stroke: rect).handlePoints(rotationHandleOffset: 20)
+        let anchor = handles[.topLeft]!
+        let dragged = handles[.bottomRight]!
+
+        // Straight out to the right: the width doubles, the height is untouched.
+        let pointer = CGPoint(x: anchor.x + 2 * (dragged.x - anchor.x), y: dragged.y)
+
+        let deformed = MarkTransform.scaled(rect, dragging: .bottomRight, to: pointer)
+
+        let oldBox = PathBuilder.path(for: rect).boundingBoxOfPath
+        let newBox = PathBuilder.path(for: deformed).boundingBoxOfPath
+        XCTAssertEqual(newBox.width / oldBox.width, 2, accuracy: 0.01, "a sideways drag stretches the width")
+        XCTAssertEqual(newBox.height, oldBox.height, accuracy: 0.01, "and leaves the height alone")
+
+        let kept = MarkSelection(stroke: deformed).handlePoints(rotationHandleOffset: 20)[.topLeft]!
+        XCTAssertEqual(kept.x, anchor.x, accuracy: 0.5, "the opposite handle stays where it was")
+        XCTAssertEqual(kept.y, anchor.y, accuracy: 0.5, "the opposite handle stays where it was")
+    }
+
+    // S5: the same drag with ⇧ held keeps the mark's original shape, which is
+    // the one uniform factor the old corner drag always produced.
+    func testShiftKeepsTheShapeWhileTheDefaultDeforms() {
+        let rect = Stroke(
+            tool: .rectangle,
+            ink: .red,
+            points: [CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60)]
+        )
+        let handles = MarkSelection(stroke: rect).handlePoints(rotationHandleOffset: 20)
+        let anchor = handles[.topLeft]!
+        let dragged = handles[.bottomRight]!
+        let pointer = CGPoint(x: anchor.x + 2 * (dragged.x - anchor.x), y: dragged.y)
+
+        let kept = MarkTransform.scaled(rect, dragging: .bottomRight, to: pointer, keepingShape: true)
+
+        let oldBox = PathBuilder.path(for: rect).boundingBoxOfPath
+        let newBox = PathBuilder.path(for: kept).boundingBoxOfPath
+        let expected = MarkTransform.scaleFactor(from: anchor, draggedCorner: dragged, to: pointer)
+        XCTAssertEqual(newBox.width / oldBox.width, expected, accuracy: 0.01, "⇧ scales both axes alike")
+        XCTAssertEqual(newBox.height / oldBox.height, expected, accuracy: 0.01, "⇧ scales both axes alike")
+        XCTAssertEqual(
+            newBox.width / newBox.height,
+            oldBox.width / oldBox.height,
+            accuracy: 0.01,
+            "⇧ keeps the original shape"
+        )
+    }
+
+    // S5: a free deform of a rotated mark works along the mark's own axes, so a
+    // quarter-turned rectangle still stretches sideways when it looks sideways.
+    func testDeformingARotatedMarkWorksAlongItsOwnAxes() {
+        for angle in [CGFloat.pi / 2, -.pi / 2, .pi / 4] {
+            let rect = Stroke(
+                tool: .rectangle,
+                ink: .red,
+                points: [CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60)]
+            )
+            let rotated = MarkTransform.rotated(rect, by: angle)
+            let handles = MarkSelection(stroke: rotated).handlePoints(rotationHandleOffset: 20)
+            let dragged = handles[.bottomRight]!
+            // One whole width further out, measured on the handle the pointer
+            // grabbed: the mark's own x axis after the turn, never the view's.
+            let unrotate = Stroke.rotationTransform(around: rotated.anchor, by: -angle)
+            let span = dragged.applying(unrotate).x - handles[.topLeft]!.applying(unrotate).x
+            let step = CGPoint(x: span, y: 0).applying(CGAffineTransform(rotationAngle: angle))
+            let pointer = CGPoint(x: dragged.x + step.x, y: dragged.y + step.y)
+
+            let deformed = MarkTransform.scaled(rotated, dragging: .bottomRight, to: pointer)
+
+            let oldBox = PathBuilder.path(for: rect).boundingBoxOfPath
+            let newBox = PathBuilder.path(for: deformed).boundingBoxOfPath
+            XCTAssertEqual(newBox.width / oldBox.width, 2, accuracy: 0.01, "the own-axis width doubles at \(angle) rad")
+            XCTAssertEqual(newBox.height, oldBox.height, accuracy: 0.01, "the own-axis height is untouched at \(angle) rad")
+        }
+    }
+
+    // S5: a deform never mirrors or collapses the mark — each axis has the same
+    // floor a uniform scale always had, so a drag past the anchor stops dead.
+    func testADeformNeverMirrorsOrCollapsesTheMark() {
+        let rect = Stroke(
+            tool: .rectangle,
+            ink: .red,
+            points: [CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60)]
+        )
+        let handles = MarkSelection(stroke: rect).handlePoints(rotationHandleOffset: 20)
+        let anchor = handles[.topLeft]!
+        let dragged = handles[.bottomRight]!
+
+        // Straight past the anchor on both axes.
+        let pointer = CGPoint(x: anchor.x - 2 * (dragged.x - anchor.x), y: anchor.y - 2 * (dragged.y - anchor.y))
+
+        let deformed = MarkTransform.scaled(rect, dragging: .bottomRight, to: pointer)
+
+        let newBox = PathBuilder.path(for: deformed).boundingBoxOfPath
+        XCTAssertGreaterThan(newBox.width, 0, "the width never mirrors to a negative size")
+        XCTAssertGreaterThan(newBox.height, 0, "the height never mirrors to a negative size")
+        XCTAssertLessThan(newBox.width, 5, "a drag past the anchor collapses instead of flipping")
+        XCTAssertLessThan(newBox.height, 5, "a drag past the anchor collapses instead of flipping")
+    }
+
+    // S5: a mark with one dimension to scale follows the width, so a text box
+    // and its font agree and a vertical drag has nothing to move.
+    func testDeformingATextMarkKeepsTheBoxAndTheGlyphsInAgreement() {
+        let text = Stroke(
+            tool: .text,
+            ink: .blue,
+            points: [CGPoint(x: 10, y: 10)],
+            text: "Hola",
+            textSize: CGSize(width: 100, height: 24)
+        )
+
+        let deformed = MarkTransform.scaled(text, from: .zero, byX: 2, y: 3)
+
+        XCTAssertEqual(deformed.textSize, CGSize(width: 200, height: 48))
+        XCTAssertEqual(deformed.points.first, CGPoint(x: 20, y: 20),
+                       "the box follows the font, not the axis the font ignores")
+        XCTAssertEqual(deformed.text, "Hola")
+    }
+
+    // S5: a badge is round, so it takes the one factor it is scaled by and the
+    // mark with a single dimension follows its width.
+    func testDeformingANumberedMarkKeepsItsBadgeRound() {
+        var session = DrawingSession()
+        session.begin(at: CGPoint(x: 100, y: 100), tool: .number, ink: .red)
+        let badge = session.strokes[0]
+
+        let deformed = MarkTransform.scaled(badge, from: badge.anchor, byX: 4, y: 1)
+
+        XCTAssertEqual(deformed.badgeSize ?? 0, PathBuilder.badgeDiameter * 4, accuracy: 0.01,
+                       "a 4× wide drag takes the round badge with it")
+    }
+
     // T11/S6 defect E: the same contract on rotated marks, where the old
     // padded-corner anchor drifted the opposite handle.
     func testScalingARotatedMarkKeepsTheOppositeHandleStill() {

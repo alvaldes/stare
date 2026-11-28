@@ -229,8 +229,8 @@ public struct DrawingSession: Equatable, Sendable {
         }
         var stroke = Stroke(tool: tool, ink: ink, points: [point], redactionStyle: redactionStyle)
         if tool.isTransient { stroke.createdAt = now }
-        // The badge stores the size it is drawn at, so a later uniform scale
-        // scales the badge and its digit with it (advisory A).
+        // The badge stores the size it is drawn at, so a later scale — uniform
+        // or a deform — scales the badge and its digit with it (advisory A).
         if tool == .number { stroke.badgeSize = PathBuilder.badgeDiameter }
         // S15: the style keys arm properties of the next mark. Only the tool
         // a property belongs to stores it, so a mark never carries a style it
@@ -497,8 +497,9 @@ public struct DrawingSession: Equatable, Sendable {
         return true
     }
 
-    /// Replaces a committed mark with a transformed copy — a move, a uniform
-    /// scale or a rotation applied to the drag-start snapshot. The previous
+    /// Replaces a committed mark with a transformed copy — a move, a scale
+    /// (uniform, or a free deform) or a rotation applied to the drag-start
+    /// snapshot. The previous
     /// geometry is journalled, so `undo` restores it and `redo` reapplies the
     /// transform. Returns false when no mark has that id; a no-op replacement
     /// is journalled neither, so it never eats an undo step.

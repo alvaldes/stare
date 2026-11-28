@@ -383,8 +383,9 @@ class OverlayView: NSView {
     private var groupPreviews: [Stroke] = []
 
     /// What a drag on the selected mark does. The handle decides: the body
-    /// moves, a corner resizes uniformly, the knob rotates. The shape never
-    /// changes — that is `MarkTransform`'s contract.
+    /// moves, a corner resizes, the knob rotates. A corner drag deforms the mark
+    /// — each axis follows the pointer on its own — and holding ⇧ holds the
+    /// shape it had. That rule is `MarkTransform`'s.
     private enum SelectionDrag {
         case move(start: CGPoint)
         case scale(handle: MarkHandle)
@@ -632,6 +633,10 @@ class OverlayView: NSView {
         stockCaptureInFlight = false
         areaMemory.clear()
         areaPointerPoint = nil
+        // The lean ⌘⇧4 session's flag goes with the canvases it armed (S7):
+        // a clear is a session boundary either way, and a stale flag must
+        // never colour a later ⇧-armed gesture in a real drawing session.
+        isLeanAreaSession = false
         noteBlurInterestChanged()
         noteSessionChanged()
         needsDisplay = true
@@ -923,7 +928,10 @@ class OverlayView: NSView {
                 return
             }
             if selectionDrag != nil {
-                updateSelectionPreview(at: pagePoint(convert(event.locationInWindow, from: nil)))
+                updateSelectionPreview(
+                    at: pagePoint(convert(event.locationInWindow, from: nil)),
+                    keepingShape: event.modifierFlags.contains(.shift)
+                )
                 return
             }
             return
@@ -995,6 +1003,10 @@ class OverlayView: NSView {
                 if isAreaCaptureCanvas { areaMemory.confirm(rect) }
             } else {
                 Diag.log("capture area too small, ignored")
+                // S7/T7: a lean one-gesture session has nothing left after a
+                // release that captured nothing — it closes the way Esc does,
+                // never parked as an inert, tool-cursored drawing surface.
+                if isLeanAreaSession { onEscape?() }
             }
             // Released on capture and on a stray click alike: the frozen base
             // never outlives the drag.
@@ -1014,7 +1026,10 @@ class OverlayView: NSView {
             if marqueeOrigin != nil {
                 finishMarqueeSelection(at: convert(event.locationInWindow, from: nil))
             } else {
-                updateSelectionPreview(at: pagePoint(convert(event.locationInWindow, from: nil)))
+                updateSelectionPreview(
+                    at: pagePoint(convert(event.locationInWindow, from: nil)),
+                    keepingShape: event.modifierFlags.contains(.shift)
+                )
                 commitSelectionDrag()
             }
             return
@@ -1142,15 +1157,28 @@ class OverlayView: NSView {
         viewTransform.pageLength(MarkSelection.defaultRotationHandleOffset)
     }
 
-    /// A click with the edit cursor. With ⇧ held: the topmost mark under the
-    /// pointer toggles in or out of the selection (T6/S8), and an empty canvas
-    /// starts an additive marquee. Without ⇧: a handle of the already selected
-    /// mark wins, then the topmost mark under the pointer (newest first) arms
-    /// its move drag right away — select-and-move is one gesture — and empty
-    /// canvas starts the marquee selection instead, so a drag over an area
-    /// selects every mark it intersects when it ends. A marquee that never
-    /// decides at the start: the selection only changes at release.
+    /// A click with the edit cursor. A handle of the already selected mark wins
+    /// first, ⇧ or not: ⇧ is the shape-preserving resize, so a ⇧-press on a
+    /// corner edits the mark instead of dropping it out of the selection. Then
+    /// ⇧ on the body toggles the mark in or out of the selection (T6/S8) and an
+    /// empty canvas starts an additive marquee; without ⇧ the topmost mark under
+    /// the pointer (newest first) arms its move drag right away —
+    /// select-and-move is one gesture — and empty canvas starts the marquee
+    /// selection instead, so a drag over an area selects every mark it
+    /// intersects when it ends. A marquee that never decides at the start: the
+    /// selection only changes at release.
     private func beginSelection(at point: CGPoint, viewPoint: CGPoint, shift: Bool) {
+        if let id = selectedMarkID, let selected = session.strokes.first(where: { $0.id == id }),
+           let handle = MarkSelection(stroke: selected).handle(
+               at: point,
+               handleSize: selectionHandleSize,
+               rotationHandleOffset: selectionRotationHandleOffset
+           ),
+           handle != .body || !shift {
+            startSelectionDrag(handle, on: selected, at: point)
+            return
+        }
+
         if shift {
             // ⇧ on a mark toggles it; ⇧ on empty canvas arms an additive
             // marquee. The selection only grows or shrinks one step here.
@@ -1166,17 +1194,6 @@ class OverlayView: NSView {
                 beginMarquee(at: viewPoint, additive: true)
             }
             return
-        }
-
-        if let id = selectedMarkID, let selected = session.strokes.first(where: { $0.id == id }) {
-            if let handle = MarkSelection(stroke: selected).handle(
-                at: point,
-                handleSize: selectionHandleSize,
-                rotationHandleOffset: selectionRotationHandleOffset
-            ) {
-                startSelectionDrag(handle, on: selected, at: point)
-                return
-            }
         }
 
         guard let hit = session.strokes.last(where: {
@@ -1300,8 +1317,9 @@ class OverlayView: NSView {
         }
     }
 
-    /// One preview frame from the untouched snapshot.
-    private func updateSelectionPreview(at point: CGPoint) {
+    /// One preview frame from the untouched snapshot. ⇧ is the shape-preserving
+    /// gesture: the corner drag deforms the mark unless it is held.
+    private func updateSelectionPreview(at point: CGPoint, keepingShape: Bool) {
         guard let drag = selectionDrag, let original = selectionOriginal else { return }
         switch drag {
         case let .move(start):
@@ -1313,7 +1331,12 @@ class OverlayView: NSView {
                 groupPreviews = groupOriginals.map { MarkTransform.translated($0, by: delta) }
             }
         case let .scale(handle):
-            selectionPreview = MarkTransform.scaled(original, dragging: handle, to: point)
+            selectionPreview = MarkTransform.scaled(
+                original,
+                dragging: handle,
+                to: point,
+                keepingShape: keepingShape
+            )
         case let .rotate(startAngle):
             let anchor = original.anchor
             let angle = atan2(point.y - anchor.y, point.x - anchor.x) - startAngle
@@ -1721,7 +1744,15 @@ class OverlayView: NSView {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
             if isSelectingArea {
+                // S7/T7: the lean ⌘⇧4 session has no drawing session behind it
+                // — Esc closes the whole lean session through the same
+                // `onEscape` every overlay window's `deactivate` runs, so
+                // nothing is captured and the screen goes back to the app that
+                // had focus. A ⇧S gesture in drawing mode has a session to hand
+                // control back to: only the gesture cancels, exactly as before.
+                let leanSession = isLeanAreaSession
                 cancelAreaSelection()
+                if leanSession { onEscape?() }
                 return
             }
             // With marks selected, Escape first gives the selection up instead
@@ -1852,8 +1883,11 @@ class OverlayView: NSView {
     /// Drawing mode is an invisible layer by design, so the first moment of the
     /// session needs a visible signal: a pill that names the way out.
     func showIntroHint() {
+        // The two shortcuts come from the bindings themselves, so this hint
+        // cannot drift from what the app answers to: `displayTitle` is the same
+        // ⌃⌥⇧⌘-ordered formatter Settings uses.
         showHint(
-            "Drawing · esc to clear · \(HotkeyDefaults.pinDisplayName) pin · \(HotkeyDefaults.displayName) exit",
+            "Drawing · esc to clear · \(HotkeyAction.pin.defaultBinding.displayTitle) pin · \(HotkeyAction.drawOverlay.defaultBinding.displayTitle) exit",
             seconds: 2.2
         )
     }
@@ -1869,6 +1903,13 @@ class OverlayView: NSView {
             self?.needsDisplay = true
         }
         Diag.log("hint: \(message)")
+    }
+
+    /// Read by the route tests (S7/T7): whether the drawing-mode hint pill is
+    /// up right now — the pill `showHint` put there, before it expires.
+    var isHintShowing: Bool {
+        guard let until = hintUntil else { return false }
+        return Date() < until
     }
 
     /// A thick translucent band with a bright edge on both sides and a soft
@@ -2145,24 +2186,34 @@ class OverlayView: NSView {
 
     /// Which preference decides the frame at this layer's edges: the drawing
     /// overlay follows the drawing frame, the whiteboard its own border
-    /// preference (S2) — the two are never coupled.
-    var showsEdgeFrame: Bool { state.showArmedFrame }
+    /// preference (S2) — the two are never coupled. The frame is chrome of
+    /// the DRAWING session ("displays armed for the whole session"), so it
+    /// stays off on the lean ⌘⇧4 area-session canvases (S7/T7): the gesture's
+    /// arms show only the crosshair, the frozen frame and the magnifier, and
+    /// drawing mode and the board never set the lean flag, so their own
+    /// surfaces answer exactly as before.
+    var isLeanAreaSession = false
+    var showsEdgeFrame: Bool { !isLeanAreaSession && state.showArmedFrame }
 
     /// A thin frame in the current ink marks every armed display for the whole
     /// drawing session, so it is always clear which screens will take a mark.
+    /// S13 (T10): the frame's corners follow the one `DisplayBorderShape`
+    /// decision — an external display keeps its 10 pt frame untouched; the
+    /// built-in panel's frame carries that panel's corner radius instead of
+    /// a fixed rounding that never matched the glass («en el externo esta
+    /// bien asi pero en el de la mac no tiene el mismo radio el borde
+    /// superior»). The whiteboard's board view inherits this through its
+    /// `showsEdgeFrame` override (same rule, same single decision).
     func drawDrawingFrame(in context: CGContext) {
         guard showsEdgeFrame else { return }
         let rect = bounds.insetBy(dx: 3, dy: 3)
         context.setStrokeColor(state.ink.cgColor(alpha: 0.45))
         context.setLineWidth(3)
-        context.addPath(
-            CGPath(
-                roundedRect: rect,
-                cornerWidth: 10,
-                cornerHeight: 10,
-                transform: nil
-            )
-        )
+        let path = DisplayBorderShape.edgeFramePath(
+            for: rect,
+            displayID: displayID,
+            fallbackRadius: 10)
+        context.addPath(path)
         context.strokePath()
     }
 

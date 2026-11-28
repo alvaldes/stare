@@ -109,22 +109,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Settings shell now observes the single preferences owner and the
     /// shared permission model directly (T6 slice 2); it no longer goes
     /// through the overlay editor's mirrored state.
-    @MainActor private lazy var settings = SettingsWindowController(
+    @MainActor private lazy var settings: SettingsWindowController = SettingsWindowController(
         model: preferences,
-        permission: screenRecording
+        permission: screenRecording,
+        // The setup guide lost its menu entry (the menu carries commands, not
+        // a first-run tour), so Settings is where it reopens from.
+        onShowGuide: { [weak self] in self?.onboarding.show() }
     )
     /// One permission model for the whole app; the onboarding guide drives it.
     @MainActor private lazy var screenRecording = ScreenRecordingPermission(
         client: SystemScreenRecordingClient(captureService: captureService)
     )
-    /// The OCR/QR gesture (T5/S7): ⌥⇧O, its own selection surface, on-device
+    /// The OCR/QR gesture (T5/S7): ⌘⇧0, its own selection surface, on-device
     /// Vision, clipboard copy. Works with no drawing session; the recogniser
     /// reuses the capture service's permission preflight so the gesture never
     /// prompts mid-way.
     @MainActor private lazy var recognitionFlow = TextRecognitionFlow(
         client: TextRecognitionClient(captureService: captureService)
     )
-    @MainActor private lazy var onboarding = OnboardingWindowController(
+    @MainActor private lazy var onboarding: OnboardingWindowController = OnboardingWindowController(
         permission: screenRecording,
         onDismissOverlay: { [weak self] in
             guard let self else { return }
@@ -166,21 +169,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onDraw: { [weak self] in self?.overlay.toggle() },
             onClear: { [weak self] in self?.overlay.clearAll() },
             onPointerToggle: { [weak self] in self?.overlay.togglePointer() },
-            onPinToggle: { [weak self] in self?.overlay.togglePin() },
             onBoardToggle: { [weak self] in self?.overlay.toggleBoard() },
             onOpenSettings: { [weak self] in self?.settings.show() },
-            onOpenOnboarding: { [weak self] in self?.onboarding.show() },
             onRecognizeText: { [weak self] in self?.recognitionFlow.begin() },
-            isPinned: { [weak self] in self?.overlay.isPinned ?? false },
-            // Whiteboard page actions (T12/S9): the enablement queries and the
-            // actions all route through the controller to the display under
-            // the pointer.
-            isBoardOpen: { [weak self] in self?.overlay.isBoardActive ?? false },
-            boardPageState: { [weak self] in self?.overlay.boardPageState },
-            onDeleteBoardPage: { [weak self] in self?.overlay.deleteBoardPage() },
-            onMoveBoardPageLeft: { [weak self] in self?.overlay.moveBoardPageLeft() },
-            onMoveBoardPageRight: { [weak self] in self?.overlay.moveBoardPageRight() },
-            onResetBoardPan: { [weak self] in self?.overlay.resetBoardPan() }
+            // The three captures run the same routes their hotkeys run
+            // (`hotkeyHandlers`), so the menu and the keyboard never diverge.
+            onCaptureFullDisplay: { [weak self] in self?.overlay.captureFullDisplayFromShortcut() },
+            onCaptureApp: { [weak self] in self?.overlay.captureAppFromShortcut() },
+            onCaptureArea: { [weak self] in self?.overlay.beginAreaCaptureFromShortcut() },
+            // The menu draws each shortcut as a key equivalent, so it reads the
+            // binding that is live instead of a string.
+            hotkeyBinding: { [weak self] action in
+                self?.preferences.hotkeys[action] ?? action.defaultBinding
+            }
         )
 
         registerGlobalHotkeys(from: preferences.hotkeys)
@@ -255,6 +256,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    /// T2 + T3 + T4 (capture-hotkeys S1–S6): the ONE handler map the
+    /// registration runs from, rebuilt on every preference change exactly
+    /// as before. The five original actions keep their routes; the three
+    /// capture hotkeys add theirs: ⌘⇧1 the S2 display route, ⌘⇧2 the S3
+    /// app-picker route (the window under the pointer highlights, a click
+    /// captures that window, `Esc` cancels — the picker never in the pixels,
+    /// the same tail every capture runs), ⌘⇧4 the ⇧S area gesture armed from
+    /// outside the overlay, whose delivery ends the session it armed (S5).
+    /// Internal (not private) so the handler-map tests build the same map
+    /// against a real OverlayController and drive the routing instead of
+    /// asserting it.
+    @MainActor
+    static func hotkeyHandlers(overlay: OverlayController) -> [HotkeyAction: () -> Void] {
+        [
+            .drawOverlay: { [weak overlay] in overlay?.toggle() },
+            .pointerHighlight: { [weak overlay] in overlay?.togglePointer() },
+            .pin: { [weak overlay] in overlay?.togglePin() },
+            .whiteboard: { [weak overlay] in overlay?.toggleBoard() },
+            .captureHistory: { [weak overlay] in overlay?.toggleCaptureHistory() },
+            .captureFullDisplay: { [weak overlay] in overlay?.captureFullDisplayFromShortcut() },
+            .captureApp: { [weak overlay] in overlay?.captureAppFromShortcut() },
+            .captureArea: { [weak overlay] in overlay?.beginAreaCaptureFromShortcut() },
+        ]
+    }
+
     /// Registers (or re-registers) the global hotkeys from `bindings`. Every
     /// action registers independently, so one refusal at launch leaves the
     /// rest working (T9/S7). A refused binding is reverted to the previous
@@ -262,13 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// where the refusal is visible instead of silent.
     @MainActor
     private func registerGlobalHotkeys(from bindings: HotkeyBindings) {
-        let handlers: [HotkeyAction: () -> Void] = [
-            .drawOverlay: { [weak self] in self?.overlay.toggle() },
-            .pointerHighlight: { [weak self] in self?.overlay.togglePointer() },
-            .pin: { [weak self] in self?.overlay.togglePin() },
-            .whiteboard: { [weak self] in self?.overlay.toggleBoard() },
-            .captureHistory: { [weak self] in self?.overlay.toggleCaptureHistory() },
-        ]
+        let handlers = Self.hotkeyHandlers(overlay: overlay)
         var refused: (action: HotkeyAction, binding: HotkeyBinding)?
         for action in HotkeyAction.allCases {
             let binding = bindings[action]
@@ -286,6 +306,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             preferences.hotkeyRejection = nil
         }
+        // What the system actually answers to after this pass, which is the
+        // only thing a "the shortcut does nothing" report can be checked
+        // against: the armed map, not the requested one.
+        let armed = HotkeyAction.allCases.compactMap { action -> String? in
+            guard let binding = hotkeyManager.registeredBindings[action] else { return nil }
+            return "\(action.rawValue)=\(binding.displayTitle)"
+        }
+        Diag.log(
+            "hotkeys armed=\(armed.joined(separator: " ")) "
+                + "refused=\(refused.map { "\($0.action.rawValue)=\($0.binding.displayTitle)" } ?? "none")"
+        )
     }
 
     /// S7: the ONE open path the keyboard's ⌘, shares with the status bar's
@@ -381,8 +412,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.saveSession()
     }
 
-    /// Marks the guide as seen, once. Idempotent, so reopening it from the
-    /// menu never flips the flag (S3); writing through the preferences model
+    /// Marks the guide as seen, once. Idempotent, so reopening it from Settings
+    /// never flips the flag (S3); writing through the preferences model
     /// also carries the legacy per-key migration into the blob on the first
     /// save.
     @MainActor
