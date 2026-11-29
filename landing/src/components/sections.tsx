@@ -53,6 +53,23 @@ export function Hero() {
   return (
     <section class={`${container} relative flex items-center gap-10 pt-14 pb-12 md:pt-20 md:pb-24`}>
       <div class="min-w-0 flex-1">
+      {/* The page's one ask while Stare is unreleased: send the visitor to the
+          feedback form. Only while the form is on the page (see Feedback.tsx). */}
+      {turnstileSiteKey && (
+        <a
+          href="#feedback"
+          class="group/pill mb-7 inline-flex items-center gap-2.5 rounded-full border border-white/80 bg-paper/60 py-1.5 pr-4 pl-3 text-[14px] font-medium text-graphite shadow-glass backdrop-blur-sm transition-colors hover:bg-paper motion-safe:animate-blur-in"
+        >
+          <span aria-hidden="true" class="relative flex size-2">
+            <span class="absolute inline-flex size-full rounded-full bg-ink-green opacity-60 motion-safe:animate-ping" />
+            <span class="relative inline-flex size-2 rounded-full bg-ink-green" />
+          </span>
+          In development
+          <span aria-hidden="true" class="text-muted">·</span>
+          <span class="text-ink-blue">Tell me what you think</span>
+          <span aria-hidden="true" class="text-ink-blue transition-transform group-hover/pill:translate-x-0.5">→</span>
+        </a>
+      )}
       <h1
         aria-label={headline.join(' ')}
         class="max-w-[15ch] text-[clamp(2.6rem,6.2vw,5.25rem)] lg:text-[clamp(3.25rem,4.6vw,4.5rem)] leading-[0.98] font-extrabold tracking-[-0.035em]"
