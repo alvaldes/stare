@@ -1028,7 +1028,9 @@ final class OverlayController {
 
     func activate() {
         guard !isActive, !NSScreen.screens.isEmpty else { return }
-        if isBoardActive { closeBoard() }
+        // B3/T3: the board is NOT closed here. A capture taken with a board open
+        // on another display lands in it (see deliver), so the board it found
+        // stays exactly where the user left it.
         if isPointerActive { stopPointerMode() }
         isActive = true
         // A real drawing session stores like it restores (S11/T7).
@@ -1087,7 +1089,12 @@ final class OverlayController {
     private func assertActivation(attempt: Int = 0) {
         guard isActive || isBoardActive else { return }
         NSApp.activate(ignoringOtherApps: true)
-        let canvas = isBoardActive ? boardCanvasUnderPointer() : canvasUnderPointer()
+        // B3/T3: by OWNER. A capture running over an open board keeps the
+        // keyboard, so Escape reaches the capture instead of the board's own
+        // escape handler, which closes it.
+        let canvas =
+            OverlayOwner.owner(isActive: isActive, isBoardActive: isBoardActive).keyGoesToBoard
+            ? boardCanvasUnderPointer() : canvasUnderPointer()
         canvas?.panel.orderFrontRegardless()
         canvas?.panel.makeKeyAndOrderFront(nil)
         if let canvas { canvas.panel.makeFirstResponder(canvas.view) }
@@ -1148,8 +1155,16 @@ final class OverlayController {
         // the clear below still runs like every deactivation always has.
         saveSession()
         for canvas in canvases.values { canvas.panel.orderOut(nil) }
-        hideToolbar()
-        clearAll()
+        // B3/F1: the drawing bar is what goes away. A board that survives this
+        // deactivation gets its own palette back, or it would stay on screen
+        // with its pages and marks and no way to reach its controls.
+        if isBoardActive { showToolbar() } else { hideToolbar() }
+        // B3/T3: this clear is the drawing mode's own. Taking a capture while a
+        // board is open runs this deactivation with the board still up, and its
+        // board branch would clear the page's own session — the user's marks.
+        // The flag skips THAT branch only: the drawing canvases are still
+        // cleared below it, exactly as every deactivation has always done.
+        clearAll(keepingBoard: isBoardActive)
         tearDownCanvases()
         liveFrames.stop()
         removeKeyMonitor()
@@ -1963,6 +1978,15 @@ final class OverlayController {
         // the History pane remembers and reopens.
         history.record(result, at: date)
         cards.show(result, on: screen(for: displayID))
+        // B3/T3: an open board takes the capture as insertable content, on the
+        // page the user is looking at. Everything above — the session history,
+        // the card, the pasteboard or the folder — happens as it always did.
+        if CaptureBoardRoute.route(
+            isBoardActive: isBoardActive,
+            hasBoardView: boardCanvasUnderPointer()?.boardView != nil
+        ) == .boardPage {
+            boardCanvasUnderPointer()?.boardView?.pasteImage(result)
+        }
         // A capture ends the drawing mode (owner's call): the result is what was
         // asked for, so the overlay gives way instead of staying over the card it
         // just produced. Every capture path — display, area and window — delivers
@@ -2032,8 +2056,15 @@ final class OverlayController {
         }
     }
 
-    func clearAll() {
-        if isBoardActive {
+    /// - Parameter keepingBoard: true when the caller is the DRAWING mode's
+    ///   exit while a board stands open on some display (B3/T3). The board's own
+    ///   Clear — the toolbar button and the menu item — leaves it false, so a
+    ///   hard clear the user asked for still wipes the page. The flag can only
+    ///   be a parameter: `deactivate()` sets `isActive = false` before it calls
+    ///   this, which is the same flag state the board's Clear runs in, so no
+    ///   combination of the two flags can tell the two callers apart.
+    func clearAll(keepingBoard: Bool = false) {
+        if isBoardActive && !keepingBoard {
             for canvas in boardCanvases.values {
                 // A hard clear only wipes the presented page's session, so
                 // only the entries naming that page die (the staleness case
@@ -2506,14 +2537,26 @@ final class OverlayController {
 
     private func showToolbar() {
         // The board's palette carries the page controls and Done closes the
-        // board, so the panel is rebuilt when the mode changes.
-        let mode = isBoardActive ? "board" : "draw"
+        // board, so the panel is rebuilt when the mode changes. B3/F1: the mode
+        // is the OWNER's — with a capture running over an open board the palette
+        // is the drawing one, so the board's bin (which deletes a page with no
+        // undo) and its Done never sit under the user's cursor mid-capture.
+        let ownsBoard = OverlayOwner.owner(isActive: isActive, isBoardActive: isBoardActive).showsBoardPalette
+        let mode = ownsBoard ? "board" : "draw"
         if toolbarMode != mode {
             toolbar?.orderOut(nil)
             toolbar = nil
             toolbarMode = mode
         }
-        let toolbar = toolbar ?? (isBoardActive
+        // B3/F1: the page indicator is the BOARD palette's, and it goes with it.
+        // While the capture owns the palette the indicator is cleared, and the
+        // board's own palette gets it back from the model when it returns.
+        if ownsBoard {
+            if let displayID = boardCanvasUnderPointer()?.displayID { syncBoardIndicator(for: displayID) }
+        } else {
+            state.whiteboardPage = nil
+        }
+        let toolbar = toolbar ?? (ownsBoard
             ? ToolbarPanel(
                 state: state,
                 onUndo: { [weak self] in self?.undo() },
@@ -2652,7 +2695,7 @@ final class OverlayController {
         cardCursorMonitor = nil
     }
 
-    private var toolbarMode: String?
+    private(set) var toolbarMode: String?
 
     /// Read by the route tests (S7/T7): whether a drawing-mode toolbar panel
     /// is on screen right now. The ⌘⇧4 lean arm never builds one; drawing
