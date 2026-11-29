@@ -25,8 +25,9 @@ final class CaptureCard: NSPanel {
         onOpen: @escaping (CGImage) -> Void,
         onDismiss: @escaping () -> Void,
         onPinRequested: @escaping (CGImage, NSScreen?) -> Void,
+        onFloatRequested: @escaping (CGImage, NSScreen?) -> Void,
         onCopy: @escaping (CGImage) -> Void,
-        onSave: @escaping (CGImage) -> Void
+        onDownload: @escaping (CGImage) -> Void
     ) {
         let size = CaptureCardView.preferredSize(for: image)
         let view = CaptureCardView(
@@ -36,7 +37,7 @@ final class CaptureCard: NSPanel {
                 onDismiss()
             },
             onCopy: { onCopy(image) },
-            onSave: { onSave(image) }
+            onDownload: { onDownload(image) }
         )
         // T4/S6: the pin action carries the image and the card's own screen,
         // resolved where it actually happens — on the card. The same press also
@@ -79,14 +80,22 @@ final class CaptureCard: NSPanel {
             guard let self else { return }
             onPinRequested(image, self.screen)
         }
+        // B5/S2: the float hands the picture to the same coordinator — the
+        // screen is read here, before the card goes — and then takes the card
+        // down. The pin's difference is exactly that the card stays.
+        view.onFloat = { [weak self] in
+            guard let self else { return }
+            onFloatRequested(image, self.screen)
+            onDismiss()
+        }
     }
 }
 
-/// The card is the picture itself: one control per corner — copy, save, pin,
-/// discard (C3/S4) — and the whole thing a drag source for dragging into
-/// another app as a file promise. The click on the picture is the annotate
-/// entry: it opens the editor exactly the way the old action row's annotate
-/// button did.
+/// The card is the picture itself: six commands in two columns of three —
+/// copy, edit, download down the left, pin, float, close down the right
+/// (B5/S2) — and the whole thing a drag source for dragging into another app
+/// as a file promise. The click on the picture is the annotate entry: it opens
+/// the editor exactly the way the edit control does.
 final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDelegate {
     /// S1: the card shrank. It used to cap the thumbnail at 260×170 with an 8 pt
     /// backdrop, which made a small result look like a window; 190×126 keeps the
@@ -95,13 +104,24 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
     /// Inset the corner controls keep from the card's edges, in points.
     static let plateInset: CGFloat = 6
     /// A small capture never makes the card narrower (or shorter) than this:
-    /// one control per corner still has to keep its own click area on it.
+    /// the six commands stand in two columns of three (B5/S2), and each still
+    /// has to keep its own click area on the plate — three control squares,
+    /// the two gaps between them and the two insets.
     static let minimumContentWidth: CGFloat = 132
-    static let minimumContentHeight: CGFloat = 56
+    static let minimumContentHeight: CGFloat = 82
+    /// The slot between two stacked commands, so two click areas in one column
+    /// never touch.
+    static let controlGap: CGFloat = 2
 
+    /// B5/S2: the card's six commands, each with its own identifier — copy,
+    /// edit, download down the left column, pin, float, close down the right.
+    /// The float is the pin's sibling, not a second name for it: the pin keeps
+    /// the card, the float takes it away and leaves the image floating.
     static let copyButtonIdentifier = "captureCard.copy"
-    static let saveButtonIdentifier = "captureCard.save"
+    static let editButtonIdentifier = "captureCard.edit"
+    static let downloadButtonIdentifier = "captureCard.download"
     static let pinButtonIdentifier = "captureCard.pin"
+    static let floatButtonIdentifier = "captureCard.float"
     static let closeButtonIdentifier = "captureCard.close"
 
     // The borders (C3/S4), where they were drawn: both strokes lived in
@@ -126,10 +146,12 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
     private let onOpen: () -> Void
     private let onClose: () -> Void
     private let onCopy: () -> Void
-    private let onSave: () -> Void
+    private let onDownload: () -> Void
     private let copyButton: CaptureCardControlButton
-    private let saveButton: CaptureCardControlButton
+    private let editButton: CaptureCardControlButton
+    private let downloadButton: CaptureCardControlButton
     private let pinButton: CaptureCardControlButton
+    private let floatButton: CaptureCardControlButton
     private let closeButton: CaptureCardControlButton
     private var dismissTimer: Timer?
     private var hasBeenHovered = false
@@ -184,27 +206,37 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
         onOpen: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onCopy: @escaping () -> Void = {},
-        onSave: @escaping () -> Void = {}
+        onDownload: @escaping () -> Void = {}
     ) {
         self.image = image
         self.onOpen = onOpen
         self.onClose = onClose
         self.onCopy = onCopy
-        self.onSave = onSave
+        self.onDownload = onDownload
         copyButton = CaptureCardControlButton(
             symbol: "doc.on.doc",
             accessibilityLabel: "Copy the capture to the clipboard",
             identifier: Self.copyButtonIdentifier
         )
-        saveButton = CaptureCardControlButton(
+        editButton = CaptureCardControlButton(
+            symbol: "pencil.tip",
+            accessibilityLabel: "Edit the capture in the annotator",
+            identifier: Self.editButtonIdentifier
+        )
+        downloadButton = CaptureCardControlButton(
             symbol: "square.and.arrow.down",
-            accessibilityLabel: "Save the capture to a file",
-            identifier: Self.saveButtonIdentifier
+            accessibilityLabel: "Download the capture to a file",
+            identifier: Self.downloadButtonIdentifier
         )
         pinButton = CaptureCardControlButton(
             symbol: "pin",
             accessibilityLabel: "Pin the card open",
             identifier: Self.pinButtonIdentifier
+        )
+        floatButton = CaptureCardControlButton(
+            symbol: "arrow.up.forward.square",
+            accessibilityLabel: "Float the capture as a pinned image",
+            identifier: Self.floatButtonIdentifier
         )
         closeButton = CaptureCardControlButton(
             symbol: "xmark",
@@ -216,15 +248,18 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
         layer?.cornerRadius = 10
         layer?.masksToBounds = true
 
-        // The four corner commands answer through the card, each routed through
+        // B5/S2: the six commands answer through the card, each routed through
         // the closure the card was created with — the same path the app's own
         // delivery answers — so every command still arrives by its existing
-        // road: the pasteboard write, the capture-file write, the shared pin
-        // path and the one dismiss path (C3/S4).
+        // road: the pasteboard write, the editor handoff the picture's click
+        // already uses, the capture-file write, the shared pin path, the
+        // float's own path and the one dismiss path.
         for (button, action) in [
             (copyButton, #selector(copyTapped)),
-            (saveButton, #selector(saveTapped)),
+            (editButton, #selector(editTapped)),
+            (downloadButton, #selector(downloadTapped)),
             (pinButton, #selector(togglePin)),
+            (floatButton, #selector(floatTapped)),
             (closeButton, #selector(closeTapped))
         ] {
             button.target = self
@@ -245,45 +280,58 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
 
     // MARK: - Controls
 
-    /// The controls sit one per corner (C3/S4): copy top-left, save
-    /// bottom-left, pin top-right and discard bottom-right — the owner's four
-    /// commands as mirrored columns, the destructive one down at the right's
-    /// bottom corner away from where the hands start. The pin keeps the
-    /// top-right corner it has always held: a test outside this file pins the
-    /// corner pin's placement and its uncovered click area to this corner, so
-    /// the corner mapping grew around it.
+    /// The controls, after B5/S2: six of them, so the mirrored columns grew a
+    /// third slot each. The left column is what the card does with the picture
+    /// — copy top, edit between, download bottom — and the right column is
+    /// where it goes: pin top, float between, discard bottom. The destructive
+    /// one keeps the right's bottom corner, away from where the hands start,
+    /// and the pin keeps the top-right corner it has always held: a test
+    /// outside this file pins the corner pin's placement and its uncovered
+    /// click area to this corner, so the mapping grew around it.
     override func layout() {
         super.layout()
         let side = CaptureCardControlButton.side
         let inset = Self.plateInset
-        closeButton.frame = CGRect(
-            x: bounds.width - inset - side,
-            y: bounds.height - inset - side,
-            width: side,
-            height: side
+        let gap = Self.controlGap
+        let left = inset
+        let right = bounds.width - inset - side
+        let top = inset
+        let bottom = bounds.height - inset - side
+        // The middle command is centred between its column's two corners, and
+        // never less than one gap from either: on a card built at
+        // `minimumContentHeight` that is exactly the gap, and the clamp is the
+        // guard for anything smaller.
+        let middle = min(
+            max((bounds.height - side) / 2, top + side + gap),
+            bottom - side - gap
         )
-        pinButton.frame = CGRect(
-            x: closeButton.frame.minX,
-            y: inset,
-            width: side,
-            height: side
-        )
-        saveButton.frame = CGRect(
-            x: inset,
-            y: closeButton.frame.minY,
-            width: side,
-            height: side
-        )
-        copyButton.frame = CGRect(x: inset, y: inset, width: side, height: side)
+
+        copyButton.frame = CGRect(x: left, y: top, width: side, height: side)
+        editButton.frame = CGRect(x: left, y: middle, width: side, height: side)
+        downloadButton.frame = CGRect(x: left, y: bottom, width: side, height: side)
+        pinButton.frame = CGRect(x: right, y: top, width: side, height: side)
+        floatButton.frame = CGRect(x: right, y: middle, width: side, height: side)
+        closeButton.frame = CGRect(x: right, y: bottom, width: side, height: side)
     }
 
     /// T4/S6: what the pin target does beyond its own state — the owner floats
-    /// the captured image as a window of its own from here.
+    /// the captured image as a window of its own from here, and the card stays.
     var onPin: (() -> Void)?
+
+    /// B5/S2: the float's own road, beside the pin rather than on it. The card
+    /// hands the picture over and the panel takes the card away, which is the
+    /// whole difference the owner named between pin and float.
+    var onFloat: (() -> Void)?
 
     @objc private func togglePin() {
         isPinned.toggle()
         onPin?()
+    }
+
+    @objc private func floatTapped() {
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+        onFloat?()
     }
 
     @objc private func closeTapped() {
@@ -292,19 +340,25 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
         onClose()
     }
 
-    /// The corner commands (C3/S4): each hands the picture to the path the
-    /// card was created with — the controller's pasteboard write, its file
-    /// write or, from the click on the picture, the editor handoff. The card
-    /// itself commits nothing: the capture was already delivered before the
-    /// card existed.
+    /// B5/S2: edit is the click on the picture said out loud — the same
+    /// `onOpen` closure, so the two entries cannot reach two different editors.
+    @objc private func editTapped() {
+        dismissTimer?.invalidate()
+        onOpen()
+    }
+
+    /// The commands (B5/S2): each hands the picture to the path the card was
+    /// created with — the controller's pasteboard write, its file write or the
+    /// shared pin path. The card itself commits nothing: the capture was
+    /// already delivered before the card existed.
     @objc private func copyTapped() {
         dismissTimer?.invalidate()
         onCopy()
     }
 
-    @objc private func saveTapped() {
+    @objc private func downloadTapped() {
         dismissTimer?.invalidate()
-        onSave()
+        onDownload()
     }
 
     // MARK: - Hover
@@ -589,12 +643,15 @@ final class CaptureCardController {
     /// T4/S6: arrives with the image the card shows and the screen the card
     /// lives on, so the floating window lands near what the user pinned.
     var onPin: ((CGImage, NSScreen?) -> Void)?
-    /// The action row's copy and save (C3/S3), routing through the overlay:
-    /// the pasteboard write and the file write the capture tail itself owns.
-    /// The card never re-commits — these paths never touch the histories,
-    /// whose entries were written when the capture was delivered.
+    /// B5/S2: the float's own path — the same image and the card's screen, on
+    /// the road the pin already uses, but the card is gone by then.
+    var onFloat: ((CGImage, NSScreen?) -> Void)?
+    /// The card's copy and download (C3/S4, B5/S2), routing through the
+    /// overlay: the pasteboard write and the file write the capture tail
+    /// itself owns. The card never re-commits — these paths never touch the
+    /// histories, whose entries were written when the capture was delivered.
     var onCopy: ((CGImage) -> Void)?
-    var onSave: ((CGImage) -> Void)?
+    var onDownload: ((CGImage) -> Void)?
 
     /// S1: the cap counts the cards that may still go away by themselves. A
     /// pinned card never counts and is never closed, so pinning one is a way to
@@ -617,8 +674,9 @@ final class CaptureCardController {
             onOpen: { [weak self] image in self?.onOpen?(image) },
             onDismiss: { [weak self] in self?.dismiss(card) },
             onPinRequested: { [weak self] image, screen in self?.onPin?(image, screen) },
+            onFloatRequested: { [weak self] image, screen in self?.onFloat?(image, screen) },
             onCopy: { [weak self] image in self?.onCopy?(image) },
-            onSave: { [weak self] image in self?.onSave?(image) }
+            onDownload: { [weak self] image in self?.onDownload?(image) }
         )
         cards.append(card)
         evictOverflow()
