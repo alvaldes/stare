@@ -162,41 +162,38 @@ final class PinnedImageTests: XCTestCase {
             "the floor is \(PinnedImageGeometry.minimumOpacity)")
     }
 
-    // MARK: - The lock state machine
+    // MARK: - One control, and it closes (B7)
 
-    func testLockTogglesBetweenFloatingAndLocked() {
-        var lock = PinnedImageLockState.floating
-        lock = lock.toggled
-        XCTAssertEqual(lock, .locked, "the 🔒 control locks it")
-        lock = lock.toggled
-        XCTAssertEqual(lock, .floating, "the same toggle unlocks it")
-    }
-
-    // T4 closing fix: the click-through lock is per point, not a blanket
-    // switch — locked, the image body passes the click to the app underneath
-    // and the two controls keep answering, because a lock that covers the ✕
-    // is a trap the pointer cannot leave.
-    func testALockedSurfaceAnswersOnlyItsControlsAndNothingElse() {
+    // The human's rule: "float pin image just need 1 btn and it is the close
+    // one." The pinned badge and the lock went with it — a second control is
+    // a second thing to explain, and the pin now has its own entry point in
+    // the capture card and the history's context menu instead.
+    func testTheOnlyControlAPinnedImageDrawsIsClose() {
+        XCTAssertEqual(
+            PinnedImageControls.Kind.allCases, [.close],
+            "the pin draws exactly one control, and it is the close one")
         let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
         let close = PinnedImageControls.rect(for: .close, in: bounds)
-        let lock = PinnedImageControls.rect(for: .lock, in: bounds)
-        let bodyPoint = CGPoint(x: bounds.midX, y: bounds.midY)
-        let locked = PinnedImageLockState.locked
+        XCTAssertTrue(
+            bounds.insetBy(dx: -1, dy: -1).contains(close),
+            "\(close) outside \(bounds)")
+        XCTAssertEqual(
+            close.maxX, bounds.maxX - PinnedImageControls.cornerInset, accuracy: 0.5,
+            "the one control rides the top-right corner")
+        XCTAssertEqual(close.minY, PinnedImageControls.cornerInset, accuracy: 0.5)
+        XCTAssertEqual(
+            PinnedImageControls.rects(in: bounds), [close],
+            "the clickable control area is that one rect and nothing else")
+    }
 
+    // The rest of the surface belongs to the drag: no invisible second target
+    // may swallow a press the human meant as "move this out of the way".
+    func testTheBodyOfThePinIsNotAControl() {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
+        let body = CGPoint(x: bounds.midX, y: bounds.midY)
         XCTAssertFalse(
-            locked.acceptsMouseEvents(at: bodyPoint, in: bounds),
-            "locked, the body passes the click through to the app underneath")
-        XCTAssertTrue(
-            locked.acceptsMouseEvents(at: CGPoint(x: close.midX, y: close.midY), in: bounds),
-            "the lock never covers the ✕: closing stays pointer-reachable")
-        XCTAssertTrue(
-            locked.acceptsMouseEvents(at: CGPoint(x: lock.midX, y: lock.midY), in: bounds),
-            "the lock never covers its own 🔒: unlocking stays pointer-reachable")
-        for point in [bodyPoint, CGPoint(x: close.midX, y: close.midY)] {
-            XCTAssertTrue(
-                PinnedImageLockState.floating.acceptsMouseEvents(at: point, in: bounds),
-                "floating, the whole surface answers")
-        }
+            PinnedImageControls.rects(in: bounds).contains { $0.contains(body) },
+            "the middle of the image is drag surface, not a button")
     }
 
     // MARK: - The ⌥⇧I rule (T4 closing fix)
@@ -220,29 +217,6 @@ final class PinnedImageTests: XCTestCase {
 
     func testThePinShortcutsSaySomethingWhenTheyCannotAct() {
         XCTAssertEqual(PinnedImageFeedback.nothingCapturedYet.title, "Nothing captured yet")
-    }
-
-    // MARK: - Hover controls
-
-    func testThePinBadgeLockAndCloseControlsSitInARowInsideTheWindow() {
-        let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
-        let close = PinnedImageControls.rect(for: .close, in: bounds)
-        let lock = PinnedImageControls.rect(for: .lock, in: bounds)
-        let pin = PinnedImageControls.rect(for: .pin, in: bounds)
-        XCTAssertTrue(
-            PinnedImageControls.Kind.allCases.contains(.pin),
-            "a pinned image announces itself with its own badge")
-        for rect in [close, lock, pin] {
-            XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(rect), "\(rect) outside \(bounds)")
-        }
-        XCTAssertLessThan(
-            lock.maxX, close.minX + 1,
-            "the lock control sits to the left of the close control, same row")
-        XCTAssertLessThan(
-            pin.maxX, lock.minX + 1,
-            "the pinned badge sits to the left of the lock control, same row")
-        XCTAssertEqual(lock.minY, close.minY)
-        XCTAssertEqual(pin.minY, close.minY)
     }
 
     // MARK: - Hotkey defaults

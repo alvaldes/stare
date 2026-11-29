@@ -3,16 +3,13 @@ import StareCore
 
 /// One pinned capture image (T4/S6): a borderless always-on-top window that
 /// floats the captured pixels over any app — draggable, resizable by scroll,
-/// opacity-steppable by ⌥-scroll, and lockable so every click passes through
-/// it. Its lifecycle is its own: several coexist, each closes itself, and
-/// none of them belongs to a drawing session, so they outlive the overlay.
+/// opacity-steppable by ⌥-scroll, and closed by its one control. Its lifecycle
+/// is its own: several coexist, each closes itself, and none of them belongs
+/// to a drawing session, so they outlive the overlay.
 /// Local only — nothing here touches disk.
 final class PinnedImageWindow: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-
-    /// The click-through lock, applied on the window surface.
-    private(set) var lockState: PinnedImageLockState = .floating
 
     /// Fired when this window closes itself, so its owner takes it off the
     /// list — the same hand-off the capture card's onDismiss does.
@@ -40,7 +37,6 @@ final class PinnedImageWindow: NSPanel {
         becomesKeyOnlyIfNeeded = true
 
         let view = PinnedImageView(frame: CGRect(origin: .zero, size: placement.size), image: image)
-        view.onLock = { [weak self] in self?.toggleLock() }
         view.onClose = { [weak self] in self?.closeSelf() }
         contentView = view
         Diag.log("pin image shown \(image.width)x\(image.height)")
@@ -49,16 +45,6 @@ final class PinnedImageWindow: NSPanel {
     /// Test helper with production parity: the view draws and routes, and the
     /// test needs the same view a pin produces.
     var pinnedView: PinnedImageView? { contentView as? PinnedImageView }
-
-    /// Locks or unlocks: locked, the surface passes every mouse event
-    /// through to the app underneath except the three controls, which keep
-    /// answering — a lock that covered the ✕ would be a trap the pointer
-    /// could not leave. The same toggle unlocks it.
-    func toggleLock() {
-        lockState = lockState.toggled
-        pinnedView?.needsDisplay = true
-        Diag.log("pin image lock \(lockState == .locked ? "on" : "off")")
-    }
 
     /// Closes itself and tells its owner, so the coordinator's list never
     /// holds a window that is gone.
@@ -75,14 +61,13 @@ final class PinnedImageWindow: NSPanel {
     }
 }
 
-/// The pinned window's surface: the capture at the window's size, with the
-/// pinned badge (the indicator that this is a pin, and the unpin affordance),
-/// a lock and a close control — all drawn always, never only on hover (T4
-/// pin fix): a pin that hides its way out until the pointer arrives reads as
-/// uncloseable, exactly what the human reported. Flipped like the capture
-/// card, because the controls are laid out from the top.
+/// The pinned window's surface: the capture at the window's size with the one
+/// control that closes it — drawn always, never only on hover (T4 pin fix): a
+/// pin that hides its way out until the pointer arrives reads as uncloseable,
+/// exactly what the human reported. Everything else on the surface is the
+/// window drag. Flipped like the capture card, because the control is laid out
+/// from the top.
 final class PinnedImageView: NSView {
-    var onLock: (() -> Void)?
     var onClose: (() -> Void)?
 
     private let image: CGImage
@@ -107,46 +92,12 @@ final class PinnedImageView: NSView {
     /// view has to open itself).
     override var mouseDownCanMoveWindow: Bool { true }
 
-    /// The lock's surface rule (T4 closing fix): locked, every point except
-    /// the three controls is declined — a declined hit test is what makes the
-    /// click fall through to the app underneath — while the 📌, the ✕ and the
-    /// 🔒 keep answering, so the lock stays escapable with the pointer. The
-    /// window itself never sets `ignoresMouseEvents`: the per-point decision
-    /// is made here, where the controls live.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        // `point` arrives in the superview's (bottom-up) space; `convert`
-    // returns it in this view's own space, which is top-down — this view
-    // is flipped.
-        let topDown: NSPoint
-        if let superview {
-            topDown = convert(point, from: superview)
-        } else {
-            topDown = point
-        }
-        let window = self.window as? PinnedImageWindow
-        let lock = window?.lockState ?? .floating
-        guard lock.acceptsMouseEvents(at: topDown, in: CGRect(origin: .zero, size: bounds.size)) else {
-            return nil
-        }
-        return super.hitTest(point)
-    }
-
     // MARK: - Actions
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        // The pinned badge is the unpin affordance: it shows this floating
-        // thing is a pin, and pressing it closes the pin.
-        if PinnedImageControls.rect(for: .pin, in: bounds).contains(point) {
-            onClose?()
-            return
-        }
         if PinnedImageControls.rect(for: .close, in: bounds).contains(point) {
             onClose?()
-            return
-        }
-        if PinnedImageControls.rect(for: .lock, in: bounds).contains(point) {
-            onLock?()
             return
         }
         // Everything else belongs to the window drag.
@@ -192,9 +143,7 @@ final class PinnedImageView: NSView {
         context.draw(image, in: bounds)
         context.restoreGState()
 
-        drawControl(.pin, symbol: "pin.fill", in: context)
         drawControl(.close, symbol: "xmark", in: context)
-        drawControl(.lock, symbol: "lock.fill", in: context)
     }
 
     /// One round control: a translucent dark circle with the glyph, readable

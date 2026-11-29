@@ -74,13 +74,10 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(coordinator.windows.count, 2)
         let first = try XCTUnwrap(coordinator.windows.first)
         let second = try XCTUnwrap(coordinator.windows.last)
-        XCTAssertEqual(first.lockState, .floating)
-        XCTAssertEqual(second.lockState, .floating)
 
         first.closeSelf()
         XCTAssertFalse(first.isVisible, "the closed one stays closed")
         XCTAssertTrue(second.isVisible, "the other one is untouched")
-        XCTAssertEqual(second.lockState, .floating)
         XCTAssertEqual(coordinator.windows.count, 1, "the closed one leaves the coordinator")
     }
 
@@ -105,25 +102,6 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(window.frame.minY, visible.minY + PinnedImageGeometry.cardCornerInset, accuracy: 1)
     }
 
-    // MARK: - The lock
-
-    func testLockMakesTheWindowClickThroughAndUnlockRestoresIt() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "the lock needs a real display")
-        let image = try XCTUnwrap(solidImage(120, 90))
-        coordinator.pin(image, on: NSScreen.screens.first)
-        let window = try XCTUnwrap(coordinator.windows.first)
-        XCTAssertFalse(window.ignoresMouseEvents, "unlocked, it receives clicks")
-
-        // The 🔒 control on the pin itself toggles the lock — the keyboard
-        // shortcut around it is gone, the control is the affordance.
-        window.toggleLock()
-        XCTAssertEqual(window.lockState, .locked, "locked, the body passes clicks to the app underneath")
-
-        window.toggleLock()
-        XCTAssertFalse(window.ignoresMouseEvents)
-        XCTAssertEqual(window.lockState, .floating)
-    }
-
     // MARK: - The ⌥⇧I toggle (T4 closing fix)
 
     func testASecondKeyboardPinTakesTheTopmostPinnedImageDown() throws {
@@ -142,52 +120,48 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(coordinator.windows.count, 1, "the third press pins again")
     }
 
-    func testTheKeyboardDismissReachesALockedPinnedImage() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "the lock needs a real display")
+    func testTheKeyboardDismissTakesTheTopmostPinnedImageDown() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the toggle needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
         let history = CaptureHistory(capacity: 2)
         history.record(image, at: Date())
         coordinator.togglePin(from: history)
-        let window = try XCTUnwrap(coordinator.windows.first)
-        window.toggleLock()
-        XCTAssertEqual(window.lockState, .locked)
+        coordinator.togglePin(from: history)
+        coordinator.togglePin(from: history)
+        XCTAssertEqual(coordinator.windows.count, 1, "the toggle pairs pin and dismiss")
 
         coordinator.togglePin(from: history)
-        XCTAssertEqual(
-            coordinator.windows.count, 0,
-            "a click-through window cannot be reached by the pointer, so the keyboard must close it")
+        XCTAssertEqual(coordinator.windows.count, 0, "the press after that takes the frontmost pin down")
     }
 
-    // MARK: - The lock never covers the way out (T4 closing fix)
+    // MARK: - The one control closes, the body drags (B7)
 
-    func testALockedPinnedImageTakesTheCloseClickAndPassesTheBodyThrough() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "the lock needs a real display")
+    // "float pin image just need 1 btn and it is the close one." One target,
+    // and the whole rest of the surface is the window drag — so a press that
+    // missed the ✕ moves the pin instead of closing it.
+    func testTheCloseControlIsTheOnlyTargetAndTheBodyJustDrags() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the control needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
         coordinator.pin(image, on: NSScreen.screens.first)
         let window = try XCTUnwrap(coordinator.windows.first)
         let view = try XCTUnwrap(window.pinnedView)
 
-        window.toggleLock()
-        XCTAssertFalse(
-            window.ignoresMouseEvents,
-            "the lock is per point now, not a blanket switch that removes the window from the input path")
-
         // Top-down control coordinates (the flipped surface's own space)
-        // mapped onto the window coordinates the events and hit tests speak.
+        // mapped onto the window coordinates the events speak.
         func windowPoint(topDown rect: CGRect) -> CGPoint {
             CGPoint(x: rect.midX, y: view.bounds.height - rect.midY)
         }
         let closePoint = windowPoint(topDown: PinnedImageControls.rect(for: .close, in: view.bounds))
-        let lockPoint = windowPoint(topDown: PinnedImageControls.rect(for: .lock, in: view.bounds))
         let bodyPoint = CGPoint(x: view.bounds.midX, y: view.bounds.height - view.bounds.midY)
 
-        XCTAssertIdentical(view.hitTest(closePoint), view, "locked, the ✕ still takes the click")
-        XCTAssertIdentical(view.hitTest(lockPoint), view, "locked, the 🔒 still takes the click")
-        XCTAssertNil(view.hitTest(bodyPoint), "locked, the body passes the click to the app underneath")
+        XCTAssertIdentical(view.hitTest(closePoint), view, "the ✕ takes the click")
+        XCTAssertIdentical(view.hitTest(bodyPoint), view, "the body takes the click too: that is the drag")
 
-        // The routed click on the locked window's ✕ closes it for real.
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: bodyPoint, window: window))
+        XCTAssertEqual(coordinator.windows.count, 1, "a press on the image drags it, never closes it")
+
         view.mouseDown(with: mouseEvent(.leftMouseDown, at: closePoint, window: window))
-        XCTAssertEqual(coordinator.windows.count, 0, "the ✕ closes the locked pin — the reported trap")
+        XCTAssertEqual(coordinator.windows.count, 0, "the ✕ is the one way the pointer closes a pin")
     }
 
     // MARK: - The pinned badge and the always-visible controls (T4 pin fix)
@@ -246,22 +220,28 @@ final class PinnedImageWindowTests: XCTestCase {
         }
     }
 
-    func testAPressedPinnedBadgeClosesThePinnedImage() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "the badge needs a real display")
+    // The badge that used to sit left of the ✕ is gone: the space it had is
+    // drag surface like the rest of the image, so a press there moves the pin
+    // instead of closing it. Its own entry point is the card and the history
+    // menu now (B1), not a badge drawn on the pin.
+    func testTheSpaceTheOldBadgeUsedIsDragSurfaceNow() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the surface needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
         coordinator.pin(image, on: NSScreen.screens.first)
         let window = try XCTUnwrap(coordinator.windows.first)
         let view = try XCTUnwrap(window.pinnedView)
 
-        // Top-down control coordinates mapped onto the bottom-up window
-        // coordinates the events speak.
-        let pinRect = PinnedImageControls.rect(for: .pin, in: view.bounds)
-        let pinPoint = CGPoint(x: pinRect.midX, y: view.bounds.height - pinRect.midY)
+        // Where the pinned badge used to be: two control slots left of the ✕.
+        let slot = PinnedImageControls.controlSize + PinnedImageControls.cornerInset
+        let close = PinnedImageControls.rect(for: .close, in: view.bounds)
+        let oldBadge = CGPoint(
+            x: close.midX - 2 * slot,
+            y: view.bounds.height - close.midY)
 
-        view.mouseDown(with: mouseEvent(.leftMouseDown, at: pinPoint, window: window))
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: oldBadge, window: window))
         XCTAssertEqual(
-            coordinator.windows.count, 0,
-            "the pinned badge is the unpin affordance — pressing it closes the pin")
+            coordinator.windows.count, 1,
+            "nothing is drawn there any more, so a press there drags the pin instead of closing it")
     }
 
     // MARK: - The no-op feedback (T4 closing fix)

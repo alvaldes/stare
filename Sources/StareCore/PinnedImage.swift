@@ -2,10 +2,10 @@ import CoreGraphics
 import Foundation
 
 /// The pure decisions behind pinning the captured image (T4/S6): the window's
-/// initial size and placement, how scroll resizes it, how opacity steps, the
-/// click-through lock state machine, and where the controls sit. The AppKit
-/// window is thin glue over this file — every determinable behaviour is
-/// decided here so it can be tested without a screen.
+/// initial size and placement, how scroll resizes it, how opacity steps, and
+/// where the one control sits. The AppKit window is thin glue over this file —
+/// every determinable behaviour is decided here so it can be tested without a
+/// screen.
 public enum PinnedImageGeometry {
     /// The largest size a pinned image opens at. A capture is display-sized
     /// pixels; floating it at one point per pixel would cover the screen.
@@ -110,55 +110,16 @@ public enum PinnedImageGeometry {
     }
 }
 
-/// The click-through lock of one pinned image (T4/S6). Floating, the image
-/// receives clicks, drags and scroll. Locked, the surface passes every
-/// mouse event through to the app underneath **except** the pinned badge,
-/// close and lock controls, which keep answering — the lock must be
-/// escapable with the pointer, so it never covers its own way out. The same
-/// toggle unlocks.
-public enum PinnedImageLockState: Equatable, Sendable {
-    case floating
-    case locked
-
-    public var toggled: PinnedImageLockState {
-        self == .floating ? .locked : .floating
-    }
-
-    /// Whether a mouse point must reach the window's surface (T4 closing
-    /// fix): floating, every point does. Locked, only the three controls do
-    /// — the lock never covers its own way out, so a click-through image can
-    /// always be unlocked and closed with the pointer, and every other point
-    /// falls through to the app underneath. The caller (the view's hit test)
-    /// turns a false answer into click passthrough; `bounds` is the view's
-    /// own top-down space, the one `PinnedImageControls.rect` speaks.
-    public func acceptsMouseEvents(at point: CGPoint, in bounds: CGRect) -> Bool {
-        switch self {
-        case .floating:
-            return true
-        case .locked:
-            return PinnedImageControls.rects(in: bounds).contains { $0.contains(point) }
-        }
-    }
-}
-
-/// Which pinned window a lock toggle reaches: this indirection existed for
-/// the ⌥⇧L keyboard shortcut, which no longer exists (T4 pin fix) — the lock
-/// is the 🔒 control on each pin, and the window it locks is always its own.
-/// Removed with the shortcut.
-
-/// Where the pinned image's controls sit, in top-down view coordinates
-/// (the pinned view is flipped): a pinned badge — the indicator that this
-/// floating thing is a pin and the affordance that unpins it, i.e. closes
-/// it — a lock control and a close control in one row across the top-right
-/// corner. All three draw always, never only on hover (T4 pin fix): a pin
-/// that hides its way out until the pointer arrives reads as uncloseable.
-/// Also used for hit-testing in the view's mouse-down and the locked
-/// surface's hit test, so the visible buttons and the clickable areas are
-/// one truth.
+/// Where the pinned image's close control sits, in top-down view coordinates
+/// (the pinned view is flipped). One control and no more (B7: "float pin image
+/// just need 1 btn and it is the close one"): the badge that announced the pin
+/// and the lock beside it are gone, so the surface is the capture plus the way
+/// out. Drawn always, never only on hover (T4 pin fix): a pin that hides its
+/// way out until the pointer arrives reads as uncloseable. Also used for the
+/// view's mouse-down, so the visible button and the clickable area are one
+/// truth.
 public enum PinnedImageControls {
     public enum Kind: String, CaseIterable {
-        case pin
-        case lock
         case close
     }
 
@@ -166,28 +127,25 @@ public enum PinnedImageControls {
     public static let controlSize: CGFloat = 16
     public static let cornerInset: CGFloat = 5
 
-    /// The rect of `kind` inside `bounds`: close is the rightmost control,
-    /// lock sits to its left, the pinned badge to the lock's left — all on
-    /// the same row near the top.
+    /// The rect of `kind` inside `bounds`. There is one control, so it always
+    /// takes the rightmost slot of the top row — the place the ✕ has occupied
+    /// since the pin existed, which is where a hand reaches for it.
     public static func rect(for kind: Kind, in bounds: CGRect) -> CGRect {
         let rowY = cornerInset
-        let slot = controlSize + cornerInset
         let indexFromRight: CGFloat
         switch kind {
         case .close: indexFromRight = 0
-        case .lock: indexFromRight = 1
-        case .pin: indexFromRight = 2
         }
         return CGRect(
-            x: bounds.maxX - cornerInset - indexFromRight * slot - controlSize,
+            x: bounds.maxX - cornerInset - indexFromRight * (controlSize + cornerInset) - controlSize,
             y: rowY,
             width: controlSize,
             height: controlSize
         )
     }
 
-    /// The controls' rects, the complete clickable area of the surface. The
-    /// locked state's hit test admits exactly these and nothing else.
+    /// The controls' rects, the complete clickable area of the surface: one
+    /// rect, and every other point on the image is drag surface.
     public static func rects(in bounds: CGRect) -> [CGRect] {
         Kind.allCases.map { rect(for: $0, in: bounds) }
     }
