@@ -332,6 +332,16 @@ struct SettingsView: View {
 /// What drawing over the screen does: the frame that arms it, the displays it
 /// reaches, and how long a laser mark lives. These rode along inside General
 /// until the settings grew enough for each object to own a pane.
+/// The backdrop card's presets row, pinned by the strings the tests read
+/// (T1/S2) — the pool card's pattern (T3/S4): the row exists by these
+/// constants rendering, and “one list for both surfaces” is the sentence a
+/// person reads about it.
+enum BackdropPane {
+    static let presetsRowTitle = "Presets"
+    static let presetsRowDetail =
+        "The saved presets the editor's panel lists — one list both surfaces read. Removing one here drops it from the editor's next opening."
+}
+
 private struct OverlayPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
@@ -1727,13 +1737,16 @@ struct CapturePane: View {
         }
     }
 
-    /// Save backdrop (T11/S18, T4/S1-S6): the STORED default the editor's
-    /// background tool seeds from — the reference's background, its Padding
-    /// and Inset dials with the Auto-balance checkbox, the corners and the
-    /// Shadow dial — plus the wallpaper library both surfaces read. Folder
-    /// saves only; the clipboard always carries the capture as it was. Nothing
-    /// here is per capture: the editor's tool edits this capture alone and
-    /// never writes back.
+    /// Save backdrop (T11/S18, T4/S1-S6; presets' persistence T1/S1-S4): the
+    /// STORED default the editor's background tool seeds from — the
+    /// reference's background, its Padding and Inset dials with the
+    /// Auto-balance checkbox, the corners and the Shadow dial — plus the
+    /// wallpaper library both surfaces read, and the presets list (T1): the
+    /// ONE stored list the editor's panel saves into and Settings shows to
+    /// delete from, so the two surfaces are one list, never two copies that
+    /// sync sometimes (S2). The look itself stays per capture in the editor:
+    /// nothing here writes it back to a capture, and a capture's edit never
+    /// writes back here.
     private var backdropCard: some View {
         SettingsCard(title: "Backdrop", symbol: "rectangle.on.rectangle") {
             SettingRow(
@@ -1806,6 +1819,26 @@ struct CapturePane: View {
                 }
                 .frame(width: 140, alignment: .trailing)
                 .disabled(isClipboard)
+            )
+            SettingRow(
+                title: BackdropPane.presetsRowTitle,
+                detail: BackdropPane.presetsRowDetail,
+                content: Menu("Manage…") {
+                    if model.capture.backdropPresets.isEmpty {
+                        Text("No presets yet")
+                    } else {
+                        ForEach(model.capture.backdropPresets.indices, id: \.self) { index in
+                            Button("Remove \(model.capture.backdropPresets[index].name)") {
+                                // The SAME mutation the editor's save seam
+                                // carries: through the one capture mirror,
+                                // which persists the whole blob — one list,
+                                // never a second store (T1/S2).
+                                model.capture.backdropPresets.remove(at: index)
+                            }
+                        }
+                    }
+                }
+                .frame(width: 140, alignment: .trailing)
             )
             Text(
                 "The backdrop is composed before any downscale and its sizes are clamped. It applies to "

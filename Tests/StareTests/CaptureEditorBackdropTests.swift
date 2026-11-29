@@ -323,11 +323,10 @@ extension CaptureEditorBackdropTests {
         )
     }
 
-    /// The panel's lists seed from the stored default and, like the look
-    /// itself, stay per capture: the editor's state is detached from the
-    /// preferences model, so a wallpaper or a preset added here applies to
-    /// this capture and never reaches the stored document. Settings owns the
-    /// stored list.
+    /// The panel's lists seed from the stored default. The look, the dials
+    /// and the wallpaper list stay per capture: the editor's state writes
+    /// nothing but the preset list into the stored document (T1), and no
+    /// capture edit of these values can reach the store.
     func testThePanelListsSeedFromTheDefaultAndStayPerCapture() throws {
         let store = InMemoryPreferenceStore()
         let model = PreferencesModel(store: store)
@@ -429,11 +428,18 @@ extension CaptureEditorBackdropTests {
     }
 
     /// Two presets saved one after the other are two entries a person can
-    /// tell apart, and neither of them is the stored default.
-    func testSavingPresetsNamesThemByTheirPositionAndKeepsThemPerCapture() throws {
+    /// tell apart, and both reach the STORE (T1): the list the panel names
+    /// them from is the stored one, so the second name reacts to what the
+    /// store — not a fresh per-capture copy — actually holds.
+    func testSavingPresetsNamesThemByTheirPositionAndPersistsTheList() throws {
         let store = InMemoryPreferenceStore()
         let model = PreferencesModel(store: store)
-        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+        let writer: ([CaptureBackdropPreset]) -> Void = {
+            presets in model.capture.backdropPresets = presets
+        }
+        let content = CaptureEditorContent(
+            image: solid(100, 80), capture: model.capture, redactionStyle: .blur,
+            persistBackdropPresets: writer)
         let state = try XCTUnwrap(content.canvas.state)
 
         let first = state.saveBackdropPreset()
@@ -443,10 +449,9 @@ extension CaptureEditorBackdropTests {
         XCTAssertEqual(first.name, "Preset 1", "the first one is the first one")
         XCTAssertEqual(second.name, "Preset 2", "and the next one is not called the same")
         XCTAssertEqual(state.backdropPresets.count, 2)
-        XCTAssertTrue(
-            PreferencesModel(store: store).capture.backdropPresets.isEmpty,
-            "the editor's presets are this capture's; the stored list is Settings'"
-        )
+        XCTAssertEqual(
+            PreferencesModel(store: store).capture.backdropPresets.count, 2,
+            "both entries are in the store, not just the editor's copy (T1/S4)")
     }
 
     /// Adding a wallpaper picks it right away and adds it once: the same file
@@ -462,5 +467,174 @@ extension CaptureEditorBackdropTests {
 
         state.addBackdropWallpaper(path: "/tmp/wall.png")
         XCTAssertEqual(state.backdropWallpapers, ["/tmp/wall.png"], "choosing it again is not a second entry")
+    }
+
+    /// A wallpaper stays this capture's own even when the panel's store-side
+    /// write is real for presets (T1/S3): the look and the library remain
+    /// per-capture state, only the named presets persist.
+    func testWallpapersStayPerCaptureWithPresetsPersisting() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let writer: ([CaptureBackdropPreset]) -> Void = {
+            presets in model.capture.backdropPresets = presets
+        }
+        let content = CaptureEditorContent(
+            image: solid(100, 80), capture: model.capture, redactionStyle: .blur,
+            persistBackdropPresets: writer)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        state.saveBackdropPreset()
+        state.addBackdropWallpaper(path: "/tmp/wall.png")
+
+        let relaunched = PreferencesModel(store: store)
+        XCTAssertTrue(relaunched.capture.backdropWallpapers.isEmpty, "the user's wallpaper list stays Settings'")
+    }
+
+    /// The write travels the REAL editor chain, not only the content's own
+    /// wiring (T1/S4): a preset saved inside a window the editor controller
+    /// opened reaches the store through the same seam.
+    func testTheEditorControllerWiresThePresetSeamToTheWindowItOpens() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no display: an editor window cannot be opened")
+        let previousPolicy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previousPolicy) }
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let controller = CaptureEditorController()
+        defer {
+            for window in controller.windowsForTesting {
+                window.orderOut(nil)
+                window.close()
+            }
+        }
+
+        controller.open(
+            image: solid(20, 10), capture: model.capture,
+            persistPresets: { presets in model.capture.backdropPresets = presets })
+        let content = try XCTUnwrap(
+            controller.windowsForTesting
+                .compactMap { $0.contentView as? CaptureEditorContent }
+                .first,
+            "the editor window hosts the editor content")
+
+        content.canvas.state?.saveBackdropPreset()
+
+        XCTAssertEqual(
+            PreferencesModel(store: store).capture.backdropPresets.count, 1,
+            "the chain reaches the store, not the editor's copy (T1/S4)")
+    }
+
+    /// The PRODUCTION wiring (T1/S4): an overlay controller with the model
+    /// opens the editor through its own handoff, and the handoff — the one
+    /// no test injects a witness over — carries the store writer, so the
+    /// panel's save lands in the ONE `PreferencesModel`.
+    func testTheOverlayHandsTheEditorTheStoreWritingSeam() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no display: an editor window cannot be opened")
+        _ = NSApplication.shared
+        let previousPolicy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previousPolicy) }
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let controller = OverlayController(captureService: CaptureService(), preferences: model)
+        defer {
+            for window in controller.editorWindowsForTesting {
+                window.orderOut(nil)
+                window.close()
+            }
+        }
+
+        controller.openCaptureEditor(solid(30, 20))
+        let content = try XCTUnwrap(
+            controller.editorWindowsForTesting
+                .compactMap { $0.contentView as? CaptureEditorContent }
+                .first,
+            "the overlay's handoff opened the editor")
+
+        content.canvas.state?.saveBackdropPreset()
+
+        XCTAssertEqual(
+            PreferencesModel(store: store).capture.backdropPresets.count, 1,
+            "the production handoff reaches the store, not the editor's copy (T1/S4)")
+    }
+}
+
+// MARK: - S2: Settings shows the stored presets and deletes them
+
+extension CaptureEditorBackdropTests {
+    /// The row Settings renders the presets through is pinned by the strings
+    /// it displays (the pool card's pattern), so a silent rename cannot cut
+    /// the row away from its contract.
+    func testTheSettingsBackdropCardCarriesThePresetsRow() {
+        XCTAssertEqual(BackdropPane.presetsRowTitle, "Presets")
+        XCTAssertTrue(
+            BackdropPane.presetsRowDetail.contains("one list"),
+            "the detail says the two surfaces read the same list")
+    }
+
+    /// Deleting in Settings goes through the ONE capture mirror — the same
+    /// store the editor's seam writes — so the next opening stops offering
+    /// the removed preset (T1/S2): the store, not a second copy, decides.
+    func testDeletingAPresetInSettingsDropsItFromTheEditorNextOpening() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let stored = CaptureBackdropPreset(name: "Stored", style: CaptureBackdropStyle(padding: 24))
+        let other = CaptureBackdropPreset(name: "Other", style: CaptureBackdropStyle(padding: 8))
+        model.capture.backdropPresets = [stored, other]
+
+        // The exact mutation the presets row's Remove button runs.
+        model.capture.backdropPresets.remove(at: 0)
+
+        XCTAssertEqual(
+            PreferencesModel(store: store).capture.backdropPresets.map(\.name), ["Other"],
+            "the deletion persists through the one store")
+        // The editor's next opening seeds the surviving list only.
+        let reloaded = PreferencesModel(store: store)
+        let reopened = CaptureEditorContent(image: solid(60, 40), capture: reloaded.capture, redactionStyle: .blur)
+        XCTAssertEqual(
+            try reopened.canvas.state?.backdropPresets.map(\.name), ["Other"],
+            "the editor stops offering the preset Settings removed")
+    }
+}
+
+// MARK: - T1: presets persist through the store (owner: "F- persistelo", L1-L3)
+
+extension CaptureEditorBackdropTests {
+    /// The owner's request (L2), observed through the STORE and not the
+    /// editor's copy (T1/S4): a preset saved on the panel's `+` reaches
+    /// `CapturePreference.backdropPresets` — the one store — so a fresh
+    /// `PreferencesModel` over the same store (a relaunch, S1) still lists
+    /// it, and the next capture's editor seeds it too.
+    func testAPresetSavedInTheEditorIsStoredAndSurvivesRelaunchAndReopen() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let writer: ([CaptureBackdropPreset]) -> Void = {
+            presets in model.capture.backdropPresets = presets
+        }
+
+        // This capture's editor, where the user saves a preset of the look
+        // they put together on the panel.
+        let content = CaptureEditorContent(
+            image: solid(100, 80), capture: model.capture, redactionStyle: .blur,
+            persistBackdropPresets: writer)
+        let state = try XCTUnwrap(content.canvas.state)
+        state.backdropBackground = CaptureBackdropBackground(kind: .gradient, index: 4)
+        state.backdropPadding = 40
+        state.backdropCornerRadius = 12
+        let saved = state.saveBackdropPreset()
+
+        // The relaunch (S1): a fresh model over the same store — the store,
+        // not the editor's in-memory copy (S4).
+        let relaunched = PreferencesModel(store: store)
+        XCTAssertEqual(relaunched.capture.backdropPresets.count, 1, "the store keeps the saved preset")
+        XCTAssertEqual(relaunched.capture.backdropPresets.first?.name, "Preset 1")
+        XCTAssertEqual(relaunched.capture.backdropPresets.first?.style, saved.style, "the whole style reaches the store")
+
+        // Reopening the editor on another capture (S1): it seeds the same
+        // stored list, not a fresh per-capture one.
+        let reopened = CaptureEditorContent(
+            image: solid(60, 40), capture: relaunched.capture, redactionStyle: .blur,
+            persistBackdropPresets: writer)
+        XCTAssertEqual(
+            reopened.canvas.state?.backdropPresets.map(\.name), ["Preset 1"],
+            "the next capture's panel lists the surviving preset")
     }
 }

@@ -133,7 +133,8 @@ final class CaptureEditorController {
     func open(
         image: CGImage, capture: CapturePreference = .standard, redactionStyle: RedactionStyle = .blur,
         app: String? = nil, displayName: String? = nil,
-        saveTarget: CaptureEditorSaveTarget = .capture
+        saveTarget: CaptureEditorSaveTarget = .capture,
+        persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil
     ) {
         let window = CaptureEditorWindow(
             image: image,
@@ -143,7 +144,8 @@ final class CaptureEditorController {
             displayName: displayName,
             onDeliver: onDeliver,
             saveTarget: saveTarget,
-            rewriteHistoryEntry: rewriteHistoryEntry
+            rewriteHistoryEntry: rewriteHistoryEntry,
+            persistPresets: persistPresets,
         ) { [weak self] closing in
             self?.editorWindowDidClose(closing)
         }
@@ -180,12 +182,14 @@ final class CaptureEditorWindow: NSWindow {
         onDeliver: ((CGImage) -> Void)? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
         rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
+        persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
         onClose: @escaping (CaptureEditorWindow) -> Void
     ) {
         let content = CaptureEditorContent(
             image: image, capture: capture, redactionStyle: redactionStyle,
             app: app, displayName: displayName,
-            saveTarget: saveTarget, rewriteHistoryEntry: rewriteHistoryEntry)
+            saveTarget: saveTarget, rewriteHistoryEntry: rewriteHistoryEntry,
+            persistBackdropPresets: persistPresets)
         content.onDeliver = onDeliver
         super.init(
             contentRect: CGRect(origin: .zero, size: content.preferredSize),
@@ -265,6 +269,12 @@ final class CaptureEditorContent: NSView {
     /// the editor cannot honour a history target — an honest refusal, never
     /// a crash. Tests inject a witness here instead.
     var rewriteHistoryEntry: ((CGImage, UUID) -> Bool)?
+    /// The preset-persistence seam (T1/S4): the closure the editor handoff
+    /// wires to the one `PreferencesModel`, so a preset saved on the panel's
+    /// `+` reaches the stored preference. nil in tests and detached use,
+    /// where saving stays per capture; what the panel lists is still what
+    /// the store seeded.
+    private let persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)?
     /// The Save As launcher's seam (S3): production leaves nil, which runs
     /// the ONE panel `savePanel(preference:onSaved:)` drives with today's
     /// exact delivery; a test points this at a witness so a Save As (and the
@@ -293,14 +303,20 @@ final class CaptureEditorContent: NSView {
         image: CGImage, capture: CapturePreference, redactionStyle: RedactionStyle,
         app: String? = nil, displayName: String? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
-        rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil
+        rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
+        persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)? = nil
     ) {
         self.capture = capture
+        self.persistBackdropPresets = persistBackdropPresets
         // The state is created once, detached (T1/S1's read-only contract):
         // never the model, so no editor pick persists. The per-capture
-        // background controls (T2/S2) seed from the stored default.
+        // background controls (T2/S2) seed from the stored default; the ONE
+        // write the editor takes is the preset seam (T1): the handoff's own
+        // closure, not the model, so the state's mirror plumbing never
+        // persists a tool or an ink pick.
         let seeded = EditorState()
         seeded.seedBackdrop(from: capture)
+        seeded.backdropPersist = persistBackdropPresets
         state = seeded
         canvas = CaptureEditorCanvas(image: image)
         // The capture's naming identity (S5): the {app}/{display} the

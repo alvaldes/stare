@@ -374,6 +374,16 @@ final class OverlayController {
         let editor = CaptureEditorController()
         self.editor = editor
         self.editorIdentities = EditorIdentityLedger(limit: Self.identityLedgerLimit)
+        // T1/S4: the ONE route a preset saved on the editor's panel reaches
+        // the store through — a preset-only writer into the model's capture
+        // mirror, not the model itself: EditorState's mirror plumbing would
+        // persist the tool and the ink picks too, which flips the read-only
+        // contract T1 established (L1-L3). Without the model (a detached
+        // controller in the tests) the writer is nil and saving stays per
+        // capture, as before.
+        let presetWriter: (([CaptureBackdropPreset]) -> Void)? = preferences.map { model in
+            { presets in MainActor.assumeIsolated { model.capture.backdropPresets = presets } }
+        }
         self.openEditor = editorHandoff.map { handoff in
             { image, capture, _, _, _ in handoff(image, capture) }
         } ?? { image, capture, redactionStyle, identity, saveTarget in
@@ -382,12 +392,14 @@ final class OverlayController {
             // configuration is withdrawn (L4) — so the handoff carries only
             // the capture itself plus its naming identity (S5) and the Save
             // target the opening names (S2). The editor still never receives
-            // the preferences model, so nothing it does can persist into the
-            // saved bar.
+            // the preferences model; the preset writer below is the ONE
+            // stored write the editor can make (T1), never a tool or an ink
+            // pick.
             editor.open(
                 image: image, capture: capture, redactionStyle: redactionStyle,
                 app: identity.app, displayName: identity.displayName,
-                saveTarget: saveTarget
+                saveTarget: saveTarget,
+                persistPresets: presetWriter
             )
         }
         wireEditor()
