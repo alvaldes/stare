@@ -941,7 +941,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
                 date: Date(timeIntervalSince1970: TimeInterval(index + 1))
             ))
         }
-        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {}, onEdit: { _ in })
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {}, onEdit: { _ in }, onFloat: { _ in })
         model.refresh()
         added.reverse() // newest first, the grid's order
         return (model, store, added)
@@ -961,18 +961,20 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         return (try? JSONDecoder().decode([PersistedCaptureEntry].self, from: data))?.map(\.id) ?? []
     }
 
-    // MARK: The menu exists, six actions, Edit first
+    // MARK: The menu exists, seven actions, Edit first
 
-    /// Canary (S2): the cell's context menu lists the six honest actions in
+    /// Canary (S2, B1/S3): the cell's context menu lists the honest actions in
     /// the decided order, Edit first — the owner asked for a right-click menu
-    /// "opciones editar y otras mas".
-    func testACellContextMenuListsTheSixActionsWithEditFirst() {
+    /// "opciones editar y otras mas" — plus the Float the owner asked the
+    /// history to reach the floating pin through.
+    func testACellContextMenuListsTheSevenActionsWithEditFirst() {
         let (model, _, entries) = makeModel(entries: 2)
 
         let items = model.menuItems(for: 0)
 
         XCTAssertEqual(items.map(\.title), [
             "Edit",
+            "Float",
             "Copy Image",
             "Copy File Path",
             "Reveal in Finder",
@@ -981,8 +983,60 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         ])
         XCTAssertTrue(items.allSatisfy(\.isEnabled), "a wired menu over a healthy entry disables nothing")
         XCTAssertEqual(model.menuItems(for: 0)[0].action, .edit, "the first item is Edit")
-        XCTAssertEqual(model.menuItems(for: 0).count, 6)
+        XCTAssertEqual(model.menuItems(for: 0).count, 7)
         XCTAssertNotEqual(entries.count, 0)
+    }
+
+    /// B1/S3: the history's own door to the floating image. The owner's words:
+    /// the float pin image "also needs to be able to access from the history
+    /// context menu" — so the item hands the clicked entry's picture to the
+    /// float seam and closes the sheet the way every acted item does.
+    func testTheFloatItemFloatsTheEntrysImageAndClosesTheSheet() throws {
+        let (model, store, entries, closes) = modelWithCloseWitness()
+        var floated: [CGImage] = []
+        model.onFloat = { floated.append($0) }
+        let expected = try XCTUnwrap(store.image(for: entries[0]))
+
+        let item = try XCTUnwrap(model.menuItems(for: 0).first { $0.action == .float })
+        XCTAssertEqual(item.title, "Float")
+        XCTAssertEqual(item.isEnabled, true, "a healthy entry offers the float")
+
+        model.perform(.float, at: 0)
+
+        XCTAssertEqual(floated.count, 1, "the float really ran before the close")
+        XCTAssertEqual(floated[0].width, expected.width, "it floats the clicked entry's own capture")
+        XCTAssertEqual(floated[0].height, expected.height, "it floats the clicked entry's own capture")
+        XCTAssertEqual(closes.count, 1, "the float closed the sheet like a pick")
+    }
+
+    /// B1/S3: with no float seam wired the item is DISABLED, not absent — the
+    /// menu never offers a door the app would not open.
+    func testTheFloatItemIsDisabledWithoutAFloatSeam() {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        _ = store.add(makeImage(width: 20, height: 12), date: Date())
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
+        model.refresh()
+
+        let item = model.menuItems(for: 0).first { $0.action == .float }
+
+        XCTAssertNotNil(item, "the item is always in the menu")
+        XCTAssertEqual(item?.isEnabled, false, "and says so when nothing would happen")
+    }
+
+    /// B1/S3: the wiring itself, in the panel the app builds. Every model test
+    /// above would still pass over a menu entry the overlay never wired, and
+    /// the item would do nothing on screen — so the road itself is pinned.
+    func testThePanelsFloatIsWiredToTheFloatingPin() {
+        let controller = OverlayController(
+            captureService: CaptureService(),
+            history: CaptureHistory(capacity: 2),
+            editorHandoff: { _, _ in }
+        )
+
+        XCTAssertNotNil(
+            controller.captureHistoryPanel.model.onFloat,
+            "the history's Float must reach the floating pin, not dangle"
+        )
     }
 
     // MARK: - Round four S1: an acted action closes the sheet like a pick does

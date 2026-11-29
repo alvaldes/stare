@@ -78,6 +78,7 @@ final class CaptureHistoryPanel: NSPanel {
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
         onPick: @escaping (CGImage) -> Void = CaptureHistoryPanel.copyToPasteboard,
         onEdit: ((CGImage) -> Void)? = nil,
+        onFloat: ((CGImage) -> Void)? = nil,
         onReveal: @escaping (URL) -> Void = CaptureHistoryPanel.revealInFinder,
         onSaveCopy: @escaping (CGImage) -> Void = CaptureHistoryPanelModel.saveACopyThroughPanel
     ) {
@@ -87,6 +88,7 @@ final class CaptureHistoryPanel: NSPanel {
             onPick: onPick,
             onClose: {},
             onEdit: onEdit,
+            onFloat: onFloat,
             onReveal: onReveal,
             onSaveCopy: onSaveCopy
         )
@@ -499,6 +501,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     var onClose: () -> Void
     /// The context menu's seams (S2) — see the panel's own doc comments.
     var onEdit: ((CGImage) -> Void)?
+    /// B1/S3: the history's door to the floating image. The owner's words: the
+    /// float pin image "also needs to be able to access from the history
+    /// context menu" — nil until the overlay wires it, so a panel built without
+    /// it offers no door that would do nothing.
+    var onFloat: ((CGImage) -> Void)?
     var onReveal: (URL) -> Void
     var onSaveCopy: (CGImage) -> Void
 
@@ -515,6 +522,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         onPick: @escaping (CGImage) -> Void,
         onClose: @escaping () -> Void,
         onEdit: ((CGImage) -> Void)? = nil,
+        onFloat: ((CGImage) -> Void)? = nil,
         onReveal: @escaping (URL) -> Void = CaptureHistoryPanel.revealInFinder,
         onSaveCopy: @escaping (CGImage) -> Void = CaptureHistoryPanelModel.saveACopyThroughPanel
     ) {
@@ -524,6 +532,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         self.onPick = onPick
         self.onClose = onClose
         self.onEdit = onEdit
+        self.onFloat = onFloat
         self.onReveal = onReveal
         self.onSaveCopy = onSaveCopy
     }
@@ -664,6 +673,9 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// The context menu's actions, in the order the menu shows them.
     enum CaptureHistoryContextAction: CaseIterable, Equatable {
         case edit
+        /// B1/S3: the history's own road to the floating pin — the second of
+        /// the two entries the owner asked the floating image to have.
+        case float
         case copyImage
         case copyFilePath
         case revealInFinder
@@ -673,6 +685,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         var title: String {
             switch self {
             case .edit: return "Edit"
+            case .float: return "Float"
             case .copyImage: return "Copy Image"
             case .copyFilePath: return "Copy File Path"
             case .revealInFinder: return "Reveal in Finder"
@@ -694,11 +707,12 @@ final class CaptureHistoryPanelModel: ObservableObject {
         let perform: () -> Void
     }
 
-    /// The cell's context menu for `index`: the six actions in the decided
-    /// order, Edit first. A file action is DISABLED (not absent) when the
+    /// The cell's context menu for `index`: the actions in the decided order,
+    /// Edit first and Float right behind it — the two doors that open the
+    /// capture somewhere. A file action is DISABLED (not absent) when the
     /// store has no validated URL for the entry, so the menu cannot offer an
     /// item that would fail after being offered; Edit is disabled until an
-    /// editor handoff is wired and the image loads.
+    /// editor handoff is wired and the image loads, and Float the same way.
     func menuItems(for index: Int) -> [CaptureHistoryMenuItem] {
         guard entries.indices.contains(index) else { return [] }
         let entry = entries[index]
@@ -711,6 +725,9 @@ final class CaptureHistoryPanelModel: ObservableObject {
             case .edit:
                 title = CaptureHistoryContextAction.edit.title
                 isEnabled = onEdit != nil && image != nil
+            case .float:
+                title = CaptureHistoryContextAction.float.title
+                isEnabled = onFloat != nil && image != nil
             case .copyImage:
                 title = CaptureHistoryContextAction.copyImage.title
                 isEnabled = image != nil
@@ -754,6 +771,10 @@ final class CaptureHistoryPanelModel: ObservableObject {
         case .edit:
             guard let onEdit, let image = store.image(for: entry) else { return }
             onEdit(image)
+            acted = true
+        case .float:
+            guard let onFloat, let image = store.image(for: entry) else { return }
+            onFloat(image)
             acted = true
         case .copyImage:
             guard let image = store.image(for: entry) else { return }

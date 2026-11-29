@@ -335,7 +335,12 @@ final class OverlayController {
         // from an earlier session reads as no identity, and the handoff's
         // own contract refuses the {app}/{display} tokens into the prefix
         // fallback for it.
-        onEdit: { [weak self] image in self?.openCaptureEditor(image) }
+        onEdit: { [weak self] image in self?.openCaptureEditor(image) },
+        // B1/S3: the history's Float — the menu's own door to the floating
+        // image, on the same coordinator road the card's pin and float take,
+        // with no screen of its own: a sheet is not a card, so the float lands
+        // where the user is instead of beside the card that is not there.
+        onFloat: { [weak self] image in self?.pinImage(image, on: nil) }
     )
     private var cancellables: Set<AnyCancellable> = []
     private var keyMonitor: Any?
