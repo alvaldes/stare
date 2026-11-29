@@ -470,4 +470,55 @@ final class CapturePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.showAreaLoupe, true)
         XCTAssertEqual(decoded.showAreaGuides, true)
     }
+
+    // MARK: Copy and save after capture (B9/S1) — off by default, everywhere
+
+    /// S1: both new options start off on a fresh install — a capture behaves
+    /// exactly as today until the user turns one on.
+    func testFreshPreferenceHasBothAfterCaptureOptionsOff() {
+        XCTAssertEqual(CapturePreference().copyAfterCapture, false)
+        XCTAssertEqual(CapturePreference().saveAfterCapture, false)
+        XCTAssertEqual(CapturePreference.standard.copyAfterCapture, false)
+        XCTAssertEqual(CapturePreference.standard.saveAfterCapture, false)
+    }
+
+    /// S1: a stored blob written before these fields existed decodes with
+    /// BOTH OFF — a preference that did not exist is never read as on by
+    /// accident, whichever destination the blob carries.
+    func testAStoredBlobWithoutTheAfterCaptureFieldsDecodesBothOff() throws {
+        for (name, destination) in [("clipboard", "{\"clipboard\":true}"), ("folder", "{\"folder\":\"/Users/al/Pictures/Stare\"}")] {
+            let decoded = try decode(
+                "{\"format\":\"png\",\"destination\":\(destination),\"fileNamePrefix\":\"Stare\"," +
+                "\"downscaleMode\":\"off\",\"maxSaveWidth\":1600,\"fileNameTemplate\":\"\"," +
+                "\"backdropPadding\":0,\"backdropCornerRadius\":0,\"backdropShadow\":false," +
+                "\"showAreaLoupe\":true,\"showAreaGuides\":true}"
+            )
+            XCTAssertEqual(decoded.copyAfterCapture, false, "\(name) blob must read the option off")
+            XCTAssertEqual(decoded.saveAfterCapture, false, "\(name) blob must read the option off")
+        }
+        // Garbage values for the new fields are not inherited truths either:
+        // the lenient idiom never reads them as ON.
+        let garbage = try decode(
+            #"{"format":"png","destination":{"clipboard":true},"copyAfterCapture":"yes","saveAfterCapture":1}"#
+        )
+        XCTAssertEqual(garbage.copyAfterCapture, false)
+        XCTAssertEqual(garbage.saveAfterCapture, false)
+    }
+
+    /// S1: a deliberate ON choice survives a save cycle, each option alone.
+    func testAfterCaptureOptionsRoundTripThroughJSON() throws {
+        var copied = CapturePreference.standard
+        copied.copyAfterCapture = true
+        let copiedData = try JSONEncoder().encode(copied)
+        let copiedBack = try JSONDecoder().decode(CapturePreference.self, from: copiedData)
+        XCTAssertEqual(copiedBack.copyAfterCapture, true)
+        XCTAssertEqual(copiedBack.saveAfterCapture, false)
+
+        var saved = CapturePreference.standard
+        saved.saveAfterCapture = true
+        let savedData = try JSONEncoder().encode(saved)
+        let savedBack = try JSONDecoder().decode(CapturePreference.self, from: savedData)
+        XCTAssertEqual(savedBack.copyAfterCapture, false)
+        XCTAssertEqual(savedBack.saveAfterCapture, true)
+    }
 }
