@@ -77,12 +77,18 @@ enum AppPickerWindowShape {
 /// what their click takes. `mouseMoved` is also routed when the key panel
 /// receives it, as a belt behind the poll.
 ///
-/// NOTHING OF THE PICKER IS EVER CAPTURED: the click path closes ALL its
-/// panels FIRST — so it is never in the captured pixels even if the
-/// own-window exclusion (`ScreenContent.excludesOwnWindow`, which stays in
-/// force for every capture) were out of the picture — and only then runs
+/// NOTHING OF THE PICKER IS EVER CAPTURED, by the own-window exclusion
+/// (`ScreenContent.excludesOwnWindow`, which stays in force for every
+/// capture) — the picker's panels are Stare's own windows, so they are out
+/// of the pixels whether or not they have left the screen yet. The click
+/// path therefore runs the capture FIRST (B11/T12): the old close-FIRST
+/// rule — the belt over that exclusion — made a click wait for ALL panels'
+/// synchronous `orderOut` before a pixel was even asked for, protecting
+/// nothing. The close now belongs to the capture seam:
 /// `OverlayController.captureChosenWindow(_:)`, the one
-/// deliver-through-the-tail seam for a chosen window.
+/// deliver-through-the-tail seam for a chosen window, runs it once the
+/// pixels exist and before the delivery, so the panels are still gone when
+/// the card is shown.
 final class AppPickerWindow: NSPanel {
     init(contentFrame: NSRect) {
         super.init(
@@ -239,6 +245,17 @@ final class AppPickerContentView: NSView {
             y: controller.primaryScreenTop - (origin.y + local.y))
     }
 
+    /// S1 (v0.6, the owner's click): the FIRST click on the picker is a
+    /// capture, never a click AppKit keeps to activate the surface. The panel
+    /// is a `.nonactivatingPanel` and only the host screen's panel is made key
+    /// at open time, so a click that arrives while the panel is not key is the
+    /// window's first mouse — which AppKit answers by consuming it, unless the
+    /// view says it accepts it. Without this the click only worked on the
+    /// hover pill's own `NSTextField` (a control accepts the first mouse), and
+    /// anywhere else on the surface did nothing at all: the same swallow the
+    /// display picker's borders had. One click, one capture, everywhere.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// The click path: one click on the picker surface routes to the
     /// controller's click — the SAME method the tests drive.
     override func mouseDown(with event: NSEvent) {
@@ -256,10 +273,11 @@ final class AppPickerContentView: NSView {
 /// the surface decision). The controller owns the panel set and the
 /// highlight; the OverlayController installs the two outcomes at open time,
 /// so this class knows nothing about delivery: `click` resolves the window
-/// under the point, closes the picker when there IS one and hands the built
-/// `WindowCaptureTarget` back, `cancel` closes and hands an empty result
-/// back, and a click where nothing is eligible does NEITHER — the picker
-/// stays up (S3's click that neither captures nor cancels).
+/// under the point and hands the built `WindowCaptureTarget` back — the
+/// close is the capture seam's own step there (B11/T12: pixels first, the
+/// close between them and the delivery) — `cancel` closes and hands an
+/// empty result back, and a click where nothing is eligible does NEITHER —
+/// the picker stays up (S3's click that neither captures nor cancels).
 final class AppPickerController {
     private let windows: () -> [WindowCandidate]
     private let ownPID: Int32
@@ -427,8 +445,11 @@ final class AppPickerController {
     }
 
     /// The click path — and the test path. A point over an eligible window
-    /// closes the picker FIRST (it is never in the pixels) and hands the
-    /// built target to the capture seam; a point over nothing eligible (or
+    /// hands the built target to the capture seam WITHOUT closing first
+    /// (B11/T12: the panels cost the capture nothing — they are Stare's own
+    /// windows, excluded from the pixels by PID — and the close runs inside
+    /// the seam, after the pixels and before any delivery); a point over
+    /// nothing eligible (or
     /// an eligible window whose bounds no display holds) does NOTHING — no
     /// capture, no cancel, the picker stays up (S3).
     ///
@@ -449,7 +470,6 @@ final class AppPickerController {
             repaint()
             return
         }
-        close()
         onSelect(target)
     }
 

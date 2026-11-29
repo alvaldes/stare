@@ -27,10 +27,16 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         private(set) var captureCount = 0
         private(set) var capturedDisplayIDs: [CGDirectDisplayID] = []
         var image: CGImage?
+        /// The B11/T12 ordering probe: what the route wants to observe at the
+        /// exact moment the pixels are asked for (the picker's isShowing, say).
+        /// Nil in the tests that don't observe the moment.
+        var whenCapturing: (() -> Bool)?
+        private(set) var observedAtCapture: Bool?
         func requestPermission() {}
         func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
             captureCount += 1
             capturedDisplayIDs.append(displayID)
+            observedAtCapture = whenCapturing?()
             guard hasPermission, let image else { throw CaptureError.permissionDenied }
             return image
         }
@@ -325,6 +331,43 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
                       "the picker closed before delivering — it is not in the pixels")
         XCTAssertFalse(controller.isActive, "never a drawing session")
         XCTAssertEqual(controller.interactiveCanvasCount, 0, "nothing was left armed")
+    }
+
+    // MARK: (c2) B11 (T12): the pixels are asked for BEFORE the picker leaves
+    // the screen, and the picker is gone by the time anything is delivered
+
+    func testTheClickAsksForThePixelsWhileTheDisplayPickerIsShownAndClosesItByDelivery() {
+        // B11 (T12): the old rule spent the press's first round trips on the
+        // synchronous closing of the picker's panels BEFORE the pixels were
+        // asked for (L5: the close itself measures single-digit milliseconds).
+        // Those panels are Stare's own windows, already
+        // excluded from the pixels by PID (`ScreenContent.excludesOwnWindow`),
+        // so the wait protected nothing: the capture runs FIRST, the panels
+        // leave between the pixels and the delivery, and the card never shows
+        // under the picker. The probe is the direct read: what the capture
+        // client sees of the picker at pixel-ask time.
+        injectDisplays([
+            attached(realDisplayID, name: "Built-in", primary: true),
+            attached(unknownDisplayID, name: "External", primary: false),
+        ])
+        AppDelegate.hotkeyHandlers(overlay: controller)[.captureFullDisplay]?()
+        let picker = try! XCTUnwrap(controller.displayPickerController)
+        weak var controllerRef = controller
+        fake.whenCapturing = { controllerRef?.displayPickerController?.isShowing ?? false }
+
+        picker.choose(displayID: realDisplayID)
+
+        XCTAssertEqual(fake.observedAtCapture, true,
+                       "B11 (T12): the pixels are asked for while the picker's panels are still on screen — "
+                       + "the close-first rule ran orderOut before any pixel was asked for "
+                       + "and protected no pixel doing it")
+        XCTAssertEqual(fake.capturedDisplayIDs.last, realDisplayID,
+                       "the delivered pixels are the one capture, from the border the click named")
+        XCTAssertTrue(picker.isClosed,
+                      "by delivery time the picker is gone — the card never shows under the picker")
+        XCTAssertEqual(history.entries.count, 1, "the delivery completed with the picker closed")
+        XCTAssertEqual(controller.captureCardsForTesting.openCards.count, 1, "the card the tail shows")
+        XCTAssertNil(controller.displayPickerController, "no stale picker reference is left behind")
     }
 
     func testChoosingAPickerDisplayDeliversNothingTwice() {

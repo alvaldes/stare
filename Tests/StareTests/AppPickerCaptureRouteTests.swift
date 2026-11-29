@@ -27,10 +27,16 @@ final class AppPickerCaptureRouteTests: XCTestCase {
         private(set) var captureCount = 0
         private(set) var capturedDisplayIDs: [CGDirectDisplayID] = []
         var image: CGImage?
+        /// The B11/T12 ordering probe: what the route wants to observe at the
+        /// exact moment the pixels are asked for (the picker's isShowing, say).
+        /// Nil in the tests that don't observe the moment.
+        var whenCapturing: (() -> Bool)?
+        private(set) var observedAtCapture: Bool?
         func requestPermission() {}
         func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
             captureCount += 1
             capturedDisplayIDs.append(displayID)
+            observedAtCapture = whenCapturing?()
             guard hasPermission, let image else { throw CaptureError.permissionDenied }
             return image
         }
@@ -247,6 +253,44 @@ final class AppPickerCaptureRouteTests: XCTestCase {
         XCTAssertEqual(CGSize(width: delivered.width, height: delivered.height),
                        CGSize(width: 200, height: 200),
                        "the front window at the point is what was captured")
+    }
+
+    // MARK: (c2) B11 (T12): the pixels are asked for BEFORE the picker leaves
+    // the screen, and the picker is gone by the time anything is delivered
+
+    func testTheClickAsksForThePixelsWhileTheAppPickerIsShownAndClosesItByDelivery() throws {
+        // On the installed build a picker click ran both panels' synchronous
+        // orderOut BEFORE the capture even started (L5 fixed the attribution:
+        // the close itself is cheap, but it stood between the click and the
+        // pixels). The panels are Stare's own windows and the capture already
+        // excludes them by PID (`ScreenContent.excludesOwnWindow`), so that
+        // wait protected no pixel — T12 moves the close to the capture seam:
+        // pixels → picker gone → delivery. The probe is the direct read:
+        // what the capture client sees of the picker at pixel-ask time.
+        let windowBounds = CGRect(x: 40, y: 60, width: 300, height: 200)
+        pressOneWindow(bounds: windowBounds)
+        let picker = try XCTUnwrap(controller.appPickerController)
+        weak var controllerRef = controller
+        fake.whenCapturing = { controllerRef?.appPickerController?.isShowing ?? false }
+
+        picker.click(at: CGPoint(x: 150, y: 150))
+
+        XCTAssertEqual(fake.observedAtCapture, true,
+                       "B11 (T12): the pixels are asked for while the app picker's panels are still on screen — "
+                       + "the close-first rule ran orderOut before any pixel was asked for, "
+                       + "and excluded own windows protect nothing in that wait")
+        XCTAssertEqual(fake.capturedDisplayIDs, [realDisplayID()],
+                       "the delivered pixels are the one capture, unchanged by the new order")
+        let delivered = try XCTUnwrap(history.entries.first?.image)
+        XCTAssertEqual(CGSize(width: delivered.width, height: delivered.height),
+                       CGSize(width: windowBounds.width, height: windowBounds.height),
+                       "the delivered image is unchanged: the WINDOW's rect, exactly the old tail produced")
+        XCTAssertTrue(picker.isClosed,
+                      "by delivery time the picker is gone — the card never shows under the picker")
+        XCTAssertEqual(history.entries.count, 1, "one click is one history entry, as before")
+        XCTAssertNotNil(board.data(forType: .png), "the clipboard tail still ran")
+        XCTAssertEqual(controller.captureCardsForTesting.openCards.count, 1, "the card the tail shows")
+        XCTAssertNil(controller.appPickerController, "no stale picker reference is left behind")
     }
 
     // MARK: (d) A click over nothing eligible does nothing

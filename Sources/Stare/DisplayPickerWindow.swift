@@ -29,11 +29,17 @@ struct AttachedDisplay: Equatable {
 ///
 /// THE DELIVERED IMAGE IS A FRESH FULL-RESOLUTION CAPTURE TAKEN AT CLICK
 /// TIME (L7's decision, unchanged): the border is only the chooser's map.
-/// On click the picker closes FIRST — so it is never in the captured pixels
-/// even if the own-window exclusion (`ScreenContent.excludesOwnWindow`,
-/// which stays in force for every capture) were out of the picture — and
+/// On click the capture runs FIRST (B11/T12): the picker's panels are
+/// Stare's own windows and the capture already excludes them by PID
+/// (`ScreenContent.excludesOwnWindow`, which stays in force for every
+/// capture), so the old close-FIRST rule — the belt over that exclusion —
+/// made a click wait for both panels' synchronous
+/// `orderOut` before a pixel was even asked for, and protected nothing
+/// doing it. The close now belongs to the capture seam:
 /// `OverlayController.captureFullDisplay(displayID:)`, the one capture
-/// entry, delivers that display at full resolution.
+/// entry, runs it once the pixels exist and before the delivery, so the
+/// panels are still gone when the card is shown — the user never sees a
+/// picker over the card.
 ///
 /// HOVER DECISION: `mouseMoved` is only delivered to the KEY window — the
 /// app picker's own precedent — so the controller polls the pointer with a
@@ -164,9 +170,19 @@ final class DisplayPickerBorderView: NSView {
         needsDisplay = true
     }
 
+    /// S1 (v0.6): the first click on a border is a capture, exactly as the app
+    /// picker's surface now is. The panel is a `.nonactivatingPanel` and only
+    /// the pointer's display is made key at open time, so a click on any other
+    /// border is that panel's first mouse, which AppKit consumes unless the
+    /// view accepts it. One click, one capture, on every display.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// The click path: one click on the border routes to the controller's
-    /// choose path — the SAME method the tests drive — which closes the
-    /// picker before the capture entry runs.
+    /// choose path — the SAME method the tests drive — which hands the
+    /// display id to the capture seam. The close is the capture seam's own
+    /// step now (B11/T12, between the pixels and the delivery), not this
+    /// click's: pixels first, the panels gone by the time anything is
+    /// delivered.
     override func mouseDown(with event: NSEvent) {
         controller.choose(displayID: displayID)
     }
@@ -185,10 +201,12 @@ final class DisplayPickerBorderView: NSView {
 }
 
 /// T9/S9 (see `DisplayPickerWindow` for the borders-not-thumbnails decision,
-/// the hover and the closing-before-delivery rule). The controller owns one
-/// panel per display; the OverlayController installs the two outcomes at
-/// open time, so this class knows nothing about delivery: `choose` closes and
-/// hands the display id back, `cancel` closes and hands an empty result back.
+/// the hover and the closing rule). The controller owns one panel per
+/// display; the OverlayController installs the two outcomes at open time, so
+/// this class knows nothing about delivery: `choose` hands the display id to
+/// the capture seam — which closes the picker itself, B11 (T12), between the
+/// pixels and the delivery — and `cancel` closes and hands an empty result
+/// back.
 final class DisplayPickerController {
     private var panels: [CGDirectDisplayID: DisplayPickerWindow] = [:]
     private var borders: [CGDirectDisplayID: DisplayPickerBorderView] = [:]
@@ -276,16 +294,20 @@ final class DisplayPickerController {
         }
     }
 
-    /// The click path — and the test path. Closes the picker FIRST, so the
-    /// fresh capture the selection runs never sees this picker, then hands
-    /// the display id to the capture seam. The same closing rule holds when
-    /// the capture is later refused by the "already showing" rule (R3-001):
-    /// the click said what it wanted, the refusal is surfaced, and no picker
-    /// is ever left floating over a live surface — its controller reference
-    /// was dropped with the close, so no stale pointer survives either.
+    /// The click path — and the test path. Hands the display id to the
+    /// capture seam WITHOUT closing first (B11/T12): the panels cost the
+    /// capture nothing — they are Stare's own windows, excluded from the
+    /// pixels by PID — and the close runs inside the capture seam, after
+    /// the pixels and before any delivery. A second click can never add a
+    /// capture: the whole run is synchronous on the main thread, and the
+    /// seam's close marks the picker closed before the run loop ever gets
+    /// the next event. The same rule holds when the capture is later
+    /// refused by the "already showing" rule (R3-001): the click said what
+    /// it wanted, the refusal is surfaced, and no picker is ever left
+    /// floating over a live surface — the seam closed it and dropped its
+    /// controller reference.
     func choose(displayID: CGDirectDisplayID) {
         guard !isClosed else { return }
-        close()
         onSelect(displayID)
     }
 

@@ -604,7 +604,7 @@ struct BarPane: View {
     /// halves; the dashed zone at the end always accepts a drop at the end
     /// of the pool, even when it is empty.
     private var toolbarPoolRow: some View {
-        HStack(spacing: 8) {
+        ToolbarPoolFlowLayout(spacing: 8) {
             ForEach(model.toolbarTools.pool) { tool in
                 toolbarPoolChip(tool)
             }
@@ -613,6 +613,18 @@ struct BarPane: View {
         }
         .onPreferenceChange(ToolbarPoolChipSizeKey.self) { poolSizes = $0 }
     }
+
+    /// The pool's row that fits (T2/S2): the chips wrap into as many rows as
+    /// the card's width needs instead of squeezing together. The bare
+    /// `HStack` this replaces denied every chip its width once the window
+    /// reached its minimum (860 − sidebar − pane padding = 601 pt of cards)
+    /// and broke the labels onto three lines — a chip's face is its label, a
+    /// wrapped face neither reads nor offers a drag. A `Layout` only places
+    /// the very views the old row did, so every chip keeps its own drag
+    /// source, drop target, size report and `.help`, and the end zone yields
+    /// its width by taking the next row when the row above is full. Chips
+    /// measure at their single-line width (an unspecified proposal), so a
+    /// wrap never happens inside a chip — it happens between the chips.
 
     private func toolbarPoolChip(_ tool: Tool) -> some View {
         HStack(spacing: 6) {
@@ -677,6 +689,7 @@ struct BarPane: View {
         .onDrag { poolSeparatorChipPayload.provider }
         .help(Text(verbatim: "Drag a separator onto the bar"))
     }
+
 
     /// The always-open end of the pool: guides a drop when there is nothing
     /// else to drop onto, landing the tool at the end of the pool.
@@ -835,6 +848,14 @@ struct BarPane: View {
                 width: max(barNaturalSize.width, 1) * barPreviewScale,
                 height: max(barNaturalSize.height, 34) * barPreviewScale
             )
+            // S2: nothing draws before the bar has reported its natural size.
+            // Until the measurement settles the fit factor sits at its neutral
+            // 1 (the `previewScale` rule for an unmeasured bar), and an
+            // unscaled bar would overflow the narrowest stage for a frame.
+            // Opacity keeps the view laid out — its own size report still
+            // flows through the preference above — but hides it before it can
+            // draw oversized.
+            .opacity(barNaturalSize == .zero ? 0 : 1)
             .onPreferenceChange(ToolbarPreviewSizeKey.self) { size in
                 barNaturalSize = size
             }
@@ -896,6 +917,93 @@ struct BarPane: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The pool's wrapping row (T2/S2): a left-aligned flow of the pool's chips.
+/// The row is as tall as its tallest row needs, and every chip keeps its own
+/// measured width — the wrapping happens between the chips, never inside one.
+private struct ToolbarPoolFlowLayout: Layout {
+    /// The same gap the bare row it replaces used, on both axes.
+    var spacing: CGFloat
+
+    /// One wrap row: the widths of the chips in it, its own width, and its
+    /// height (the tallest chip's).
+    private struct FlowRow {
+        var items: [(index: Int, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    /// Walks the subviews once at their ideal (single-line) sizes, opening a
+    /// new row when the next chip cannot fit the current one. The first chip
+    /// of a row always places, whatever its width: a row that cannot offer a
+    /// chip's full width still denies the chip its label, and no bar pool chip
+    /// approaches a card's width at the window's real minimum.
+    private static func rows(
+        maxWidth: CGFloat,
+        subviews: Subviews,
+        spacing: CGFloat
+    ) -> [FlowRow] {
+        var rows: [FlowRow] = []
+        var current = FlowRow()
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            let pendingWidth = current.items.isEmpty
+                ? size.width
+                : current.width + spacing + size.width
+            if !current.items.isEmpty, pendingWidth > maxWidth {
+                rows.append(current)
+                current = FlowRow()
+            }
+            if current.items.isEmpty {
+                current.width = size.width
+                current.height = size.height
+            } else {
+                current.width = pendingWidth
+                current.height = max(current.height, size.height)
+            }
+            current.items.append((index, size))
+        }
+        if !current.items.isEmpty { rows.append(current) }
+        return rows
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = Self.rows(maxWidth: maxWidth, subviews: subviews, spacing: spacing)
+        let width = maxWidth.isFinite
+            ? min(maxWidth, rows.map(\.width).max() ?? 0)
+            : (rows.map(\.width).max() ?? 0)
+        let height = rows.reduce(0) { $0 + $1.height }
+            + CGFloat(max(0, rows.count - 1)) * spacing
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let rows = Self.rows(maxWidth: bounds.width, subviews: subviews, spacing: spacing)
+        var y = bounds.minY
+        for row in rows {
+            var x = bounds.minX
+            for (index, size) in row.items {
+                subviews[index].place(
+                    at: CGPoint(x: x + size.width / 2, y: y + row.height / 2),
+                    anchor: .center,
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + spacing
+            }
+            y += row.height + spacing
         }
     }
 }

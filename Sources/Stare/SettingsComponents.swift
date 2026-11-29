@@ -20,9 +20,6 @@ enum SettingsMetrics {
     /// Below this card width a pane shows one column instead of two: a
     /// three-way segmented control and its label stop fitting side by side.
     static let twoColumnMinimum: CGFloat = 660
-    /// Cards never grow past this in a single-column pane, so a row's label
-    /// and its control stay within one glance on a wide window.
-    static let singleColumnMaximum: CGFloat = 700
     /// The sidebar's own inset, around the whole column.
     static let sidebarPadding: CGFloat = 10
     /// A sidebar row: its inner horizontal padding, the symbol column and the
@@ -41,6 +38,10 @@ enum SettingsMetrics {
     static let stageHeaderSpacing: CGFloat = 8
     /// The stage's padding around its content, on every side.
     static let stagePadding: CGFloat = 12
+    /// A card's padding around its content, on every side (S2): the pool's
+    /// fit tests read the cards' real content width, so the card's chrome is
+    /// a named metric instead of a body literal.
+    static let cardInset: CGFloat = 14
     /// What the stage's own chrome takes from a pane's width, so a stage
     /// that scales its content down to fit knows the width it really has.
     /// The label row stands above the preview (S4), so the only horizontal
@@ -234,10 +235,21 @@ struct SettingsColumns: View {
 }
 
 extension View {
-    /// Caps a pane's cards so a wide window does not stretch every row into a
-    /// label on the far left and its control on the far right.
+    /// A pane's cards: one column that takes the WHOLE width the pane gives it
+    /// (T3/S4).
+    ///
+    /// This used to cap the column at 700 pt so a wide window did not stretch
+    /// every row into a label on the far left and its control on the far right.
+    /// The owner's call overrides that trade: with the cap the cards hugged the
+    /// pane's left edge and left the right side bare, while the Bar pane — which
+    /// never took the cap — read as the whole pane, and that is the look he
+    /// asked for ("asi se debe ver cuando sobra espacio" against "asi esta
+    /// mal"). Full width is also what keeps every pane on one rule: the Bar
+    /// pane's cards, the two-column `SettingsColumns` Grid and these columns all
+    /// end at the same edge at every window size. `SettingsSingleColumnFillTests`
+    /// renders the real panes and pins the edge.
     func settingsSingleColumn() -> some View {
-        frame(maxWidth: SettingsMetrics.singleColumnMaximum, alignment: .topLeading)
+        frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -286,7 +298,7 @@ struct SettingsCard<Content: View>: View {
             Divider()
             content
         }
-        .padding(14)
+        .padding(SettingsMetrics.cardInset)
         // The card FILLS the space it is given, not just its content: the two
         // columns are rows of a `Grid`, and a row is as tall as its taller card
         // — so the shorter card has to grow into the row for the two to end on
