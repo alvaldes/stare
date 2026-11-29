@@ -239,6 +239,17 @@ final class AppPickerContentView: NSView {
             y: controller.primaryScreenTop - (origin.y + local.y))
     }
 
+    /// S1 (v0.6, the owner's click): the FIRST click on the picker is a
+    /// capture, never a click AppKit keeps to activate the surface. The panel
+    /// is a `.nonactivatingPanel` and only the host screen's panel is made key
+    /// at open time, so a click that arrives while the panel is not key is the
+    /// window's first mouse — which AppKit answers by consuming it, unless the
+    /// view says it accepts it. Without this the click only worked on the
+    /// hover pill's own `NSTextField` (a control accepts the first mouse), and
+    /// anywhere else on the surface did nothing at all: the same swallow the
+    /// display picker's borders had. One click, one capture, everywhere.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// The click path: one click on the picker surface routes to the
     /// controller's click — the SAME method the tests drive.
     override func mouseDown(with event: NSEvent) {

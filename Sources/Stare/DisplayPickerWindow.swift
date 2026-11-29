@@ -164,6 +164,13 @@ final class DisplayPickerBorderView: NSView {
         needsDisplay = true
     }
 
+    /// S1 (v0.6): the first click on a border is a capture, exactly as the app
+    /// picker's surface now is. The panel is a `.nonactivatingPanel` and only
+    /// the pointer's display is made key at open time, so a click on any other
+    /// border is that panel's first mouse, which AppKit consumes unless the
+    /// view accepts it. One click, one capture, on every display.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// The click path: one click on the border routes to the controller's
     /// choose path — the SAME method the tests drive — which closes the
     /// picker before the capture entry runs.
