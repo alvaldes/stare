@@ -8,7 +8,17 @@ export const site = {
   minimumMacOS: 'macOS 26',
   /** Production address of the landing; link previews need absolute URLs. */
   url: 'https://stare.alvaldes.workers.dev',
+  /** Cloudflare Web Analytics site token; empty leaves the beacon out. */
+  analyticsToken: '3c7e8c737395417cba5fd07f8f9171e8',
+  /** Cloudflare Turnstile site key; empty leaves the feedback form out. */
+  turnstileSiteKey: '0x4AAAAAAGXskXiVvYIOAQLY',
 } as const
+
+/** Cloudflare's always-passing Turnstile test key, so the form works in dev. */
+const TURNSTILE_TEST_KEY = '1x00000000000000000000AA'
+
+/** The site key the page renders: the test key while developing. */
+export const turnstileSiteKey: string = import.meta.env.DEV ? TURNSTILE_TEST_KEY : site.turnstileSiteKey
 
 export const repoUrl = `https://github.com/${site.repo}`
 export const releasesUrl = `${repoUrl}/releases/latest`

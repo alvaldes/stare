@@ -123,13 +123,10 @@ export function isArea(tool: ToolId): boolean {
   return tool === 'blur' || tool === 'spotlight'
 }
 
-/** StareCore's BlurEffect.defaultRadius, in screen points. */
-export const BLUR_RADIUS = 15
-
-/** StareCore's MarkRenderer spotlight: deepest dim, feather and its eased steps. */
+/** StareCore's MarkRenderer spotlight dim, flat around the lit shape. */
 export const SPOTLIGHT_DIM_ALPHA = 0.55
-export const SPOTLIGHT_FEATHER = 1.2
-export const SPOTLIGHT_EASE_STEPS = [0.25, 0.5, 0.75]
+/** StareCore's SpotlightShape.roundedRectRadius, in points. */
+export const SPOTLIGHT_CORNER_RADIUS = 16
 
 /** The ink wash under a filled rectangle or ellipse. */
 export const SHAPE_FILL_OPACITY = 0.3

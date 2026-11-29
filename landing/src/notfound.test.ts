@@ -30,3 +30,11 @@ describe('404 page', () => {
     expect(html).not.toContain('noindex')
   })
 })
+
+describe('hero', () => {
+  it('points visitors at the feedback form while it is on the page', async () => {
+    const html = await (await app.request('/')).text()
+    expect(html).toMatch(/<a href="#feedback"[^>]*>[\s\S]*?In development[\s\S]*?Tell me what you think/)
+    expect(html).toContain('id="feedback"')
+  })
+})

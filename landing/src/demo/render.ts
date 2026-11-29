@@ -1,8 +1,7 @@
 // Draws the vector model onto a 2D canvas, following StareCore's MarkRenderer.
-import { arrowHeadBarbs, normalizedRect, spotlightGradient } from './geometry'
+import { arrowHeadBarbs, normalizedRect, spotlightCornerRadius, spotlightCoversCanvas } from './geometry'
 import {
   BADGE_DIAMETER,
-  BLUR_RADIUS,
   ERASER_RADIUS,
   inkHex,
   isTransient,
@@ -13,8 +12,10 @@ import {
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
   SHAPE_FILL_OPACITY,
+  SPOTLIGHT_DIM_ALPHA,
   TEXT_SIZE,
 } from './model'
+import { averageColor, markSeed, pixelateCells } from './pixelate'
 import type { DrawingSession } from './session'
 
 /** The system font stack, standing in for the app's NSFont.systemFont. */
@@ -33,8 +34,8 @@ export interface DrawOptions {
   /** False leaves transient marks out, as a capture does. */
   transient?: boolean
   /**
-   * What a blur mark diffuses, laid over the whole surface. Without one the
-   * canvas leaves blur marks to the caller (the live demo blurs them with CSS,
+   * What a blur mark pixelates, laid over the whole surface. Without one the
+   * canvas leaves blur marks to the caller (the live demo covers them with CSS,
    * because the page shown on its screen can't be read).
    */
   backdrop?: CanvasImageSource
@@ -80,7 +81,7 @@ export function drawMark(
   surface: DrawOptions & { inProgress?: boolean } = {},
 ): void {
   if (mark.tool === 'blur') {
-    if (surface.backdrop) drawBlur(ctx, mark, surface.backdrop, surface.bounds)
+    if (surface.backdrop) drawPixelate(ctx, mark, surface.backdrop, surface.bounds)
     return
   }
   if (mark.tool === 'spotlight' && !surface.inProgress) {
@@ -148,13 +149,21 @@ export function drawMark(
       ctx.stroke()
       break
     }
-    case 'ellipse':
-    case 'spotlight': {
-      // A spotlight being dragged previews as the ellipse tool draws it.
+    case 'ellipse': {
       const r = normalizedRect(start, end)
       ctx.beginPath()
       ctx.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2)
-      if (mark.tool === 'ellipse') fillWash(ctx, mark)
+      fillWash(ctx, mark)
+      ctx.stroke()
+      break
+    }
+    case 'spotlight': {
+      // A spotlight being dragged previews its own outline, at the shape
+      // tools' weight of 3 and with no dim, as the app's preview does.
+      const r = normalizedRect(start, end)
+      ctx.lineWidth = 3 * weight
+      ctx.beginPath()
+      ctx.roundRect(r.x, r.y, r.width, r.height, spotlightCornerRadius(r))
       ctx.stroke()
       break
     }
@@ -192,54 +201,47 @@ function fillWash(ctx: CanvasRenderingContext2D, mark: Mark): void {
 const SCREEN_BOUNDS = { width: SCREEN_WIDTH, height: SCREEN_HEIGHT }
 
 /**
- * The spotlight: no ink, one radial gradient over the whole surface, its rings
- * elliptical about the region's centre, as MarkRenderer.drawSpotlight paints.
+ * The spotlight: no ink, a flat dim over the whole surface with the region's
+ * rounded rectangle cut out of it, as MarkRenderer.drawFlatSpotlight paints.
  */
 function drawSpotlight(ctx: CanvasRenderingContext2D, mark: Mark, bounds = SCREEN_BOUNDS): void {
   const rect = normalizedRect(mark.points[0], mark.points[mark.points.length - 1])
-  const gradient = spotlightGradient(rect, bounds)
-  if (!gradient) return
-  const semiWidth = rect.width / 2
-  const semiHeight = rect.height / 2
+  if (rect.width <= 0 || rect.height <= 0 || spotlightCoversCanvas(rect, bounds)) return
 
   ctx.save()
-  ctx.translate(rect.x + semiWidth, rect.y + semiHeight)
-  ctx.scale(semiWidth, semiHeight)
-  const fill = ctx.createRadialGradient(0, 0, 0, 0, 0, gradient.reach)
-  for (const stop of gradient.stops) fill.addColorStop(stop.offset, `rgba(0, 0, 0, ${stop.alpha})`)
-  ctx.fillStyle = fill
-  // The surface, mapped into the gradient's scaled space.
-  const left = -(rect.x + semiWidth) / semiWidth
-  const top = -(rect.y + semiHeight) / semiHeight
-  ctx.fillRect(left, top, bounds.width / semiWidth, bounds.height / semiHeight)
+  ctx.fillStyle = `rgba(0, 0, 0, ${SPOTLIGHT_DIM_ALPHA})`
+  ctx.beginPath()
+  ctx.rect(0, 0, bounds.width, bounds.height)
+  ctx.roundRect(rect.x, rect.y, rect.width, rect.height, spotlightCornerRadius(rect))
+  ctx.fill('evenodd')
   ctx.restore()
 }
 
 /**
- * The blur: the backdrop under the mark's rectangle, diffused with the app's
- * 15 pt radius. Where canvas filters are missing (older Safari), a down- and
- * up-scale gives the same soft, unreadable patch.
+ * The blur mark: the backdrop under its rectangle, pixelated the way the app
+ * redacts (see pixelate.ts). Each block takes the mean of its seeded sample
+ * window, read from the backdrop drawn at the canvas's own resolution.
  */
-function drawBlur(ctx: CanvasRenderingContext2D, mark: Mark, backdrop: CanvasImageSource, bounds = SCREEN_BOUNDS): void {
+function drawPixelate(ctx: CanvasRenderingContext2D, mark: Mark, backdrop: CanvasImageSource, bounds = SCREEN_BOUNDS): void {
   const r = normalizedRect(mark.points[0], mark.points[mark.points.length - 1])
   if (r.width <= 0 || r.height <= 0) return
   const scale = ctx.getTransform().a || 1
 
+  const source = document.createElement('canvas')
+  source.width = Math.max(1, Math.ceil(r.width * scale))
+  source.height = Math.max(1, Math.ceil(r.height * scale))
+  const sourceCtx = source.getContext('2d', { willReadFrequently: true })
+  if (!sourceCtx) return
+  sourceCtx.setTransform(scale, 0, 0, scale, -r.x * scale, -r.y * scale)
+  sourceCtx.drawImage(backdrop, 0, 0, bounds.width, bounds.height)
+
   ctx.save()
-  ctx.beginPath()
-  ctx.rect(r.x, r.y, r.width, r.height)
-  ctx.clip()
-  if (typeof ctx.filter === 'string') {
-    ctx.filter = `blur(${BLUR_RADIUS * scale}px)`
-    ctx.drawImage(backdrop, 0, 0, bounds.width, bounds.height)
-  } else {
-    const shrink = 1 / BLUR_RADIUS
-    const small = document.createElement('canvas')
-    small.width = Math.max(1, Math.round(bounds.width * shrink))
-    small.height = Math.max(1, Math.round(bounds.height * shrink))
-    small.getContext('2d')?.drawImage(backdrop, 0, 0, small.width, small.height)
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(small, 0, 0, bounds.width, bounds.height)
+  for (const cell of pixelateCells(r, markSeed(mark))) {
+    const size = Math.max(1, Math.round(cell.sample.size * scale))
+    const sx = Math.min(source.width - size, Math.max(0, Math.round((cell.sample.x - r.x) * scale)))
+    const sy = Math.min(source.height - size, Math.max(0, Math.round((cell.sample.y - r.y) * scale)))
+    ctx.fillStyle = averageColor(sourceCtx.getImageData(Math.max(0, sx), Math.max(0, sy), size, size).data)
+    ctx.fillRect(cell.x, cell.y, cell.width, cell.height)
   }
   ctx.restore()
 }

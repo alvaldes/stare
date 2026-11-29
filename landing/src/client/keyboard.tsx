@@ -23,7 +23,7 @@ const TOOL_NOTES: Record<ToolId, string> = {
   number: 'Numbered steps. Undo one and the rest renumber.',
   eraser: 'Wipes whole marks as you drag over them. There is no undo for it, like the app.',
   laser: 'Point while you talk. It fades on its own and never shows up in a capture.',
-  blur: 'Drag over anything private. It stays unreadable in the capture.',
+  blur: 'Drag over anything private. The capture pixelates it, so it stays unreadable.',
   spotlight: 'Drag around what matters and everything else dims.',
 }
 

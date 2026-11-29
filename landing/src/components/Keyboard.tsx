@@ -160,17 +160,55 @@ function Key({ spec }: { spec: KeySpec }) {
   )
 }
 
-/** Global shortcuts and drawing-mode combinations, as the app ships them. */
-const combos: [string[], string][] = [
-  [['⌥', '⇧', 'A'], 'start drawing over any app'],
-  [['⌥', '⇧', 'W'], 'open the whiteboard'],
-  [['⇧', 'S'], 'capture an area you drag'],
-  [['⌥', 'S'], 'capture the front window'],
-  [['⌥', '⇧', 'O'], 'copy the text or QR code in an area'],
-  [['⌥', '⇧', 'I'], 'open your recent captures'],
-  [['⌘', 'Z'], 'undo the last mark'],
-  [['⇧', '⌘', 'Z'], 'redo it'],
+/**
+ * The app's key combinations, as it ships them, in three families: ⌥⇧ and a
+ * letter opens something from any app, ⌘⇧ and a digit captures, and inside
+ * drawing mode a key needs at most one modifier.
+ */
+const comboGroups: { title: string; combos: [string, string][] }[] = [
+  {
+    title: 'From any app',
+    combos: [
+      ['⌥⇧A', 'start drawing'],
+      ['⌥⇧W', 'open the whiteboard'],
+      ['⌥⇧M', 'highlight the pointer'],
+      ['⌥⇧P', 'pin the drawing'],
+      ['⌥⇧I', 'recent captures'],
+    ],
+  },
+  {
+    title: 'Capture',
+    combos: [
+      ['⌘⇧1', 'a whole display'],
+      ['⌘⇧2', 'the window you click'],
+      ['⌘⇧4', 'an area you drag'],
+      ['⌘⇧0', 'text or a QR code'],
+    ],
+  },
+  {
+    title: 'While drawing',
+    combos: [
+      ['S', 'capture the screen'],
+      ['⇧S', 'capture an area'],
+      ['⌥S', 'capture a window'],
+      ['⌘Z', 'undo the last mark'],
+      ['⌘⇧Z', 'redo it'],
+    ],
+  },
 ]
+
+const comboId = (title: string) => `combos-${title.toLowerCase().replace(/\s+/g, '-')}`
+
+/** One chord as its keys, side by side, the way a Mac menu draws it. */
+function Chord({ keys }: { keys: string }) {
+  return (
+    <span class="flex items-center gap-0.5">
+      {[...keys].map((k) => (
+        <Kbd>{k}</Kbd>
+      ))}
+    </span>
+  )
+}
 
 export function Shortcuts() {
   return (
@@ -209,21 +247,23 @@ export function Shortcuts() {
             </div>
             {/* The app's key combinations, which a keyboard of single keys
                 can't show on its own. */}
-            <ul class="grid gap-x-8 gap-y-3 text-[15px] text-muted sm:grid-cols-2 md:mt-6" aria-label="Key combinations">
-              {combos.map(([keys, what]) => (
-                <li class="flex items-center gap-2">
-                  <span class="flex shrink-0 items-center gap-1">
-                    {keys.map((k, i) => (
-                      <>
-                        {i > 0 && '+'}
-                        <Kbd>{k}</Kbd>
-                      </>
+            <div class="mt-2 grid gap-8 text-[15px] text-muted sm:grid-cols-2 md:mt-8 md:grid-cols-3">
+              {comboGroups.map((group) => (
+                <section aria-labelledby={comboId(group.title)}>
+                  <h3 id={comboId(group.title)} class="mb-3 text-[13px] font-semibold tracking-wide text-graphite uppercase">
+                    {group.title}
+                  </h3>
+                  <ul class="grid grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-2.5">
+                    {group.combos.map(([keys, what]) => (
+                      <li class="contents">
+                        <Chord keys={keys} />
+                        <span>{what}</span>
+                      </li>
                     ))}
-                  </span>
-                  {what}
-                </li>
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           </div>
           {/* Filled in by client/keyboard.tsx; without JavaScript the keys still list every shortcut. */}
           <div id="key-preview" class="min-h-[320px]" />

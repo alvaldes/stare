@@ -28,7 +28,7 @@ export async function renderCapture(
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
   ctx.scale(scale, scale)
   // Like MarkCompositor, a capture never includes the laser, and a blur
-  // diffuses the screen it was drawn on.
+  // mark pixelates the screen it was drawn on.
   drawSession(ctx, session, { transient: false, backdrop: image })
 
   return new Promise((resolve, reject) => {

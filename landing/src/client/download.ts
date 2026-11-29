@@ -25,6 +25,7 @@ export async function enableDownloads(): Promise<void> {
     const label = button.querySelector('[data-download-label]')
     if (label) label.textContent = 'Download for Mac'
   }
+  for (const nav of document.querySelectorAll('[data-download-nav]')) nav.textContent = 'Download'
   for (const note of document.querySelectorAll('[data-download-version]')) {
     note.textContent = `Version ${download.version.replace(/^v/, '')}`
   }

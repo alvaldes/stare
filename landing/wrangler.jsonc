@@ -5,5 +5,15 @@
   // the Workers Free plan; only unknown paths reach the Worker.
   "name": "stare",
   "compatibility_date": "2025-08-03",
-  "main": "./src/index.tsx"
+  "main": "./src/index.tsx",
+  // Comments from the coming-soon page (src/feedback.ts). The Turnstile secret
+  // is a Worker secret: `wrangler secret put TURNSTILE_SECRET`.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "stare-feedback",
+      "database_id": "466a09c0-da0b-4b95-b166-a4fca8524c61",
+      "migrations_dir": "migrations"
+    }
+  ]
 }

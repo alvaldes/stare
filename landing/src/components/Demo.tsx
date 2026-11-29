@@ -72,8 +72,8 @@ export function Demo() {
         <div class="relative aspect-[5/3] overflow-hidden rounded-[clamp(10px,1.6vw,18px)] bg-graphite shadow-window ring-1 ring-graphite/10">
           <DemoScreen />
           <LivePage />
-          {/* Blur marks, filled in by client/demo.tsx: a CSS backdrop blur is
-              the only way to diffuse the live page, whose pixels can't be read. */}
+          {/* Blur marks, filled in by client/demo.tsx: CSS is the only way to
+              cover the live page, whose pixels can't be read. */}
           <div id="demo-blurs" aria-hidden="true" class="pointer-events-none absolute inset-0" />
           <canvas
             id="demo-ink"

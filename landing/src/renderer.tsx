@@ -1,5 +1,6 @@
 import { jsxRenderer } from 'hono/jsx-renderer'
 import { Link, Script, ViteClient } from 'vite-ssr-components/hono'
+import { AnalyticsBeacon } from './analytics'
 import { site } from './site'
 
 const DEFAULT_TITLE = 'Stare: draw on your screen, capture it, paste it'
@@ -40,6 +41,7 @@ export const renderer = jsxRenderer(({ children, title, robots }: { children?: u
         <ViteClient />
         <Link href="/src/style.css" rel="stylesheet" />
         <Script src="/src/client/main.ts" />
+        <AnalyticsBeacon token={site.analyticsToken} />
       </head>
       <body>{children}</body>
     </html>

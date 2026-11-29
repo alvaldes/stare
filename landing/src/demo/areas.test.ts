@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { spotlightGradient } from './geometry'
+import { spotlightCornerRadius, spotlightCoversCanvas } from './geometry'
 import { resolveKey } from './keymap'
-import { ERASER_RADIUS, type Point, SPOTLIGHT_DIM_ALPHA, TOOLS, type ToolId } from './model'
+import { ERASER_RADIUS, type Point, SPOTLIGHT_CORNER_RADIUS, SPOTLIGHT_DIM_ALPHA, TOOLS, type ToolId } from './model'
 import { drawableMarks } from './render'
 import { sampleMarks } from './samples'
 import { DrawingSession } from './session'
@@ -59,28 +59,22 @@ describe('blur and spotlight, as in the app', () => {
   })
 })
 
-describe('the spotlight dim, ported from MarkRenderer.drawSpotlight', () => {
-  const region = { x: 100, y: 100, width: 200, height: 100 }
-
-  it('stays clear inside the lit ellipse and reaches the deepest dim a feather away', () => {
-    const g = spotlightGradient(region, { width: 1200, height: 720 })!
-    // The farthest canvas corner, in the light's own metric.
-    const reach = Math.hypot((1200 - 200) / 100, (720 - 150) / 50)
-    expect(g.reach).toBeCloseTo(reach)
-    expect(g.stops[0]).toEqual({ offset: 0, alpha: 0 })
-    expect(g.stops[1]).toEqual({ offset: 1 / reach, alpha: 0 })
-    expect(g.stops[g.stops.length - 1].offset).toBeCloseTo(2.2 / reach)
-    expect(g.stops[g.stops.length - 1].alpha).toBe(SPOTLIGHT_DIM_ALPHA)
+describe('the spotlight, a rounded rectangle as MarkRenderer.drawFlatSpotlight paints it', () => {
+  it('rounds its corners with the app radius, clamped so a small region never inverts', () => {
+    expect(SPOTLIGHT_CORNER_RADIUS).toBe(16)
+    expect(spotlightCornerRadius({ x: 0, y: 0, width: 200, height: 100 })).toBe(16)
+    expect(spotlightCornerRadius({ x: 0, y: 0, width: 200, height: 20 })).toBe(10)
   })
 
-  it('eases the dim in with smoothstep', () => {
-    const g = spotlightGradient(region, { width: 1200, height: 720 })!
-    expect(g.stops.slice(2, 5).map((s) => s.alpha)).toEqual(
-      [0.25, 0.5, 0.75].map((t) => SPOTLIGHT_DIM_ALPHA * t * t * (3 - 2 * t)),
-    )
+  it('dims with one flat weight and no feather', () => {
+    expect(SPOTLIGHT_DIM_ALPHA).toBe(0.55)
   })
 
   it('dims nothing when the region covers the whole canvas', () => {
-    expect(spotlightGradient({ x: -500, y: -500, width: 2200, height: 1720 }, { width: 1200, height: 720 })).toBeNull()
+    const canvas = { width: 1200, height: 720 }
+    expect(spotlightCoversCanvas({ x: -500, y: -500, width: 2200, height: 1720 }, canvas)).toBe(true)
+    expect(spotlightCoversCanvas({ x: 100, y: 100, width: 200, height: 100 }, canvas)).toBe(false)
+    // Exactly the canvas: its rounded corners leave the canvas corners dimmed.
+    expect(spotlightCoversCanvas({ x: 0, y: 0, width: 1200, height: 720 }, canvas)).toBe(false)
   })
 })
