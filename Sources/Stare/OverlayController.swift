@@ -335,7 +335,12 @@ final class OverlayController {
         // from an earlier session reads as no identity, and the handoff's
         // own contract refuses the {app}/{display} tokens into the prefix
         // fallback for it.
-        onEdit: { [weak self] image in self?.openCaptureEditor(image) }
+        onEdit: { [weak self] image in self?.openCaptureEditor(image) },
+        // B1/S3: the history's Float — the menu's own door to the floating
+        // image, on the same coordinator road the card's pin and float take,
+        // with no screen of its own: a sheet is not a card, so the float lands
+        // where the user is instead of beside the card that is not there.
+        onFloat: { [weak self] image in self?.pinImage(image, on: nil) }
     )
     private var cancellables: Set<AnyCancellable> = []
     private var keyMonitor: Any?
@@ -765,8 +770,14 @@ final class OverlayController {
             guard let self else { return }
             self.copy(image, to: self.pasteboard)
         }
-        cards.onSave = { [weak self] image in
+        cards.onDownload = { [weak self] image in
             self?.saveFromCard(image)
+        }
+        // B5/S2: the card's float takes the same road as the pin — the shared
+        // coordinator, on the card's own screen — and the card closes itself
+        // afterwards. One road to the floating image, two ways in.
+        cards.onFloat = { [weak self] image, screen in
+            self?.pinImage(image, on: screen)
         }
     }
 
@@ -775,9 +786,9 @@ final class OverlayController {
         pinnedImages.pin(image, on: screen)
     }
 
-    /// The card's save control (C3/S4): the capture tail's OWN file path —
-    /// `CaptureFile.write` into the persisted capture destination, read at
-    /// action time like the delivery path reads it. Its failure rule is the
+    /// The card's download control (C3/S4, B5/S2): the capture tail's OWN file
+    /// path — `CaptureFile.write` into the persisted capture destination, read
+    /// at action time like the delivery path reads it. Its failure rule is the
     /// one `deliver` applies: nothing writable, the capture lands on the
     /// clipboard instead of being lost — which is exactly the clipboard
     /// destination's own behaviour too. The write is NOT a new capture: the

@@ -941,7 +941,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
                 date: Date(timeIntervalSince1970: TimeInterval(index + 1))
             ))
         }
-        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {}, onEdit: { _ in })
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {}, onEdit: { _ in }, onFloat: { _ in })
         model.refresh()
         added.reverse() // newest first, the grid's order
         return (model, store, added)
@@ -961,18 +961,20 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         return (try? JSONDecoder().decode([PersistedCaptureEntry].self, from: data))?.map(\.id) ?? []
     }
 
-    // MARK: The menu exists, six actions, Edit first
+    // MARK: The menu exists, seven actions, Edit first
 
-    /// Canary (S2): the cell's context menu lists the six honest actions in
+    /// Canary (S2, B1/S3): the cell's context menu lists the honest actions in
     /// the decided order, Edit first — the owner asked for a right-click menu
-    /// "opciones editar y otras mas".
-    func testACellContextMenuListsTheSixActionsWithEditFirst() {
+    /// "opciones editar y otras mas" — plus the Float the owner asked the
+    /// history to reach the floating pin through.
+    func testACellContextMenuListsTheSevenActionsWithEditFirst() {
         let (model, _, entries) = makeModel(entries: 2)
 
         let items = model.menuItems(for: 0)
 
         XCTAssertEqual(items.map(\.title), [
             "Edit",
+            "Float",
             "Copy Image",
             "Copy File Path",
             "Reveal in Finder",
@@ -981,8 +983,60 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         ])
         XCTAssertTrue(items.allSatisfy(\.isEnabled), "a wired menu over a healthy entry disables nothing")
         XCTAssertEqual(model.menuItems(for: 0)[0].action, .edit, "the first item is Edit")
-        XCTAssertEqual(model.menuItems(for: 0).count, 6)
+        XCTAssertEqual(model.menuItems(for: 0).count, 7)
         XCTAssertNotEqual(entries.count, 0)
+    }
+
+    /// B1/S3: the history's own door to the floating image. The owner's words:
+    /// the float pin image "also needs to be able to access from the history
+    /// context menu" — so the item hands the clicked entry's picture to the
+    /// float seam and closes the sheet the way every acted item does.
+    func testTheFloatItemFloatsTheEntrysImageAndClosesTheSheet() throws {
+        let (model, store, entries, closes) = modelWithCloseWitness()
+        var floated: [CGImage] = []
+        model.onFloat = { floated.append($0) }
+        let expected = try XCTUnwrap(store.image(for: entries[0]))
+
+        let item = try XCTUnwrap(model.menuItems(for: 0).first { $0.action == .float })
+        XCTAssertEqual(item.title, "Float")
+        XCTAssertEqual(item.isEnabled, true, "a healthy entry offers the float")
+
+        model.perform(.float, at: 0)
+
+        XCTAssertEqual(floated.count, 1, "the float really ran before the close")
+        XCTAssertEqual(floated[0].width, expected.width, "it floats the clicked entry's own capture")
+        XCTAssertEqual(floated[0].height, expected.height, "it floats the clicked entry's own capture")
+        XCTAssertEqual(closes.count, 1, "the float closed the sheet like a pick")
+    }
+
+    /// B1/S3: with no float seam wired the item is DISABLED, not absent — the
+    /// menu never offers a door the app would not open.
+    func testTheFloatItemIsDisabledWithoutAFloatSeam() {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        _ = store.add(makeImage(width: 20, height: 12), date: Date())
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
+        model.refresh()
+
+        let item = model.menuItems(for: 0).first { $0.action == .float }
+
+        XCTAssertNotNil(item, "the item is always in the menu")
+        XCTAssertEqual(item?.isEnabled, false, "and says so when nothing would happen")
+    }
+
+    /// B1/S3: the wiring itself, in the panel the app builds. Every model test
+    /// above would still pass over a menu entry the overlay never wired, and
+    /// the item would do nothing on screen — so the road itself is pinned.
+    func testThePanelsFloatIsWiredToTheFloatingPin() {
+        let controller = OverlayController(
+            captureService: CaptureService(),
+            history: CaptureHistory(capacity: 2),
+            editorHandoff: { _, _ in }
+        )
+
+        XCTAssertNotNil(
+            controller.captureHistoryPanel.model.onFloat,
+            "the history's Float must reach the floating pin, not dangle"
+        )
     }
 
     // MARK: - Round four S1: an acted action closes the sheet like a pick does
@@ -1275,5 +1329,96 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         // enabled — and the cached image is what the editor would open.
         XCTAssertTrue(items.first(where: { $0.action == .edit })!.isEnabled)
         XCTAssertTrue(items.first(where: { $0.action == .copyImage })!.isEnabled)
+    }
+}
+
+/// B2/S1: the history's cells share ONE shape. The owner's words are that the
+/// elements inside the history have the same aspect-ratio "not matter the
+/// shape of the capture image" — so a cell's box comes from the column width
+/// the grid handed out, never from the pixels, and the picture is letterboxed
+/// inside it: the one fit that loses no part of a capture, which a history
+/// the user re-opens to find a detail cannot afford to crop.
+@MainActor
+final class CaptureHistoryCellShapeTests: XCTestCase {
+    /// The box, and the picture's place inside it, for the three shapes the
+    /// owner named: horizontal, vertical and square.
+    func testEveryCaptureShapeLandsInTheSameBox() {
+        let box = CaptureHistoryThumbnail.box(forWidth: 200)
+
+        XCTAssertEqual(box.width, 200, accuracy: 0.01, "the box takes the column width as it is")
+        XCTAssertEqual(
+            box.width / box.height,
+            CaptureHistoryThumbnail.aspectRatio,
+            accuracy: 0.01,
+            "every cell's box is the same ratio, whatever it holds"
+        )
+
+        let wide = CaptureHistoryThumbnail.imageRect(
+            forImageSize: CGSize(width: 1920, height: 1080), inBox: box
+        )
+        let tall = CaptureHistoryThumbnail.imageRect(
+            forImageSize: CGSize(width: 1080, height: 1920), inBox: box
+        )
+        let square = CaptureHistoryThumbnail.imageRect(
+            forImageSize: CGSize(width: 800, height: 800), inBox: box
+        )
+
+        for (name, rect) in [("wide", wide), ("tall", tall), ("square", square)] {
+            XCTAssertGreaterThanOrEqual(rect.minX, 0, "the \(name) capture stays inside the box")
+            XCTAssertGreaterThanOrEqual(rect.minY, 0, "the \(name) capture stays inside the box")
+            XCTAssertLessThanOrEqual(rect.maxX, box.width + 0.5, "the \(name) capture stays inside the box")
+            XCTAssertLessThanOrEqual(rect.maxY, box.height + 0.5, "the \(name) capture stays inside the box")
+        }
+
+        // The letterbox, per shape: the panorama fills the width and leaves
+        // bands above and below, the vertical capture fills the height and
+        // leaves bands left and right, the square fills neither.
+        XCTAssertEqual(wide.width, box.width, accuracy: 0.5, "a panorama letterboxes top and bottom")
+        XCTAssertLessThan(wide.height, box.height)
+        XCTAssertEqual(tall.height, box.height, accuracy: 0.5, "a vertical capture letterboxes left and right")
+        XCTAssertLessThan(tall.width, box.width)
+        XCTAssertLessThan(square.width, box.width, "a square is letterboxed left and right")
+        XCTAssertEqual(square.height, box.height, accuracy: 0.5, "and fills the box's height")
+    }
+
+    /// The box the CELL draws follows the Settings preference — the same value
+    /// the grid's columns are built from — and not the shape of whatever the
+    /// newest capture happens to be.
+    func testTheCellsBoxFollowsTheThumbnailPreference() {
+        let store = CaptureHistoryStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true))
+        _ = store.add(makeTallImage(width: 40, height: 90), date: Date())
+        let model = CaptureHistoryPanelModel(
+            store: store,
+            thumbnailSize: { 240 },
+            onPick: { _ in },
+            onClose: {}
+        )
+
+        model.refresh()
+
+        XCTAssertEqual(
+            model.thumbnailBox,
+            CaptureHistoryThumbnail.box(forWidth: 240),
+            "the cell's box is the preference's width and the one shared ratio"
+        )
+    }
+
+    /// The one shape the test above does not need to recognise: a capture as
+    /// tall as they come, so "the box ignores the picture" is asserted over a
+    /// cell that really holds one.
+    private func makeTallImage(width: Int, height: Int) -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
     }
 }

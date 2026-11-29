@@ -78,6 +78,7 @@ final class CaptureHistoryPanel: NSPanel {
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
         onPick: @escaping (CGImage) -> Void = CaptureHistoryPanel.copyToPasteboard,
         onEdit: ((CGImage) -> Void)? = nil,
+        onFloat: ((CGImage) -> Void)? = nil,
         onReveal: @escaping (URL) -> Void = CaptureHistoryPanel.revealInFinder,
         onSaveCopy: @escaping (CGImage) -> Void = CaptureHistoryPanelModel.saveACopyThroughPanel
     ) {
@@ -87,6 +88,7 @@ final class CaptureHistoryPanel: NSPanel {
             onPick: onPick,
             onClose: {},
             onEdit: onEdit,
+            onFloat: onFloat,
             onReveal: onReveal,
             onSaveCopy: onSaveCopy
         )
@@ -499,6 +501,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     var onClose: () -> Void
     /// The context menu's seams (S2) — see the panel's own doc comments.
     var onEdit: ((CGImage) -> Void)?
+    /// B1/S3: the history's door to the floating image. The owner's words: the
+    /// float pin image "also needs to be able to access from the history
+    /// context menu" — nil until the overlay wires it, so a panel built without
+    /// it offers no door that would do nothing.
+    var onFloat: ((CGImage) -> Void)?
     var onReveal: (URL) -> Void
     var onSaveCopy: (CGImage) -> Void
 
@@ -515,6 +522,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         onPick: @escaping (CGImage) -> Void,
         onClose: @escaping () -> Void,
         onEdit: ((CGImage) -> Void)? = nil,
+        onFloat: ((CGImage) -> Void)? = nil,
         onReveal: @escaping (URL) -> Void = CaptureHistoryPanel.revealInFinder,
         onSaveCopy: @escaping (CGImage) -> Void = CaptureHistoryPanelModel.saveACopyThroughPanel
     ) {
@@ -524,6 +532,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         self.onPick = onPick
         self.onClose = onClose
         self.onEdit = onEdit
+        self.onFloat = onFloat
         self.onReveal = onReveal
         self.onSaveCopy = onSaveCopy
     }
@@ -636,6 +645,14 @@ final class CaptureHistoryPanelModel: ObservableObject {
         store.image(for: entry)
     }
 
+    /// The one box every cell reserves for its picture (B2/S1). Read from the
+    /// same preference the grid's columns are built from, so a Settings change
+    /// moves the cells and their shape together; it never reads a capture's
+    /// own proportions, which is what keeps the grid one shape.
+    var thumbnailBox: CGSize {
+        CaptureHistoryThumbnail.box(forWidth: CGFloat(thumbnailSize))
+    }
+
     func close() {
         onClose()
     }
@@ -656,6 +673,9 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// The context menu's actions, in the order the menu shows them.
     enum CaptureHistoryContextAction: CaseIterable, Equatable {
         case edit
+        /// B1/S3: the history's own road to the floating pin — the second of
+        /// the two entries the owner asked the floating image to have.
+        case float
         case copyImage
         case copyFilePath
         case revealInFinder
@@ -665,6 +685,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         var title: String {
             switch self {
             case .edit: return "Edit"
+            case .float: return "Float"
             case .copyImage: return "Copy Image"
             case .copyFilePath: return "Copy File Path"
             case .revealInFinder: return "Reveal in Finder"
@@ -686,11 +707,12 @@ final class CaptureHistoryPanelModel: ObservableObject {
         let perform: () -> Void
     }
 
-    /// The cell's context menu for `index`: the six actions in the decided
-    /// order, Edit first. A file action is DISABLED (not absent) when the
+    /// The cell's context menu for `index`: the actions in the decided order,
+    /// Edit first and Float right behind it — the two doors that open the
+    /// capture somewhere. A file action is DISABLED (not absent) when the
     /// store has no validated URL for the entry, so the menu cannot offer an
     /// item that would fail after being offered; Edit is disabled until an
-    /// editor handoff is wired and the image loads.
+    /// editor handoff is wired and the image loads, and Float the same way.
     func menuItems(for index: Int) -> [CaptureHistoryMenuItem] {
         guard entries.indices.contains(index) else { return [] }
         let entry = entries[index]
@@ -703,6 +725,9 @@ final class CaptureHistoryPanelModel: ObservableObject {
             case .edit:
                 title = CaptureHistoryContextAction.edit.title
                 isEnabled = onEdit != nil && image != nil
+            case .float:
+                title = CaptureHistoryContextAction.float.title
+                isEnabled = onFloat != nil && image != nil
             case .copyImage:
                 title = CaptureHistoryContextAction.copyImage.title
                 isEnabled = image != nil
@@ -746,6 +771,10 @@ final class CaptureHistoryPanelModel: ObservableObject {
         case .edit:
             guard let onEdit, let image = store.image(for: entry) else { return }
             onEdit(image)
+            acted = true
+        case .float:
+            guard let onFloat, let image = store.image(for: entry) else { return }
+            onFloat(image)
             acted = true
         case .copyImage:
             guard let image = store.image(for: entry) else { return }
@@ -920,6 +949,47 @@ struct CaptureHistoryPanelContent: View {
     }
 }
 
+/// The history grid's one cell shape (B2/S1). The owner's words: "The
+/// elements inside the history should have the same aspect-ratio not matter
+/// the shape of the capture image" — so the box a cell reserves comes from the
+/// column width the grid handed out and never from the pixels, and the picture
+/// is letterboxed inside it. Letterbox, not cover: a history exists to be
+/// re-read, and a crop would hide exactly the corner the user came back for.
+/// A pure rule, so the shape the cells draw and the shape the tests assert are
+/// one arithmetic instead of two opinions.
+enum CaptureHistoryThumbnail {
+    /// 4:3 — the shape a row of history cards reads as across the preference's
+    /// 120–280 pt widths: wide enough that a desktop capture stays legible,
+    /// tall enough that a vertical one is not a stripe.
+    static let aspectRatio: CGFloat = 4.0 / 3.0
+
+    /// The box for one column width: the width the adaptive grid handed out,
+    /// and the height that width implies for every cell in the row.
+    static func box(forWidth width: CGFloat) -> CGSize {
+        CGSize(width: width, height: (width / aspectRatio).rounded())
+    }
+
+    /// Where the picture sits inside the box: aspect-fit and centred, so a
+    /// 16:9 capture leaves bands above and below and a 9:16 one leaves bands
+    /// left and right — both whole, both in the same box.
+    static func imageRect(forImageSize imageSize: CGSize, inBox box: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, box.width > 0, box.height > 0 else {
+            return CGRect(origin: .zero, size: box)
+        }
+        let scale = min(box.width / imageSize.width, box.height / imageSize.height)
+        let size = CGSize(
+            width: (imageSize.width * scale).rounded(),
+            height: (imageSize.height * scale).rounded()
+        )
+        return CGRect(
+            x: ((box.width - size.width) / 2).rounded(),
+            y: ((box.height - size.height) / 2).rounded(),
+            width: size.width,
+            height: size.height
+        )
+    }
+}
+
 /// One grid cell: the thumbnail, its metadata line, the selection outline
 /// and the click-to-pick gesture, plus the right-click context menu (S2):
 /// the menu's own shape is the model's item list, so a cell's menu and its
@@ -935,20 +1005,36 @@ struct CaptureHistoryCell: View {
     /// the arrows moved the model and nothing moved on screen.
     let isSelected: Bool
 
+    /// The shared cell box (B2/S1): the model's own value, so the cell and the
+    /// grid's column arithmetic cannot disagree about the width.
+    private var box: CGSize { model.thumbnailBox }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let image = model.image(for: entry) {
-                Image(nsImage: NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)))
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-            } else {
-                Image(systemName: "photo")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 60)
+            // B2/S1: the box is reserved before the picture is known — that is
+            // the point of the owner's report — so a vertical capture and a
+            // panorama keep the row one height and the grid never reflows
+            // around whichever shape arrived last. The quiet plate under the
+            // letterboxed picture makes its bands read as the frame they are.
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.primary.opacity(0.06))
+                if let image = model.image(for: entry) {
+                    let rect = CaptureHistoryThumbnail.imageRect(
+                        forImageSize: CGSize(width: image.width, height: image.height),
+                        inBox: box
+                    )
+                    Image(nsImage: NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)))
+                        .resizable()
+                        .frame(width: rect.width, height: rect.height)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(width: box.width, height: box.height)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(metadata)
                 .font(.caption2)
                 .foregroundStyle(.secondary)

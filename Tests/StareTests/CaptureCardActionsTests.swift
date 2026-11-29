@@ -14,12 +14,15 @@ import StareCore
 /// path's write instead of re-deriving what the bytes should look like.
 @MainActor
 final class CaptureCardActionsTests: XCTestCase {
-    /// The card's four command voices: tooltip AND accessibility label, per
-    /// identifier — the same voices the app already answered with.
-    private let cornerVoices: [(identifier: String, label: String)] = [
+    /// The card's six command voices (B5/S2): tooltip AND accessibility label,
+    /// per identifier — the four the card already answered with, plus the
+    /// edit and the float the owner asked for.
+    private let cardVoices: [(identifier: String, label: String)] = [
         (CaptureCardView.copyButtonIdentifier, "Copy the capture to the clipboard"),
-        (CaptureCardView.saveButtonIdentifier, "Save the capture to a file"),
+        (CaptureCardView.editButtonIdentifier, "Edit the capture in the annotator"),
+        (CaptureCardView.downloadButtonIdentifier, "Download the capture to a file"),
         (CaptureCardView.pinButtonIdentifier, "Pin the card open"),
+        (CaptureCardView.floatButtonIdentifier, "Float the capture as a pinned image"),
         (CaptureCardView.closeButtonIdentifier, "Discard the capture"),
     ]
 
@@ -49,18 +52,22 @@ final class CaptureCardActionsTests: XCTestCase {
     }
 
     private func view(
+        image: CGImage? = nil,
         onOpen: @escaping () -> Void = {},
         onClose: @escaping () -> Void = {},
         onCopy: @escaping () -> Void = {},
-        onSave: @escaping () -> Void = {}
+        onDownload: @escaping () -> Void = {},
+        onFloat: @escaping () -> Void = {}
     ) -> CaptureCardView {
-        CaptureCardView(
-            image: solid(),
+        let card = CaptureCardView(
+            image: image ?? solid(),
             onOpen: onOpen,
             onClose: onClose,
             onCopy: onCopy,
-            onSave: onSave
+            onDownload: onDownload
         )
+        card.onFloat = onFloat
+        return card
     }
 
     private func button(_ identifier: String, in view: NSView) -> NSButton? {
@@ -111,10 +118,10 @@ final class CaptureCardActionsTests: XCTestCase {
 
     // MARK: - The four corner commands and their voices
 
-    func testTheCardCarriesItsCommandsOnePerCorner() throws {
+    func testTheCardCarriesItsSixCommands() throws {
         let card = view()
         card.layoutSubtreeIfNeeded()
-        for item in cornerVoices {
+        for item in cardVoices {
             let button = try XCTUnwrap(
                 self.button(item.identifier, in: card),
                 "the card must carry \(item.identifier)"
@@ -127,24 +134,33 @@ final class CaptureCardActionsTests: XCTestCase {
             )
         }
         let copy = try XCTUnwrap(button(CaptureCardView.copyButtonIdentifier, in: card))
-        let save = try XCTUnwrap(button(CaptureCardView.saveButtonIdentifier, in: card))
+        let edit = try XCTUnwrap(button(CaptureCardView.editButtonIdentifier, in: card))
+        let download = try XCTUnwrap(button(CaptureCardView.downloadButtonIdentifier, in: card))
         let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier, in: card))
+        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier, in: card))
         let discard = try XCTUnwrap(button(CaptureCardView.closeButtonIdentifier, in: card))
         let midX = card.bounds.midX
         let midY = card.bounds.midY
-        // One per corner, in mirrored columns: copy top-left, save bottom-left,
-        // pin top-right — where the corner pin has always sat, whose placement
-        // a test outside this file pins — and discard bottom-right.
+        // B5/S2: six commands in two columns of three. The left column is what
+        // the card does with the picture — copy, edit, download — and the right
+        // column is where it goes — pin, float, close — with the destructive
+        // one still at the bottom-right and the pin still top-right, where the
+        // corner pin has always sat and whose placement a test outside this
+        // file pins.
         XCTAssertLessThan(copy.frame.maxX, midX)
         XCTAssertLessThan(copy.frame.maxY, midY, "copy rides the top-left corner")
-        XCTAssertLessThan(save.frame.maxX, midX)
-        XCTAssertGreaterThan(save.frame.minY, midY, "save rides the bottom-left corner")
+        XCTAssertLessThan(edit.frame.maxX, midX)
+        XCTAssertEqual(edit.frame.midY, midY, accuracy: 2, "edit sits between the two left corners")
+        XCTAssertLessThan(download.frame.maxX, midX)
+        XCTAssertGreaterThan(download.frame.midY, midY, "download rides the bottom-left corner")
         XCTAssertGreaterThan(pin.frame.minX, midX)
         XCTAssertLessThan(pin.frame.maxY, midY, "pin keeps the top-right corner")
+        XCTAssertGreaterThan(float.frame.minX, midX)
+        XCTAssertEqual(float.frame.midY, midY, accuracy: 2, "float sits between the two right corners")
         XCTAssertGreaterThan(discard.frame.minX, midX)
-        XCTAssertGreaterThan(discard.frame.minY, midY, "discard rides the bottom-right corner")
+        XCTAssertGreaterThan(discard.frame.midY, midY, "discard rides the bottom-right corner")
         // No control sits over another: every control's centre must land on it.
-        let controls = [copy, save, pin, discard]
+        let controls = [copy, edit, download, pin, float, discard]
         for outer in controls {
             for inner in controls where outer !== inner {
                 XCTAssertFalse(
@@ -153,6 +169,67 @@ final class CaptureCardActionsTests: XCTestCase {
                 )
             }
         }
+    }
+
+    /// B5/S2: the smallest card the app builds is still big enough for three
+    /// stacked controls, gaps included — a short panorama capture must not
+    /// squeeze two buttons into one another.
+    func testAShortCaptureStillFitsAllSixCommandsWithoutOverlap() throws {
+        let card = view(image: solid(120, 20))
+        card.layoutSubtreeIfNeeded()
+
+        let controls = try cardVoices.map { item in
+            try XCTUnwrap(self.button(item.identifier, in: card), "the card must carry \(item.identifier)")
+        }
+        for outer in controls {
+            for inner in controls where outer !== inner {
+                XCTAssertFalse(
+                    outer.frame.contains(NSPoint(x: inner.frame.midX, y: inner.frame.midY)),
+                    "\(inner.identifier?.rawValue ?? "") must not be covered by \(outer.identifier?.rawValue ?? "")"
+                )
+            }
+        }
+        let columns = Dictionary(grouping: controls) { $0.frame.minX }
+        XCTAssertEqual(columns.count, 2, "two columns, not a scatter")
+        for (_, column) in columns {
+            let sorted = column.sorted { $0.frame.minY < $1.frame.minY }
+            XCTAssertEqual(sorted.count, 3, "three stacked commands per column")
+            for (upper, lower) in zip(sorted, sorted.dropFirst()) {
+                XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY, "stacked controls never touch")
+            }
+        }
+    }
+
+    /// B5/S2: edit is the click on the picture, said out loud — one road to
+    /// the editor, so the two entry points cannot drift.
+    func testTheEditControlOpensTheEditorTheClickDoes() throws {
+        var opened = 0
+        let card = view(onOpen: { opened += 1 })
+
+        let edit = try XCTUnwrap(button(CaptureCardView.editButtonIdentifier, in: card))
+        edit.performClick(nil)
+
+        XCTAssertEqual(opened, 1, "the edit control opens the annotator")
+    }
+
+    /// B5/S2: float is its OWN control, not the pin: it opens the capture as a
+    /// pinned image and takes the card away (the pin keeps the card).
+    func testTheFloatControlFloatsTheCaptureAndClosesTheCard() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
+        let cards = CaptureCardController()
+        var floated: [(image: CGImage, screen: NSScreen?)] = []
+        cards.onFloat = { image, screen in floated.append((image, screen)) }
+        let image = solid(120, 90)
+        cards.show(image, on: try XCTUnwrap(NSScreen.screens.first))
+        let card = try XCTUnwrap(cards.openCards.first)
+        let cardView = try cardView(of: card)
+
+        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier, in: cardView))
+        float.performClick(nil)
+
+        XCTAssertEqual(floated.count, 1, "the float opens the pinned image through its own path")
+        XCTAssertTrue(floated[0].image === image, "the float carries the card's own capture")
+        XCTAssertEqual(cards.openCards.count, 0, "floating closes the card")
     }
 
     // MARK: - Copy: the capture tail's own pasteboard write
@@ -220,7 +297,7 @@ final class CaptureCardActionsTests: XCTestCase {
         defer { cards.dismiss(card) }
         let cardView = try cardView(of: card)
 
-        let saveControl = try XCTUnwrap(button(CaptureCardView.saveButtonIdentifier, in: cardView))
+        let saveControl = try XCTUnwrap(button(CaptureCardView.downloadButtonIdentifier, in: cardView))
         saveControl.performClick(nil)
 
         let contents = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
@@ -261,7 +338,7 @@ final class CaptureCardActionsTests: XCTestCase {
         controller.deliverHistoryPick(image)
         let delivered = try XCTUnwrap(NSPasteboard.general.data(forType: .png))
 
-        let saveControl = try XCTUnwrap(button(CaptureCardView.saveButtonIdentifier, in: cardView))
+        let saveControl = try XCTUnwrap(button(CaptureCardView.downloadButtonIdentifier, in: cardView))
         saveControl.performClick(nil)
 
         XCTAssertEqual(
