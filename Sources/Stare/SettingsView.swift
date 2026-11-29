@@ -1709,17 +1709,46 @@ struct CapturePane: View {
         }
     }
 
-    /// Save backdrop (T11/S18): optional padding, rounded corners and a soft
-    /// shadow around the capture, composed before any downscale. Folder saves
-    /// only — the clipboard always carries the capture exactly as it was.
-    /// Zero padding and radius, and the shadow off, save exactly as today.
+    /// Save backdrop (T11/S18, T4/S1-S6): the STORED default the editor's
+    /// background tool seeds from — the reference's background, its Padding
+    /// and Inset dials with the Auto-balance checkbox, the corners and the
+    /// Shadow dial — plus the wallpaper library both surfaces read. Folder
+    /// saves only; the clipboard always carries the capture as it was. Nothing
+    /// here is per capture: the editor's tool edits this capture alone and
+    /// never writes back.
     private var backdropCard: some View {
         SettingsCard(title: "Backdrop", symbol: "rectangle.on.rectangle") {
             SettingRow(
+                title: "Background",
+                detail: "The picture behind the capture. The editor's background tool starts from this default.",
+                content: Picker("", selection: $model.capture.backdropBackground) {
+                    ForEach(backdropOptions, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 140, alignment: .trailing)
+                .disabled(isClipboard)
+            )
+            SettingRow(
                 title: "Padding",
-                detail: "A transparent margin around the capture, in pixels. 0 keeps the capture as is.",
+                detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
                 content: TextField("", value: $model.capture.backdropPadding, format: .number)
                     .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Inset",
+                detail: "Extra room under the capture, in pixels, so it sits higher in the frame.",
+                content: TextField("", value: $model.capture.backdropInset, format: .number)
+                    .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Auto-balance",
+                detail: "Gives the same inset to the top and the bottom, so the capture stays centred.",
+                content: Toggle("", isOn: $model.capture.backdropAutoBalance)
+                    .labelsHidden()
                     .disabled(isClipboard)
             )
             SettingRow(
@@ -1731,10 +1760,34 @@ struct CapturePane: View {
             )
             SettingRow(
                 title: "Shadow",
-                detail: "Draws a fixed soft shadow behind the capture.",
+                detail: "Draws a soft shadow behind the capture.",
                 content: Toggle("", isOn: $model.capture.backdropShadow)
                     .labelsHidden()
                     .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Shadow strength",
+                detail: "How strong the shadow is, from faint to the full one this default always drew.",
+                content: Slider(value: $model.capture.backdropShadowStrength, in: 0...1)
+                    .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Wallpapers",
+                detail: "Your own pictures for the background list, shared with the editor's tool.",
+                content: Menu("Manage…") {
+                    Button("Add…") { addBackdropWallpaper() }
+                    if !model.capture.backdropWallpapers.isEmpty {
+                        Divider()
+                        ForEach(model.capture.backdropWallpapers, id: \.self) { path in
+                            Button("Remove \((path as NSString).lastPathComponent)") {
+                                model.capture.backdropWallpapers.removeAll { $0 == path }
+                            }
+                        }
+                    }
+                }
+                .frame(width: 140, alignment: .trailing)
+                .disabled(isClipboard)
             )
             Text(
                 "The backdrop is composed before any downscale and its sizes are clamped. It applies to "
@@ -1743,6 +1796,40 @@ struct CapturePane: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+    }
+
+    /// Every background the card's picker offers: the reference's `None`, its
+    /// three libraries in the order its panel lists them, and the person's own
+    /// wallpapers — the same `displayName` the editor's tool shows.
+    private var backdropOptions: [CaptureBackdropBackground] {
+        var options: [CaptureBackdropBackground] = [.none]
+        for kind in [
+            CaptureBackdropBackground.Kind.gradient,
+            .blurred,
+            .plainColour,
+        ] {
+            for index in CaptureBackdropLibrary.fills(for: kind).indices {
+                options.append(CaptureBackdropBackground(kind: kind, index: index))
+            }
+        }
+        for path in model.capture.backdropWallpapers {
+            options.append(CaptureBackdropBackground(kind: .wallpaper, path: path))
+        }
+        return options
+    }
+
+    /// Asks for an image and appends it to the stored wallpaper library, the
+    /// one list the card owns for both surfaces.
+    private func addBackdropWallpaper() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Choose a picture for the background list"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        var wallpapers = model.capture.backdropWallpapers
+        wallpapers.append(url.path)
+        model.capture.backdropWallpapers = wallpapers
     }
 
     /// The File name card (T1/S1–S3 of D4; S4 removes the prefix row): one

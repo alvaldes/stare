@@ -12,7 +12,7 @@ import ImageIO
 /// `blurred:1`, `wallpaper:/a/b.png`. A token this build does not know
 /// decodes to `none`, so a preference written by a newer build paints no
 /// background instead of the wrong one.
-public struct CaptureBackdropBackground: Equatable, Sendable {
+public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
     /// The reference's category list, in the order its panel shows them.
     public enum Kind: String, CaseIterable, Sendable, Codable {
         case none
@@ -51,6 +51,21 @@ public struct CaptureBackdropBackground: Equatable, Sendable {
     /// The fill this value paints, or nil when it paints none.
     public var sample: CaptureBackdropLibrary.Fill? {
         CaptureBackdropLibrary.sample(self)
+    }
+
+    /// How the panels name this value in a list: the category and the
+    /// sample's position for the library samples, the file's own name for a
+    /// wallpaper, and the reference's own word for its `None`. One spelling
+    /// for both surfaces, so a stored default and the editor's tool never
+    /// call the same sample two different things.
+    public var displayName: String {
+        switch kind {
+        case .none: return "None"
+        case .gradient: return "Gradient \(index + 1)"
+        case .blurred: return "Blurred \(index + 1)"
+        case .plainColour: return "Colour \(index + 1)"
+        case .wallpaper: return (path as NSString).lastPathComponent
+        }
     }
 }
 

@@ -302,3 +302,29 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         )
     }
 }
+
+// MARK: - The name a list shows for a sample (T4/S2)
+
+extension CaptureBackdropBackgroundTests {
+    /// Every sample a panel can list has a name, and no two of them read the
+    /// same, so the stored default and the editor's tool cannot call the same
+    /// sample two different things.
+    func testEverySampleHasAReadableNameAndNoTwoCollide() {
+        var names: [String] = [CaptureBackdropBackground.none.displayName]
+        for kind in [
+            CaptureBackdropBackground.Kind.gradient,
+            .blurred,
+            .plainColour,
+        ] {
+            for index in CaptureBackdropLibrary.fills(for: kind).indices {
+                names.append(CaptureBackdropBackground(kind: kind, index: index).displayName)
+            }
+        }
+        names.append(CaptureBackdropBackground(kind: .wallpaper, path: "/a/wall paper.png").displayName)
+
+        XCTAssertEqual(names.first, "None", "the reference's own word for no background")
+        XCTAssertEqual(names[1], "Gradient 1", "a sample is named by its category and its place")
+        XCTAssertEqual(names.last, "wall paper.png", "a wallpaper is named by its own file")
+        XCTAssertEqual(Set(names).count, names.count, "and no two entries a person must pick between read alike")
+    }
+}
