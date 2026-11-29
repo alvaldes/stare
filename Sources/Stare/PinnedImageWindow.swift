@@ -15,6 +15,10 @@ final class PinnedImageWindow: NSPanel {
     /// list — the same hand-off the capture card's onDismiss does.
     var onClosed: (() -> Void)?
 
+    /// Fired on every size the human gives the pin by hand (B8), so the
+    /// coordinator opens the next one at that size.
+    var onUserResize: ((CGSize) -> Void)?
+
     init(image: CGImage, placement: CGRect) {
         super.init(
             contentRect: placement,
@@ -32,7 +36,10 @@ final class PinnedImageWindow: NSPanel {
         // one; the pinned image must stay exactly where it is.
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        isMovableByWindowBackground = true
+        // The pin moves and resizes itself (the surface's own drag sessions):
+        // a borderless panel has no resize frame, so the window's background
+        // drag would eat the corner drags the human uses to resize it (B8).
+        isMovableByWindowBackground = false
         animationBehavior = .none
         becomesKeyOnlyIfNeeded = true
 
@@ -87,10 +94,23 @@ final class PinnedImageView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// The surface gives its background drags to the window's own moving, so
-    /// any part of the image drags the window (the path a custom borderless
-    /// view has to open itself).
-    override var mouseDownCanMoveWindow: Bool { true }
+    /// The surface runs its own drag sessions (B8): the body moves the window,
+    /// the perimeter resizes it, and AppKit's background drag would swallow the
+    /// second one — a borderless panel has no resize frame of its own.
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    /// The drag in progress: what the press landed on, and where it started, so
+    /// every drag event is measured from the same place.
+    private enum Drag {
+        case moving(frame: CGRect, from: CGPoint)
+        case resizing(frame: CGRect, from: CGPoint, edge: PinnedImageResize.Edge)
+    }
+
+    private var drag: Drag?
+
+    /// The pin this surface belongs to, when it has one — a test builds a view
+    /// with no window to draw and hit-test.
+    private var pinWindow: PinnedImageWindow? { window as? PinnedImageWindow }
 
     // MARK: - Actions
 
@@ -100,10 +120,41 @@ final class PinnedImageView: NSView {
             onClose?()
             return
         }
-        // Everything else belongs to the window drag.
+        guard let window else { return }
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        if let edge = PinnedImageResize.edge(at: point, in: bounds) {
+            drag = .resizing(frame: window.frame, from: screenPoint, edge: edge)
+        } else {
+            drag = .moving(frame: window.frame, from: screenPoint)
+        }
     }
 
-    override func mouseUp(with event: NSEvent) {}
+    /// Every drag is measured from the screen point the press started at, so a
+    /// long drag never accumulates rounding: the body moves the window, the
+    /// perimeter hands the delta to `PinnedImageResize` and applies the frame it
+    /// decides (B8).
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let drag else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        switch drag {
+        case let .moving(frame, start):
+            window.setFrameOrigin(
+                CGPoint(
+                    x: (frame.minX + point.x - start.x).rounded(),
+                    y: (frame.minY + point.y - start.y).rounded()))
+        case let .resizing(frame, start, edge):
+            let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? frame
+            let resized = PinnedImageResize.frame(
+                from: frame, edge: edge,
+                drag: CGSize(width: point.x - start.x, height: point.y - start.y),
+                in: screen)
+            window.setFrame(resized, display: true)
+            pinWindow?.onUserResize?(resized.size)
+            Diag.log("pin image resized by hand \(resized.width)x\(resized.height)")
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) { drag = nil }
 
     override func scrollWheel(with event: NSEvent) {
         handleScroll(
@@ -126,6 +177,7 @@ final class PinnedImageView: NSView {
         let steps: CGFloat = deltaY > 0 ? 1 : -1
         let frame = PinnedImageGeometry.resizedFrame(window.frame, steps: steps, in: screen.visibleFrame)
         window.setFrame(frame, display: true)
+        pinWindow?.onUserResize?(frame.size)
         Diag.log("pin image resize \(frame.width)x\(frame.height)")
     }
 
@@ -186,6 +238,11 @@ final class PinnedImageCoordinator {
     /// open a window of their own.
     var onFeedback: ((PinnedImageFeedback) -> Void)?
 
+    /// The size the human last gave a pin by hand or by scroll (B8), in memory
+    /// only — the pin contract stays disk-free. A pin opens at that size instead
+    /// of the opening cap, which is what "different sizes as need it" asks for.
+    private(set) var rememberedSize: CGSize?
+
     deinit {
         for window in windows { window.onClosed = nil }
     }
@@ -202,7 +259,8 @@ final class PinnedImageCoordinator {
         }
         let size = PinnedImageGeometry.initialSize(
             imageSize: CGSize(width: image.width, height: image.height),
-            bounds: bounds.size
+            bounds: bounds.size,
+            remembered: rememberedSize
         )
         let placement = CGRect(
             origin: PinnedImageGeometry.initialOrigin(size: size, in: bounds),
@@ -212,6 +270,7 @@ final class PinnedImageCoordinator {
         window.onClosed = { [weak self, weak window] in
             self?.windows.removeAll { $0 === window }
         }
+        window.onUserResize = { [weak self] size in self?.rememberedSize = size }
         windows.append(window)
         window.orderFrontRegardless()
     }

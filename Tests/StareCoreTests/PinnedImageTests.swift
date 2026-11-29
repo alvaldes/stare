@@ -219,6 +219,116 @@ final class PinnedImageTests: XCTestCase {
         XCTAssertEqual(PinnedImageFeedback.nothingCapturedYet.title, "Nothing captured yet")
     }
 
+    // MARK: - The user resizes it (B8)
+
+    // "float pin image should be able to resize it by the user, so can have
+    // diferent sizes as need it." The whole perimeter is a resize band, the
+    // body still moves the window, and the size the human chose is the size the
+    // next pin opens with. The zone lives in the view's flipped, top-down space
+    // (the same space `PinnedImageControls.rect` speaks), while the frame math
+    // speaks AppKit screen coordinates, where y grows upward — so the drag
+    // delta arrives in screen terms.
+    private let desk = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+    func testThePerimeterIsTheResizeBandAndTheMiddleIsNot() {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 299, y: 100), in: bounds), .right)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 1, y: 100), in: bounds), .left)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 150, y: 1), in: bounds), .top)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 150, y: 199), in: bounds), .bottom)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 1, y: 1), in: bounds), .topLeft)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 299, y: 1), in: bounds), .topRight)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 1, y: 199), in: bounds), .bottomLeft)
+        XCTAssertEqual(PinnedImageResize.edge(at: CGPoint(x: 299, y: 199), in: bounds), .bottomRight)
+        XCTAssertNil(
+            PinnedImageResize.edge(at: CGPoint(x: 150, y: 100), in: bounds),
+            "the middle of the image drags the window, it never resizes it")
+    }
+
+    func testDraggingTheRightEdgeGrowsTheWidthAndTheHeightFollowsTheAspect() {
+        let start = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let frame = PinnedImageResize.frame(
+            from: start, edge: .right, drag: CGSize(width: 100, height: 0), in: desk)
+        XCTAssertEqual(frame.width, 300, accuracy: 1, "the width follows the pointer")
+        XCTAssertEqual(frame.height, 150, accuracy: 1, "the image is never squashed: the aspect holds")
+        XCTAssertEqual(frame.minX, start.minX, accuracy: 1, "the opposite edge stays put")
+    }
+
+    func testDraggingTheLeftEdgeAnchorsTheRightEdge() {
+        let start = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let frame = PinnedImageResize.frame(
+            from: start, edge: .left, drag: CGSize(width: -100, height: 0), in: desk)
+        XCTAssertEqual(frame.width, 300, accuracy: 1, "dragging left grows away from the anchored edge")
+        XCTAssertEqual(frame.maxX, start.maxX, accuracy: 1, "the right edge is the anchor")
+    }
+
+    func testDraggingTheTopEdgeAnchorsTheBottomAndKeepsTheAspect() {
+        let start = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let frame = PinnedImageResize.frame(
+            from: start, edge: .top, drag: CGSize(width: 0, height: 50), in: desk)
+        XCTAssertEqual(frame.height, 150, accuracy: 1)
+        XCTAssertEqual(frame.width, 300, accuracy: 1, "the width still follows the image's own aspect")
+        XCTAssertEqual(frame.minY, start.minY, accuracy: 1, "the bottom edge is the anchor")
+    }
+
+    func testACornerResizesOnTheLargerDragAndAnchorsTheOppositeCorner() {
+        let start = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let byWidth = PinnedImageResize.frame(
+            from: start, edge: .topRight, drag: CGSize(width: 100, height: 10), in: desk)
+        XCTAssertEqual(byWidth.width, 300, accuracy: 1)
+        XCTAssertEqual(byWidth.minX, start.minX, accuracy: 1)
+        XCTAssertEqual(byWidth.minY, start.minY, accuracy: 1, "the opposite corner stays put")
+
+        let byHeight = PinnedImageResize.frame(
+            from: start, edge: .topRight, drag: CGSize(width: 10, height: 50), in: desk)
+        XCTAssertEqual(byHeight.height, 150, accuracy: 1, "a mostly vertical drag grows the height")
+        XCTAssertEqual(byHeight.width, 300, accuracy: 1)
+    }
+
+    func testResizingStopsAtTheFloorAndNeverLeavesTheScreen() {
+        let start = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let tiny = PinnedImageResize.frame(
+            from: start, edge: .right, drag: CGSize(width: -1_000, height: 0), in: desk)
+        XCTAssertEqual(tiny.width, PinnedImageGeometry.minWidth, accuracy: 1, "an unreadable pin is not a size")
+
+        let huge = PinnedImageResize.frame(
+            from: start, edge: .left, drag: CGSize(width: -5_000, height: 0), in: desk)
+        XCTAssertEqual(huge.width, desk.width, accuracy: 1, "a pin never grows wider than its screen")
+        XCTAssertTrue(desk.contains(huge), "\(huge) left \(desk)")
+        XCTAssertLessThanOrEqual(huge.height, desk.height)
+
+        // A tall image hits the screen's height first, and the width follows.
+        let tall = PinnedImageResize.frame(
+            from: CGRect(x: 100, y: 100, width: 100, height: 200), edge: .right,
+            drag: CGSize(width: 5_000, height: 0), in: desk)
+        XCTAssertEqual(tall.height, desk.height, accuracy: 1)
+        XCTAssertLessThanOrEqual(tall.width, desk.width)
+        XCTAssertTrue(desk.contains(tall), "\(tall) left \(desk)")
+    }
+
+    func testTheRememberedSizeIsTheSizeTheNextPinOpensWith() {
+        let image = CGSize(width: 1_000, height: 500)
+        let bounds = CGSize(width: 1_440, height: 900)
+        let first = PinnedImageGeometry.initialSize(imageSize: image, bounds: bounds)
+        XCTAssertEqual(first, PinnedImageGeometry.initialSize(imageSize: image, bounds: bounds, remembered: nil))
+
+        let chosen = CGSize(width: 700, height: 350)
+        XCTAssertEqual(
+            PinnedImageGeometry.initialSize(imageSize: image, bounds: bounds, remembered: chosen), chosen,
+            "the size the human dragged is the size the next pin opens with")
+
+        // A remembered size still fits a smaller screen, aspect included, and a
+        // remembered width below the floor comes back to the floor.
+        let small = PinnedImageGeometry.initialSize(
+            imageSize: image, bounds: CGSize(width: 400, height: 300), remembered: chosen)
+        XCTAssertLessThanOrEqual(small.width, 400)
+        XCTAssertLessThanOrEqual(small.height, 300)
+        XCTAssertEqual(small.width / small.height, 2, accuracy: 0.02)
+        let floored = PinnedImageGeometry.initialSize(
+            imageSize: image, bounds: bounds, remembered: CGSize(width: 10, height: 5))
+        XCTAssertEqual(floored.width, PinnedImageGeometry.minWidth, accuracy: 1)
+    }
+
     // MARK: - Hotkey defaults
 
     func testTheCaptureHistoryOwnsTheOneFixedShortcutThePinUsedToHave() {

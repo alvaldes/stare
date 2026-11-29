@@ -54,7 +54,9 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(window.styleMask, [.borderless, .nonactivatingPanel])
         XCTAssertEqual(window.level, .floating, "a pinned image floats above normal windows")
         XCTAssertFalse(window.hidesOnDeactivate, "it survives the app losing focus")
-        XCTAssertTrue(window.isMovableByWindowBackground, "it drags by any part of its surface")
+        XCTAssertFalse(
+            window.isMovableByWindowBackground,
+            "the surface moves itself, so the perimeter can resize instead of dragging the window")
         XCTAssertFalse(window.canBecomeKey, "it never steals typing focus from the app underneath")
 
         // The placement the coordinator chose sits wholly inside the screen it
@@ -254,6 +256,76 @@ final class PinnedImageWindowTests: XCTestCase {
         coordinator.togglePin(from: history)
         XCTAssertEqual(reported, [.nothingCapturedYet], "the empty-session press says why")
         XCTAssertEqual(coordinator.windows.count, 0)
+    }
+
+    // MARK: - The user moves and resizes it (B8)
+
+    /// The two points of one drag, in window coordinates. The surface derives
+    /// the screen delta from the event itself, so a synthetic drag drives the
+    /// real path.
+    private func drag(
+        _ view: PinnedImageView, in window: NSWindow,
+        from start: CGPoint, to end: CGPoint
+    ) {
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: start, window: window))
+        view.mouseDragged(with: mouseEvent(.leftMouseDragged, at: end, window: window))
+        view.mouseUp(with: mouseEvent(.leftMouseUp, at: end, window: window))
+    }
+
+    // "float pin image should be able to resize it by the user": the body of the
+    // image still moves the pin, exactly as it did through the window's own
+    // background drag.
+    func testDraggingTheBodyMovesThePin() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the drag needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.pinnedView)
+
+        let before = window.frame
+        let centre = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        drag(
+            view, in: window,
+            from: centre,
+            to: CGPoint(x: centre.x + 40, y: centre.y - 30))
+
+        XCTAssertEqual(window.frame.width, before.width, accuracy: 1, "a body drag never resizes")
+        XCTAssertEqual(window.frame.origin.x, before.origin.x + 40, accuracy: 1)
+        XCTAssertEqual(window.frame.origin.y, before.origin.y - 30, accuracy: 1)
+    }
+
+    // The corner is the resize band: dragging it changes the size, the image
+    // keeps its aspect, and the size the human chose is the size the next pin
+    // opens with — the "different sizes as need it" of B8.
+    func testDraggingACornerResizesItAndTheNextPinOpensAtThatSize() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the resize needs a real display")
+        let image = try XCTUnwrap(solidImage(200, 100))
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        coordinator.pin(image, on: screen)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.pinnedView)
+
+        let before = window.frame
+        let aspect = before.width / before.height
+        /// The bottom-right corner in the surface's flipped space, mapped onto
+        /// the window coordinates the events are handed.
+        let cornerTopDown = CGPoint(x: view.bounds.maxX - 2, y: 2)
+        let corner = CGPoint(x: cornerTopDown.x, y: view.bounds.height - cornerTopDown.y)
+        drag(
+            view, in: window,
+            from: corner,
+            to: CGPoint(x: corner.x - 60, y: corner.y - 40))
+
+        XCTAssertLessThan(window.frame.width, before.width, "dragging inward shrinks the pin")
+        XCTAssertEqual(window.frame.width / window.frame.height, aspect, accuracy: 0.02, "the image is never squashed")
+        XCTAssertEqual(window.frame.minX, before.minX, accuracy: 1, "the opposite edge is the anchor")
+        XCTAssertGreaterThanOrEqual(window.frame.width, PinnedImageGeometry.minWidth)
+
+        let chosen = window.frame.size
+        coordinator.pin(image, on: screen)
+        let next = try XCTUnwrap(coordinator.windows.last)
+        XCTAssertEqual(next.frame.width, chosen.width, accuracy: 1, "the next pin opens at the size the human chose")
+        XCTAssertEqual(next.frame.height, chosen.height, accuracy: 1)
     }
 
     // MARK: - Scroll resize and opacity
