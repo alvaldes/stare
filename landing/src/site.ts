@@ -9,7 +9,7 @@ export const site = {
   /** Production address of the landing; link previews need absolute URLs. */
   url: 'https://stare.alvaldes.workers.dev',
   /** Cloudflare Web Analytics site token; empty leaves the beacon out. */
-  analyticsToken: '',
+  analyticsToken: '3c7e8c737395417cba5fd07f8f9171e8',
   /** Cloudflare Turnstile site key; empty leaves the feedback form out. */
   turnstileSiteKey: '',
 } as const
