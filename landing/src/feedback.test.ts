@@ -72,7 +72,7 @@ describe('parseFeedback', () => {
   it('refuses a message or email past its limit', () => {
     expect(parseFeedback({ message: 'a'.repeat(MAX_MESSAGE + 1), token: 't' })).toEqual({
       ok: false,
-      error: `Keep the message under ${MAX_MESSAGE} characters.`,
+      error: `Keep the message to ${MAX_MESSAGE} characters or fewer.`,
     })
     expect(parseFeedback({ message: 'Hi', email: `${'a'.repeat(MAX_EMAIL)}@x.io`, token: 't' })).toEqual({
       ok: false,
@@ -173,5 +173,24 @@ describe('POST /api/feedback', () => {
   it('keeps unknown paths on the 404 page', async () => {
     const res = await app.request('/api/nope')
     expect(res.status).toBe(404)
+  })
+})
+
+describe('Turnstile timeout', () => {
+  it('sends the check with an abort signal and treats an abort as a failed check', async () => {
+    const DB = fakeDb()
+    const signals: (AbortSignal | null | undefined)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        signals.push(init.signal)
+        throw new DOMException('The operation timed out.', 'TimeoutError')
+      }),
+    )
+    const res = await post({ message: 'Hi', token: 'tok' }, { DB, TURNSTILE_SECRET: 'sec' })
+
+    expect(signals[0]).toBeInstanceOf(AbortSignal)
+    expect(res.status).toBe(403)
+    expect(DB.runs).toEqual([])
   })
 })

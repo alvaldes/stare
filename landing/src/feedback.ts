@@ -8,6 +8,8 @@ export const MAX_MESSAGE = 2000
 export const MAX_EMAIL = 254
 
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+/** A Turnstile that hangs counts as a failed check instead of holding the request. */
+const SITEVERIFY_TIMEOUT_MS = 5000
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** The slice of D1Database this route uses; a real D1 binding satisfies it. */
@@ -30,7 +32,7 @@ type Parsed = { ok: true; value: Feedback } | { ok: false; error: string }
 
 const ERRORS = {
   message: 'Write a message first.',
-  tooLong: `Keep the message under ${MAX_MESSAGE} characters.`,
+  tooLong: `Keep the message to ${MAX_MESSAGE} characters or fewer.`,
   email: 'That email does not look right.',
   token: 'Verification is missing. Reload the page and try again.',
   verify: 'Verification failed. Reload the page and try again.',
@@ -60,7 +62,7 @@ async function verifyTurnstile(token: string, secret: string, ip: string | undef
   form.append('response', token)
   if (ip) form.append('remoteip', ip)
   try {
-    const response = await fetch(SITEVERIFY_URL, { method: 'POST', body: form })
+    const response = await fetch(SITEVERIFY_URL, { method: 'POST', body: form, signal: AbortSignal.timeout(SITEVERIFY_TIMEOUT_MS) })
     if (!response.ok) return false
     const result = (await response.json()) as { success?: unknown }
     return result.success === true
