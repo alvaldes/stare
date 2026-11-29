@@ -1277,3 +1277,94 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         XCTAssertTrue(items.first(where: { $0.action == .copyImage })!.isEnabled)
     }
 }
+
+/// B2/S1: the history's cells share ONE shape. The owner's words are that the
+/// elements inside the history have the same aspect-ratio "not matter the
+/// shape of the capture image" — so a cell's box comes from the column width
+/// the grid handed out, never from the pixels, and the picture is letterboxed
+/// inside it: the one fit that loses no part of a capture, which a history
+/// the user re-opens to find a detail cannot afford to crop.
+@MainActor
+final class CaptureHistoryCellShapeTests: XCTestCase {
+    /// The box, and the picture's place inside it, for the three shapes the
+    /// owner named: horizontal, vertical and square.
+    func testEveryCaptureShapeLandsInTheSameBox() {
+        let box = CaptureHistoryThumbnail.box(forWidth: 200)
+
+        XCTAssertEqual(box.width, 200, accuracy: 0.01, "the box takes the column width as it is")
+        XCTAssertEqual(
+            box.width / box.height,
+            CaptureHistoryThumbnail.aspectRatio,
+            accuracy: 0.01,
+            "every cell's box is the same ratio, whatever it holds"
+        )
+
+        let wide = CaptureHistoryThumbnail.imageRect(
+            forImageSize: CGSize(width: 1920, height: 1080), inBox: box
+        )
+        let tall = CaptureHistoryThumbnail.imageRect(
+            forImageSize: CGSize(width: 1080, height: 1920), inBox: box
+        )
+        let square = CaptureHistoryThumbnail.imageRect(
+            forImageSize: CGSize(width: 800, height: 800), inBox: box
+        )
+
+        for (name, rect) in [("wide", wide), ("tall", tall), ("square", square)] {
+            XCTAssertGreaterThanOrEqual(rect.minX, 0, "the \(name) capture stays inside the box")
+            XCTAssertGreaterThanOrEqual(rect.minY, 0, "the \(name) capture stays inside the box")
+            XCTAssertLessThanOrEqual(rect.maxX, box.width + 0.5, "the \(name) capture stays inside the box")
+            XCTAssertLessThanOrEqual(rect.maxY, box.height + 0.5, "the \(name) capture stays inside the box")
+        }
+
+        // The letterbox, per shape: the panorama fills the width and leaves
+        // bands above and below, the vertical capture fills the height and
+        // leaves bands left and right, the square fills neither.
+        XCTAssertEqual(wide.width, box.width, accuracy: 0.5, "a panorama letterboxes top and bottom")
+        XCTAssertLessThan(wide.height, box.height)
+        XCTAssertEqual(tall.height, box.height, accuracy: 0.5, "a vertical capture letterboxes left and right")
+        XCTAssertLessThan(tall.width, box.width)
+        XCTAssertLessThan(square.width, box.width, "a square is letterboxed left and right")
+        XCTAssertEqual(square.height, box.height, accuracy: 0.5, "and fills the box's height")
+    }
+
+    /// The box the CELL draws follows the Settings preference — the same value
+    /// the grid's columns are built from — and not the shape of whatever the
+    /// newest capture happens to be.
+    func testTheCellsBoxFollowsTheThumbnailPreference() {
+        let store = CaptureHistoryStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true))
+        _ = store.add(makeTallImage(width: 40, height: 90), date: Date())
+        let model = CaptureHistoryPanelModel(
+            store: store,
+            thumbnailSize: { 240 },
+            onPick: { _ in },
+            onClose: {}
+        )
+
+        model.refresh()
+
+        XCTAssertEqual(
+            model.thumbnailBox,
+            CaptureHistoryThumbnail.box(forWidth: 240),
+            "the cell's box is the preference's width and the one shared ratio"
+        )
+    }
+
+    /// The one shape the test above does not need to recognise: a capture as
+    /// tall as they come, so "the box ignores the picture" is asserted over a
+    /// cell that really holds one.
+    private func makeTallImage(width: Int, height: Int) -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+}

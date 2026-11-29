@@ -636,6 +636,14 @@ final class CaptureHistoryPanelModel: ObservableObject {
         store.image(for: entry)
     }
 
+    /// The one box every cell reserves for its picture (B2/S1). Read from the
+    /// same preference the grid's columns are built from, so a Settings change
+    /// moves the cells and their shape together; it never reads a capture's
+    /// own proportions, which is what keeps the grid one shape.
+    var thumbnailBox: CGSize {
+        CaptureHistoryThumbnail.box(forWidth: CGFloat(thumbnailSize))
+    }
+
     func close() {
         onClose()
     }
@@ -920,6 +928,47 @@ struct CaptureHistoryPanelContent: View {
     }
 }
 
+/// The history grid's one cell shape (B2/S1). The owner's words: "The
+/// elements inside the history should have the same aspect-ratio not matter
+/// the shape of the capture image" — so the box a cell reserves comes from the
+/// column width the grid handed out and never from the pixels, and the picture
+/// is letterboxed inside it. Letterbox, not cover: a history exists to be
+/// re-read, and a crop would hide exactly the corner the user came back for.
+/// A pure rule, so the shape the cells draw and the shape the tests assert are
+/// one arithmetic instead of two opinions.
+enum CaptureHistoryThumbnail {
+    /// 4:3 — the shape a row of history cards reads as across the preference's
+    /// 120–280 pt widths: wide enough that a desktop capture stays legible,
+    /// tall enough that a vertical one is not a stripe.
+    static let aspectRatio: CGFloat = 4.0 / 3.0
+
+    /// The box for one column width: the width the adaptive grid handed out,
+    /// and the height that width implies for every cell in the row.
+    static func box(forWidth width: CGFloat) -> CGSize {
+        CGSize(width: width, height: (width / aspectRatio).rounded())
+    }
+
+    /// Where the picture sits inside the box: aspect-fit and centred, so a
+    /// 16:9 capture leaves bands above and below and a 9:16 one leaves bands
+    /// left and right — both whole, both in the same box.
+    static func imageRect(forImageSize imageSize: CGSize, inBox box: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, box.width > 0, box.height > 0 else {
+            return CGRect(origin: .zero, size: box)
+        }
+        let scale = min(box.width / imageSize.width, box.height / imageSize.height)
+        let size = CGSize(
+            width: (imageSize.width * scale).rounded(),
+            height: (imageSize.height * scale).rounded()
+        )
+        return CGRect(
+            x: ((box.width - size.width) / 2).rounded(),
+            y: ((box.height - size.height) / 2).rounded(),
+            width: size.width,
+            height: size.height
+        )
+    }
+}
+
 /// One grid cell: the thumbnail, its metadata line, the selection outline
 /// and the click-to-pick gesture, plus the right-click context menu (S2):
 /// the menu's own shape is the model's item list, so a cell's menu and its
@@ -935,20 +984,36 @@ struct CaptureHistoryCell: View {
     /// the arrows moved the model and nothing moved on screen.
     let isSelected: Bool
 
+    /// The shared cell box (B2/S1): the model's own value, so the cell and the
+    /// grid's column arithmetic cannot disagree about the width.
+    private var box: CGSize { model.thumbnailBox }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let image = model.image(for: entry) {
-                Image(nsImage: NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)))
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-            } else {
-                Image(systemName: "photo")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 60)
+            // B2/S1: the box is reserved before the picture is known — that is
+            // the point of the owner's report — so a vertical capture and a
+            // panorama keep the row one height and the grid never reflows
+            // around whichever shape arrived last. The quiet plate under the
+            // letterboxed picture makes its bands read as the frame they are.
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.primary.opacity(0.06))
+                if let image = model.image(for: entry) {
+                    let rect = CaptureHistoryThumbnail.imageRect(
+                        forImageSize: CGSize(width: image.width, height: image.height),
+                        inBox: box
+                    )
+                    Image(nsImage: NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)))
+                        .resizable()
+                        .frame(width: rect.width, height: rect.height)
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.secondary)
+                }
             }
+            .frame(width: box.width, height: box.height)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(metadata)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
