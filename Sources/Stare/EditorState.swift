@@ -192,8 +192,19 @@ final class EditorState: ObservableObject {
     /// The stored list is Settings' to keep.
     @Published var backdropWallpapers: [String] = []
     /// The presets the panel's `Presets…` row lists, seeded from the stored
-    /// default and per capture for the same reason.
+    /// default. A SAVED preset reaches the store through the seam below (T1)
+    /// so the list survives the editor closing and the app relaunching.
     @Published var backdropPresets: [CaptureBackdropPreset] = []
+    /// The preset-persistence seam (T1): the ONE route a preset added on the
+    /// panel reaches the stored preference through. The production capture
+    /// editor wires it to the one `PreferencesModel`'s capture mirror
+    /// (OverlayController's editor handoff); a detached state — the selftest
+    /// harness, the toolbar preview — keeps it nil and saving stays per
+    /// capture, exactly as the read-only contract T1 establishes. The whole
+    /// list is written, so one closure also carries Settings' deletion
+    /// through the same store — no second store ever exists beside it. The
+    /// dials and the wallpaper list stay per capture by design (see below).
+    var backdropPersist: (([CaptureBackdropPreset]) -> Void)? = nil
     /// The per-capture backdrop as the one value the renderer takes, built
     /// the same way `CapturePreference.backdropStyle` builds the stored one.
     var backdropStyle: CaptureBackdropStyle {
@@ -248,7 +259,11 @@ final class EditorState: ObservableObject {
     }
 
     /// Saves what the panel is showing as a new preset, named by its position
-    /// so the list never holds two entries a person cannot tell apart.
+    /// so the list never holds two entries a person cannot tell apart. The
+    /// new list goes out through the wired seam (T1/S4): it lands in the one
+    /// stored preference, so it survives this editor closing, another capture
+    /// opening and the app relaunching. A detached state (no seam) keeps it
+    /// this capture's own, as T1 established.
     @discardableResult
     func saveBackdropPreset() -> CaptureBackdropPreset {
         let preset = CaptureBackdropPreset(
@@ -256,6 +271,7 @@ final class EditorState: ObservableObject {
             style: backdropStyle
         )
         backdropPresets.append(preset)
+        backdropPersist?(backdropPresets)
         return preset
     }
 
