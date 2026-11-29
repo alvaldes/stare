@@ -150,14 +150,20 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         let named = Dictionary(grouping: textFields, by: { $0.stringValue })
         let template = try XCTUnwrap(named["{date}"]?.first, "the template field must render its bound string")
         let backdrops = textFields.filter { $0 !== template }
+        // Three, not two: the backdrop card grew an Inset field when the
+        // background tool became a complete feature (B4), beside Padding and
+        // Corners' radius. The assertion still does the job it was written for
+        // — a third UNNAMED field would be a leftover name row, so the set is
+        // counted rather than trusted — it now counts the set the card really
+        // carries.
         XCTAssertEqual(
-            backdrops.count, 2,
-            "the pane carries exactly the padding and radius fields beyond the template — S4: the prefix row is gone, so no third unnamed name field exists"
+            backdrops.count, 3,
+            "the pane carries exactly the padding, inset and radius fields beyond the template — S4: the prefix row is gone, so no unnamed name field exists"
         )
         // The adjacent backdrop fields share the destination condition; their
         // enabled states are what the assertions above compare. The shadow
         // toggle needs no separate identity here: the fixture's job is the
-        // template field, and the two backdrop text fields carry the shared
+        // template field, and the backdrop text fields carry the shared
         // condition already.
         return Fields(
             template: template,
