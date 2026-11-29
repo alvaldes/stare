@@ -9,7 +9,6 @@ import { ACTION_SYMBOLS, CARD_SYMBOLS, symbolStyle, TOOL_SYMBOLS } from '../demo
 import { type DemoAction, resolveKey } from '../demo/keymap'
 import { normalizedRect } from '../demo/geometry'
 import {
-  BLUR_RADIUS,
   ERASER_RADIUS,
   INKS,
   type InkId,
@@ -22,6 +21,7 @@ import {
   TOOLS,
   type ToolId,
 } from '../demo/model'
+import { pixelateBlockSize } from '../demo/pixelate'
 import { drawableMarks, drawSession, TEXT_FONT_FAMILY, textFont } from '../demo/render'
 import { DrawingSession } from '../demo/session'
 import { BAR_LAYOUT, HIDDEN_TOOLS, moreButton } from '../demo/toolbar'
@@ -60,8 +60,10 @@ export function mountDemo(wrapper: HTMLElement): void {
 }
 
 /**
- * Lays one backdrop-blurred box over each blur mark, so the live page under
- * it really diffuses; the capture blurs the same rectangles on its canvas.
+ * Lays one box over each blur mark. The live page's pixels can't be read, so
+ * the box stands in for the app's pixelation: a backdrop blur as wide as a
+ * block, under a faint checker of the block size the capture will use. The
+ * capture itself pixelates the same rectangles for real (demo/pixelate.ts).
  */
 function syncBlurs(layer: HTMLElement, session: DrawingSession, scale: number): void {
   const boxes = drawableMarks(session)
@@ -69,9 +71,10 @@ function syncBlurs(layer: HTMLElement, session: DrawingSession, scale: number): 
     .map(({ mark }) => normalizedRect(mark.points[0], mark.points[mark.points.length - 1]))
   while (layer.children.length > boxes.length) layer.lastElementChild!.remove()
   while (layer.children.length < boxes.length) layer.append(document.createElement('div'))
-  const filter = `blur(${BLUR_RADIUS * scale}px)`
   boxes.forEach((r, i) => {
     const box = layer.children[i] as HTMLElement
+    const block = pixelateBlockSize(r.width, r.height) * scale
+    const filter = `blur(${block / 2}px)`
     Object.assign(box.style, {
       position: 'absolute',
       left: `${(r.x / SCREEN_WIDTH) * 100}%`,
@@ -80,6 +83,7 @@ function syncBlurs(layer: HTMLElement, session: DrawingSession, scale: number): 
       height: `${(r.height / SCREEN_HEIGHT) * 100}%`,
       backdropFilter: filter,
       webkitBackdropFilter: filter,
+      background: `repeating-conic-gradient(rgb(255 255 255 / 0.12) 0 25%, rgb(0 0 0 / 0.06) 0 50%) 0 0 / ${block * 2}px ${block * 2}px`,
     })
   })
 }

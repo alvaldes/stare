@@ -2,9 +2,7 @@ import {
   ARROW_HEAD_HALF_ANGLE,
   ARROW_HEAD_LENGTH,
   type Point,
-  SPOTLIGHT_DIM_ALPHA,
-  SPOTLIGHT_EASE_STEPS,
-  SPOTLIGHT_FEATHER,
+  SPOTLIGHT_CORNER_RADIUS,
 } from './model'
 
 /** The two barbs of the arrow head, ported from StareCore's PathBuilder. */
@@ -64,49 +62,35 @@ export function ellipseOutline(rect: { x: number; y: number; width: number; heig
   })
 }
 
-export interface GradientStop {
-  /** Position along the gradient, 0 at the lit centre to 1 at `reach`. */
-  offset: number
-  alpha: number
+type Rect = { x: number; y: number; width: number; height: number }
+
+/**
+ * The spotlight's corner radius: the app's 16 pt, clamped into the region's
+ * half sides so a small region can never invert (PathBuilder.roundedRectanglePath).
+ */
+export function spotlightCornerRadius(rect: Rect): number {
+  return Math.max(0, Math.min(SPOTLIGHT_CORNER_RADIUS, Math.min(rect.width, rect.height) / 2))
+}
+
+/** Whether `point` falls inside the rounded rectangle over `rect`. */
+function insideRoundedRect(point: Point, rect: Rect): boolean {
+  const { x, y } = point
+  if (x < rect.x || y < rect.y || x > rect.x + rect.width || y > rect.y + rect.height) return false
+  const r = spotlightCornerRadius(rect)
+  const cx = Math.min(Math.max(x, rect.x + r), rect.x + rect.width - r)
+  const cy = Math.min(Math.max(y, rect.y + r), rect.y + rect.height - r)
+  return Math.hypot(x - cx, y - cy) <= r
 }
 
 /**
- * MarkRenderer.drawSpotlight's one radial gradient, in the light's own metric
- * (the region's semi-axes are 1): clear up to the inscribed ellipse, then the
- * dim eases in over a feather of the radii and holds at its deepest beyond.
- * `reach` is the farthest canvas corner in that metric. Null when every
- * corner sits inside the light, so there is nothing to dim.
+ * True when the lit shape covers every canvas corner, so there is nothing to
+ * dim; the shape is convex, so the corners answer for the whole canvas.
  */
-export function spotlightGradient(
-  rect: { x: number; y: number; width: number; height: number },
-  canvas: { width: number; height: number },
-): { reach: number; stops: GradientStop[] } | null {
-  if (rect.width <= 0 || rect.height <= 0) return null
-  const semiWidth = rect.width / 2
-  const semiHeight = rect.height / 2
-  const cx = rect.x + semiWidth
-  const cy = rect.y + semiHeight
-
-  let reach = 0
-  for (const [x, y] of [
-    [0, 0],
-    [canvas.width, 0],
-    [canvas.width, canvas.height],
-    [0, canvas.height],
-  ]) {
-    reach = Math.max(reach, Math.hypot((x - cx) / semiWidth, (y - cy) / semiHeight))
-  }
-  if (reach <= 1) return null
-  reach = Math.max(reach, 1 + SPOTLIGHT_FEATHER)
-
-  const feather = Math.max(0.001, Math.min(SPOTLIGHT_FEATHER, (reach - 1) * 0.98))
-  const stops: GradientStop[] = [
-    { offset: 0, alpha: 0 },
-    { offset: 1 / reach, alpha: 0 },
-  ]
-  for (const step of SPOTLIGHT_EASE_STEPS) {
-    stops.push({ offset: (1 + step * feather) / reach, alpha: SPOTLIGHT_DIM_ALPHA * step * step * (3 - 2 * step) })
-  }
-  stops.push({ offset: Math.min(1, (1 + feather) / reach), alpha: SPOTLIGHT_DIM_ALPHA })
-  return { reach, stops }
+export function spotlightCoversCanvas(rect: Rect, canvas: { width: number; height: number }): boolean {
+  return [
+    { x: 0, y: 0 },
+    { x: canvas.width, y: 0 },
+    { x: canvas.width, y: canvas.height },
+    { x: 0, y: canvas.height },
+  ].every((corner) => insideRoundedRect(corner, rect))
 }

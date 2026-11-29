@@ -36,7 +36,9 @@ export function Nav() {
           href="/#download"
           class="ml-auto inline-flex h-10 items-center rounded-full bg-graphite px-4 text-[14px] font-semibold text-paper transition-colors hover:bg-graphite/90 sm:ml-0"
         >
-          Download
+          {/* Says what the download section offers today; client/download.ts
+              turns it into "Download" once a release exists. */}
+          <span data-download-nav>Coming soon</span>
         </a>
       </nav>
     </header>
@@ -172,7 +174,7 @@ const faqs = [
   },
   {
     q: 'How is it different from a screenshot tool?',
-    a: 'You mark up the live screen first and capture second, so pointing at something takes a couple of key presses. When you do want an editor, any capture opens in one to crop it, zoom in on a detail or drop another image on top.',
+    a: 'You mark up the live screen first and capture second, so pointing at something takes a couple of key presses. When there is nothing to mark, ⌘⇧1, ⌘⇧2 and ⌘⇧4 capture a display, a window or an area straight away. When you do want an editor, any capture opens in one to crop it, zoom in on a detail or drop another image on top.',
   },
   {
     q: 'Does drawing take focus away from the app I am using?',

@@ -21,7 +21,7 @@ function TextLines({ x, y, widths, gap = 12, color = '#c9d0dc' }: { x: number; y
   )
 }
 
-/** ⇧S: an area drag with the magnifier riding its corner. */
+/** ⌘⇧4: an area drag with the magnifier riding its corner. */
 function SceneArea() {
   return (
     <svg viewBox="0 0 320 180" class="step-anim block w-full" aria-hidden="true">
@@ -165,12 +165,12 @@ function SceneBoard() {
 const cards: { scene: () => Child; keys?: string; title: string; body: Child }[] = [
   {
     scene: SceneArea,
-    keys: '⇧S',
-    title: 'Just the part that matters',
+    keys: '⌘⇧4',
+    title: 'Capture without drawing first',
     body: (
       <>
-        Drag an area and a magnifier shows the exact pixel edge; hold <Kbd>⇧</Kbd> for a square. <Kbd>⌥S</Kbd> takes
-        only the front window.
+        <Kbd>⌘⇧4</Kbd> drags an area, with a magnifier on the exact pixel edge. <Kbd>⌘⇧2</Kbd> takes the window you
+        click and <Kbd>⌘⇧1</Kbd> a whole display. Any of them can be rebound in Settings.
       </>
     ),
   },
@@ -183,7 +183,7 @@ const cards: { scene: () => Child; keys?: string; title: string; body: Child }[]
     scene: SceneHistory,
     keys: '⌥⇧I',
     title: 'Your last 50 captures',
-    body: 'Arrow to an older capture and press Return to copy it again. They stay on your Mac until you clear them.',
+    body: 'Arrow to an older capture and press Return to copy it again, or right-click it to edit, reveal or delete it. They stay on your Mac until you clear them.',
   },
   {
     scene: SceneText,
@@ -194,7 +194,7 @@ const cards: { scene: () => Child; keys?: string; title: string; body: Child }[]
   {
     scene: SceneEditor,
     title: 'Finish it in the editor',
-    body: 'Open any capture to crop it, zoom in on a detail or drop another image on top. What you save is what you see.',
+    body: 'Open any capture to crop it, zoom in on a detail or drop another image on top. Save writes the edits back to it; Save As keeps a copy.',
   },
   {
     scene: SceneBoard,
