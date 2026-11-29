@@ -228,6 +228,23 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// edges out to the display's edges (S1). Default ON (S2).
     public var showAreaGuides: Bool
 
+    /// Copy the capture to the clipboard after every delivery (B9/S1):
+    /// matters only when the delivery saved a file (a folder destination),
+    /// where `deliver` writes the file and leaves the pasteboard alone —
+    /// the option then copies the COMPLETE delivered image, never a
+    /// downscaled save rendition. Appended at the end of the document, so an
+    /// older blob decodes with it at its default. Default OFF (S1) — today's
+    /// behaviour.
+    public var copyAfterCapture: Bool
+
+    /// Also download (write a file for) every delivered capture (B9/S1):
+    /// matters only when the delivery did not already write one (a
+    /// clipboard or unusable destination) — there the capture is written
+    /// into the fresh-install default folder, and a failed write falls back
+    /// to the pasteboard so a capture is never lost. Appended last, decoded
+    /// at its default by an older blob. Default OFF (S1).
+    public var saveAfterCapture: Bool
+
     /// Where captures land on a fresh install (S6): the folder destination's
     /// fresh path, stored as the home shortcut and expanded at write time —
     /// Settings offers it when the user first switches to a folder, and a
@@ -254,7 +271,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         backdropCornerRadius: Int = 0,
         backdropShadow: Bool = false,
         showAreaLoupe: Bool = true,
-        showAreaGuides: Bool = true
+        showAreaGuides: Bool = true,
+        copyAfterCapture: Bool = false,
+        saveAfterCapture: Bool = false
     ) {
         self.format = format
         self.destination = destination.isUsablePath ? destination : .clipboard
@@ -267,6 +286,8 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropShadow = backdropShadow
         self.showAreaLoupe = showAreaLoupe
         self.showAreaGuides = showAreaGuides
+        self.copyAfterCapture = copyAfterCapture
+        self.saveAfterCapture = saveAfterCapture
     }
 
     /// Encodes the document with its shape version first (S8): whatever this
@@ -285,6 +306,8 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         try container.encode(backdropShadow, forKey: .backdropShadow)
         try container.encode(showAreaLoupe, forKey: .showAreaLoupe)
         try container.encode(showAreaGuides, forKey: .showAreaGuides)
+        try container.encode(copyAfterCapture, forKey: .copyAfterCapture)
+        try container.encode(saveAfterCapture, forKey: .saveAfterCapture)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -305,6 +328,10 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // The drag's chrome switches (S1/S2) sit after the backdrop, appended
         // all the same — an older blob decodes with both at their ON default.
         case showAreaLoupe, showAreaGuides
+        // The after-capture options (B9/S1) sit after the chrome switches,
+        // appended all the same — an older blob decodes with both at their
+        // default OFF, never read on by accident.
+        case copyAfterCapture, saveAfterCapture
     }
 
     /// Lenient decoding: an unknown format falls back to `.png`, an unusable
@@ -344,6 +371,8 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropShadow = (try? container.decode(Bool.self, forKey: .backdropShadow)) ?? false
         self.showAreaLoupe = (try? container.decode(Bool.self, forKey: .showAreaLoupe)) ?? true
         self.showAreaGuides = (try? container.decode(Bool.self, forKey: .showAreaGuides)) ?? true
+        self.copyAfterCapture = (try? container.decode(Bool.self, forKey: .copyAfterCapture)) ?? false
+        self.saveAfterCapture = (try? container.decode(Bool.self, forKey: .saveAfterCapture)) ?? false
     }
 
     /// Builds a capture file name: `<prefix>-<YYYY>-<MM>-<DD>-at-<HH>-<MM>-<SS>`

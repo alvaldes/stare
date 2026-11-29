@@ -1627,6 +1627,24 @@ struct CapturePane: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
+            // The two after-capture options (B9/S1): both OFF by default, and
+            // they apply wherever the capture goes — save-after lines up with
+            // the destination's own folder when the capture goes to the
+            // clipboard.
+            SettingRow(
+                title: "Copy to Clipboard After Capture",
+                detail: "Copies the capture to the clipboard as well as the folder above, so it stays ready to paste.",
+                content: Toggle("", isOn: $model.capture.copyAfterCapture)
+                    .labelsHidden()
+                    .accessibilityIdentifier("capture.copyAfterCapture")
+            )
+            SettingRow(
+                title: "Download After Capture",
+                detail: "Also downloads a file for every capture. With a folder destination the delivery already saves it there; otherwise the fresh-install folder is used.",
+                content: Toggle("", isOn: $model.capture.saveAfterCapture)
+                    .labelsHidden()
+                    .accessibilityIdentifier("capture.saveAfterCapture")
+            )
         }
     }
 
