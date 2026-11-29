@@ -112,22 +112,53 @@ final class CaptureIncludesOwnWindowsTests: XCTestCase {
         let settingColour = NSColor(calibratedRed: 0.95, green: 0.08, blue: 0.08, alpha: 1)
         let overlayColour = NSColor(calibratedRed: 0.06, green: 0.95, blue: 0.4, alpha: 1)
 
-        let screen = try XCTUnwrap(NSScreen.main)
-        let frame = CGRect(x: screen.frame.minX + 60, y: screen.frame.minY + 160, width: 220, height: 150)
-        let settingsHelper = self.titledWindow(frame: frame, title: ScreenContent.settingsWindowTitle, backing: settingColour)
-        let overlayHelper = self.titledWindow(frame: frame.offsetBy(dx: 260, dy: 0), title: nil, backing: overlayColour)
+        // The two helpers keep a fixed arrangement — side by side, never
+        // overlapping — so the base frame is sized for BOTH and derived from
+        // `PrimaryScreenTestWindow` (test hygiene, S1): an `NSScreen.main`
+        // anchor is the pointer's display, which can be the monitor the
+        // owner is watching.
+        let arrangement = CGRect(origin: .zero, size: CGSize(width: 480, height: 150))
+        let base = try XCTUnwrap(
+            PrimaryScreenTestWindow.frame(for: arrangement.size),
+            "the primary screen cannot host the capture probe")
+        let settingsHelper = self.titledWindow(
+            frame: CGRect(origin: base.origin, size: arrangement.size),
+            title: ScreenContent.settingsWindowTitle, backing: settingColour)
+        let overlayHelper = self.titledWindow(
+            frame: CGRect(origin: CGPoint(x: base.minX + 260, y: base.minY), size: CGSize(width: 220, height: 150)),
+            title: nil, backing: overlayColour)
         defer { settingsHelper.orderOut(nil); overlayHelper.orderOut(nil) }
 
+        // The capture is of the display the probe windows sit on — the
+        // primary screen, the same one `PrimaryScreenTestWindow` parked them
+        // on.
+        let screen = try XCTUnwrap(NSScreen.screens.first)
         let displayID = try XCTUnwrap(
             (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
         )
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        let image = try service.captureDisplay(displayID)
+        // The bounded wait (test hygiene, S2): the compositor needs a few
+        // ticks to put both helper windows on screen, and a capture running
+        // in another process on this machine can hand back a frame without
+        // them — the intermittent "0 is not greater than 4000". So poll the
+        // real capture until the Settings colour is held, and let a deadline
+        // expire into the named failure below instead of trusting one blind
+        // 0.35 s frame. The final assertions are the ones this test always
+        // made; the poll only chooses WHICH passing frame they read.
+        let budget: TimeInterval = 5
+        let deadline = Date().addingTimeInterval(budget)
+        var captured: CGImage?
+        repeat {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            captured = try service.captureDisplay(displayID)
+        } while Date() < deadline && (captured.map { self.pixelCount(of: $0, closeTo: settingColour) } ?? -1) <= 4_000
 
-        XCTAssertGreaterThan(self.pixelCount(of: image, closeTo: settingColour), 4_000,
-                             "round three S8: the Settings window's own content is IN the capture")
-        XCTAssertEqual(self.pixelCount(of: image, closeTo: overlayColour), 0,
+        let held = captured.map { self.pixelCount(of: $0, closeTo: settingColour) } ?? -1
+        let overlay = captured.map { self.pixelCount(of: $0, closeTo: overlayColour) } ?? -1
+        let composition = captured.map { "\($0.width)x\($0.height)" } ?? "none"
+        XCTAssertGreaterThan(held, 4_000,
+             "testWhenSettingsIsOnScreenTheCaptureHoldsItsContentAndTheOverlayDoesNot: within \(budget) s the display capture never held the Settings window's own content — the capture came back without the probe windows (composition \(composition))")
+        XCTAssertEqual(overlay, 0,
                        "round three S8: Stare's own overlay surface stays out of the capture")
     }
 
@@ -161,7 +192,11 @@ final class CaptureIncludesOwnWindowsTests: XCTestCase {
         window.title = title ?? ""
         window.backgroundColor = backing
         window.isOpaque = true
-        window.orderFrontRegardless()
+        // The arranged entry point (test hygiene, S1): the frame is already a
+        // `PrimaryScreenTestWindow`-derived primary frame, and the window
+        // joins the after-test sweep so a throw before the `defer` leaves
+        // nothing on screen.
+        window.showForTest(at: frame)
         return window
     }
 

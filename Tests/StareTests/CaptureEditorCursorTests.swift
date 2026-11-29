@@ -106,6 +106,9 @@ final class CaptureEditorCursorTests: XCTestCase {
     /// exists for the machinery to serve.
     func testTheEditorCanvasOwnsTheCursorDeliveryTrackingArea() throws {
         let window = CaptureEditorWindow(image: solid(300, 200), capture: CapturePreference(), onClose: { _ in })
+        // The window's own placement is product code, so the test parks it on
+        // the primary screen (test hygiene, S1) before keying it.
+        window.confineToPrimaryScreen()
         window.makeKeyAndOrderFront(nil)
         window.layoutIfNeeded()
         defer { window.orderOut(nil) }

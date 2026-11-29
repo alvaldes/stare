@@ -165,7 +165,13 @@ final class CaptureEditorZoomTests: XCTestCase {
             wheel2: 0,
             wheel3: 0
         ) else { return nil }
-        if command { cg.flags = .maskCommand }
+        // The flags are always set EXPLICITLY: a scroll event built with a
+        // nil source otherwise inherits the session's combined keyboard
+        // state, so a ⌘ physically (or synthetically, by another suite on
+        // this machine) held during the run turns a plain-scroll probe into
+        // a ⌘-scroll one — the intermittent zoom failure. The test chooses
+        // its own input; the machine's keys are nobody's to add.
+        cg.flags = command ? .maskCommand : []
         if let scrollPhase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase) }
         if let momentumPhase { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase) }
         if let atPoint { cg.location = atPoint }
