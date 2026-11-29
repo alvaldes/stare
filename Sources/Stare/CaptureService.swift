@@ -9,6 +9,154 @@ protocol ScreenCapturing {
     func requestPermission()
     /// One display at its native pixel size, with Stare's own windows excluded.
     func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage
+    /// B11: what ONE capture operation runs over — the whole screen work one
+    /// hotkey press does. The plain `captureDisplay(_:)` re-enumerated every
+    /// on-screen window (`SCShareableContent.excludingDesktopWindows`, the
+    /// expensive part of a capture) on every call, and one press touched it
+    /// through several of those: the per-display canvas stock plus the capture
+    /// of the result — measured at roughly one enumeration per display per
+    /// press, with the main thread waiting on a semaphore the whole time.
+    func beginCaptureOperation() -> CaptureOperation
+}
+
+/// What ONE capture operation carries (T11/B11): ONE snapshot of the
+/// shareable content for every display that operation touches — the canvas
+/// stocks and the result alike — and ONE screenshot per display, whose pixels
+/// the operation's repeat asks return. A screenshot of the same display asks
+/// may not happen twice inside one operation: the already-captured image is
+/// the answer.
+protocol CaptureOperation {
+    /// This operation's pixels for one display: the first ask captures; any
+    /// later ask in the SAME operation reuses what it captured.
+    func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage
+}
+
+extension ScreenCapturing {
+    /// The per-call behaviour for conformers with no capture machinery of
+    /// their own: every `captureDisplay(_:)` call is one whole operation of
+    /// its own — one snapshot, one screenshot — which is exactly what the
+    /// plain method always meant. With this default in place, every fake the
+    /// tests already have keeps compiling and keeps observing the calls it
+    /// counts, only through the operation the routes now run over (B11).
+    func beginCaptureOperation() -> CaptureOperation {
+        FreshCaptureOperation { displayID in try self.captureDisplay(displayID) }
+    }
+}
+
+/// The default operation: nothing carried between calls, one whole
+/// enumeration and one screenshot per ask.
+struct FreshCaptureOperation: CaptureOperation {
+    private let capture: (CGDirectDisplayID) throws -> CGImage
+
+    init(capture: @escaping (CGDirectDisplayID) throws -> CGImage) {
+        self.capture = capture
+    }
+
+    func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
+        try capture(displayID)
+    }
+}
+
+/// The whole discipline of ONE capture operation — ONE snapshot, at most ONE
+/// screenshot per display, pixels reused — over injected machinery, so the
+/// test runner can count it against the real disciplinary code without Screen
+/// Recording; production binds this type in
+/// `CaptureService.beginCaptureOperation` (B11).
+///
+/// The capture stays synchronous to its caller: the slow path spawns the
+/// detached ScreenCaptureKit task and waits on its semaphore, exactly the
+/// shape `CaptureService.captureDisplay(_:)` always had. The operation's
+/// calls serialize in the order callers make them — the whole slow path holds
+/// the lock from the fast-path check to the semaphore wait — so even when
+/// the arm's detached stock capture and the awaited capture of the result
+/// cross in flight, the second ask cannot take a second snapshot or shoot
+/// the same display again: it waits in line and then reads what the first
+/// call stored. The detached task never touches the lock: the caller that
+/// holds it is parked on the semaphore, so the task is the only writer of
+/// the operation's state during the wait, and the signal makes its writes
+/// visible to the resumed caller.
+final class OneSnapshotCapture<Snapshot>: CaptureOperation {
+    /// The ONE shareable-content snapshot of this operation (B11 head 1),
+    /// taken by the first ask that needs it. A FAILED enumeration leaves it
+    /// nil, so the next ask takes it again — a failed operation never keeps
+    /// a nothing and calls it taken.
+    private var snapshot: Snapshot?
+    /// The pixels each display's ONE shot produced (B11 head 2) — cached right
+    /// in the detached task, before the ask's caller is signalled, so every
+    /// later ask of the same display inside this operation answers with the
+    /// very image. Only a successful shot caches anything.
+    private var pixels: [CGDirectDisplayID: CGImage] = [:]
+    /// Serializes the operation's capture calls (see the class comment for
+    /// why the lock may be held across the slow path's semaphore wait).
+    private let callLock = NSLock()
+
+    private let hasPermission: () -> Bool
+    private let enumerate: () async throws -> Snapshot
+    private let shoot: (CGDirectDisplayID, Snapshot) async throws -> CGImage
+    /// B11's diagnostics keep today's one log line per shot, so a repeated
+    /// ask says here what it is — a REUSE, not a re-capture. Nil in the
+    /// types the tests drive directly.
+    private let onReuse: (CGDirectDisplayID, CGImage) -> Void
+
+    init(
+        hasPermission: @escaping () -> Bool,
+        enumerate: @escaping () async throws -> Snapshot,
+        shoot: @escaping (CGDirectDisplayID, Snapshot) async throws -> CGImage,
+        onReuse: @escaping (CGDirectDisplayID, CGImage) -> Void = { _, _ in }
+    ) {
+        self.hasPermission = hasPermission
+        self.enumerate = enumerate
+        self.shoot = shoot
+        self.onReuse = onReuse
+    }
+
+    func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
+        // The permission gate runs before any pixels, synchronously, with the
+        // same plain rejection the plain method always threw — a missing
+        // Screen Recording never enters the detached machinery at all.
+        guard hasPermission() else { throw CaptureError.permissionDenied }
+
+        callLock.lock()
+        defer { callLock.unlock() }
+
+        // B11 head 2: the pixels this operation already has for this display
+        // are this ask's answer. Never a second screenshot of the same
+        // display inside one operation.
+        if let reused = pixels[displayID] {
+            onReuse(displayID, reused)
+            return reused
+        }
+
+        // The one detached capture the synchronous protocol waits on — the
+        // shape the plain method always had. Nothing else runs on the caller
+        // thread in between: the caller is the hotkey handler about to hand
+        // the pixels to the delivery tail.
+        let semaphore = DispatchSemaphore(value: 0)
+        var outcome: Result<CGImage, Error> = .failure(CaptureError.noImage)
+        Task.detached(priority: .userInitiated) { [enumerate, shoot, displayID] in
+            do {
+                // B11 head 1: ONE snapshot per operation — the first ask that
+                // needs it takes it, and every later use of this operation —
+                // any display, any retry after a failed shot — reads that
+                // same one: no second enumeration inside one operation.
+                if self.snapshot == nil {
+                    self.snapshot = try await enumerate()
+                }
+                let image = try await shoot(displayID, self.snapshot!)
+                // A successful shot's pixels are the operation's reused ones;
+                // the cache write lands before the ask's caller is signalled,
+                // and the signal makes it visible to that resumed caller.
+                self.pixels[displayID] = image
+                outcome = .success(image)
+            } catch {
+                outcome = .failure(error)
+            }
+            semaphore.signal()
+        }
+
+        semaphore.wait()
+        return try outcome.get()
+    }
 }
 
 enum CaptureError: Error, Equatable {
@@ -108,42 +256,51 @@ final class CaptureService: ScreenCapturing {
     }
 
     func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
-        guard hasPermission else { throw CaptureError.permissionDenied }
+        // B11: ONE capture operation of this call's own — the plain method
+        // keeps its synchronous contract (one snapshot, one screenshot, the
+        // detached capture the caller waits on) while the machinery lives in
+        // `OneSnapshotCapture`, the same type every capture that touches more
+        // than one call runs over.
+        try beginCaptureOperation().captureDisplay(displayID)
+    }
 
-        // ScreenCaptureKit is async and this protocol is not, so a detached task
-        // does the work and the caller waits. Nothing else runs on the main
-        // thread in between: the caller is a key press handler that is about to
-        // hand the image to the pasteboard.
-        let semaphore = DispatchSemaphore(value: 0)
-        var outcome: Result<CGImage, Error> = .failure(CaptureError.noImage)
-
-        Task.detached(priority: .userInitiated) {
-            do {
-                let content = try await SCShareableContent.excludingDesktopWindows(
+    /// The real operation B11 asks for: ONE `SCShareableContent` snapshot per
+    /// capture operation, reused for every display that operation touches (the
+    /// canvas stocks and the result alike), and ONE screenshot per display,
+    /// whose pixels that operation's repeat asks reuse. The permission gate
+    /// runs per call as it always did; the `enumerate`/`shoot` split keeps the
+    /// enumeration — `SCShareableContent.excludingDesktopWindows`, the
+    /// expensive part L2 measured — strictly once per operation, while each
+    /// display's own snapshot of it is prepared from the shared snapshot
+    /// without knowing anything about the operation's cache.
+    func beginCaptureOperation() -> CaptureOperation {
+        OneSnapshotCapture<SCShareableContent>(
+            hasPermission: { [self] in self.hasPermission },
+            enumerate: { () async throws -> SCShareableContent in
+                try await SCShareableContent.excludingDesktopWindows(
                     false,
                     onScreenWindowsOnly: true
                 )
+            },
+            shoot: { displayID, content -> CGImage in
                 let prepared = try ScreenContent.prepare(for: displayID, in: content)
                 let configuration = Self.makeConfiguration(
                     pixelWidth: prepared.pixelWidth,
                     pixelHeight: prepared.pixelHeight
                 )
-
                 let image = try await SCScreenshotManager.captureImage(
                     contentFilter: prepared.filter,
                     configuration: configuration
                 )
-                outcome = .success(image)
-            } catch {
-                outcome = .failure(error)
+                Diag.log("capture display=\(displayID) pixels=\(image.width)x\(image.height)")
+                return image
+            },
+            // B11's diagnostics keep today's one `capture display=` line per
+            // shot; a repeated ask is a REUSE, said where the reuse happened.
+            onReuse: { displayID, image in
+                Diag.log("capture reused display=\(displayID) pixels=\(image.width)x\(image.height)")
             }
-            semaphore.signal()
-        }
-
-        semaphore.wait()
-        let image = try outcome.get()
-        Diag.log("capture display=\(displayID) pixels=\(image.width)x\(image.height)")
-        return image
+        )
     }
 
     /// A frame at a reduced pixel size, for the live blur refresh (T5/S3). Same

@@ -170,6 +170,20 @@ final class OverlayController {
     }
 
     private var canvases: [CGDirectDisplayID: DisplayCanvas] = [:]
+    /// B11: the capture operation the armed canvases' stock sweep runs over —
+    /// and, for a lean ⌘⇧4 press, the whole gesture's screen work afterwards:
+    /// the drag's own ask and the capture it delivers. ONE operation, so the
+    /// press pays ONE shareable-content enumeration instead of one per display
+    /// and per canvas stock, and never photographs the same display twice:
+    /// when the drag's frozen frame has not landed by the time the release
+    /// composes, the delivery reuses the pixels the operation already took
+    /// (the frame the user framed — the S11 frozen-base contract) instead of
+    /// capturing fresh. A drawing session's arm is NOT one gesture: there the
+    /// operation ends with the sweep, and every later ask, restock and
+    /// capture opens its own, so those pixels are always the pixels of
+    /// THAT moment. Main-thread state: opened, kept, read and dropped only
+    /// where the press's synchronous tail runs.
+    private var areaStockOperation: CaptureOperation?
     /// Whiteboard mode (T6): one opaque board canvas per display, with the
     /// pages kept per display for the whole app session.
     private(set) var isBoardActive = false
@@ -1036,11 +1050,12 @@ final class OverlayController {
             canvas.panel.orderFrontRegardless()
             canvas.panel.makeFirstResponder(canvas.view)
             canvas.view.showIntroHint()
-            // The area drag's frozen base is stocked now, not when ⇧S is
-            // pressed: the capture's latency must not sit between the drag's
-            // start and its base.
-            canvas.view.stockAreaFrame()
         }
+        // The area drag's frozen base is stocked now, not when ⇧S is
+        // pressed: the capture's latency must not sit between the drag's
+        // start and its base. B11: the sweep runs ONE capture operation over
+        // every canvas — one enumeration, not one per display.
+        armCanvasesStocks(keepsForGestureSession: false)
         canvasUnderPointer()?.panel.makeKey()
         NSCursor.crosshair.set()
         showToolbar()
@@ -1130,6 +1145,9 @@ final class OverlayController {
         guard isActive else { return }
         isActive = false
         isPinned = false
+        // B11: a lean press's shared capture operation ends with the session
+        // that began it — whatever a later press arms opens its own.
+        areaStockOperation = nil
 
         // S11: what is drawn survives leaving the mode, so the sessions are
         // stored before the canvases clear — the next activation restores
@@ -1323,9 +1341,19 @@ final class OverlayController {
         // An area capture composes over the frame the drag froze (S11/T2b
         // slice A): the captured pixels are exactly what the user framed,
         // even if the screen changed while the drag ran. Whole-display and
-        // window captures never see a frozen base.
+        // window captures never see a frozen base. The capture operation runs
+        // over the lean press's shared one when the press has one (B11: the
+        // pixels the arm captured are the pixels this tail reuses, never a
+        // second photograph of the display inside one press); every other
+        // capture — a drawing session's, a fresh delivery on its own — passes
+        // none and opens its own, so its pixels are this moment's pixels.
         let frozenBase = area != nil ? canvas.view.frozenAreaBase : nil
-        guard let composed = composedOverlayMarks(canvas, displayID: displayID, frozenBase: frozenBase) else { return }
+        guard let composed = composedOverlayMarks(
+            canvas,
+            displayID: displayID,
+            frozenBase: frozenBase,
+            operation: areaStockOperation
+        ) else { return }
         deliver(composed, area: area, canvas: canvas, displayID: displayID)
     }
 
@@ -1349,12 +1377,30 @@ final class OverlayController {
     /// edge, so a partly off-screen window delivers what its rect truly
     /// holds — never a display-padded region), and `deliver` runs the same
     /// tail every capture runs. Callers must already have their canvases up.
+    ///
+    /// B11 (T12): the click's picker — when this run started from a picker
+    /// click and armed its close — is asked for its pixels while still
+    /// shown (its panels are Stare's own windows, excluded by PID), and the
+    /// close runs right after the pixels exist, before the delivery; a
+    /// refused crop path closes it too, so the click's picker never
+    /// survives the capture attempt.
     private func runWindowCapture(_ target: WindowCaptureTarget) {
         guard let canvas = canvases[target.displayID] else {
+            runPickerCloseInFlight()
             Diag.log("window capture skipped: no canvas for display \(target.displayID)")
             return
         }
-        guard let composed = composedOverlayMarks(canvas, displayID: target.displayID) else { return }
+        guard let composed = composedOverlayMarks(canvas, displayID: target.displayID) else {
+            runPickerCloseInFlight()
+            return
+        }
+        // B11 (T12): the pixels exist — the close's own place, before the
+        // delivery. Marked only when a close ran, so the next L4 measurement
+        // attributes the wait the picker's panels pay.
+        let closeStarted = Date()
+        if runPickerCloseInFlight() {
+            Diag.log("window capture timing picker-close cost=\(Self.timing(since: closeStarted))")
+        }
 
         // Same scale `deliver` uses for an area: the image's pixels against the
         // panel's points. A window that hangs off the display clips instead of
@@ -1367,6 +1413,7 @@ final class OverlayController {
             imageSize: CGSize(width: composed.width, height: composed.height)
         )
         guard !crop.isEmpty, let result = composed.cropping(to: crop) else {
+            runPickerCloseInFlight()
             canvas.view.showHint("That window isn't on this display", seconds: 3.5)
             Diag.log("window capture skipped: empty crop")
             return
@@ -1391,24 +1438,29 @@ final class OverlayController {
     /// folder or clipboard per the user's preference, history record and
     /// card — then tears the canvases back down.
     ///
-    /// The "already showing" rule: when any overlay surface is up, this entry
-    /// point refuses cleanly and never touches the live canvases — it must
-    /// never tear down an overlay it did not build. The refusal is said out
-    /// loud (R3-001, review-3ff0ece8607a6998): a card click that lands here
-    /// with a surface showing went through the picker's own closing rule
-    /// first (the picker is gone, its controller reference dropped with it),
-    /// so nothing is left over the live surface, and the click speaks through
-    /// the refusal feedback seam — the showHint vocabulary the app already
-    /// has — instead of dying in silence. Because the drawing mode is never
-    /// entered, no focus is ever taken, so the app that had focus keeps it;
-    /// the card that appears is a non-activating panel, so nothing needs
-    /// restoring.
+    /// The "already showing" rule stays: when any overlay surface is up, this
+    /// entry point refuses cleanly (R3-001, review-3ff0ece8607a6998) — it
+    /// never touches the live canvases, and the click speaks through the
+    /// refusal feedback seam instead of dying in silence. Nothing needs
+    /// restoring: the drawing mode is never entered and the card is a
+    /// non-activating panel.
     ///
     /// One call is one capture and one history entry: an unknown display id,
     /// a failed composition or a missing permission leaves nothing running
     /// (the `defer` tears down whatever was built) and nothing delivered.
+    ///
+    /// B11 (T12): when this capture began from a picker click, the picker's
+    /// close belongs to THIS seam — the click's picker arrives still shown
+    /// (its panels cost the capture nothing, being excluded by PID), the
+    /// close runs once the pixels exist, and every refusal path closes it
+    /// before it returns, so no refusal ever leaves a picker floating.
     func captureFullDisplay(displayID: CGDirectDisplayID) {
         guard !isAnyOverlaySurfaceActive else {
+            // The click's picker outlives no refusal: close it here, before
+            // the refusal is said (R3-001). The arm is never both: this path
+            // captured nothing, the delivery tail never runs, and the close
+            // still has to have happened.
+            runPickerCloseInFlight()
             showCaptureRefusal(Self.surfaceShowingRefusal)
             Diag.log("display capture skipped: an overlay surface is already showing")
             return
@@ -1416,17 +1468,47 @@ final class OverlayController {
         // An unknown display has nothing to build and nothing to tear down:
         // refuse before any canvas exists.
         guard screen(for: displayID) != nil else {
+            runPickerCloseInFlight()
             Diag.log("display capture skipped: unknown display \(displayID)")
             return
         }
+        // B11 (T11): the press's own timing marks. The lag the owner feels is
+        // between the click and the pixels, and it is NOT the capture: this
+        // split says which of the steps pays it — arming the canvases,
+        // reading the display's pixels, the picker close, or the delivery
+        // tail (which writes the file). Only Diag builds read them.
+        let pressStarted = Date()
         buildCanvases(forceAllScreens: true)
+        Diag.log("capture timing canvases=\(Self.timing(since: pressStarted))")
         defer { tearDownCanvases() }
-        guard let canvas = canvases[displayID] else { return }
+        guard let canvas = canvases[displayID] else {
+            runPickerCloseInFlight()
+            return
+        }
         // The permission gate lives in `composedOverlayMarks`, the one every
         // other capture path runs through: no Screen Recording, no capture,
         // no crash when it is missing.
-        guard let composed = composedOverlayMarks(canvas, displayID: displayID) else { return }
+        guard let composed = composedOverlayMarks(canvas, displayID: displayID) else {
+            runPickerCloseInFlight()
+            return
+        }
+        Diag.log("capture timing pixels=\(Self.timing(since: pressStarted))")
+        // B11 (T12): the pixels exist. The click's picker — still shown, and
+        // never in those pixels either way (`ScreenContent.excludesOwnWindow`)
+        // leaves NOW, before anything is delivered: the card can never show
+        // under it. The mark says how much of the press's remaining wait was
+        // this close, so the next L4  measurement attributes it.
+        let closeStarted = Date()
+        if runPickerCloseInFlight() {
+            Diag.log("capture timing picker-close=\(Self.timing(since: pressStarted)) cost=\(Self.timing(since: closeStarted))")
+        }
         deliver(composed, area: nil, canvas: canvas, displayID: displayID)
+        Diag.log("capture timing delivered=\(Self.timing(since: pressStarted))")
+    }
+
+    /// The millisecond reading the B11 timing marks print.
+    static func timing(since start: Date) -> String {
+        String(format: "%.0fms", Date().timeIntervalSince(start) * 1000)
     }
 
     /// T3 (capture-hotkeys S2): what ⌘⇧1 runs — the S2 decision, replacing
@@ -1480,6 +1562,35 @@ final class OverlayController {
     /// The picker the ⌘⇧1 route opened, while it is up. Present for the tests
     /// to inspect and clean; nil whenever no picker is showing.
     private(set) var displayPickerController: DisplayPickerController?
+    /// B11 (T12): the close step of the picker that launched the capture in
+    /// flight. The old rule closed BOTH pickers' panels first, synchronously,
+    /// on every delivering click — the picker's belt over its own window
+    /// exclusion (`ScreenContent.excludesOwnWindow` already keeps every
+    /// Stare-owned pixel out of the shot) — and that belt spent the press's
+    /// first round trips ordering windows out before a pixel was even asked
+    /// for (L5: the close itself measures single-digit milliseconds). The new
+    /// order is: the pixels, the
+    /// close, the delivery — so, instead of closing inside the picker, the
+    /// pickers' `onSelect` arms this closure and the capture seam runs it
+    /// once the pixels exist (or outright, when the capture is refused and
+    /// will deliver nothing). The panels are still gone before the card is
+    /// shown, so the user never sees a picker over the card. Every exit path
+    /// of the capture entries runs or nils it, so no armed close ever
+    /// outlives its capture; nil outside a picker capture.
+    private var pickerCloseInFlight: (() -> Void)?
+
+    /// Runs the armed picker close once and disarms it — B11 (T12)'s hinge:
+    /// it is the step between the pixels and the delivery. Returns whether a
+    /// close ran, so the callers' Diag marks only speak when there IS a close
+    /// to attribute; a second call closes nothing, because the arm is taken
+    /// when it is first read.
+    @discardableResult
+    private func runPickerCloseInFlight() -> Bool {
+        guard let closePicker = pickerCloseInFlight else { return false }
+        pickerCloseInFlight = nil
+        closePicker()
+        return true
+    }
 
     /// Shows the multi-display picker on the host screen. The picker is NOT an
     /// overlay surface (`isAnyOverlaySurfaceActive` stays false while it is
@@ -1515,10 +1626,22 @@ final class OverlayController {
             cardFrames: DisplayPickerLayout.cardFrames(for: displays, in: host.visibleFrame),
             displayIDs: ordered.map(\.displayID),
             onSelect: { [weak self] displayID in
-                // The picker has already closed itself (its `choose` closes
-                // first); drop it entirely, then capture through the one seam.
+                // B11 (T12): the click captures FIRST now. The picker's panels
+                // are Stare's own windows and the capture already excludes
+                // them by PID (`ScreenContent.excludesOwnWindow`), so the old
+                // close-FIRST rule — the picker's belt over its own exclusion
+                // — waited on both panels' synchronous `orderOut` before a
+                // pixel was asked for. Pixels first: the picker stays up
+                // (harmless — it is out of the pixels) while the capture runs,
+                // and the close moves into `captureFullDisplay`, between the
+                // pixels and the delivery, so the card never shows under it.
+                // Every one of that seam's exits closes or drops this arm.
+            guard let self else { return }
+            self.pickerCloseInFlight = { [weak self] in
+                self?.displayPickerController?.close()
                 self?.displayPickerController = nil
-                self?.captureFullDisplay(displayID: displayID)
+            }
+            self.captureFullDisplay(displayID: displayID)
             },
             onCancel: { [weak self] in self?.displayPickerController = nil })
         displayPickerController = picker
@@ -1573,11 +1696,15 @@ final class OverlayController {
     /// never refused for the picker's sake — and the picker itself refuses
     /// when an overlay surface IS up, exactly as every other
     /// outside-the-mode entry does. Only on-screen windows resolve beyond it
-    /// (S6): Stare's own windows are excluded from resolution (S6), and the
-    /// picker closes ALL its panels FIRST on a delivering click, so nothing
-    /// of it is ever in the pixels (S6). While it is up the two pickers
-    /// never stack: an app-picker press is refused when the display picker
-    /// is showing, for the display picker's own mirror-guard reason.
+    /// (S6): Stare's own windows are excluded from resolution (S6). While it
+    /// is up the two pickers never stack: an app-picker press is refused
+    /// when the display picker is showing, for the display picker's own
+    /// mirror-guard reason. On a delivering click the picker's panels stay
+    /// up while the pixels are taken (B11 (T12): they are Stare's own
+    /// windows, excluded from the pixels by
+    /// `ScreenContent.excludesOwnWindow`, so the old close-FIRST wait bought
+    /// nothing) and the close runs inside `captureChosenWindow`, between the
+    /// pixels and the delivery — the card never shows under the picker.
     private func presentAppPicker() {
         guard !isAnyOverlaySurfaceActive else {
             Diag.log("app picker skipped: an overlay surface is already showing")
@@ -1617,8 +1744,17 @@ final class OverlayController {
             makeTarget: { [weak self] window in self?.appPickerTargetBuilder(window) },
             onSelect: { [weak self] target in
                 guard let self else { return }
-                appPickerController = nil
-                captureChosenWindow(target)
+                // B11 (T12): pixels first, the close at the capture seam —
+                // the arm the close runs in `captureChosenWindow`, whose
+                // every exit closes or drops it. The panels' synchronous
+                // `orderOut` never stands between the click and the pixels:
+                // the own-window exclusion keeps them out anyway, and the
+                // close still lands before anything is delivered.
+                self.pickerCloseInFlight = { [weak self] in
+                    self?.appPickerController?.close()
+                    self?.appPickerController = nil
+                }
+                self.captureChosenWindow(target)
             },
             onCancel: { [weak self] in self?.appPickerController = nil })
         appPickerController?.show(hostFrame: host.frame)
@@ -1647,12 +1783,15 @@ final class OverlayController {
     }
 
     /// T4 (capture-hotkeys S3): the app picker's one delivery seam. The
-    /// picker HAS ALREADY CLOSED all of its panels before this runs (its
-    /// `click` closes first — the display picker's same closing rule), so
-    /// nothing of it is ever in the pixels; the own-window exclusion
-    /// (`ScreenContent.excludesOwnWindow`) stays in force for every
-    /// capture, and the app picker is not an overlay surface, so nothing
-    /// here is blocked by `isAnyOverlaySurfaceActive`.
+    /// picker's panels are still up while this runs (B11 (T12): the click
+    /// asks for the pixels FIRST — the panels are Stare's own windows, and
+    /// it is the own-window exclusion (`ScreenContent.excludesOwnWindow`),
+    /// in force for every capture, that keeps them out of the pixels, not
+    /// the close). The close runs HERE, once the pixels exist and before
+    /// anything is delivered — the card never shows under the picker — and
+    /// a refusal closes with it, so no refusal leaves a picker floating.
+    /// The app picker is not an overlay surface, so nothing here is blocked
+    /// by `isAnyOverlaySurfaceActive` while the picker is up.
     ///
     /// The delivered image is the WINDOW's rect on its OWN display: the
     /// candidate's CG window-list bounds name the window's exact corner
@@ -1667,6 +1806,9 @@ final class OverlayController {
     /// covers, the rest simply falls outside the one capture the delivery is.
     func captureChosenWindow(_ target: WindowCaptureTarget) {
         guard !isAnyOverlaySurfaceActive else {
+            // The click's picker outlives no refusal, exactly as the display
+            // route's: the close runs before the refusal is said (R3-001).
+            runPickerCloseInFlight()
             showCaptureRefusal(Self.surfaceShowingRefusal)
             Diag.log("window capture skipped: an overlay surface is already showing")
             return
@@ -1730,9 +1872,13 @@ final class OverlayController {
             // The drag's frozen base is stocked in the background right now —
             // the same per-canvas stock activate arms, so the drag starts on
             // a frame that already exists.
-            canvas.view.stockAreaFrame()
             canvas.view.isLeanAreaSession = true
         }
+        // B11: the whole lean press runs over ONE capture operation — this
+        // sweep, the drag's ask and the capture the release delivers — so the
+        // press pays one shareable-content enumeration and photographs each
+        // display once.
+        armCanvasesStocks(keepsForGestureSession: true)
         let host = canvasUnderPointer()
         host?.panel.makeKey()
         let hostDisplayID = host?.displayID
@@ -1779,9 +1925,16 @@ final class OverlayController {
         landing: AreaFrameLanding
     ) {
         guard let canvas = canvases[displayID] else { return }
-        let captureService = self.captureService
+        // B11: the armed sweep's own operation answers this ask when one is
+        // running — the arm's stocked frame, a lean press's drag ask and the
+        // press's delivery all share ONE operation, so no press enumerates the
+        // shareable content twice or photographs its display twice. Any ask
+        // outside one (a drawing session's drag ask or restock, a post-capture
+        // restock opening the next drag's frame) opens its own capture
+        // operation: its pixels are THAT moment's pixels.
+        let operation = areaStockOperation ?? captureService.beginCaptureOperation()
         Task.detached(priority: .userInitiated) {
-            let image = try? captureService.captureDisplay(displayID)
+            let image = try? operation.captureDisplay(displayID)
             DispatchQueue.main.async {
                 switch landing {
                 case .drag: canvas.view.landAreaFrame(image)
@@ -1799,7 +1952,8 @@ final class OverlayController {
     private func composedOverlayMarks(
         _ canvas: DisplayCanvas,
         displayID: CGDirectDisplayID,
-        frozenBase: CGImage? = nil
+        frozenBase: CGImage? = nil,
+        operation: CaptureOperation? = nil
     ) -> CGImage? {
         // Never interrupt a session with a system prompt: the permission is asked
         // for when the app starts, and here we only say what is missing.
@@ -1810,7 +1964,13 @@ final class OverlayController {
         }
 
         do {
-            let base = try frozenBase ?? captureService.captureDisplay(displayID)
+            // B11: one capture tail runs over ONE operation. The caller passes
+            // one when the operation is shared (a lean press's arm + delivery);
+            // otherwise this opens one — still a single operation for the
+            // single capture the tail takes, so no route ever enumerates the
+            // shareable content twice or photographs a display twice.
+            let base = try frozenBase ?? (operation ?? captureService.beginCaptureOperation())
+                .captureDisplay(displayID)
             let scale = CGFloat(base.width) / max(canvas.panel.frame.width, 1)
 
             guard let composed = MarkCompositor.composite(
@@ -2120,8 +2280,9 @@ final class OverlayController {
         for canvas in canvases.values {
             canvas.panel.orderFrontRegardless()
             canvas.panel.makeFirstResponder(canvas.view)
-            canvas.view.stockAreaFrame()
         }
+        // B11: the rebuilt sweep runs ONE capture operation over every canvas.
+        armCanvasesStocks(keepsForGestureSession: false)
         canvasUnderPointer()?.panel.makeKey()
     }
 
@@ -2291,6 +2452,31 @@ final class OverlayController {
             for canvas in self.activeCanvases.values where canvas.displayID != displayID {
                 canvas.view.clearSelection()
             }
+        }
+    }
+
+    /// B11: the sweep ONE capture operation owns — the canvas stocks armed in
+    /// one go (a drawing mode's activation, the lean ⌘⇧4 arm, a post-change
+    /// rebuild) run over ONE shareable-content snapshot, so arming N displays
+    /// pays ONE enumeration, not one per canvas. `keepsForGestureSession` (
+    /// the lean ⌘⇧4 press) keeps the operation for the whole gesture — the
+    /// drag's ask and the capture it delivers — so its result reuses the
+    /// pixels the arm already captured (B11) instead of photographing the
+    /// same display again; a drawing session's arm is not one gesture, there
+    /// the operation ends with the sweep.
+    private func armCanvasesStocks(keepsForGestureSession: Bool) {
+        let operation = captureService.beginCaptureOperation()
+        if keepsForGestureSession {
+            areaStockOperation = operation
+        }
+        for canvas in canvases.values {
+            canvas.view.stockAreaFrame()
+        }
+        // A drawing session's stock sweep is over once it is asked: every
+        // later drag ask, restock and capture opens its own operation, so
+        // those pixels are always the pixels of the moment they are asked.
+        if !keepsForGestureSession {
+            areaStockOperation = nil
         }
     }
 
