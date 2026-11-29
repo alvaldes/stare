@@ -1078,7 +1078,12 @@ final class OverlayController {
     private func assertActivation(attempt: Int = 0) {
         guard isActive || isBoardActive else { return }
         NSApp.activate(ignoringOtherApps: true)
-        let canvas = isActive ? canvasUnderPointer() : (isBoardActive ? boardCanvasUnderPointer() : canvasUnderPointer())
+        // B3/T3: by OWNER. A capture running over an open board keeps the
+        // keyboard, so Escape reaches the capture instead of the board's own
+        // escape handler, which closes it.
+        let canvas =
+            OverlayOwner.owner(isActive: isActive, isBoardActive: isBoardActive).keyGoesToBoard
+            ? boardCanvasUnderPointer() : canvasUnderPointer()
         canvas?.panel.orderFrontRegardless()
         canvas?.panel.makeKeyAndOrderFront(nil)
         if let canvas { canvas.panel.makeFirstResponder(canvas.view) }
@@ -1139,7 +1144,10 @@ final class OverlayController {
         // the clear below still runs like every deactivation always has.
         saveSession()
         for canvas in canvases.values { canvas.panel.orderOut(nil) }
-        hideToolbar()
+        // B3/F1: the drawing bar is what goes away. A board that survives this
+        // deactivation gets its own palette back, or it would stay on screen
+        // with its pages and marks and no way to reach its controls.
+        if isBoardActive { showToolbar() } else { hideToolbar() }
         // B3/T3: this clear is the drawing mode's own. Taking a capture while a
         // board is open runs this deactivation with the board still up, and its
         // board branch would clear the page's own session — the user's marks.
@@ -2510,14 +2518,26 @@ final class OverlayController {
 
     private func showToolbar() {
         // The board's palette carries the page controls and Done closes the
-        // board, so the panel is rebuilt when the mode changes.
-        let mode = isBoardActive ? "board" : "draw"
+        // board, so the panel is rebuilt when the mode changes. B3/F1: the mode
+        // is the OWNER's — with a capture running over an open board the palette
+        // is the drawing one, so the board's bin (which deletes a page with no
+        // undo) and its Done never sit under the user's cursor mid-capture.
+        let ownsBoard = OverlayOwner.owner(isActive: isActive, isBoardActive: isBoardActive).showsBoardPalette
+        let mode = ownsBoard ? "board" : "draw"
         if toolbarMode != mode {
             toolbar?.orderOut(nil)
             toolbar = nil
             toolbarMode = mode
         }
-        let toolbar = toolbar ?? (isBoardActive
+        // B3/F1: the page indicator is the BOARD palette's, and it goes with it.
+        // While the capture owns the palette the indicator is cleared, and the
+        // board's own palette gets it back from the model when it returns.
+        if ownsBoard {
+            if let displayID = boardCanvasUnderPointer()?.displayID { syncBoardIndicator(for: displayID) }
+        } else {
+            state.whiteboardPage = nil
+        }
+        let toolbar = toolbar ?? (ownsBoard
             ? ToolbarPanel(
                 state: state,
                 onUndo: { [weak self] in self?.undo() },
@@ -2656,7 +2676,7 @@ final class OverlayController {
         cardCursorMonitor = nil
     }
 
-    private var toolbarMode: String?
+    private(set) var toolbarMode: String?
 
     /// Read by the route tests (S7/T7): whether a drawing-mode toolbar panel
     /// is on screen right now. The ⌘⇧4 lean arm never builds one; drawing

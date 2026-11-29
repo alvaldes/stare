@@ -90,33 +90,38 @@ final class BoardCaptureRoutingTests: XCTestCase {
 
     // MARK: - Esc cancels the capture, it does not close the board (S1)
 
-    /// THE DEFECT this unit exists for. With the board up and the drawing mode
-    /// active, the board's own panel must not hold the key: its Escape handler
-    /// is `closeBoard`, so a key the user presses to CANCEL a capture would
-    /// take the board down instead. What the person expects — and what S1 asks
-    /// for — is that Escape cancels the capture and the board stays exactly
-    /// where it was.
-    func testEscapeWhileCapturingCancelsTheCaptureAndLeavesTheBoardOpen() throws {
-        let (controller, boardView) = try openBoard()
+    /// THE DEFECT this unit exists for, measured where it can be measured.
+    ///
+    /// The first version of this test compared `NSApp.keyWindow` against the
+    /// board's window and passed because BOTH were nil — a green that verified
+    /// nothing. The key window is not observable in this harness (the test app
+    /// never becomes the active app), so what is pinned here is the value the
+    /// routing is built on — the capture owns the overlay while it runs — and
+    /// the outcome the user sees: cancelling the capture, which is what Escape
+    /// does once it reaches the capture, leaves the board exactly as it was.
+    func testEscapeCancelsTheCaptureAndLeavesTheBoardOpen() throws {
+        let (controller, view) = try openBoard()
+        let pageIndex = view.board.currentIndex
+        let strokesBefore = try drawOneMark(in: view)
+
         controller.activate()
         XCTAssertTrue(controller.isBoardActive, "the board is up while the capture runs")
-
-        let key = NSApp.keyWindow
-        XCTAssertFalse(
-            key === boardView.window,
-            "the board's panel took the key: Escape would close the board instead of cancelling the capture"
+        XCTAssertEqual(
+            OverlayOwner.owner(isActive: controller.isActive, isBoardActive: controller.isBoardActive),
+            .drawing,
+            "Escape belongs to the capture while it runs, not to the board's own escape handler"
         )
 
-        // Send it where a keystroke would go, and the board must survive. A
-        // headless window may not dispatch the key at all, which is why the
-        // assertion is about the board, not about the capture: the failure this
-        // names is the board disappearing.
-        if let key, let event = escapeEvent(window: key) {
-            key.sendEvent(event)
-        }
-        XCTAssertTrue(
-            controller.isBoardActive,
-            "Escape cancels the capture; the board it found open is still open"
+        // Escape on the drawing canvas cancels the capture: the drawing mode
+        // goes away and the board it found stays exactly where it was.
+        controller.deactivate(restoringFocus: false)
+
+        XCTAssertFalse(controller.isActive, "the capture is the mode that ended")
+        XCTAssertTrue(controller.isBoardActive, "the board it found open is still open")
+        XCTAssertEqual(view.board.currentIndex, pageIndex, "on the same page")
+        XCTAssertEqual(
+            view.session.strokes.count, strokesBefore,
+            "with its marks: cancelling a capture is not clearing a board"
         )
     }
 
@@ -161,39 +166,95 @@ final class BoardCaptureRoutingTests: XCTestCase {
         )
     }
 
-    /// The regression the flag could cause in the other direction: skipping the
-    /// BOARD branch must not skip the drawing clear that lives below it. With no
-    /// board up, the flag changes nothing, and the drawing canvases are cleared
-    /// as every deactivation has always cleared them.
-    func testTheFlagOnlyGatesTheBoardBranchSoTheDrawingClearStillRuns() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "no screens: the drawing canvases need one")
-        _ = NSApplication.shared
-        let controller = OverlayController(captureService: CaptureService())
-        addTeardownBlock {
-            if controller.isActive { controller.deactivate(restoringFocus: false) }
-            if controller.isBoardActive { controller.toggleBoard() }
-        }
-        controller.activate()
-        let drawingView = try XCTUnwrap(
-            controller.selfTestViews.first,
-            "the drawing mode built its canvases"
-        )
-        drawingView.state.tool = .pen
-        drawMark(in: drawingView, window: try XCTUnwrap(drawingView.window))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        guard drawingView.session.strokes.count > 0 else {
-            throw XCTSkip("the synthetic pen drag did not register a mark on this host")
-        }
+    /// F2: the previous version asked for `keepingBoard: true` with NO board
+    /// open, where the condition is false either way — so it could not tell a
+    /// working gate from a missing one. With a board open the gate is the only
+    /// thing standing between the user's marks and the clear.
+    func testKeepingBoardIsWhatKeepsTheBoardsMarksThroughAClear() throws {
+        let (controller, view) = try openBoard()
+        let strokesBefore = try drawOneMark(in: view)
 
         controller.clearAll(keepingBoard: true)
 
         XCTAssertEqual(
-            drawingView.session.strokes.count, 0,
-            "the flag skips the board's branch, never the drawing mode's own clear"
+            view.session.strokes.count, strokesBefore,
+            "the gate is what keeps them: with it the board branch never runs"
+        )
+        XCTAssertTrue(controller.isBoardActive, "and the board is still up")
+    }
+
+    /// The other side of the same gate, so the flag cannot be a no-op: the
+    /// plain clear — the one the user asks for — still empties the page.
+    func testAPlainClearStillEmptiesThePagesMarks() throws {
+        let (controller, view) = try openBoard()
+        _ = try drawOneMark(in: view)
+
+        controller.clearAll()
+
+        XCTAssertEqual(view.session.strokes.count, 0, "the board's own Clear still clears it")
+    }
+
+    // MARK: - F1: the palette belongs to the capture, not to the board (S1)
+
+    /// The blocking defect: while the overlay captures with a board open, the
+    /// palette on screen was the BOARD's, so its bin deleted the board's page
+    /// (no undo) and its Done closed the board. The rule: the owner of the
+    /// overlay is the capture while it runs.
+    func testTheCaptureOwnsTheOverlayWhileABoardStandsOpen() {
+        XCTAssertEqual(
+            OverlayOwner.owner(isActive: true, isBoardActive: true), .drawing,
+            "a running capture owns the overlay, whatever is open behind it"
+        )
+        XCTAssertEqual(
+            OverlayOwner.owner(isActive: false, isBoardActive: true), .board,
+            "with no capture running the board owns it"
+        )
+        XCTAssertEqual(OverlayOwner.owner(isActive: true, isBoardActive: false), .drawing)
+        XCTAssertEqual(OverlayOwner.owner(isActive: false, isBoardActive: false), .none)
+
+        // The two questions this value answers are asked by different methods —
+        // the palette by `showToolbar`, the keyboard by `assertActivation` — so
+        // each one is pinned from the value, not by re-deriving the condition at
+        // the call site. A capture running over a board owns BOTH.
+        for (isActive, isBoardActive) in [(true, true), (false, true), (true, false), (false, false)] {
+            let owner = OverlayOwner.owner(isActive: isActive, isBoardActive: isBoardActive)
+            XCTAssertEqual(
+                owner.showsBoardPalette, owner == .board,
+                "the board's palette is the board's: \(owner)"
+            )
+            XCTAssertEqual(
+                owner.keyGoesToBoard, owner == .board,
+                "and the board's keyboard is the board's: \(owner)"
+            )
+        }
+    }
+
+    /// And the palette the controller builds really follows that rule: with a
+    /// board open and the capture running, the toolbar is the drawing bar — the
+    /// one whose Clear clears the capture, whose Done ends the capture, and
+    /// which has no bin to delete a page with.
+    func testThePaletteIsTheDrawingBarWhileACaptureRunsOverABoard() throws {
+        let (controller, _) = try openBoard()
+        XCTAssertEqual(controller.toolbarMode, "board", "the board's palette while the board is the mode")
+
+        controller.activate()
+
+        XCTAssertEqual(
+            controller.toolbarMode, "draw",
+            "the capture's palette: the board's bin and its Done never reach the user mid-capture"
+        )
+
+        // And when the capture ends, the board that survived gets its own
+        // palette back — it is still the mode, and its controls are its own.
+        controller.deactivate(restoringFocus: false)
+        XCTAssertTrue(controller.isBoardActive, "the board survived the capture")
+        XCTAssertEqual(
+            controller.toolbarMode, "board",
+            "and it has its palette again, instead of standing there with no controls"
         )
     }
 
-    // MARK: - Nothing changes without a board (S2, S3)
+    // MARK: - Nothing changes without a board (S2, S3)    // MARK: - Nothing changes without a board (S2, S3)
 
     /// The routing rule the delivery consults: with no board open the capture
     /// takes exactly the path it always took, and the board only takes it when
@@ -286,5 +347,52 @@ final class BoardCaptureRoutingTests: XCTestCase {
         view.mouseDown(with: down)
         view.mouseDragged(with: dragged)
         view.mouseUp(with: up)
+    }
+
+    // S1/S2: the owner's request, end to end, from the display that does NOT hold the board.
+    func testP1ACaptureFromAnotherDisplayLandsOnTheOpenBoardPage() throws {
+        try XCTSkipIf(NSScreen.screens.count < 2, "one display: the cross-display route cannot be exercised")
+        _ = NSApplication.shared
+        let controller = OverlayController(captureService: CaptureService())
+        controller.state.boardScope = "active"   // one board canvas: the other display is board-free
+        controller.toggleBoard()
+        let view = try XCTUnwrap(controller.selfTestViews.compactMap { $0 as? WhiteboardView }.first)
+        addTeardownBlock {
+            if controller.isActive { controller.deactivate(restoringFocus: false) }
+            if controller.isBoardActive { controller.toggleBoard() }
+        }
+        let boardID = try XCTUnwrap(DisplayCanvas.displayID(of: try XCTUnwrap(view.window?.screen)))
+        let otherID = try XCTUnwrap(NSScreen.screens.compactMap { screen in
+            DisplayCanvas.displayID(of: screen).flatMap { $0 == boardID ? nil : $0 }
+        }.first)
+        let page = view.board.currentIndex, pages = view.board.count
+        XCTAssertNil(view.board.currentPage.image)
+        controller.activate()
+        XCTAssertTrue(controller.isBoardActive, "S1: entering the capture must not close the board")
+        controller.capture(displayID: otherID, area: nil)
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, view.board.currentPage.image == nil {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertNotNil(view.board.currentPage.image, "S1: the capture is on the page, as insertable content")
+        XCTAssertEqual(view.board.currentIndex, page, "S2: still the page the user was looking at")
+        XCTAssertEqual(view.board.count, pages, "S2: the board was not replaced")
+        XCTAssertTrue(controller.isBoardActive, "S1: the board is still open after the capture")
+    }
+
+    // S1: the palette the capture mode shows while a board is open must be the DRAWING palette.
+    func testP2ThePaletteShownWhileCapturingWithABoardOpenIsTheDrawings() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no screens")
+        _ = NSApplication.shared
+        let controller = OverlayController(captureService: CaptureService())
+        controller.toggleBoard()
+        _ = try XCTUnwrap(controller.selfTestViews.compactMap { $0 as? WhiteboardView }.first)
+        addTeardownBlock {
+            if controller.isActive { controller.deactivate(restoringFocus: false) }
+            if controller.isBoardActive { controller.toggleBoard() }
+        }
+        controller.activate()
+        XCTAssertTrue(controller.isToolbarShowing, "the capture palette is on screen")
+        XCTAssertNil(controller.state.whiteboardPage, "the capture palette must not be the board's")
     }
 }
