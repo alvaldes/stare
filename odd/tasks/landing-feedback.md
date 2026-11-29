@@ -17,7 +17,7 @@ Branch: `feat/landing-feedback`. Delivery: ask-on-risk. Test runner: `npx vitest
 | T1 | S2 | inline | done (RED: missing module, GREEN: 2 tests) | d091d1b |
 | T2 | S3, S4 | inline (Risk: item 2, Turnstile verification and a secret) | done (RED/GREEN: 14 tests; verifier PASS S3, S4) | 12d1a68, f5cc6e9 |
 | T3 | S1, S3 | inline | done (RED/GREEN: 8 tests; browser submit stored a row in local D1) | d0e8a36 |
-| T4 | S2, S3 | inline + user (create D1, Turnstile widget, secret, analytics token) | partial: D1 `stare-feedback` created, migration applied remote and local; Turnstile widget, secret, analytics token and deploy wait on the user | 12d1a68 |
+| T4 | S2, S3 | inline + user (create D1, Turnstile widget, secret, analytics token) | done: D1 created and migrated; analytics token and Turnstile site key set; secret set by the user; deployed as version 9730bf8b | 12d1a68, d13cb7d, beda5e9 |
 
 ## Log
 
@@ -28,3 +28,4 @@ Branch: `feat/landing-feedback`. Delivery: ask-on-risk. Test runner: `npx vitest
 - **L5** (2026-11-28, verification): the independent verifier passed S3 and S4 on 12d1a68 with 11 scratch probes and no blockers. Taken from its advisories: a 5-second siteverify timeout and an exact limit message (f5cc6e9). Left as is: no hostname or action check on siteverify, and UTF-16 length counting.
 - **L6** (2026-11-28, evidence): `vite dev` with the test keys: the form posted from the browser, the page answered "Thanks! Your message is in.", and local D1 held the row (message plus email). The probe row was deleted afterwards. Suite: 137 tests pass, `tsc` is clean, the build prerenders.
 - **L7** (next step): the user creates the Turnstile widget and the Web Analytics site, then pastes the site key and the token into `src/site.ts`, runs `wrangler secret put TURNSTILE_SECRET` and deploys. The Engram mirror is pending, because mem_save refused while several runtime sessions were active.
+- **L8** (2026-11-28, evidence): deployed to https://stare.alvaldes.workers.dev (version 9730bf8b-baaa-4329-b300-0776e8fe2d42) with the `DB` binding and the `TURNSTILE_SECRET` secret. Smoke test: the page carries the beacon token, the site key and the Feedback link; a fake token gets 403 "Verification failed…"; an empty message gets 400; `/.dev.vars` gets 404; remote D1 holds 0 rows afterwards. The native review stayed open: all three reviewers failed with "Fable 5.2 requires usage credits"; it waits on the user's decision.
