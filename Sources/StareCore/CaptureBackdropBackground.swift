@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 /// The background the editor's backdrop tool paints behind a capture
 /// (T4/S2-S5): the reference's four categories — Gradients, Wallpapers,
@@ -324,4 +325,34 @@ public struct CaptureBackdropLayout: Equatable, Sendable {
     /// The smaller of the two vertical margins — what a caller means when it
     /// asks for "the margin" without caring which side is taller.
     public var verticalMargin: Int { min(topMargin, bottomMargin) }
+}
+
+/// A saved background combination the panel's `Presets…` row lists (T4/S2):
+/// a name a person recognises and the whole style it restores. Applying one
+/// writes every dial of the style, which is the point — a preset that moved
+/// only some of them would not be the look it was saved from.
+public struct CaptureBackdropPreset: Equatable, Sendable, Codable {
+    public var name: String
+    public var style: CaptureBackdropStyle
+
+    public init(name: String, style: CaptureBackdropStyle) {
+        self.name = name
+        self.style = style
+    }
+}
+
+/// Reads a wallpaper off disk as a `CGImage` (T4/S2). StareCore never opens a
+/// window and never touches AppKit, so the file is read through ImageIO and
+/// anything that is not an image answers nothing — which is the contract the
+/// renderer wants: an unreadable wallpaper paints nothing at all.
+public enum CaptureBackdropImage {
+    public static func load(path: String) -> CGImage? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            CGImageSourceGetCount(source) > 0
+        else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
 }

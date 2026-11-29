@@ -159,21 +159,78 @@ final class EditorState: ObservableObject {
         }
     }
     @Published var backdropShadow = false
+    /// The background the panel paints behind the capture (T4/S1): the
+    /// reference's categories as one value. Per capture like the dials above.
+    @Published var backdropBackground: CaptureBackdropBackground = .none
+    /// The reference's Inset dial (T4/S4), clamped the way the padding is.
+    @Published var backdropInset: Int = 0 {
+        didSet {
+            let clamped = CaptureBackdrop.clampedInset(backdropInset)
+            if clamped != backdropInset { backdropInset = clamped }
+        }
+    }
+    /// The reference's Auto-balance checkbox beside the Inset dial.
+    @Published var backdropAutoBalance = false
+    /// The reference's Shadow dial, `0...1`; `backdropShadow` stays the
+    /// switch, and one is the shadow this backdrop always drew.
+    @Published var backdropShadowStrength: Double = 1 {
+        didSet {
+            let clamped = CaptureBackdrop.clampedShadowStrength(backdropShadowStrength)
+            if clamped != backdropShadowStrength { backdropShadowStrength = clamped }
+            // The dial and the switch are one control to the person using it:
+            // moving the dial off zero turns the shadow on, and dragging it to
+            // zero turns it off. Reassigning only on a change keeps the two
+            // observers from chasing each other.
+            let wantsShadow = backdropShadowStrength > 0
+            if backdropShadow != wantsShadow { backdropShadow = wantsShadow }
+        }
+    }
+    /// The wallpapers the panel's Wallpapers category shows (T4/S2). Seeded
+    /// from the stored default like the dials, and per capture for the same
+    /// reason: the capture editor's state is detached from the preferences
+    /// model by design, so nothing it does can reach the stored document.
+    /// The stored list is Settings' to keep.
+    @Published var backdropWallpapers: [String] = []
+    /// The presets the panel's `Presets…` row lists, seeded from the stored
+    /// default and per capture for the same reason.
+    @Published var backdropPresets: [CaptureBackdropPreset] = []
+    /// The per-capture backdrop as the one value the renderer takes, built
+    /// the same way `CapturePreference.backdropStyle` builds the stored one.
+    var backdropStyle: CaptureBackdropStyle {
+        CaptureBackdropStyle(
+            background: backdropBackground,
+            padding: backdropPadding,
+            inset: backdropInset,
+            autoBalance: backdropAutoBalance,
+            cornerRadius: backdropCornerRadius,
+            shadowStrength: backdropShadow ? backdropShadowStrength : 0
+        )
+    }
     /// Whether the per-capture background composes anything at all with the
     /// current values — the same guard `CaptureBackdrop.composed` applies to
     /// its own parameters. The save path consults it to know whether the
     /// JPEG flatten `CaptureFile.write` performs before its encode applies.
     var backdropIsActive: Bool {
-        backdropPadding > 0 || backdropCornerRadius > 0 || backdropShadow
+        backdropStyle.isActive
     }
     /// Seeds the per-capture background controls from the stored default the
     /// overlay hands in at open time (T2/S2). Called once by the capture
     /// editor's content; everything the user changes afterwards is per
     /// capture and never follows — or writes back to — the preference.
     func seedBackdrop(from preference: CapturePreference) {
-        backdropPadding = preference.backdropPadding
-        backdropCornerRadius = preference.backdropCornerRadius
+        let style = preference.backdropStyle
+        backdropBackground = style.background
+        backdropPadding = style.padding
+        backdropInset = style.inset
+        backdropAutoBalance = style.autoBalance
+        backdropCornerRadius = style.cornerRadius
+        // The switch and the dial are seeded together, so a stored shadow
+        // that was never given a strength reads as the full one it was drawn
+        // with.
+        backdropShadowStrength = preference.backdropShadowStrength
         backdropShadow = preference.backdropShadow
+        backdropWallpapers = preference.backdropWallpapers
+        backdropPresets = preference.backdropPresets
     }
     /// Mirror of the pointer highlight diameter, in points.
     @Published var pointerSize: CGFloat {

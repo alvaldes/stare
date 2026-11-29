@@ -660,8 +660,6 @@ struct EditorChrome: View {
 private struct EditorBackgroundControl: View {
     @ObservedObject var state: EditorState
 
-    /// One row in the voice the Settings card speaks: the name, the small
-    /// helper sentence, then the control.
     private func row(_ title: String, _ detail: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
@@ -1302,6 +1300,10 @@ final class CaptureEditorCanvas: NSView {
             observe(state.$backdropPadding),
             observe(state.$backdropCornerRadius),
             observe(state.$backdropShadow),
+            observe(state.$backdropBackground),
+            observe(state.$backdropInset),
+            observe(state.$backdropAutoBalance),
+            observe(state.$backdropShadowStrength),
         ]
     }
 
@@ -1309,31 +1311,35 @@ final class CaptureEditorCanvas: NSView {
 
     /// The capture composed into its backdrop — the exact pixels the copy,
     /// save and history paths take — or nil when the per-capture background
-    /// composes nothing. Memoized on the image and the three values, so the
-    /// composition is rebuilt only when a knob moves or the picture changes.
-    private var composedGround: (surface: CGImage, margin: Int)? {
+    /// composes nothing. Memoized on the image and the whole style, so the
+    /// composition is rebuilt only when a dial moves or the picture changes.
+    /// The wallpaper is read once per change, never per draw.
+    private var composedGround: (surface: CGImage, layout: CaptureBackdropLayout)? {
         guard let state, state.backdropIsActive else { return nil }
-        let padding = CaptureBackdrop.clampedPadding(state.backdropPadding)
-        let radius = CaptureBackdrop.clampedCornerRadius(state.backdropCornerRadius)
+        let style = state.backdropStyle.clamped
+        let wallpaperPath = style.background.kind == .wallpaper ? style.background.path : ""
         if let cached = groundCache,
             cached.source === image,
-            cached.padding == padding, cached.radius == radius, cached.shadow == state.backdropShadow {
+            cached.style == style, cached.wallpaperPath == wallpaperPath {
             return cached.ground
         }
-        guard let surface = CaptureBackdrop.composed(
-            image,
-            padding: padding,
-            cornerRadius: radius,
-            shadow: state.backdropShadow
-        ) else { return nil }
-        // The composition pads the capture symmetrically, so the picture's
-        // pixel frame inside the surface sits at the uniform margin.
-        let margin = (surface.width - image.width) / 2
-        let ground = (surface: surface, margin: margin)
-        groundCache = (source: image, padding: padding, radius: radius, shadow: state.backdropShadow, ground: ground)
+        let wallpaper = wallpaperPath.isEmpty ? nil : CaptureBackdropImage.load(path: wallpaperPath)
+        guard let surface = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper) else { return nil }
+        // The layout, not a division: the Inset dial makes the vertical
+        // margins differ, so the picture inside the surface is NOT at the
+        // uniform margin this used to assume.
+        let layout = CaptureBackdrop.layout(
+            for: CGSize(width: image.width, height: image.height),
+            style: style
+        )
+        let ground = (surface: surface, layout: layout)
+        groundCache = (source: image, style: style, wallpaperPath: wallpaperPath, ground: ground)
         return ground
     }
-    private var groundCache: (source: CGImage, padding: Int, radius: Int, shadow: Bool, ground: (surface: CGImage, margin: Int))?
+    private var groundCache: (
+        source: CGImage, style: CaptureBackdropStyle, wallpaperPath: String,
+        ground: (surface: CGImage, layout: CaptureBackdropLayout)
+    )?
 
     /// Grows a pixel coverage to the composed ground's surface: the frame
     /// the editor fits into the canvas when the background composes anything
@@ -1341,8 +1347,17 @@ final class CaptureEditorCanvas: NSView {
     /// control applies live and the arranged pixels are the delivered ones.
     private func surfaceCoverage(_ coverage: CGRect) -> CGRect {
         guard let ground = composedGround else { return coverage }
-        let margin = CGFloat(ground.margin)
-        return coverage.insetBy(dx: -margin, dy: -margin)
+        let layout = ground.layout
+        // `coverage` is top-down, so its minY is the picture's top edge: the
+        // top margin grows it upward and the bottom margin downward. Growing
+        // it by the ONE layout is what keeps the live surface on the exact
+        // pixels the save path produces, inset and auto-balance included.
+        return CGRect(
+            x: coverage.minX - CGFloat(layout.horizontalMargin),
+            y: coverage.minY - CGFloat(layout.topMargin),
+            width: coverage.width + CGFloat(2 * layout.horizontalMargin),
+            height: coverage.height + CGFloat(layout.topMargin + layout.bottomMargin)
+        )
     }
 
     /// The drag on the crop. The gesture remembers nothing else: the display
@@ -3084,12 +3099,11 @@ final class CaptureEditorCanvas: NSView {
         // ignored by a save. With every parameter off the composition is
         // nothing and the arranged canvas is returned exactly as today,
         // byte for byte.
-        return CaptureBackdrop.composed(
-            marked,
-            padding: state?.backdropPadding ?? 0,
-            cornerRadius: state?.backdropCornerRadius ?? 0,
-            shadow: state?.backdropShadow ?? false
-        ) ?? marked
+        let style = state?.backdropStyle ?? CaptureBackdropStyle()
+        let wallpaper =
+            style.background.kind == .wallpaper
+            ? CaptureBackdropImage.load(path: style.background.path) : nil
+        return CaptureBackdrop.composed(marked, style: style, wallpaper: wallpaper) ?? marked
     }
 
     /// The image the save panel encodes for `format` (T2/S2): the same

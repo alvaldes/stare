@@ -43,13 +43,14 @@ public enum CaptureFile {
         // the capture before anything resamples, so one downscale resamples
         // capture and padding together and the padding never smears on its
         // own. With the backdrop off this composes nothing and `padded` is
-        // the original image, so the default save stays byte for byte.
-        let padded = CaptureBackdrop.composed(
-            image,
-            padding: preference.backdropPadding,
-            cornerRadius: preference.backdropCornerRadius,
-            shadow: preference.backdropShadow
-        ) ?? image
+        // the original image, so the default save stays byte for byte. The
+        // style carries the background tool too (T4/S1): the wallpaper is
+        // read here, because StareCore's renderer never opens a file.
+        let style = preference.backdropStyle
+        let wallpaper =
+            style.background.kind == .wallpaper
+            ? CaptureBackdropImage.load(path: style.background.path) : nil
+        let padded = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper) ?? image
         var saved = scaled(padded, preference: preference, scale: scale) ?? padded
         // A composed canvas carries a transparent margin, and a format that
         // cannot carry alpha (JPEG) would encode it as an undefined colour:
