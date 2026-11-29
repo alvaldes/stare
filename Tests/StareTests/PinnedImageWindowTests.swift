@@ -37,6 +37,19 @@ final class PinnedImageWindowTests: XCTestCase {
         return context.makeImage()
     }
 
+    // The close fade (B6) makes every dismissal asynchronous: the window
+    // leaves the screen and the coordinator's list only once its fade has
+    // run. Waiting spins the run loop, which is what keeps the `NSAnimationContext`
+    // fade itself alive, so the call sites below observe end states — the
+    // window really gone, the list really emptied — instead of the animation.
+    private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 3) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() },
+            object: nil)
+        expectation.expectationDescription = "the pin's async fade finishes in time"
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     private func mouseEvent(_ type: NSEvent.EventType, at point: CGPoint, window: NSWindow?) -> NSEvent {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: 0,
@@ -78,6 +91,11 @@ final class PinnedImageWindowTests: XCTestCase {
         let second = try XCTUnwrap(coordinator.windows.last)
 
         first.closeSelf()
+        XCTAssertTrue(first.isVisible, "a closing pin fades out, it does not blink away")
+        XCTAssertEqual(coordinator.windows.count, 2, "the fading pin stays in the coordinator while its fade runs")
+        XCTAssertTrue(
+            waitUntil { !first.isVisible },
+            "the closed one fades out to gone in time")
         XCTAssertFalse(first.isVisible, "the closed one stays closed")
         XCTAssertTrue(second.isVisible, "the other one is untouched")
         XCTAssertEqual(coordinator.windows.count, 1, "the closed one leaves the coordinator")
@@ -116,6 +134,9 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(coordinator.windows.count, 1, "a clear screen pins the latest capture")
 
         coordinator.togglePin(from: history)
+        XCTAssertTrue(
+            waitUntil { self.coordinator.windows.count == 0 },
+            "the second press takes the pin down: the topmost fades out in time")
         XCTAssertEqual(coordinator.windows.count, 0, "the second press takes the pin down")
 
         coordinator.togglePin(from: history)
@@ -128,11 +149,18 @@ final class PinnedImageWindowTests: XCTestCase {
         let history = CaptureHistory(capacity: 2)
         history.record(image, at: Date())
         coordinator.togglePin(from: history)
+        XCTAssertEqual(coordinator.windows.count, 1, "a clear screen pins another capture")
         coordinator.togglePin(from: history)
+        XCTAssertTrue(
+            waitUntil { self.coordinator.windows.count == 0 },
+            "the dismiss between the two pins fades the pin out in time")
         coordinator.togglePin(from: history)
         XCTAssertEqual(coordinator.windows.count, 1, "the toggle pairs pin and dismiss")
 
         coordinator.togglePin(from: history)
+        XCTAssertTrue(
+            waitUntil { self.coordinator.windows.count == 0 },
+            "the press after that fades the frontmost pin down in time")
         XCTAssertEqual(coordinator.windows.count, 0, "the press after that takes the frontmost pin down")
     }
 
@@ -163,6 +191,9 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(coordinator.windows.count, 1, "a press on the image drags it, never closes it")
 
         view.mouseDown(with: mouseEvent(.leftMouseDown, at: closePoint, window: window))
+        XCTAssertTrue(
+            waitUntil { self.coordinator.windows.count == 0 },
+            "the ✕ fades the pin out in time")
         XCTAssertEqual(coordinator.windows.count, 0, "the ✕ is the one way the pointer closes a pin")
     }
 
@@ -357,12 +388,45 @@ final class PinnedImageWindowTests: XCTestCase {
         let window = try XCTUnwrap(coordinator.windows.first)
         let view = try XCTUnwrap(window.contentView as? PinnedImageView)
 
+        // The pin fades in on open now (B6), so wait for that fade to settle
+        // before stepping — the steps themselves are unchanged.
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
         view.handleScroll(deltaY: -1, optionDown: true)
         XCTAssertEqual(window.alphaValue, 0.9, accuracy: 0.001)
         for _ in 0..<20 { view.handleScroll(deltaY: -1, optionDown: true) }
         XCTAssertEqual(window.alphaValue, PinnedImageGeometry.minimumOpacity, accuracy: 0.001)
         for _ in 0..<20 { view.handleScroll(deltaY: 1, optionDown: true) }
         XCTAssertEqual(window.alphaValue, 1.0, accuracy: 0.001)
+    }
+
+    // MARK: - The close is a fade, not a blink (B6)
+
+    // "float pin image needs a better fade step, now just have 2 steps and it
+    // is not smooth." The two steps were visible→gone: `close()` was instant.
+    // Now the ✕ starts a fade — the pin is still on screen right after the
+    // press, and only once the fade has finished is it gone for good.
+    func testClosingIsNotABlinkThePinFadesOutAndThenItIsGone() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the fade needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+
+        window.closeSelf()
+        XCTAssertTrue(
+            window.isVisible,
+            "right after the press the pin is still on screen: closing fades, it does not blink")
+        XCTAssertEqual(
+            coordinator.windows.count, 1,
+            "the fading pin has not left the coordinator yet")
+
+        XCTAssertTrue(
+            waitUntil { !window.isVisible },
+            "the pin fades out to gone in time")
+        XCTAssertFalse(window.isVisible, "the pin really is gone once its fade finishes")
+        XCTAssertEqual(coordinator.windows.count, 0, "and it left the coordinator's list")
     }
 
     // MARK: - The capture card's pin action

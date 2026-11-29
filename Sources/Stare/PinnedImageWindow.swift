@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import StareCore
 
 /// One pinned capture image (T4/S6): a borderless always-on-top window that
@@ -18,6 +19,10 @@ final class PinnedImageWindow: NSPanel {
     /// Fired on every size the human gives the pin by hand (B8), so the
     /// coordinator opens the next one at that size.
     var onUserResize: ((CGSize) -> Void)?
+
+    /// Set while the closing fade runs, so a second press on the ✕ cannot
+    /// start a second close.
+    private var isClosing = false
 
     init(image: CGImage, placement: CGRect) {
         super.init(
@@ -53,13 +58,40 @@ final class PinnedImageWindow: NSPanel {
     /// test needs the same view a pin produces.
     var pinnedView: PinnedImageView? { contentView as? PinnedImageView }
 
-    /// Closes itself and tells its owner, so the coordinator's list never
-    /// holds a window that is gone.
+    /// Closes itself, fading out first (B6), and tells its owner once the fade
+    /// is done — so the coordinator's list never holds a window that is gone,
+    /// and the last thing the human sees is the pin dissolving instead of
+    /// blinking out. A second press during the fade changes nothing.
     func closeSelf() {
+        guard !isClosing else { return }
+        isClosing = true
+        animateAlpha(to: 0) { [weak self] in self?.finishClose() }
+    }
+
+    /// Puts the pin on screen with a fade instead of in one step (B6).
+    func fadeIn() {
+        alphaValue = 0
+        orderFrontRegardless()
+        animateAlpha(to: 1) {}
+    }
+
+    private func finishClose() {
         let handler = onClosed
         onClosed = nil
         close()
         handler?()
+    }
+
+    /// One fade, on the platform's own animator so a busy display link or a
+    /// stalled frame never leaves the pin half transparent.
+    private func animateAlpha(to value: CGFloat, completion: @escaping () -> Void) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = PinnedImageFade.duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().alphaValue = value
+        } completionHandler: {
+            completion()
+        }
     }
 
     override func close() {
@@ -272,7 +304,7 @@ final class PinnedImageCoordinator {
         }
         window.onUserResize = { [weak self] size in self?.rememberedSize = size }
         windows.append(window)
-        window.orderFrontRegardless()
+        window.fadeIn()
     }
 
     /// The latest capture of the session, from the history the overlay

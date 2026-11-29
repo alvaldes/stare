@@ -162,6 +162,47 @@ final class PinnedImageTests: XCTestCase {
             "the floor is \(PinnedImageGeometry.minimumOpacity)")
     }
 
+    // MARK: - The fade curve (B6)
+
+    // "float pin image needs a better fade step, now just have 2 steps and it
+    // is not smooth." The window crossfades its alpha through this curve, so
+    // the change of state has no visible start or stop instead of the two
+    // flat steps invisible→visible it had. Smoothstep: zero slope at both
+    // ends, the exact middle at half progress.
+    func testTheFadeCurveStartsInvisibleEndsSolidAndIsHalfwayAtTheMiddle() {
+        XCTAssertEqual(PinnedImageFade.alpha(atProgress: 0), 0, accuracy: 0.001, "the fade starts from nothing")
+        XCTAssertEqual(PinnedImageFade.alpha(atProgress: 1), 1, accuracy: 0.001, "the pin ends all the way there")
+        XCTAssertEqual(
+            PinnedImageFade.alpha(atProgress: 0.5), 0.5, accuracy: 0.001,
+            "the middle of the fade is the exact middle of the alpha")
+    }
+
+    func testTheFadeCurveNeverGoesBackwards() {
+        var previous = PinnedImageFade.alpha(atProgress: 0)
+        for step in 1...100 {
+            let current = PinnedImageFade.alpha(atProgress: Double(step) / 100)
+            XCTAssertGreaterThanOrEqual(
+                current, previous,
+                "at progress \(step)/100 the alpha went backwards — a fade that stutters is two steps again")
+            previous = current
+        }
+    }
+
+    func testTheFadeCurveClampsOutsideTheProgressRange() {
+        XCTAssertEqual(
+            PinnedImageFade.alpha(atProgress: -1), 0, accuracy: 0.001,
+            "progress below the range holds at the invisible end")
+        XCTAssertEqual(
+            PinnedImageFade.alpha(atProgress: 2), 1, accuracy: 0.001,
+            "progress above the range holds at the solid end")
+    }
+
+    func testTheFadeLastsLongEnoughToBeAFade() {
+        XCTAssertGreaterThan(
+            PinnedImageFade.duration, 0,
+            "a zero-length fade is the blink the fade replaces")
+    }
+
     // MARK: - One control, and it closes (B7)
 
     // The human's rule: "float pin image just need 1 btn and it is the close

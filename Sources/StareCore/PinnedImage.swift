@@ -231,6 +231,26 @@ public enum PinnedImageResize {
     }
 }
 
+/// The pin's appearance and disappearance (B6: "float pin image needs a better
+/// fade step, now just have 2 steps and it is not smooth"). Two steps is what
+/// the window did — `orderFrontRegardless` and `close` with no animation at all,
+/// so the pin blinked into existence over whatever the human was reading and
+/// blinked out of it. The window crossfades instead, through this curve, so the
+/// change of state has no visible start or stop.
+public enum PinnedImageFade {
+    /// How long one fade takes: long enough to read as a fade, short enough that
+    /// the pin still feels immediate.
+    public static let duration: TimeInterval = 0.16
+
+    /// The eased curve the window animates its alpha through, `progress` in
+    /// 0...1 out of the same range: smoothstep, so the slope at both ends is
+    /// zero and the fade neither starts nor stops with a jump.
+    public static func alpha(atProgress progress: Double) -> Double {
+        let clamped = min(max(progress, 0), 1)
+        return clamped * clamped * (3 - 2 * clamped)
+    }
+}
+
 /// The click-through lock of one pinned image was removed with B7: the pin has
 /// one control, the close one, so there is nothing left to lock. The pin also
 /// no longer passes clicks through to the app underneath — that was the lock's
