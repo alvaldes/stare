@@ -121,4 +121,90 @@ final class AreaCaptureGuideTests: XCTestCase {
         XCTAssertEqual(AreaCaptureGuides.dotLength, 0.75, "S5: smaller dots (was 1)")
         XCTAssertEqual(AreaCaptureGuides.gapLength, 6, "S5: more air between dots (was 3)")
     }
+
+    // MARK: The paint pass the views trade their contexts to
+
+    /// Renders `paint` over the pure geometry into its own bitmap. The
+    /// context is first put into the TOP-LEFT space the rules speak — the
+    /// same composition the views hand the painter (an unflipped surface
+    /// flips; the flipped overlay already speaks it) — so the bitmap's
+    /// memory row 0 corresponds to the display's top edge.
+    private struct Painted {
+        let context: CGContext
+        let bytes: UnsafeMutablePointer<UInt8>
+    }
+
+    /// Renders `paint` over the pure geometry into its own bitmap. The
+    /// context is first put into the TOP-LEFT space the rules speak — the
+    /// same composition the views hand the painter (an unflipped surface
+    /// flips; the flipped overlay already speaks it) — so the bitmap's
+    /// memory row 0 corresponds to the display's top edge. The context it
+    /// self owns the buffer, so it is returned alongside the bytes.
+    private func painted(
+        _ guides: [AreaCaptureGuides.Guide],
+        width: Int,
+        height: Int
+    ) throws -> Painted {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        AreaCaptureGuides.paint(guides, in: context)
+        return Painted(
+            context: context,
+            bytes: try XCTUnwrap(context.data).bindMemory(
+                to: UInt8.self, capacity: width * height * 4))
+    }
+
+    /// Byte colour at the bitmap's own (x, y) — row 0 at the top.
+    private func colour(
+        _ bytes: UnsafeMutablePointer<UInt8>, width: Int, x: Int, y: Int
+    ) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let index = 4 * (y * width + x)
+        return (bytes[index], bytes[index + 1], bytes[index + 2], bytes[index + 3])
+    }
+
+    /// The painted rules carry the shipped chrome where the geometry says a
+    /// rule runs — a grey dot on the pointer's vertical rule (the grey 0.75
+    /// top stroke, the dark under-stroke under it) — and paint NOTHING
+    /// anywhere else.
+    func testThePaintPassStrokesTheShippedChromeWhereARuleRuns() throws {
+        let display = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let painted = try painted(
+            AreaCaptureGuides.guides(at: CGPoint(x: 400, y: 350), bounds: display),
+            width: 1000, height: 700)
+        let bytes = painted.bytes
+
+        // A dot sits on the vertical rule (x = 400), sampled over a span
+        // large enough to catch one of the 6.75-pitch dots. The bytes read
+        // PREMULTIPLIED, and the round-capped dot's coverage at the column
+        // is fractional, so the floor sits under the full-stroke read
+        // (grey 0.75 would read ≈ 0.67 at full coverage): the dot must read
+        // — and stay grey, never the near-white chrome L5 pinned (S5).
+        var peak: CGFloat = 0
+        for y in 250..<450 {
+            let c = colour(bytes, width: 1000, x: 400, y: y)
+            peak = max(peak, CGFloat(min(c.r, c.g, c.b)) / 255)
+        }
+        XCTAssertGreaterThan(peak, 0.3, "the grey dot reads on the rule's own line")
+        XCTAssertLessThanOrEqual(peak, 0.7, "S5 grey: subdued, not L5's near-white chrome")
+
+        // And nothing paints off the rules: far from both axis positions
+        // the bitmap stays empty.
+        let far = colour(bytes, width: 1000, x: 750, y: 150)
+        XCTAssertEqual(far.a, 0, "nothing paints where no rule runs")
+    }
+
+    /// An empty answer paints NOTHING at all: the painter is chrome, not
+    /// background.
+    func testThePaintPassPaintsNothingForAnEmptyAnswer() throws {
+        let painted = try painted([], width: 1000, height: 700)
+        let bytes = painted.bytes
+        for probe in [CGPoint(x: 400, y: 300), CGPoint(x: 900, y: 90), CGPoint(x: 10, y: 690)] {
+            let c = colour(bytes, width: 1000, x: Int(probe.x), y: Int(probe.y))
+            XCTAssertEqual(c.a, 0, "no rule, no paint at \(probe)")
+        }
+    }
 }

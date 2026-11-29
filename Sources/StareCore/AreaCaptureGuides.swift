@@ -17,7 +17,10 @@ import CoreGraphics
 /// display edge — a rule there could only imply a farther edge that does not
 /// exist.
 ///
-/// The view paints all of this; nothing here touches AppKit.
+/// The view paints all of this; nothing here touches AppKit. The paint pass
+/// below is CoreGraphics only — a view trades it its own context, already in
+/// the top-left space the rules speak (`OverlayView` is flipped;
+/// `TextSelectionSurfaceView` flips its context once before painting).
 public enum AreaCaptureGuides {
     /// The rule's stroke width, in view points (the paint pass uses it)
     /// and, with the round cap, a dot's rendered diameter. S5 asked the
@@ -65,5 +68,36 @@ public enum AreaCaptureGuides {
         rule(vertical: true)
         rule(vertical: false)
         return guides
+    }
+
+    /// Paints the rules with the shipped chrome — a dim dark rule under the
+    /// grey (S5) dotted top stroke, the dark-under/bright-on-top trick that
+    /// reads on light and dark content — with the dots of the shipped
+    /// pitch, using only CoreGraphics. The `context` is already in the
+    /// top-left space the rules speak; the same strokes the ⇧S drag paints
+    /// (`OverlayView.drawAreaGuides`), so every consumer of the guides
+    /// looks alike.
+    public static func paint(_ guides: [Guide], in context: CGContext) {
+        guard !guides.isEmpty else { return }
+        context.saveGState()
+        context.setLineDash(phase: 0, lengths: [dotLength, gapLength])
+        for guide in guides {
+            for (colour, width) in [
+                (CGColor(gray: 0, alpha: 0.35), lineWidth + 1),
+                // S5: "un color mas gris no tan blanco" — the top stroke is
+                // a mid grey, with the alpha compensating so the smaller
+                // stroke still reads at 1×, and the dark under-stroke keeps
+                // it legible on light and dark content.
+                (CGColor(gray: 0.75, alpha: 0.9), lineWidth + 0.6),
+            ] {
+                context.setStrokeColor(colour)
+                context.setLineWidth(width)
+                context.move(to: CGPoint(x: guide.line.minX, y: guide.line.minY))
+                context.addLine(to: CGPoint(x: guide.line.maxX, y: guide.line.maxY))
+                context.strokePath()
+            }
+        }
+        context.setLineDash(phase: 0, lengths: [])
+        context.restoreGState()
     }
 }

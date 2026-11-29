@@ -222,4 +222,132 @@ final class AreaCaptureLoupeTests: XCTestCase {
         XCTAssertEqual(centre.g, 0)
         XCTAssertEqual(centre.r, 0)
     }
+
+    // MARK: The paint pass the views trade their contexts to
+
+    /// Renders `paint` into its own bitmap. The context is first put into
+    /// the TOP-LEFT space the plan speaks — the same composition the views
+    /// hand the painter (an unflipped surface flips; the flipped overlay
+    /// already speaks it) — so the bitmap's memory row 0 corresponds to the
+    /// display's top edge.
+    private struct Painted {
+        let context: CGContext
+        let bytes: UnsafeMutablePointer<UInt8>
+    }
+
+    /// Renders `paint` into its own bitmap. The context is first put into
+    /// the TOP-LEFT space the plan speaks — the same composition the views
+    /// hand the painter (an unflipped surface flips; the flipped overlay
+    /// already speaks it) — so the bitmap's memory row 0 corresponds to the
+    /// display's top edge. The context owns the buffer, so it is returned
+    /// alongside the bytes.
+    private func paintedPlan(
+        plan: AreaCaptureLoupe.Plan,
+        frameImage: CGImage,
+        width: Int,
+        height: Int
+    ) throws -> Painted {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        AreaCaptureLoupe.paint(plan: plan, frameImage: frameImage, in: context)
+        return Painted(
+            context: context,
+            bytes: try XCTUnwrap(context.data).bindMemory(
+                to: UInt8.self, capacity: width * height * 4))
+    }
+
+    /// Byte colour at the bitmap's own (x, y) — row 0 at the top.
+    private func paintColour(
+        _ bytes: UnsafeMutablePointer<UInt8>, width: Int, x: Int, y: Int
+    ) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let index = 4 * (y * width + x)
+        return (bytes[index], bytes[index + 1], bytes[index + 2], bytes[index + 3])
+    }
+
+    /// The painted loupe is the overlay's loupe, pixel for pixel: the
+    /// magnified crop fills the frame UPRIGHT (the source's top band at the
+    /// loupe's top — read off the banded frame's own pixels, so a mirrored
+    /// draw fails under the very bands it chose), the grey (S5) top stroke
+    /// of the ring rides over it (not the near-white chrome L5 pinned),
+    /// and near an edge the empty rest of the loupe stays empty instead of
+    /// stretching the pixels.
+    func testThePaintPassMagnifiesTheCropUprightAndStrokesTheSharedChrome() throws {
+        // The pointer in the open, over the green-top/blue-bottom frame:
+        // the source square (60×60 px around pixel row 670) is entirely in
+        // the GREEN band, so the loupe fills green throughout.
+        let frame = bandedFrame(topHalf: (0, 1, 0), bottomHalf: (0, 0, 1))
+        let plan = try XCTUnwrap(AreaCaptureLoupe.plan(
+            at: CGPoint(x: 500, y: 350),
+            bounds: display,
+            framePixelSize: framePixels,
+            pixelsPerPoint: pixelsPerPoint
+        ))
+        let painted = try paintedPlan(
+            plan: plan, frameImage: frame, width: 1000, height: 700)
+        let bytes = painted.bytes
+
+        // The loupe's interior is the magnified green: the middle rows
+        // between the crosshair's row read green everywhere.
+        for probe in [CGPoint(x: 545, y: 390), CGPoint(x: 600, y: 410), CGPoint(x: 620, y: 380)] {
+            let c = paintColour(bytes, width: 1000, x: Int(probe.x), y: Int(probe.y))
+            XCTAssertEqual(c.g, 255, "the crop fills the loupe's interior at \(probe)")
+            XCTAssertEqual(c.r, 0, "the crop fills the loupe's interior at \(probe)")
+        }
+        // The crosshair rides over the crop at the plan's own crosshair row
+        // (434): grey, not the near-white chrome L5 pinned (S5). The bytes
+        // read PREMULTIPLIED and the hairline lies between pixel rows, so
+        // the sampled row reads fractionally covered — the floors sit
+        // under that read (full coverage would read ≈ 0.7).
+        var crosshairPeak: UInt8 = 0
+        for x in 552...568 {
+            for y in 432...436 {
+                crosshairPeak = max(crosshairPeak, paintColour(bytes, width: 1000, x: x, y: y).r)
+            }
+        }
+        XCTAssertGreaterThan(crosshairPeak, 70, "the crosshair strokes over the crop at its own row")
+        XCTAssertLessThanOrEqual(crosshairPeak, 235, "S5 grey: subdued crosshair, not near-white (255 = L5)")
+
+        // The ring's top edge (frame minY 374) strokes above the crop, over
+        // the bare bitmap: grey, not near-white. Midway across the top edge
+        // (clear of the rounded corners) — likewise fractionally covered.
+        var ringPeak: UInt8 = 0
+        for x in 540...608 {
+            for y in 374...378 {
+                ringPeak = max(ringPeak, paintColour(bytes, width: 1000, x: x, y: y).r)
+            }
+        }
+        XCTAssertGreaterThan(ringPeak, 70, "the ring strokes at the loupe's top edge")
+        XCTAssertLessThanOrEqual(ringPeak, 235, "S5 grey: subdued ring, not near-white (255 = L5)")
+
+        // And the bare bitmap outside the loupe's frame stays untouched.
+        let outside = paintColour(bytes, width: 1000, x: 700, y: 200)
+        XCTAssertEqual(outside.a, 0, "nothing paints outside the loupe's frame")
+    }
+
+    /// Near an edge the source clamps to the frame, so only the pixels that
+    /// exist are magnified: the rest of the loupe's interior stays EMPTY
+    /// (transparent), never stretched pixels.
+    func testThePaintPassLeavesTheEmptyRestOfAnEdgeLoupeEmpty() throws {
+        let frame = bandedFrame(topHalf: (0, 1, 0), bottomHalf: (0, 0, 1))
+        let plan = try XCTUnwrap(AreaCaptureLoupe.plan(
+            at: CGPoint(x: 995, y: 350),
+            bounds: display,
+            framePixelSize: framePixels,
+            pixelsPerPoint: pixelsPerPoint
+        ))
+        XCTAssertEqual(plan.destination.width, 80, "the pre-pinned clamped destination")
+        let painted = try paintedPlan(
+            plan: plan, frameImage: frame, width: 1000, height: 700)
+        let bytes = painted.bytes
+
+        // Beyond the destination's right edge (x = 931), inside the frame
+        // (which runs to x = 971) and between the ring's own stroke
+        // (≈ x 966…971), the loupe stays empty instead of stretching.
+        let empty = paintColour(bytes, width: 1000, x: 945, y: 420)
+        XCTAssertEqual(empty.a, 0, "the empty rest of the loupe stays empty, never stretched")
+    }
 }

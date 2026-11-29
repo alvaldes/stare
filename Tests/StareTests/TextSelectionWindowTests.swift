@@ -470,6 +470,130 @@ final class TextSelectionWindowTests: XCTestCase {
         XCTAssertEqual(bytes[centreIndex], 0)
     }
 
+    // MARK: - The drag's guides (B10/S1): the ⇧S drag's shared crosshair rules
+
+    /// The pointer's crosshair rules — the dotted guide the ⇧S area drag
+    /// already paints from `AreaCaptureGuides` — must show during the OCR
+    /// drag too, from the shared type: the surface's rules are EXACTLY
+    /// `AreaCaptureGuides`'s answer for the same pointer over the same
+    /// display, they paint in pixels, near a display edge they clip exactly
+    /// the way the shared type clips, and the inviting veil keeps carrying
+    /// no rules (they are the drag's chrome, like the ⇧S drag's).
+    func testTheDragShowsThePointerSCrosshairRulesLikeTheAreaDragDoes() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the chrome needs a real display")
+        let frame = try XCTUnwrap(PrimaryScreenTestWindow.frame(for: CGSize(width: 600, height: 400)))
+        let window = makeWindow(pointerFrame: frame)
+        let view = try XCTUnwrap(window.surfaceView)
+        view.loupeFrame = frameImage(600, 1200)
+        let bounds = CGRect(origin: .zero, size: view.bounds.size)
+
+        // The inviting veil is not the guides: the rules are the drag's
+        // chrome, not part of the instruction.
+        XCTAssertEqual(
+            view.guides, [], "the rules are the drag's chrome, not part of the inviting state")
+
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(x: 20, y: 20), window: window))
+        view.mouseDragged(with: mouseEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 150), window: window))
+
+        // The pointer at view (300, 150) is 250 points below the display's
+        // top edge in the top-left space the shared chrome speaks.
+        XCTAssertEqual(
+            view.guides,
+            AreaCaptureGuides.guides(at: CGPoint(x: 300, y: 250), bounds: bounds),
+            "the surface's rules are the shared type's answer, never a second geometry")
+
+        // The pointer's vertical rule runs at x = 300 through the whole
+        // display: a dot must sit on it below the selection. Top-left
+        // y = 340 (clear of the selection's bottom edge) reads at row 60;
+        // x = 300 is clear of the loupe (top-left x ≥ 324).
+        let rep = try render(view)
+        XCTAssertTrue(
+            hasChromeDot(rep, near: CGPoint(x: 300, y: 60)),
+            "the OCR drag shows the pointer's vertical rule, like the ⇧S drag")
+        // The pointer's horizontal rule at top-left y = 250: a dot right of
+        // the selection's right edge and clear of the loupe's frame (x ≥
+        // 324) — at x = 500 only the rule can paint there. The rendered row
+        // follows the flipped paint's top-left space, like the area drag's
+        // own guide tests on the flipped overlay.
+        XCTAssertTrue(
+            hasChromeDot(rep, near: CGPoint(x: 500, y: 250)),
+            "the OCR drag shows the pointer's horizontal rule, like the ⇧S drag")
+
+        // Near the display's bottom edge the rules are still the shared
+        // answer, clipped the shared way: the pointer 10 points above the
+        // bottom edge keeps both rules, with no rule on the display's own
+        // edge.
+        view.mouseDragged(with: mouseEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 10), window: window))
+        XCTAssertEqual(
+            view.guides,
+            AreaCaptureGuides.guides(at: CGPoint(x: 300, y: 390), bounds: bounds),
+            "near the display's edge the rules are the shared answer, clipped the shared way")
+    }
+
+    /// The loupe's look is the ⇧S drag's look through the shared
+    /// `AreaCaptureLoupe.paint`: the S5 grey top stroke (the OCR surface's
+    /// own copy used to paint near-white 1.0 before it existed), the dark
+    /// under-stroke under it — not the near-white chrome L5 pinned.
+    func testTheDragSLoupePaintsTheSharedChromeSGrey() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the loupe needs a real display")
+        let frame = try XCTUnwrap(PrimaryScreenTestWindow.frame(for: CGSize(width: 600, height: 400)))
+        let window = makeWindow(pointerFrame: frame)
+        let view = try XCTUnwrap(window.surfaceView)
+        view.loupeFrame = frameImage(600, 1200)
+
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(x: 20, y: 20), window: window))
+        view.mouseDragged(with: mouseEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 150), window: window))
+
+        // The loupe hangs at top-left (324, 274, 120, 120); the ring's top
+        // edge runs along the top rows — over the transparent background,
+        // where nothing else paints, the brightest pixel is the grey top
+        // stroke itself.
+        let rep = try render(view)
+        var brightest: CGFloat = 0
+        for x in 380...388 {
+            for y in 273...280 {
+                guard x >= 0, y >= 0, x < rep.pixelsWide, y < rep.pixelsHigh,
+                    let color = rep.colorAt(x: x, y: y)
+                else { continue }
+                brightest = max(brightest, min(color.redComponent, color.greenComponent, color.blueComponent))
+            }
+        }
+        XCTAssertGreaterThan(
+            brightest, 0.4, "the loupe's ring paints over the loupe's top edge")
+        XCTAssertLessThan(
+            brightest, 0.85,
+            "S5: grey, not the near-white chrome the OCR surface's own copy painted (0.95)")
+    }
+
+    /// Whether the rendered bitmap carries a bright chrome dot
+    /// (grey-under-dark, per S5) within `radius` points of `point` — the
+    /// same threshold the area drag's guide tests read at 1×: the dotted
+    /// top stroke 0.75/α 0.9 premultiplies to ≈ 0.675 over the surface's
+    /// transparent background, well clear of the dark under-stroke (0.35)
+    /// and of nothing at all (0).
+    private func hasChromeDot(_ rep: NSBitmapImageRep, near point: CGPoint, radius: CGFloat = 4) -> Bool {
+        for x in Int(point.x - radius)...Int(point.x + radius) {
+            for y in Int(point.y - radius)...Int(point.y + radius) {
+                guard x >= 0, y >= 0, x < rep.pixelsWide, y < rep.pixelsHigh,
+                    let color = rep.colorAt(x: x, y: y)
+                else { continue }
+                if min(color.redComponent, color.greenComponent, color.blueComponent) > 0.4 { return true }
+            }
+        }
+        return false
+    }
+
+    /// A render of the surface's own paint, top-left of the bitmap = top of
+    /// the view.
+    private func render(_ view: NSView) throws -> NSBitmapImageRep {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
     private func makeWindow(pointerFrame: CGRect) -> TextSelectionWindow {
         let window = TextSelectionWindow(pointerFrame: pointerFrame)
         windows.append(window)
