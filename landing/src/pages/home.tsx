@@ -1,10 +1,12 @@
 import { HeroBackdrop } from '../components/Backdrop'
 import { Captures } from '../components/Captures'
 import { Demo } from '../components/Demo'
+import { Feedback } from '../components/Feedback'
 import { Shortcuts } from '../components/Keyboard'
 import { PointerSection } from '../components/Pointer'
 import { Download, Faq, Footer, Hero, Nav } from '../components/sections'
 import { Steps } from '../components/Steps'
+import { turnstileSiteKey } from '../site'
 
 export function Home() {
   return (
@@ -20,6 +22,7 @@ export function Home() {
         <PointerSection />
         <Download />
         <Faq />
+        <Feedback siteKey={turnstileSiteKey} />
       </main>
       <Footer />
     </div>

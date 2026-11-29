@@ -6,6 +6,7 @@ import { mountDemo } from './demo'
 import { mountKeyboardPanel } from './keyboard'
 import { mountPointer } from './pointer'
 import { enableDownloads } from './download'
+import { mountFeedback } from './feedback'
 import { lightUpShortcuts, revealOnScroll, trackSpotlights } from './effects'
 
 const demo = document.getElementById('demo')
@@ -29,6 +30,9 @@ revealOnScroll()
 trackSpotlights()
 lightUpShortcuts()
 void enableDownloads()
+
+const feedbackForm = document.querySelector<HTMLFormElement>('form[data-feedback]')
+if (feedbackForm) mountFeedback(feedbackForm)
 
 // 404 page: Esc leaves, the same key that clears and leaves in the app.
 const escHome = document.querySelector<HTMLAnchorElement>('[data-esc-home]')

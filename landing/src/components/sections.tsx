@@ -1,4 +1,4 @@
-import { releasesUrl, repoUrl, site } from '../site'
+import { releasesUrl, repoUrl, site, turnstileSiteKey } from '../site'
 import { Aurora } from './Backdrop'
 import { HeroScene } from './HeroScene'
 import { DownloadButton, Kbd, Logo } from './ui'
@@ -25,6 +25,8 @@ export function Nav() {
             ['/#try', 'Try it'],
             ['/#shortcuts', 'Shortcuts'],
             ['/#faq', 'FAQ'],
+            // Only while the feedback form is on the page (see Feedback.tsx).
+            ...(turnstileSiteKey ? [['/#feedback', 'Feedback']] : []),
             [repoUrl, 'GitHub'],
           ].map(([href, label]) => (
             <a href={href} class="rounded-full px-3 py-1.5 transition-colors hover:bg-graphite/6 hover:text-graphite">
