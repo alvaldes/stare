@@ -8,6 +8,8 @@ export const site = {
   minimumMacOS: 'macOS 26',
   /** Production address of the landing; link previews need absolute URLs. */
   url: 'https://stare.alvaldes.workers.dev',
+  /** Cloudflare Web Analytics site token; empty leaves the beacon out. */
+  analyticsToken: '',
 } as const
 
 export const repoUrl = `https://github.com/${site.repo}`
