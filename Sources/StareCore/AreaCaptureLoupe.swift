@@ -14,7 +14,10 @@ import CoreGraphics
 /// magnifier over the moving live screen would lie about the pixel edge being
 /// chosen. The whiteboard never freezes either (no `onAreaSelectionFrame`
 /// wiring), so a board drag never grows a loupe. The view paints all of this
-/// from a `plan`; nothing here touches AppKit.
+/// from a `plan`; nothing here touches AppKit. The paint pass below is
+/// CoreGraphics only — a view trades it its own context, already in the
+/// top-left space the plan speaks (`OverlayView` is flipped;
+/// `TextSelectionSurfaceView` flips its context once before painting).
 public enum AreaCaptureLoupe {
     /// Loupe side, in view points.
     public static let side: CGFloat = 120
@@ -134,5 +137,57 @@ public enum AreaCaptureLoupe {
             destination: destination,
             crosshair: centre
         )
+    }
+
+    /// Paints a plan the way the ⇧S drag paints it — the magnified pixels
+    /// clipped to the loupe's rounded frame (near an edge the source stops
+    /// at the frame's edge and the rest of the loupe stays empty instead of
+    /// stretching), then the chrome: a bordered ring and the crosshair
+    /// through the pointer's pixel, dark-under/grey-on-top (S5) so it reads
+    /// on light and dark content. The same strokes the ⇧S drag paints
+    /// (`OverlayView.drawAreaLoupe`), so every consumer of the loupe looks
+    /// alike. The `context` is already in the top-left space the plan
+    /// speaks; CoreGraphics only.
+    public static func paint(plan: Plan, frameImage: CGImage, in context: CGContext) {
+        guard let crop = frameImage.cropping(to: plan.source) else { return }
+
+        // The magnified source, clipped to the loupe: near an edge the
+        // source stops at the frame's edge and the rest of the loupe stays
+        // empty instead of stretching the pixels.
+        context.saveGState()
+        context.addPath(CGPath(
+            roundedRect: plan.frame,
+            cornerWidth: 8,
+            cornerHeight: 8,
+            transform: nil
+        ))
+        context.clip()
+        context.translateBy(x: plan.destination.minX, y: plan.destination.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(crop, in: CGRect(origin: .zero, size: plan.destination.size))
+        context.restoreGState()
+
+        // Chrome: a bordered ring and the crosshair through the pointer's
+        // pixel, dark-under/grey-on-top so it reads on light and dark
+        // content — the same trick the drawn cursors use.
+        let ring = CGPath(
+            roundedRect: plan.frame.insetBy(dx: 1.5, dy: 1.5),
+            cornerWidth: 7,
+            cornerHeight: 7,
+            transform: nil
+        )
+        context.saveGState()
+        for (colour, width) in [(CGColor(gray: 0, alpha: 0.85), CGFloat(3)), (CGColor(gray: 0.75, alpha: 0.95), CGFloat(1))] {
+            context.setStrokeColor(colour)
+            context.setLineWidth(width)
+            context.addPath(ring)
+            context.strokePath()
+            context.move(to: CGPoint(x: plan.frame.minX, y: plan.crosshair.y))
+            context.addLine(to: CGPoint(x: plan.frame.maxX, y: plan.crosshair.y))
+            context.move(to: CGPoint(x: plan.crosshair.x, y: plan.frame.minY))
+            context.addLine(to: CGPoint(x: plan.crosshair.x, y: plan.frame.maxY))
+            context.strokePath()
+        }
+        context.restoreGState()
     }
 }

@@ -240,21 +240,40 @@ final class TextSelectionSurfaceView: NSView {
         didSet { needsDisplay = true }
     }
     /// The drag's pointer in the view's own (bottom-left) coordinates; the
-    /// plan converts it into the display's top-left space.
-    private var loupePoint: CGPoint?
+    /// chrome converts it into the display's top-left space.
+    private var pointerPoint: CGPoint?
+
+    /// The pointer, lifted into the display's top-left space — the one
+    /// spatial convention the shared chrome (`AreaCaptureGuides`,
+    /// `AreaCaptureLoupe`) speaks — or nil when no drag event has landed
+    /// yet.
+    private var pointerTopLeft: CGPoint? {
+        guard let point = pointerPoint else { return nil }
+        return CGPoint(x: point.x, y: bounds.height - point.y)
+    }
+
+    /// The drag's guides (B10/S1): the pointer's crosshair rules EXACTLY as
+    /// `AreaCaptureGuides` answers for this pointer over this display — the
+    /// same geometry, and the same clipping at the display's edges, the
+    /// ⇧S drag shows. Empty while inviting: the rules are the drag's
+    /// chrome, not part of the veil with the instruction.
+    var guides: [AreaCaptureGuides.Guide] {
+        guard phase == .dragging, let point = pointerTopLeft else { return [] }
+        return AreaCaptureGuides.guides(
+            at: point, bounds: CGRect(origin: .zero, size: bounds.size))
+    }
 
     /// The loupe plan the drag paints right now: the pure geometry the ⇧S
-    /// area drag already trusts (`AreaCaptureLoupe`), fed with this
-    /// surface's own spaces — the pointer lifted into the display's
-    /// top-left space, the view's bounds as the display, and the surface
-    /// frame's own pixels-per-point. nil whenever there is nothing truthful
-    /// to magnify: no pixels captured, no drag under way, or no pointer on
-    /// the display.
+    /// area drag already trusts (`AreaCaptureLoupe`), fed with the same
+    /// lifted pointer and bounds as the guides — both pieces of chrome
+    /// follow one pointer and never a second geometry. nil whenever there
+    /// is nothing truthful to magnify: no pixels captured, no drag under
+    /// way, or no pointer on the display.
     var loupePlan: AreaCaptureLoupe.Plan? {
-        guard phase == .dragging, let point = loupePoint, let base = loupeFrame else { return nil }
+        guard phase == .dragging, let point = pointerTopLeft, let base = loupeFrame else { return nil }
         let pixelsPerPoint = CGFloat(base.width) / max(bounds.width, 1)
         return AreaCaptureLoupe.plan(
-            at: CGPoint(x: point.x, y: bounds.height - point.y),
+            at: point,
             bounds: CGRect(origin: .zero, size: bounds.size),
             framePixelSize: CGSize(width: base.width, height: base.height),
             pixelsPerPoint: pixelsPerPoint)
@@ -293,14 +312,14 @@ final class TextSelectionSurfaceView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard dragStart != nil, phase == .dragging else { return }
         dragCurrent = convert(event.locationInWindow, from: nil)
-        loupePoint = dragCurrent
+        pointerPoint = dragCurrent
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let start = dragStart, phase == .dragging else { return }
         dragStart = nil
-        loupePoint = nil
+        pointerPoint = nil
         onFinished?(start, convert(event.locationInWindow, from: nil), event.modifierFlags.contains(.shift))
     }
 
@@ -325,6 +344,7 @@ final class TextSelectionSurfaceView: NSView {
             let border = NSBezierPath(rect: selection)
             border.lineWidth = 1.5
             border.stroke()
+            drawGuides()
             drawLoupe()
         case .idle, .closing:
             // After dismissal the surface paints nothing: the selection is
@@ -354,57 +374,31 @@ final class TextSelectionSurfaceView: NSView {
             withAttributes: textAttributes)
     }
 
-    /// The area drag's magnifier, over this surface's frame. The pure
-    /// geometry is the one the ⇧S drag already trusts (`AreaCaptureLoupe`):
-    /// the loupe never covers the pointer's pixel, flips to the other side
-    /// near a display edge and clamps inside the display — reused, not
-    /// rewritten. The view only paints it.
-    private func drawLoupe() {
-        guard let plan = loupePlan,
-            let base = loupeFrame,
-            let crop = base.cropping(to: plan.source),
-            let context = NSGraphicsContext.current?.cgContext else { return }
+    /// The drag's chrome: the pointer's crosshair rules. Geometry from
+    /// `AreaCaptureGuides`, painted by `AreaCaptureGuides.paint` — the
+    /// ⇧S drag's own guides, never a second answer of either.
+    private func drawGuides() {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
-        // The plan speaks the display's top-left space (`AreaCaptureLoupe`
-        // was written in the frozen frame's own convention); this view is
-        // not flipped, so flip the context once and paint the plan directly.
+        // The shared chrome speaks the display's top-left space; this view
+        // is not flipped, so flip the context once and paint directly.
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
-        // The magnified source, clipped to the loupe: near an edge the source
-        // stops at the frame's edge and the rest of the loupe stays empty
-        // instead of stretching the pixels.
-        context.saveGState()
-        context.addPath(CGPath(
-            roundedRect: plan.frame,
-            cornerWidth: 8,
-            cornerHeight: 8,
-            transform: nil
-        ))
-        context.clip()
-        context.translateBy(x: plan.destination.minX, y: plan.destination.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(crop, in: CGRect(origin: .zero, size: plan.destination.size))
+        AreaCaptureGuides.paint(guides, in: context)
         context.restoreGState()
-        // Chrome: a bordered ring and the crosshair through the pointer's
-        // pixel, dark-under/bright-on-top so it reads on light and dark
-        // content — the same trick the drawn cursors use.
-        let ring = CGPath(
-            roundedRect: plan.frame.insetBy(dx: 1.5, dy: 1.5),
-            cornerWidth: 7,
-            cornerHeight: 7,
-            transform: nil
-        )
-        for (colour, width) in [(CGColor(gray: 0, alpha: 0.85), CGFloat(3)), (CGColor(gray: 1, alpha: 0.95), CGFloat(1))] {
-            context.setStrokeColor(colour)
-            context.setLineWidth(width)
-            context.addPath(ring)
-            context.strokePath()
-            context.move(to: CGPoint(x: plan.frame.minX, y: plan.crosshair.y))
-            context.addLine(to: CGPoint(x: plan.frame.maxX, y: plan.crosshair.y))
-            context.move(to: CGPoint(x: plan.crosshair.x, y: plan.frame.minY))
-            context.addLine(to: CGPoint(x: plan.crosshair.x, y: plan.frame.maxY))
-            context.strokePath()
-        }
+    }
+
+    /// The drag's other chrome: the magnifier over the captured frame —
+    /// geometry from `AreaCaptureLoupe.plan`, painted by
+    /// `AreaCaptureLoupe.paint`, so the loupe is pixel for pixel the one
+    /// the ⇧S drag shows (including the grey S5 top stroke).
+    private func drawLoupe() {
+        guard let plan = loupePlan, let base = loupeFrame,
+            let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.translateBy(x: 0, y: bounds.height)
+        context.scaleBy(x: 1, y: -1)
+        AreaCaptureLoupe.paint(plan: plan, frameImage: base, in: context)
         context.restoreGState()
     }
 }
