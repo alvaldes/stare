@@ -117,11 +117,11 @@ final class CaptureFileNameCardTests: XCTestCase {
 
     // MARK: The pinned field count — the prefix row is gone (S4); the chain adds no editable field
 
-    func testThePaneCarriesExactlyItsThreeTextFieldsWithNoPrefixRowLeft() throws {
+    func testThePaneCarriesExactlyItsFourTextFieldsWithNoPrefixRowLeft() throws {
         let pane = try Self.read(destination: .folder(path: "~/Pictures/Stare"))
         XCTAssertEqual(
-            pane.allTextFields.count, 3,
-            "S4: the pane carries exactly the template and the two backdrop fields — the Name prefix row is gone, and the chain adds no TextField (the pane's field count is pinned)"
+            pane.allTextFields.count, 4,
+            "S4: the pane carries exactly the template and the three backdrop fields (padding, inset, radius) — the Name prefix row is gone, and the chain adds no TextField (the pane's field count is pinned)"
         )
         XCTAssertTrue(
             pane.allTextFields.contains { $0.stringValue == "{date}" },
