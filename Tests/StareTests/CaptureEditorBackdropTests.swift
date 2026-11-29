@@ -283,3 +283,184 @@ final class CaptureEditorBackdropTests: XCTestCase {
         XCTAssertEqual(pngData(deliveredPixels), pngData(copyPixels), "the history delivery takes the same pixels")
     }
 }
+
+// MARK: - The background tool itself (T4/S1-S6)
+
+extension CaptureEditorBackdropTests {
+    /// The alpha at a pixel counted from the top-left, so a test can say
+    /// whether a margin is the background's or still transparent.
+    private func alpha(_ image: CGImage, x: Int, y: Int) -> Int {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = CGContext(
+            data: &bytes, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Int(bytes[(y * image.width + x) * 4 + 3])
+    }
+
+    /// The stored default reaches the editor's background tool, and the
+    /// editor really paints it: the margin the padding makes is the
+    /// background's, both in what the editor shows and in what it delivers.
+    func testTheBackgroundSeedsFromTheDefaultAndPaintsInTheEditor() throws {
+        var preference = CapturePreference(destination: .clipboard)
+        preference.backdropBackground = CaptureBackdropBackground(kind: .gradient, index: 2)
+        preference.backdropPadding = 20
+
+        let content = CaptureEditorContent(image: solid(100, 80), capture: preference, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        XCTAssertEqual(state.backdropBackground.kind, .gradient, "the tool starts on the stored background")
+        XCTAssertEqual(state.backdropBackground.index, 2, "with the stored sample")
+
+        let composed = try XCTUnwrap(content.canvas.composedImage())
+        XCTAssertEqual(composed.width, 140, "the padding grows the editor's canvas too")
+        XCTAssertEqual(composed.height, 120)
+        XCTAssertEqual(
+            alpha(composed, x: 0, y: 0), 255,
+            "the margin is the background's: the tool paints, not just stores"
+        )
+    }
+
+    /// The panel's lists seed from the stored default and, like the look
+    /// itself, stay per capture: the editor's state is detached from the
+    /// preferences model, so a wallpaper or a preset added here applies to
+    /// this capture and never reaches the stored document. Settings owns the
+    /// stored list.
+    func testThePanelListsSeedFromTheDefaultAndStayPerCapture() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        model.capture.backdropWallpapers = ["/stored/wall.png"]
+        model.capture.backdropPresets = [CaptureBackdropPreset(name: "Stored", style: CaptureBackdropStyle(padding: 32))]
+
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        XCTAssertEqual(state.backdropWallpapers, ["/stored/wall.png"], "the panel lists what Settings stored")
+        XCTAssertEqual(state.backdropPresets.first?.name, "Stored", "and the stored presets with their names")
+
+        state.backdropWallpapers = ["/tmp/wall.png"]
+        state.backdropBackground = CaptureBackdropBackground(kind: .plainColour, index: 5)
+        state.backdropInset = 7
+
+        let reloaded = PreferencesModel(store: store)
+        XCTAssertEqual(
+            reloaded.capture.backdropWallpapers, ["/stored/wall.png"],
+            "what this capture added never becomes the stored list"
+        )
+        XCTAssertTrue(reloaded.capture.backdropBackground.isNone, "the look is this capture's alone")
+        XCTAssertEqual(reloaded.capture.backdropInset, 0, "and so is its inset")
+    }
+
+    /// The reference's Shadow dial has no checkbox: dragging it to zero turns
+    /// the shadow off and moving it up turns it back on, so the panel has one
+    /// control where the model keeps the stored switch and the dial.
+    func testTheShadowDialTurnsItsSwitchOnAndOff() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        state.backdropShadowStrength = 0.5
+        XCTAssertTrue(state.backdropShadow, "a dial off zero is a shadow on")
+        XCTAssertEqual(state.backdropStyle.shadowStrength, 0.5, "at the strength the dial names")
+        state.backdropShadowStrength = 0
+        XCTAssertFalse(state.backdropShadow, "and a dial at zero is the shadow off")
+        XCTAssertEqual(state.backdropStyle.shadowStrength, 0, "which composes none at all")
+        state.backdropShadow = true
+        XCTAssertEqual(
+            state.backdropStyle.shadowStrength, 0,
+            "flipping the switch alone cannot invent a strength the dial left at zero"
+        )
+    }
+
+    /// Auto-balance is the Inset's only companion, and the editor composes the
+    /// frame the layout names — so the live surface, the copy, the save and
+    /// the folder write cannot disagree about where the capture sits.
+    func testTheBalancedInsetComposesTheFrameTheLayoutNames() throws {
+        var preference = CapturePreference(destination: .clipboard)
+        preference.backdropBackground = CaptureBackdropBackground(kind: .blurred, index: 1)
+        preference.backdropPadding = 16
+        preference.backdropInset = 10
+        preference.backdropAutoBalance = true
+
+        let content = CaptureEditorContent(image: solid(100, 80), capture: preference, redactionStyle: .blur)
+        let composed = try XCTUnwrap(content.canvas.composedImage())
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 100, height: 80), style: preference.backdropStyle)
+
+        XCTAssertEqual(composed.width, Int(layout.canvas.width))
+        XCTAssertEqual(composed.height, Int(layout.canvas.height), "the editor's frame is the layout's, inset included")
+        XCTAssertEqual(layout.topMargin, layout.bottomMargin, "auto-balance centres the capture")
+        XCTAssertEqual(layout.topMargin, 26, "at the padding plus the inset")
+    }
+}
+
+// MARK: - Presets and wallpapers (T4/S2-S4)
+
+extension CaptureEditorBackdropTests {
+    /// A preset is its whole style: picking one puts every dial back where it
+    /// was saved, which is the only reason to save one.
+    func testAPresetRestoresEveryDialItStored() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        state.backdropBackground = CaptureBackdropBackground(kind: .gradient, index: 6)
+        state.backdropPadding = 48
+        state.backdropInset = 9
+        state.backdropAutoBalance = true
+        state.backdropCornerRadius = 18
+        state.backdropShadowStrength = 0.6
+        let saved = state.saveBackdropPreset()
+
+        state.backdropBackground = .none
+        state.backdropPadding = 0
+        state.backdropInset = 0
+        state.backdropAutoBalance = false
+        state.backdropCornerRadius = 0
+        state.backdropShadowStrength = 0
+
+        state.applyBackdropPreset(saved)
+
+        XCTAssertEqual(state.backdropBackground, saved.style.background, "the background comes back")
+        XCTAssertEqual(state.backdropPadding, 48, "so does the padding")
+        XCTAssertEqual(state.backdropInset, 9, "the inset")
+        XCTAssertTrue(state.backdropAutoBalance, "its companion")
+        XCTAssertEqual(state.backdropCornerRadius, 18, "the corners")
+        XCTAssertEqual(state.backdropShadowStrength, 0.6, "and the shadow, which is back on")
+        XCTAssertTrue(state.backdropShadow, "with its switch")
+    }
+
+    /// Two presets saved one after the other are two entries a person can
+    /// tell apart, and neither of them is the stored default.
+    func testSavingPresetsNamesThemByTheirPositionAndKeepsThemPerCapture() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        let first = state.saveBackdropPreset()
+        state.backdropPadding = 20
+        let second = state.saveBackdropPreset()
+
+        XCTAssertEqual(first.name, "Preset 1", "the first one is the first one")
+        XCTAssertEqual(second.name, "Preset 2", "and the next one is not called the same")
+        XCTAssertEqual(state.backdropPresets.count, 2)
+        XCTAssertTrue(
+            PreferencesModel(store: store).capture.backdropPresets.isEmpty,
+            "the editor's presets are this capture's; the stored list is Settings'"
+        )
+    }
+
+    /// Adding a wallpaper picks it right away and adds it once: the same file
+    /// chosen twice is one thumbnail, not two.
+    func testAddingAWallpaperPicksItAndAddsItOnce() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        state.addBackdropWallpaper(path: "/tmp/wall.png")
+        XCTAssertEqual(state.backdropWallpapers, ["/tmp/wall.png"], "the library gained the file")
+        XCTAssertEqual(state.backdropBackground.kind, .wallpaper, "and the tool picked it")
+        XCTAssertEqual(state.backdropBackground.path, "/tmp/wall.png")
+
+        state.addBackdropWallpaper(path: "/tmp/wall.png")
+        XCTAssertEqual(state.backdropWallpapers, ["/tmp/wall.png"], "choosing it again is not a second entry")
+    }
+}

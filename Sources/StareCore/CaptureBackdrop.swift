@@ -22,6 +22,11 @@ public enum CaptureBackdrop {
     /// over that would invert the rounded rectangle and blank the image.
     public static let maxCornerRadius = 64
 
+    /// The largest Inset the reference's dial may ask for, in pixels. It is
+    /// the same budget as the padding: it only moves the capture inside the
+    /// frame, so it has no reason to outgrow it.
+    public static let maxInset = maxPadding
+
     /// The fixed canvas margin reserved to the shadow when it is on. The
     /// shadow has no dial of its own: it is cheap and looks one way.
     static let shadowCanvasMargin = 16
@@ -50,6 +55,20 @@ public enum CaptureBackdrop {
     /// same degrade-don't-break rule as the padding.
     public static func clampedCornerRadius(_ radius: Int) -> Int {
         max(0, min(maxCornerRadius, radius))
+    }
+
+    /// The stored inset clamped into `0...maxInset`, with the same
+    /// degrade-don't-break rule as the padding.
+    public static func clampedInset(_ inset: Int) -> Int {
+        max(0, min(maxInset, inset))
+    }
+
+    /// The Shadow dial clamped into `0...1`. Zero is no shadow at all — no
+    /// canvas margin either — and one is the shadow this backdrop drew
+    /// before the dial existed.
+    public static func clampedShadowStrength(_ strength: Double) -> Double {
+        guard strength.isFinite else { return 0 }
+        return max(0, min(1, strength))
     }
 
     /// The image flattened onto an opaque background, at its own size and
@@ -137,5 +156,223 @@ public enum CaptureBackdrop {
         // the original pixels ride inside the padded region unchanged.
         context.draw(image, in: rect)
         return context.makeImage()
+    }
+
+    // MARK: - The background tool's frame (T4/S2-S5)
+
+    /// Where the capture sits inside the frame a style composes. One
+    /// computation, so the renderer and the editor's live surface cannot
+    /// disagree about the margins — the editor used to assume a symmetric
+    /// margin, which the Inset dial is exactly the thing that breaks.
+    public static func layout(
+        for imageSize: CGSize,
+        style: CaptureBackdropStyle
+    ) -> CaptureBackdropLayout {
+        let style = style.clamped
+        let margin = style.shadowStrength > 0 ? shadowCanvasMargin : 0
+        // Auto-balance is the same inset added above as well: the frame grows
+        // by two insets and the capture stays centred. Without it the inset
+        // goes below only, so the capture sits higher — the reference's dial
+        // and its checkbox, in one rule.
+        let top = style.padding + margin + (style.autoBalance ? style.inset : 0)
+        let bottom = style.padding + margin + style.inset
+        let horizontal = style.padding + margin
+        return CaptureBackdropLayout(
+            canvas: CGSize(
+                width: imageSize.width + CGFloat(2 * horizontal),
+                height: imageSize.height + CGFloat(top + bottom)
+            ),
+            imageRect: CGRect(
+                x: CGFloat(horizontal),
+                y: CGFloat(bottom),
+                width: imageSize.width,
+                height: imageSize.height
+            ),
+            horizontalMargin: horizontal,
+            topMargin: top,
+            bottomMargin: bottom
+        )
+    }
+
+    /// The capture composed into a style: the background the style paints,
+    /// then the capture inside it with the style's padding, inset, corner
+    /// radius and shadow. Nil when the style asks for nothing at all, which
+    /// keeps a preference left alone writing today's bytes.
+    ///
+    /// The wallpaper image is resolved by the caller — StareCore never opens
+    /// a file — and a wallpaper that could not be read paints nothing, so the
+    /// frame keeps the honest transparent margin instead of a wrong picture.
+    public static func composed(
+        _ image: CGImage,
+        style: CaptureBackdropStyle,
+        wallpaper: CGImage? = nil
+    ) -> CGImage? {
+        let style = style.clamped
+        guard style.isActive, image.width > 0, image.height > 0 else { return nil }
+        let layout = layout(for: CGSize(width: image.width, height: image.height), style: style)
+        let width = Int(layout.canvas.width)
+        let height = Int(layout.canvas.height)
+        guard width > 0, height > 0 else { return nil }
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        let painted = paint(style.background, in: canvas, capture: image, wallpaper: wallpaper, context: context)
+        let honestRadius = CGFloat(max(0, min(style.cornerRadius, image.width / 2, image.height / 2)))
+        let path = CGPath(
+            roundedRect: layout.imageRect,
+            cornerWidth: honestRadius,
+            cornerHeight: honestRadius,
+            transform: nil
+        )
+        if style.shadowStrength > 0 {
+            drawShadow(
+                behind: path,
+                over: canvas,
+                overBackground: painted,
+                strength: style.shadowStrength,
+                context: context
+            )
+        }
+        context.addPath(path)
+        context.clip()
+        context.draw(image, in: layout.imageRect)
+        return context.makeImage()
+    }
+
+    /// Paints the style's background over the whole canvas. Answers whether
+    /// it painted anything, which is what the shadow needs to know: with a
+    /// background behind the capture, an opaque fill for the shadow would
+    /// cover it.
+    @discardableResult
+    private static func paint(
+        _ background: CaptureBackdropBackground,
+        in canvas: CGRect,
+        capture: CGImage,
+        wallpaper: CGImage?,
+        context: CGContext
+    ) -> Bool {
+        switch background.kind {
+        case .none:
+            return false
+        case .wallpaper:
+            guard let wallpaper else { return false }
+            drawFilling(wallpaper, in: canvas, context: context)
+            return true
+        case .gradient, .blurred, .plainColour:
+            guard let sample = background.sample else { return false }
+            switch sample.kind {
+            case .gradient(let top, let bottom):
+                guard let gradient = CGGradient(
+                    colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                    colors: [bottom.cgColor, top.cgColor] as CFArray,
+                    locations: [0, 1]
+                ) else { return false }
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: canvas.midX, y: canvas.minY),
+                    end: CGPoint(x: canvas.midX, y: canvas.maxY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+                return true
+            case .colour(let rgb):
+                context.setFillColor(rgb.cgColor)
+                context.fill(canvas)
+                return true
+            case .blurredCapture:
+                guard let small = downscaled(capture, factor: 24) else { return false }
+                context.interpolationQuality = .high
+                drawFilling(small, in: canvas, context: context)
+                return true
+            }
+        }
+    }
+
+    /// Draws the image over the rect the way a wallpaper fills a screen:
+    /// scaled by its larger ratio and centred, so the frame is covered edge
+    /// to edge whatever shape the image has.
+    private static func drawFilling(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        let scale = max(rect.width / CGFloat(image.width), rect.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        let origin = CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+        context.saveGState()
+        context.clip(to: rect)
+        context.draw(image, in: CGRect(origin: origin, size: size))
+        context.restoreGState()
+    }
+
+    /// The image reduced by an integer factor — the first half of the blur
+    /// the Blurred category shows. The second half is the high-quality
+    /// upscale `drawFilling` performs back onto the frame; two passes of the
+    /// same idea are a box blur, and both are pure CoreGraphics with no
+    /// filter and no asset.
+    private static func downscaled(_ image: CGImage, factor: Int) -> CGImage? {
+        let divisor = max(1, factor)
+        let width = max(1, image.width / divisor)
+        let height = max(1, image.height / divisor)
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
+    /// Paints the capture's shadow. Over nothing it fills the shape with the
+    /// base colour, exactly as this backdrop always did. Over a background an
+    /// opaque fill would cover the picture, so the halo is built on its own
+    /// layer and its interior cleared: the capture covers that interior
+    /// anyway, and a capture with rounded corners must not sit on a tinted
+    /// plate.
+    private static func drawShadow(
+        behind path: CGPath,
+        over canvas: CGRect,
+        overBackground: Bool,
+        strength: Double,
+        context: CGContext
+    ) {
+        let alpha = CGFloat(shadowAlpha) * CGFloat(strength)
+        let colour = CGColor(red: 0, green: 0, blue: 0, alpha: alpha)
+        guard overBackground else {
+            context.saveGState()
+            context.setShadow(offset: shadowOffset, blur: shadowBlur, color: colour)
+            context.addPath(path)
+            context.setFillColor(baseColour)
+            context.fillPath()
+            context.restoreGState()
+            return
+        }
+        let width = Int(canvas.width)
+        let height = Int(canvas.height)
+        guard width > 0, height > 0, let scratch = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        scratch.setShadow(offset: shadowOffset, blur: shadowBlur, color: colour)
+        scratch.addPath(path)
+        scratch.setFillColor(baseColour)
+        scratch.fillPath()
+        scratch.setBlendMode(.clear)
+        scratch.addPath(path)
+        scratch.fillPath()
+        guard let halo = scratch.makeImage() else { return }
+        context.draw(halo, in: canvas)
     }
 }

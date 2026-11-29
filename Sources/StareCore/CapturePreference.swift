@@ -217,6 +217,68 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// Whether the save carries the fixed shadow behind the capture.
     public var backdropShadow: Bool
 
+    /// The background the backdrop tool paints (T4/S1): the reference's
+    /// Gradients, Wallpapers, Blurred and Plain colour categories, or None.
+    /// Stored as its one token, so a category a newer build knows and this
+    /// one does not reads as None instead of painting a wrong picture.
+    public var backdropBackground: CaptureBackdropBackground
+
+    /// The reference's Inset dial, in pixels, clamped on every path.
+    public var backdropInset: Int {
+        didSet { backdropInset = CaptureBackdrop.clampedInset(backdropInset) }
+    }
+
+    /// The reference's Auto-balance checkbox, the one companion the Inset
+    /// dial has.
+    public var backdropAutoBalance: Bool
+
+    /// The reference's Shadow dial, `0...1`, clamped on every path.
+    /// `backdropShadow` stays the switch — it is the field a preference
+    /// written before this dial carries, and an old blob's shadow must not
+    /// disappear — while the dial only decides how strong the shadow it
+    /// turns on is. One is the shadow this backdrop always drew.
+    public var backdropShadowStrength: Double {
+        didSet { backdropShadowStrength = CaptureBackdrop.clampedShadowStrength(backdropShadowStrength) }
+    }
+
+    /// The user's own images for the reference's Wallpapers category, in the
+    /// order the panel draws them. Trimmed and deduplicated on every write.
+    public var backdropWallpapers: [String] {
+        didSet { backdropWallpapers = Self.sanitisedWallpapers(backdropWallpapers) }
+    }
+
+    /// The saved presets the panel's `Presets…` row lists. Each one is a name
+    /// and the whole style it restores.
+    public var backdropPresets: [CaptureBackdropPreset]
+
+    /// The whole backdrop as one value, built here and nowhere else, so
+    /// Settings and the editor cannot drift: the stored shadow switch gates
+    /// the dial, and an off switch composes no shadow whatever the dial says.
+    /// The wallpaper list as the panel can draw it: no blanks, no duplicates
+    /// and no stray whitespace, in the order it was given. Idempotent, so the
+    /// `didSet` clamp converges instead of recursing.
+    static func sanitisedWallpapers(_ paths: [String]) -> [String] {
+        var seen = Set<String>()
+        var kept: [String] = []
+        for path in paths {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            kept.append(trimmed)
+        }
+        return kept
+    }
+
+    public var backdropStyle: CaptureBackdropStyle {
+        CaptureBackdropStyle(
+            background: backdropBackground,
+            padding: backdropPadding,
+            inset: backdropInset,
+            autoBalance: backdropAutoBalance,
+            cornerRadius: backdropCornerRadius,
+            shadowStrength: backdropShadow ? backdropShadowStrength : 0
+        )
+    }
+
     /// Area drag chrome (S1/S2), appended last like every other generational
     /// field: whether the `⇧S` drag's magnifier loupe paints over the frozen
     /// frame. Default ON — a user who dislikes it turns it off; nobody has to
@@ -253,6 +315,12 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         backdropPadding: Int = 0,
         backdropCornerRadius: Int = 0,
         backdropShadow: Bool = false,
+        backdropBackground: CaptureBackdropBackground = .none,
+        backdropInset: Int = 0,
+        backdropAutoBalance: Bool = false,
+        backdropShadowStrength: Double = 1,
+        backdropWallpapers: [String] = [],
+        backdropPresets: [CaptureBackdropPreset] = [],
         showAreaLoupe: Bool = true,
         showAreaGuides: Bool = true
     ) {
@@ -265,6 +333,12 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropPadding = CaptureBackdrop.clampedPadding(backdropPadding)
         self.backdropCornerRadius = CaptureBackdrop.clampedCornerRadius(backdropCornerRadius)
         self.backdropShadow = backdropShadow
+        self.backdropBackground = backdropBackground
+        self.backdropInset = CaptureBackdrop.clampedInset(backdropInset)
+        self.backdropAutoBalance = backdropAutoBalance
+        self.backdropShadowStrength = CaptureBackdrop.clampedShadowStrength(backdropShadowStrength)
+        self.backdropWallpapers = Self.sanitisedWallpapers(backdropWallpapers)
+        self.backdropPresets = backdropPresets
         self.showAreaLoupe = showAreaLoupe
         self.showAreaGuides = showAreaGuides
     }
@@ -283,6 +357,12 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         try container.encode(backdropPadding, forKey: .backdropPadding)
         try container.encode(backdropCornerRadius, forKey: .backdropCornerRadius)
         try container.encode(backdropShadow, forKey: .backdropShadow)
+        try container.encode(backdropBackground, forKey: .backdropBackground)
+        try container.encode(backdropInset, forKey: .backdropInset)
+        try container.encode(backdropAutoBalance, forKey: .backdropAutoBalance)
+        try container.encode(backdropShadowStrength, forKey: .backdropShadowStrength)
+        try container.encode(backdropWallpapers, forKey: .backdropWallpapers)
+        try container.encode(backdropPresets, forKey: .backdropPresets)
         try container.encode(showAreaLoupe, forKey: .showAreaLoupe)
         try container.encode(showAreaGuides, forKey: .showAreaGuides)
     }
@@ -300,8 +380,12 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // may still migrate.
         case version
         // The backdrop sits after the template (T11/S18), appended all the
-        // same.
+        // same. The background tool's own fields (T4/S1) are appended after
+        // the first three, so a blob written before the tool decodes with
+        // them at their off values.
         case backdropPadding, backdropCornerRadius, backdropShadow
+        case backdropBackground, backdropInset, backdropAutoBalance
+        case backdropShadowStrength, backdropWallpapers, backdropPresets
         // The drag's chrome switches (S1/S2) sit after the backdrop, appended
         // all the same — an older blob decodes with both at their ON default.
         case showAreaLoupe, showAreaGuides
@@ -342,6 +426,21 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         let rawBackdropCornerRadius = try? container.decode(Int.self, forKey: .backdropCornerRadius)
         self.backdropCornerRadius = CaptureBackdrop.clampedCornerRadius(rawBackdropCornerRadius ?? 0)
         self.backdropShadow = (try? container.decode(Bool.self, forKey: .backdropShadow)) ?? false
+        self.backdropBackground =
+            (try? container.decode(CaptureBackdropBackground.self, forKey: .backdropBackground)) ?? .none
+        let rawBackdropInset = try? container.decode(Int.self, forKey: .backdropInset)
+        self.backdropInset = CaptureBackdrop.clampedInset(rawBackdropInset ?? 0)
+        self.backdropAutoBalance = (try? container.decode(Bool.self, forKey: .backdropAutoBalance)) ?? false
+        // One is the shadow this backdrop always drew, so an old blob's
+        // stored shadow keeps its pixels; the dial only moves once a build
+        // that has it writes one.
+        let rawShadowStrength = try? container.decode(Double.self, forKey: .backdropShadowStrength)
+        self.backdropShadowStrength = CaptureBackdrop.clampedShadowStrength(rawShadowStrength ?? 1)
+        self.backdropWallpapers = Self.sanitisedWallpapers(
+            (try? container.decode([String].self, forKey: .backdropWallpapers)) ?? []
+        )
+        self.backdropPresets =
+            (try? container.decode([CaptureBackdropPreset].self, forKey: .backdropPresets)) ?? []
         self.showAreaLoupe = (try? container.decode(Bool.self, forKey: .showAreaLoupe)) ?? true
         self.showAreaGuides = (try? container.decode(Bool.self, forKey: .showAreaGuides)) ?? true
     }

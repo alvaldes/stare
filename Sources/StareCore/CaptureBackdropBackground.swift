@@ -1,0 +1,373 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+/// The background the editor's backdrop tool paints behind a capture
+/// (T4/S2-S5): the reference's four categories — Gradients, Wallpapers,
+/// Blurred, Plain colour — plus the `None` the panel offers above them, as
+/// one value small enough to store in a preference and to hand to the
+/// renderer.
+///
+/// The value is a token, not a blob: `none`, `gradient:3`, `colour:7`,
+/// `blurred:1`, `wallpaper:/a/b.png`. A token this build does not know
+/// decodes to `none`, so a preference written by a newer build paints no
+/// background instead of the wrong one.
+public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
+    /// The reference's category list, in the order its panel shows them.
+    public enum Kind: String, CaseIterable, Sendable, Codable {
+        case none
+        case gradient
+        case wallpaper
+        case blurred
+        case plainColour
+    }
+
+    public var kind: Kind
+    /// The sample's position inside its category. Ignored by `none` and
+    /// `wallpaper`, which have no library of their own.
+    public var index: Int
+    /// The wallpaper image's path. Only `wallpaper` reads it.
+    public var path: String
+
+    public init(kind: Kind = .none, index: Int = 0, path: String = "") {
+        self.kind = kind
+        self.index = max(0, index)
+        self.path = path
+    }
+
+    /// The `None` the panel puts above every category: draws no background,
+    /// which is the backdrop exactly as it was before this feature.
+    public static let none = CaptureBackdropBackground()
+
+    public var isNone: Bool { kind == .none }
+
+    /// The category's samples, resolved once so the panel's grid and the
+    /// renderer read the same list. Empty for `none` and for `wallpaper`,
+    /// whose samples are the user's own images.
+    public var samples: [CaptureBackdropLibrary.Fill] {
+        CaptureBackdropLibrary.fills(for: kind)
+    }
+
+    /// The fill this value paints, or nil when it paints none.
+    public var sample: CaptureBackdropLibrary.Fill? {
+        CaptureBackdropLibrary.sample(self)
+    }
+
+    /// How the panels name this value in a list: the category and the
+    /// sample's position for the library samples, the file's own name for a
+    /// wallpaper, and the reference's own word for its `None`. One spelling
+    /// for both surfaces, so a stored default and the editor's tool never
+    /// call the same sample two different things.
+    public var displayName: String {
+        switch kind {
+        case .none: return "None"
+        case .gradient: return "Gradient \(index + 1)"
+        case .blurred: return "Blurred \(index + 1)"
+        case .plainColour: return "Colour \(index + 1)"
+        case .wallpaper: return (path as NSString).lastPathComponent
+        }
+    }
+}
+
+extension CaptureBackdropBackground: Codable {
+    /// The stored spelling of the whole value: one token.
+    public var token: String {
+        switch kind {
+        case .none: return "none"
+        case .wallpaper: return "wallpaper:\(path)"
+        case .plainColour: return "colour:\(index)"
+        case .gradient, .blurred: return "\(kind.rawValue):\(index)"
+        }
+    }
+
+    /// Reads a stored token, degrading to `none` for anything this build does
+    /// not know — an unknown category, a missing index, a malformed path — so
+    /// an old build reading a new preference never paints a wrong picture.
+    public init(token: String) {
+        let parts = token.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        let head = parts.first.map(String.init) ?? "none"
+        let tail = parts.count > 1 ? String(parts[1]) : ""
+        switch head {
+        case "gradient":
+            self.init(kind: .gradient, index: Int(tail) ?? 0)
+        case "blurred":
+            self.init(kind: .blurred, index: Int(tail) ?? 0)
+        case "colour", "plainColour":
+            self.init(kind: .plainColour, index: Int(tail) ?? 0)
+        case "wallpaper":
+            self.init(kind: tail.isEmpty ? .none : .wallpaper, path: tail)
+        default:
+            self.init()
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try? decoder.singleValueContainer()
+        self.init(token: (try? container?.decode(String.self)) ?? "none")
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(token)
+    }
+}
+
+/// The samples the backdrop panel draws and the renderer paints (T4/S2).
+/// Pure CoreGraphics values with no assets behind them: the repository has
+/// no bundled-resource channel, and gradients, colours and a blur of the
+/// capture itself need none. Wallpapers are the user's own images, so their
+/// "library" is the list of paths the preference carries, not this one.
+public enum CaptureBackdropLibrary {
+    /// A colour as three components in `0...1`, so a sample is a value a
+    /// test can compare and a context can paint without an asset.
+    public struct RGB: Equatable, Sendable {
+        public var red: Double
+        public var green: Double
+        public var blue: Double
+
+        public init(red: Double, green: Double, blue: Double) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+        }
+
+        public static let white = RGB(red: 1, green: 1, blue: 1)
+        /// The reference's third Blurred sample: a light grey, not white.
+        public static let lightGrey = RGB(red: 0.93, green: 0.93, blue: 0.93)
+
+        /// Painted in sRGB explicitly, not in the generic space the bare
+        /// initialiser picks: inside an sRGB context the two differ by more
+        /// than rounding, and a sample must paint the colour it publishes.
+        public var cgColor: CGColor {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                let colour = CGColor(colorSpace: space, components: [red, green, blue, 1])
+            else {
+                return CGColor(red: red, green: green, blue: blue, alpha: 1)
+            }
+            return colour
+        }
+    }
+
+    /// One sample of one category: what to paint, nothing else.
+    public struct Fill: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable {
+            case gradient(top: RGB, bottom: RGB)
+            case colour(RGB)
+            /// The capture the backdrop is composed around, blurred: the
+            /// reference's first Blurred sample, which is why the panel can
+            /// show it before a capture is even chosen.
+            case blurredCapture
+        }
+
+        public var kind: Kind
+
+        public init(_ kind: Kind) {
+            self.kind = kind
+        }
+    }
+
+    /// The reference's Gradients grid: five columns, four rows.
+    public static let gradients: [Fill] = [
+        Fill(.gradient(top: RGB(red: 0.16, green: 0.16, blue: 0.20), bottom: RGB(red: 0.05, green: 0.05, blue: 0.08))),
+        Fill(.gradient(top: RGB(red: 0.28, green: 0.32, blue: 0.62), bottom: RGB(red: 0.72, green: 0.36, blue: 0.66))),
+        Fill(.gradient(top: RGB(red: 0.10, green: 0.42, blue: 0.58), bottom: RGB(red: 0.05, green: 0.12, blue: 0.28))),
+        Fill(.gradient(top: RGB(red: 0.10, green: 0.68, blue: 0.60), bottom: RGB(red: 0.05, green: 0.30, blue: 0.42))),
+        Fill(.gradient(top: RGB(red: 0.96, green: 0.36, blue: 0.42), bottom: RGB(red: 0.62, green: 0.13, blue: 0.34))),
+        Fill(.gradient(top: RGB(red: 0.42, green: 0.30, blue: 0.78), bottom: RGB(red: 0.16, green: 0.10, blue: 0.42))),
+        Fill(.gradient(top: RGB(red: 0.92, green: 0.92, blue: 0.95), bottom: RGB(red: 0.70, green: 0.74, blue: 0.86))),
+        Fill(.gradient(top: RGB(red: 0.98, green: 0.82, blue: 0.62), bottom: RGB(red: 0.88, green: 0.52, blue: 0.42))),
+        Fill(.gradient(top: RGB(red: 0.38, green: 0.62, blue: 0.98), bottom: RGB(red: 0.28, green: 0.20, blue: 0.62))),
+        Fill(.gradient(top: RGB(red: 0.14, green: 0.14, blue: 0.24), bottom: RGB(red: 0.36, green: 0.16, blue: 0.40))),
+        Fill(.gradient(top: RGB(red: 0.28, green: 0.42, blue: 0.72), bottom: RGB(red: 0.58, green: 0.76, blue: 0.94))),
+        Fill(.gradient(top: RGB(red: 0.96, green: 0.58, blue: 0.28), bottom: RGB(red: 0.86, green: 0.22, blue: 0.34))),
+        Fill(.gradient(top: RGB(red: 0.10, green: 0.20, blue: 0.32), bottom: RGB(red: 0.35, green: 0.60, blue: 0.70))),
+        Fill(.gradient(top: RGB(red: 0.52, green: 0.86, blue: 0.72), bottom: RGB(red: 0.16, green: 0.44, blue: 0.48))),
+        Fill(.gradient(top: RGB(red: 0.86, green: 0.30, blue: 0.50), bottom: RGB(red: 0.36, green: 0.08, blue: 0.32))),
+        Fill(.gradient(top: RGB(red: 0.98, green: 0.94, blue: 0.86), bottom: RGB(red: 0.92, green: 0.74, blue: 0.62))),
+        Fill(.gradient(top: RGB(red: 0.22, green: 0.24, blue: 0.30), bottom: RGB(red: 0.08, green: 0.09, blue: 0.12))),
+        Fill(.gradient(top: RGB(red: 0.66, green: 0.42, blue: 0.96), bottom: RGB(red: 0.28, green: 0.72, blue: 0.90))),
+        Fill(.gradient(top: RGB(red: 0.98, green: 0.72, blue: 0.78), bottom: RGB(red: 0.62, green: 0.40, blue: 0.86))),
+        Fill(.gradient(top: RGB(red: 0.16, green: 0.56, blue: 0.38), bottom: RGB(red: 0.06, green: 0.24, blue: 0.22))),
+    ]
+
+    /// The reference's Plain color grid: two rows of ten.
+    public static let plainColours: [Fill] = [
+        Fill(.colour(RGB(red: 0, green: 0, blue: 0))),
+        Fill(.colour(.white)),
+        Fill(.colour(RGB(red: 1, green: 0, blue: 0))),
+        Fill(.colour(RGB(red: 1, green: 0.55, blue: 0.16))),
+        Fill(.colour(RGB(red: 1, green: 0.78, blue: 0.20))),
+        Fill(.colour(RGB(red: 1, green: 0.94, blue: 0.24))),
+        Fill(.colour(RGB(red: 0.62, green: 0.88, blue: 0.24))),
+        Fill(.colour(RGB(red: 0.20, green: 0.72, blue: 0.38))),
+        Fill(.colour(RGB(red: 0.10, green: 0.72, blue: 0.66))),
+        Fill(.colour(RGB(red: 0.16, green: 0.52, blue: 0.94))),
+        Fill(.colour(RGB(red: 0.28, green: 0.32, blue: 0.72))),
+        Fill(.colour(RGB(red: 0.60, green: 0.36, blue: 0.94))),
+        Fill(.colour(RGB(red: 0.44, green: 0.20, blue: 0.72))),
+        Fill(.colour(RGB(red: 0.86, green: 0.24, blue: 0.72))),
+        Fill(.colour(RGB(red: 0.96, green: 0.62, blue: 0.72))),
+        Fill(.colour(RGB(red: 0.84, green: 0.82, blue: 0.78))),
+        Fill(.colour(RGB(red: 0.60, green: 0.60, blue: 0.62))),
+        Fill(.colour(RGB(red: 0.88, green: 0.88, blue: 0.90))),
+        Fill(.colour(RGB(red: 0.36, green: 0.40, blue: 0.46))),
+        Fill(.colour(RGB(red: 0.16, green: 0.17, blue: 0.20))),
+    ]
+
+    /// The reference's Blurred row: the capture itself, then white, then a
+    /// light grey.
+    public static let blurred: [Fill] = [
+        Fill(.blurredCapture),
+        Fill(.colour(.white)),
+        Fill(.colour(.lightGrey)),
+    ]
+
+    /// The category's samples in the order its grid draws them.
+    public static func fills(for kind: CaptureBackdropBackground.Kind) -> [Fill] {
+        switch kind {
+        case .gradient: return gradients
+        case .plainColour: return plainColours
+        case .blurred: return blurred
+        case .none, .wallpaper: return []
+        }
+    }
+
+    /// The fill a value paints, or nil when the category has no library or
+    /// the index is out of range — an index from a newer build paints
+    /// nothing rather than a sample nobody chose.
+    public static func sample(_ background: CaptureBackdropBackground) -> Fill? {
+        let fills = fills(for: background.kind)
+        guard fills.indices.contains(background.index) else { return nil }
+        return fills[background.index]
+    }
+}
+
+/// Everything the backdrop tool sets for one capture (T4/S1-S6): the
+/// background it paints, the reference's Padding and Inset dials with its
+/// Auto-balance checkbox, the Corner radius, and the Shadow dial.
+///
+/// Every value has an "off" and the off values compose nothing at all, which
+/// is what keeps a preference nobody touched writing today's bytes.
+public struct CaptureBackdropStyle: Equatable, Sendable {
+    public var background: CaptureBackdropBackground
+    /// The margin between the capture and the frame's edge, in pixels.
+    public var padding: Int
+    /// Extra room the reference's Inset dial asks for, in pixels. Without
+    /// Auto-balance it goes below the capture, so the capture sits higher in
+    /// the frame; with it the same amount goes above and below.
+    public var inset: Int
+    public var autoBalance: Bool
+    /// The capture's corner radius, in pixels.
+    public var cornerRadius: Int
+    /// The reference's Shadow dial, `0...1`. Zero is no shadow and the
+    /// canvas reserves no room for one; one is exactly the shadow this
+    /// backdrop drew before the dial existed.
+    public var shadowStrength: Double
+
+    public init(
+        background: CaptureBackdropBackground = .none,
+        padding: Int = 0,
+        inset: Int = 0,
+        autoBalance: Bool = false,
+        cornerRadius: Int = 0,
+        shadowStrength: Double = 0
+    ) {
+        self.background = background
+        self.padding = padding
+        self.inset = inset
+        self.autoBalance = autoBalance
+        self.cornerRadius = cornerRadius
+        self.shadowStrength = shadowStrength
+    }
+
+    /// Whether this style composes anything: a background to paint, or any
+    /// dial off its rest. The editor's save path asks this to know whether
+    /// the JPEG flatten applies.
+    public var isActive: Bool {
+        !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0 || shadowStrength > 0
+    }
+
+    /// The same style with every dial inside its range, the way the
+    /// preference stores it: a silly value degrades to the nearest honest
+    /// one and never blanks the canvas or grows it enormous.
+    public var clamped: CaptureBackdropStyle {
+        CaptureBackdropStyle(
+            background: background,
+            padding: CaptureBackdrop.clampedPadding(padding),
+            inset: CaptureBackdrop.clampedInset(inset),
+            autoBalance: autoBalance,
+            cornerRadius: CaptureBackdrop.clampedCornerRadius(cornerRadius),
+            shadowStrength: CaptureBackdrop.clampedShadowStrength(shadowStrength)
+        )
+    }
+}
+
+extension CaptureBackdropStyle: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case background, padding, inset, autoBalance, cornerRadius, shadowStrength
+    }
+
+    /// Lenient on every field, like the preference that stores styles: a
+    /// missing or unreadable dial falls back to its off value instead of
+    /// dropping the whole preset.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let style = CaptureBackdropStyle(
+            background: (try? container.decodeIfPresent(CaptureBackdropBackground.self, forKey: .background)) ?? .none,
+            padding: (try? container.decodeIfPresent(Int.self, forKey: .padding)) ?? 0,
+            inset: (try? container.decodeIfPresent(Int.self, forKey: .inset)) ?? 0,
+            autoBalance: (try? container.decodeIfPresent(Bool.self, forKey: .autoBalance)) ?? false,
+            cornerRadius: (try? container.decodeIfPresent(Int.self, forKey: .cornerRadius)) ?? 0,
+            shadowStrength: (try? container.decodeIfPresent(Double.self, forKey: .shadowStrength)) ?? 0
+        )
+        self = style.clamped
+    }
+}
+
+/// Where the capture sits inside the frame the backdrop composes (T4/S4).
+/// One place computes this, so the renderer and the editor's live surface
+/// cannot disagree about the margins.
+public struct CaptureBackdropLayout: Equatable, Sendable {
+    public var canvas: CGSize
+    /// The capture's rect in the canvas' own coordinates, origin bottom-left
+    /// as CoreGraphics draws.
+    public var imageRect: CGRect
+    /// The side margin, even on both sides.
+    public var horizontalMargin: Int
+    public var topMargin: Int
+    public var bottomMargin: Int
+
+    /// The smaller of the two vertical margins — what a caller means when it
+    /// asks for "the margin" without caring which side is taller.
+    public var verticalMargin: Int { min(topMargin, bottomMargin) }
+}
+
+/// A saved background combination the panel's `Presets…` row lists (T4/S2):
+/// a name a person recognises and the whole style it restores. Applying one
+/// writes every dial of the style, which is the point — a preset that moved
+/// only some of them would not be the look it was saved from.
+public struct CaptureBackdropPreset: Equatable, Sendable, Codable {
+    public var name: String
+    public var style: CaptureBackdropStyle
+
+    public init(name: String, style: CaptureBackdropStyle) {
+        self.name = name
+        self.style = style
+    }
+}
+
+/// Reads a wallpaper off disk as a `CGImage` (T4/S2). StareCore never opens a
+/// window and never touches AppKit, so the file is read through ImageIO and
+/// anything that is not an image answers nothing — which is the contract the
+/// renderer wants: an unreadable wallpaper paints nothing at all.
+public enum CaptureBackdropImage {
+    public static func load(path: String) -> CGImage? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            CGImageSourceGetCount(source) > 0
+        else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+}
