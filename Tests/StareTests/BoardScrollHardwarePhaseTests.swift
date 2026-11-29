@@ -48,7 +48,11 @@ final class BoardScrollHardwarePhaseTests: XCTestCase {
             wheel2: 0,
             wheel3: 0
         ) else { return nil }
-        if command { cg.flags = .maskCommand }
+        // The flags are always set EXPLICITLY (same session-keyboard-state
+        // leak as `CaptureEditorZoomTests`): a nil-source scroll event
+        // otherwise inherits the combined keyboard state, so a ⌘ held
+        // anywhere on this machine turns a plain probe into a ⌘ one.
+        cg.flags = command ? .maskCommand : []
         if let scrollPhase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase) }
         if let momentumPhase { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase) }
         return NSEvent(cgEvent: cg)
@@ -67,7 +71,10 @@ final class BoardScrollHardwarePhaseTests: XCTestCase {
                 "the primary screen cannot host the probe"),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = view
-        window.orderFrontRegardless()
+        // The one entry point (test hygiene, S1): parks and registers in the
+        // after-test sweep, so an abort between here and the test's own
+        // `defer` leaves nothing on screen.
+        window.showForTest()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         return (board, view)
     }

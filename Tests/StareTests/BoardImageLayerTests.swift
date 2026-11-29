@@ -148,7 +148,10 @@ final class BoardImageLayerTests: XCTestCase {
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = view
-        window.orderFrontRegardless()
+        // The one entry point (test hygiene, S1): parks the window on the
+        // primary screen — a global-origin frame lands on whichever display
+        // owns the origin — and registers it in the after-test sweep.
+        window.showForTest()
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         return (view, board, window)
     }

@@ -9,6 +9,23 @@ not re-learning. For what Stare does, see the [README](../README.md).
 swift build                 # compile
 swift test                  # unit tests, no GUI needed
 
+`Scripts/tests/serial-test.sh`            # same, exclusively on this machine
+
+**Serial runs for shared machines.** Several sessions on one Mac run this
+suite at once; their test windows land on top of each other, and synthesized
+scroll events whose CGEvent flags inherit the session's keyboard state turn
+each other's "plain scroll" probes into ⌘-scroll ones (the intermittent
+`"8.0") is not equal to ("1.0"` in `CaptureEditorZoomTests`). When more than
+one session runs tests on the same machine, run them through
+`Scripts/tests/serial-test.sh` — it wraps `swift test` in an exclusive
+`flock` on `/tmp/stare-swift-test.lock`, so the second process waits instead
+of fighting:
+
+```sh
+Scripts/tests/serial-test.sh               # exclusive run
+Scripts/tests/serial-test.sh --filter StareTests.CaptureEditorZoomTests
+```
+
 **Reading a `swift test` run.** The suite is two bundles, and a bundle that
 starts and never prints `Test Suite 'StareTests.xctest' passed` DIED mid-run —
 SwiftPM reports the dead process on stderr, interleaved into the middle of the
