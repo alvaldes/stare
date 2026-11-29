@@ -393,3 +393,74 @@ extension CaptureEditorBackdropTests {
     }
 }
 
+// MARK: - Presets and wallpapers (T4/S2-S4)
+
+extension CaptureEditorBackdropTests {
+    /// A preset is its whole style: picking one puts every dial back where it
+    /// was saved, which is the only reason to save one.
+    func testAPresetRestoresEveryDialItStored() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        state.backdropBackground = CaptureBackdropBackground(kind: .gradient, index: 6)
+        state.backdropPadding = 48
+        state.backdropInset = 9
+        state.backdropAutoBalance = true
+        state.backdropCornerRadius = 18
+        state.backdropShadowStrength = 0.6
+        let saved = state.saveBackdropPreset()
+
+        state.backdropBackground = .none
+        state.backdropPadding = 0
+        state.backdropInset = 0
+        state.backdropAutoBalance = false
+        state.backdropCornerRadius = 0
+        state.backdropShadowStrength = 0
+
+        state.applyBackdropPreset(saved)
+
+        XCTAssertEqual(state.backdropBackground, saved.style.background, "the background comes back")
+        XCTAssertEqual(state.backdropPadding, 48, "so does the padding")
+        XCTAssertEqual(state.backdropInset, 9, "the inset")
+        XCTAssertTrue(state.backdropAutoBalance, "its companion")
+        XCTAssertEqual(state.backdropCornerRadius, 18, "the corners")
+        XCTAssertEqual(state.backdropShadowStrength, 0.6, "and the shadow, which is back on")
+        XCTAssertTrue(state.backdropShadow, "with its switch")
+    }
+
+    /// Two presets saved one after the other are two entries a person can
+    /// tell apart, and neither of them is the stored default.
+    func testSavingPresetsNamesThemByTheirPositionAndKeepsThemPerCapture() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        let first = state.saveBackdropPreset()
+        state.backdropPadding = 20
+        let second = state.saveBackdropPreset()
+
+        XCTAssertEqual(first.name, "Preset 1", "the first one is the first one")
+        XCTAssertEqual(second.name, "Preset 2", "and the next one is not called the same")
+        XCTAssertEqual(state.backdropPresets.count, 2)
+        XCTAssertTrue(
+            PreferencesModel(store: store).capture.backdropPresets.isEmpty,
+            "the editor's presets are this capture's; the stored list is Settings'"
+        )
+    }
+
+    /// Adding a wallpaper picks it right away and adds it once: the same file
+    /// chosen twice is one thumbnail, not two.
+    func testAddingAWallpaperPicksItAndAddsItOnce() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+
+        state.addBackdropWallpaper(path: "/tmp/wall.png")
+        XCTAssertEqual(state.backdropWallpapers, ["/tmp/wall.png"], "the library gained the file")
+        XCTAssertEqual(state.backdropBackground.kind, .wallpaper, "and the tool picked it")
+        XCTAssertEqual(state.backdropBackground.path, "/tmp/wall.png")
+
+        state.addBackdropWallpaper(path: "/tmp/wall.png")
+        XCTAssertEqual(state.backdropWallpapers, ["/tmp/wall.png"], "choosing it again is not a second entry")
+    }
+}

@@ -232,6 +232,43 @@ final class EditorState: ObservableObject {
         backdropWallpapers = preference.backdropWallpapers
         backdropPresets = preference.backdropPresets
     }
+    /// Writes every dial a preset stored (T4/S2). All of them, because a
+    /// preset that moved only some of them would not be the look it was saved
+    /// from. The shadow's switch follows its dial: a preset saved without a
+    /// shadow turns the shadow off rather than leaving the old one on.
+    func applyBackdropPreset(_ preset: CaptureBackdropPreset) {
+        let style = preset.style
+        backdropBackground = style.background
+        backdropPadding = style.padding
+        backdropInset = style.inset
+        backdropAutoBalance = style.autoBalance
+        backdropCornerRadius = style.cornerRadius
+        backdropShadowStrength = style.shadowStrength
+        backdropShadow = style.shadowStrength > 0
+    }
+
+    /// Saves what the panel is showing as a new preset, named by its position
+    /// so the list never holds two entries a person cannot tell apart.
+    @discardableResult
+    func saveBackdropPreset() -> CaptureBackdropPreset {
+        let preset = CaptureBackdropPreset(
+            name: "Preset \(backdropPresets.count + 1)",
+            style: backdropStyle
+        )
+        backdropPresets.append(preset)
+        return preset
+    }
+
+    /// Adds a wallpaper to this capture's list once and picks it: the same
+    /// file chosen twice is one thumbnail, not two.
+    func addBackdropWallpaper(path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !backdropWallpapers.contains(trimmed) {
+            backdropWallpapers.append(trimmed)
+        }
+        backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: trimmed)
+    }
     /// Mirror of the pointer highlight diameter, in points.
     @Published var pointerSize: CGFloat {
         didSet { writeIfNotSyncing { $0.pointer.size = Double(pointerSize) } }

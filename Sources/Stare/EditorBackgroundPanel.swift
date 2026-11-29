@@ -1,0 +1,375 @@
+import AppKit
+import SwiftUI
+import StareCore
+import UniformTypeIdentifiers
+
+/// The capture's background tool (T2/S2, T4/S1-S4): the reference's panel,
+/// in the same order — the presets row with its `+`, the full-width `None`,
+/// the four categories with their sample grids and their `Show less` toggle,
+/// then the dials. Everything here edits the PER-CAPTURE values seeded from
+/// the stored default; nothing here writes into the stored preference. The
+/// two lists the panel draws — wallpapers and presets — are seeded from the
+/// stored default too, and stay this capture's for the same reason.
+struct EditorBackgroundControl: View {
+    @ObservedObject var state: EditorState
+    /// The capture, so the Blurred category's first sample is the picture
+    /// being composed rather than a stand-in.
+    var capture: CGImage?
+
+    /// The categories the person folded away. The reference's frames show
+    /// every one of them open, which is the state this starts in.
+    @State private var collapsed: Set<CaptureBackdropBackground.Kind> = []
+
+    private static let panelWidth: CGFloat = 236
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            presetsRow
+            noneButton
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    category(.gradient, title: "Gradients", columns: 5)
+                    category(.wallpaper, title: "Wallpapers", columns: 5)
+                    category(.blurred, title: "Blurred", columns: 3)
+                    category(.plainColour, title: "Plain color", columns: 10)
+                }
+                .padding(.bottom, 2)
+            }
+            .frame(maxHeight: 320)
+            dials
+            Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: Self.panelWidth)
+    }
+
+    // MARK: The presets row and None
+
+    /// The reference's `Presets…` control with its `+`: picking one writes
+    /// every dial it stored, and `+` saves what is on screen as a new one.
+    private var presetsRow: some View {
+        HStack(spacing: 6) {
+            Menu {
+                if state.backdropPresets.isEmpty {
+                    Text("No presets yet")
+                } else {
+                    ForEach(state.backdropPresets.indices, id: \.self) { index in
+                        Button(state.backdropPresets[index].name) {
+                            apply(state.backdropPresets[index])
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Presets…")
+                        .font(.system(size: 11))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .frame(maxWidth: .infinity)
+
+            Button {
+                savePreset()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.borderless)
+            .help("Save the current background as a preset")
+        }
+    }
+
+    /// The reference's full-width `None`: no background at all, which is the
+    /// backdrop exactly as it was before this tool existed.
+    private var noneButton: some View {
+        Button {
+            state.backdropBackground = .none
+        } label: {
+            Text("None")
+                .font(.system(size: 11, weight: .medium))
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .tint(state.backdropBackground.isNone ? .accentColor : nil)
+    }
+
+    // MARK: One category: header, show more/less, and its samples
+
+    private func category(
+        _ kind: CaptureBackdropBackground.Kind,
+        title: String,
+        columns: Int
+    ) -> some View {
+        let fills = CaptureBackdropLibrary.fills(for: kind)
+        let folded = collapsed.contains(kind)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                if !fills.isEmpty {
+                    Button(folded ? "Show more" : "Show less ^") {
+                        if folded {
+                            collapsed.remove(kind)
+                        } else {
+                            collapsed.insert(kind)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                }
+            }
+            if kind == .wallpaper {
+                wallpaperRow
+            } else if !folded {
+                // A folded category keeps its first row, exactly what "Show
+                // more" then unfolds to.
+                let shown = foldedSamples(fills, columns: columns, folded: folded)
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.fixed(swatchSize(columns: columns)), spacing: 5), count: columns),
+                    spacing: 5
+                ) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { index, fill in
+                        sampleButton(fill, index: index, kind: kind)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The samples a category shows: all of them, or its first row when the
+    /// person folded it away.
+    private func foldedSamples(
+        _ fills: [CaptureBackdropLibrary.Fill],
+        columns: Int,
+        folded: Bool
+    ) -> [CaptureBackdropLibrary.Fill] {
+        guard folded else { return fills }
+        return Array(fills.prefix(columns))
+    }
+
+    private func swatchSize(columns: Int) -> CGFloat {
+        let spacing = CGFloat(columns - 1) * 5
+        return max(10, (Self.panelWidth - 28 - spacing) / CGFloat(columns))
+    }
+
+    private func sampleButton(
+        _ fill: CaptureBackdropLibrary.Fill,
+        index: Int,
+        kind: CaptureBackdropBackground.Kind
+    ) -> some View {
+        let selected = state.backdropBackground.kind == kind && state.backdropBackground.index == index
+        return Button {
+            state.backdropBackground = CaptureBackdropBackground(kind: kind, index: index)
+        } label: {
+            SampleSwatch(fill: fill, capture: capture)
+                .frame(height: swatchSize(columns: kind == .gradient ? 5 : kind == .plainColour ? 10 : 3))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(
+                            selected ? Color.accentColor : Color.clear,
+                            lineWidth: selected ? 2 : 0
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .help("\(kind.rawValue) \(index + 1)")
+    }
+
+    /// Wallpapers are the person's own pictures (T4/S2): a thumbnail each,
+    /// then the reference's dashed `+` tile to add one.
+    private var wallpaperRow: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.fixed(swatchSize(columns: 5)), spacing: 5), count: 5),
+            spacing: 5
+        ) {
+            ForEach(Array(state.backdropWallpapers.enumerated()), id: \.offset) { _, path in
+                wallpaperButton(path)
+            }
+            addWallpaperButton
+        }
+    }
+
+    private func wallpaperButton(_ path: String) -> some View {
+        let selected = state.backdropBackground.kind == .wallpaper
+            && state.backdropBackground.path == path
+        return Button {
+            state.backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: path)
+        } label: {
+            Group {
+                if let image = CaptureBackdropImage.load(path: path) {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.secondary.opacity(0.2))
+                }
+            }
+            .frame(height: swatchSize(columns: 5))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: selected ? 2 : 0)
+            )
+        }
+        .buttonStyle(.plain)
+        .help((path as NSString).lastPathComponent)
+    }
+
+    private var addWallpaperButton: some View {
+        Button {
+            addWallpaper()
+        } label: {
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(
+                    Color.secondary.opacity(0.6),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 2])
+                )
+                .overlay(Image(systemName: "plus").font(.system(size: 11)).foregroundStyle(.secondary))
+                .frame(height: swatchSize(columns: 5))
+        }
+        .buttonStyle(.plain)
+        .help("Add a wallpaper")
+    }
+
+    // MARK: The dials
+
+    private var dials: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            labeledDial("Padding", value: intBinding(\.backdropPadding, max: CaptureBackdrop.maxPadding), range: 0...Double(CaptureBackdrop.maxPadding), showsValue: true)
+            HStack(alignment: .bottom, spacing: 10) {
+                labeledDial("Inset", value: intBinding(\.backdropInset, max: CaptureBackdrop.maxInset), range: 0...Double(CaptureBackdrop.maxInset), showsValue: false)
+                    .frame(width: 92)
+                Toggle("Auto-balance", isOn: Binding(
+                    get: { state.backdropAutoBalance },
+                    set: { state.backdropAutoBalance = $0 }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11))
+                Spacer(minLength: 0)
+            }
+            HStack(alignment: .bottom, spacing: 14) {
+                labeledDial("Shadow", value: Binding(
+                    get: { state.backdropShadowStrength },
+                    set: { state.backdropShadowStrength = $0 }
+                ), range: 0...1, showsValue: false)
+                labeledDial("Corners", value: intBinding(\.backdropCornerRadius, max: CaptureBackdrop.maxCornerRadius), range: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false)
+            }
+        }
+    }
+
+    /// One dial exactly as the reference draws it: the name, the value at the
+    /// right when the dial carries one, and the slider under both.
+    private func labeledDial(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        showsValue: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11))
+                if showsValue {
+                    Spacer(minLength: 4)
+                    Text("\(Int(value.wrappedValue.rounded()))")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                }
+            }
+            Slider(value: value, in: range)
+                .controlSize(.mini)
+        }
+    }
+
+    /// An integer dial the model stores as `Int`, driven by the `Double`
+    /// SwiftUI's slider speaks.
+    private func intBinding(
+        _ keyPath: ReferenceWritableKeyPath<EditorState, Int>,
+        max limit: Int
+    ) -> Binding<Double> {
+        Binding(
+            get: { Double(state[keyPath: keyPath]) },
+            set: { state[keyPath: keyPath] = Int($0.rounded()) }
+        )
+    }
+
+    // MARK: Actions
+
+    /// Writes every dial of the preset, which is what it was saved from: a
+    /// preset that moved only some of them would not be the look it names.
+    private func apply(_ preset: CaptureBackdropPreset) {
+        state.applyBackdropPreset(preset)
+    }
+
+    /// Saves what is on screen as a new preset, named by its position so the
+    /// list never holds two entries a person cannot tell apart.
+    private func savePreset() {
+        state.saveBackdropPreset()
+    }
+
+    /// Asks for an image and, once it is readable, adds it to this capture's
+    /// wallpapers and picks it.
+    private func addWallpaper() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Choose a wallpaper for this capture's background"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        state.addBackdropWallpaper(path: url.path)
+    }
+}
+
+/// One sample of the reference's grids: a gradient, a flat colour, or the
+/// capture itself blurred. Drawn, never loaded — the library ships no assets.
+private struct SampleSwatch: View {
+    let fill: CaptureBackdropLibrary.Fill
+    let capture: CGImage?
+
+    var body: some View {
+        Group {
+            switch fill.kind {
+            case .gradient(let top, let bottom):
+                LinearGradient(
+                    colors: [top.color, bottom.color],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            case .colour(let rgb):
+                rgb.color
+            case .blurredCapture:
+                if let capture {
+                    Image(decorative: capture, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: 1.5)
+                } else {
+                    LinearGradient(
+                        colors: [Color.secondary.opacity(0.55), Color.secondary.opacity(0.2)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+    }
+}
+
+private extension CaptureBackdropLibrary.RGB {
+    /// The same colour in SwiftUI's own terms.
+    var color: Color {
+        Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
+    }
+}
+

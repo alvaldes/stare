@@ -313,6 +313,7 @@ final class CaptureEditorContent: NSView {
         chrome = NSHostingView(
             rootView: EditorChrome(
                 state: state,
+                capture: image,
                 onUndo: {},
                 onRedo: {},
                 onClear: {},
@@ -343,6 +344,7 @@ final class CaptureEditorContent: NSView {
     private func rebuildChrome() {
         chrome.rootView = EditorChrome(
             state: state,
+            capture: canvas.image,
             onUndo: { [weak self] in self?.canvas.undo() },
             onRedo: { [weak self] in self?.canvas.redo() },
             onClear: { [weak self] in self?.canvas.clearMarks() },
@@ -573,6 +575,10 @@ final class CaptureEditorContent: NSView {
 /// gripper; the editor window's own traffic light and Escape close it.
 struct EditorChrome: View {
     @ObservedObject var state: EditorState
+    /// The capture being edited, handed to the background tool so its Blurred
+    /// category shows this picture rather than a stand-in. A default, so the
+    /// selftest's render check keeps its call shape.
+    var capture: CGImage? = nil
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onClear: () -> Void
@@ -647,62 +653,8 @@ struct EditorChrome: View {
         chromeToolbar
             .padding(.vertical, 6)
             .popover(isPresented: $showsBackgroundControl, arrowEdge: .bottom) {
-                EditorBackgroundControl(state: state)
+                EditorBackgroundControl(state: state, capture: capture)
             }
-    }
-}
-
-/// The capture's background control (T2/S2): padding, corner radius and the
-/// fixed shadow, the same backdrop knobs Settings' card edits — but they edit
-/// the PER-CAPTURE values here, seeded from the stored default. Nothing here
-/// writes into the stored preference: the choice lives and dies with this
-/// editor window, and Settings keeps only the default (S2).
-private struct EditorBackgroundControl: View {
-    @ObservedObject var state: EditorState
-
-    private func row(_ title: String, _ detail: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Background")
-                .font(.system(size: 13, weight: .semibold))
-            row("Padding", "A transparent margin around the capture, in pixels. 0 keeps it as captured.") {
-                TextField("", value: Binding(
-                    get: { state.backdropPadding },
-                    set: { state.backdropPadding = $0 }
-                ), format: .number)
-                .frame(width: 100)
-            }
-            row("Corner radius", "Rounds the capture's corners. 0 keeps them square.") {
-                TextField("", value: Binding(
-                    get: { state.backdropCornerRadius },
-                    set: { state.backdropCornerRadius = $0 }
-                ), format: .number)
-                .frame(width: 100)
-            }
-            row("Shadow", "Draws a fixed soft shadow behind the capture.") {
-                Toggle("", isOn: Binding(
-                    get: { state.backdropShadow },
-                    set: { state.backdropShadow = $0 }
-                ))
-                .labelsHidden()
-            }
-            Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .frame(width: 300)
     }
 }
 
