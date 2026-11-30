@@ -24,7 +24,6 @@ final class CaptureCard: NSPanel {
         image: CGImage,
         onOpen: @escaping (CGImage) -> Void,
         onDismiss: @escaping () -> Void,
-        onPinRequested: @escaping (CGImage, NSScreen?) -> Void,
         onFloatRequested: @escaping (CGImage, NSScreen?) -> Void,
         onCopy: @escaping (CGImage) -> Void,
         onDownload: @escaping (CGImage) -> Void
@@ -39,10 +38,11 @@ final class CaptureCard: NSPanel {
             onCopy: { onCopy(image) },
             onDownload: { onDownload(image) }
         )
-        // T4/S6: the pin action carries the image and the card's own screen,
-        // resolved where it actually happens — on the card. The same press also
-        // flips the card's own pinned state (S1), so the plate's mark and the
-        // cap follow the pin instead of being a second, silent story.
+        // The pin action flips the card's own pinned state (S1, and R3: the
+        // card's pin is ONLY the pin — pressing it must not also float the
+        // image): the plate's mark and the cap follow the pin instead of being
+        // a second, silent story. The image leaves the card only through the
+        // float button, whose road carries it and the card's own screen.
         cardView = view
         super.init(
             contentRect: CGRect(origin: .zero, size: size),
@@ -75,11 +75,9 @@ final class CaptureCard: NSPanel {
         setContentSize(size)
 
         // Wired after `super.init`: the closure reads the card's own screen, so
-        // it cannot exist before the panel does.
-        view.onPin = { [weak self] in
-            guard let self else { return }
-            onPinRequested(image, self.screen)
-        }
+        // it cannot exist before the panel does. R3: the pin has no outward
+        // road at all — the card's own pinned state is the whole pin press —
+        // so the only wiring the card installs is the float's.
         // B5/S2: the float hands the picture to the same coordinator — the
         // screen is read here, before the card goes — and then takes the card
         // down. The pin's difference is exactly that the card stays.
@@ -115,8 +113,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
 
     /// B5/S2: the card's six commands, each with its own identifier — copy,
     /// edit, download down the left column, pin, float, close down the right.
-    /// The float is the pin's sibling, not a second name for it: the pin keeps
-    /// the card, the float takes it away and leaves the image floating.
+    /// The float is the pin's sibling, not a second name for it (R3): the pin
+    /// keeps the card and takes nothing out, the float floats the capture and
+    /// takes the card away — the two buttons are two different actions.
     static let copyButtonIdentifier = "captureCard.copy"
     static let editButtonIdentifier = "captureCard.edit"
     static let downloadButtonIdentifier = "captureCard.download"
@@ -314,9 +313,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
         closeButton.frame = CGRect(x: right, y: bottom, width: side, height: side)
     }
 
-    /// T4/S6: what the pin target does beyond its own state — the owner floats
-    /// the captured image as a window of its own from here, and the card stays.
-    var onPin: (() -> Void)?
+    /// R3: the pin target does nothing beyond the card's own state. The pin
+    /// and the float are two different actions ("when pin is pressed it
+    /// should not also take out float..."), so the pin does not reach the
+    /// coordinator any more — the float's road is the only one that does.
 
     /// B5/S2: the float's own road, beside the pin rather than on it. The card
     /// hands the picture over and the panel takes the card away, which is the
@@ -325,7 +325,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
 
     @objc private func togglePin() {
         isPinned.toggle()
-        onPin?()
     }
 
     @objc private func floatTapped() {
@@ -640,11 +639,9 @@ enum CaptureCardLayout {
 /// keeps every pinned one exactly where it is (S1).
 final class CaptureCardController {
     var onOpen: ((CGImage) -> Void)?
-    /// T4/S6: arrives with the image the card shows and the screen the card
-    /// lives on, so the floating window lands near what the user pinned.
-    var onPin: ((CGImage, NSScreen?) -> Void)?
-    /// B5/S2: the float's own path — the same image and the card's screen, on
-    /// the road the pin already uses, but the card is gone by then.
+    /// B5/S2: the float's own path — the same image and the card's screen. R3
+    /// made it the ONLY road to a floating image: the card's pin button does
+    /// not reach this coordinator any more, it keeps the card instead.
     var onFloat: ((CGImage, NSScreen?) -> Void)?
     /// The card's copy and download (C3/S4, B5/S2), routing through the
     /// overlay: the pasteboard write and the file write the capture tail
@@ -673,7 +670,6 @@ final class CaptureCardController {
             image: image,
             onOpen: { [weak self] image in self?.onOpen?(image) },
             onDismiss: { [weak self] in self?.dismiss(card) },
-            onPinRequested: { [weak self] image, screen in self?.onPin?(image, screen) },
             onFloatRequested: { [weak self] image, screen in self?.onFloat?(image, screen) },
             onCopy: { [weak self] image in self?.onCopy?(image) },
             onDownload: { [weak self] image in self?.onDownload?(image) }

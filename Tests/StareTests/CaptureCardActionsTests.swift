@@ -385,11 +385,16 @@ final class CaptureCardActionsTests: XCTestCase {
 
     // MARK: - Pin: the corner pin's own path
 
-    func testThePinControlFixesAndFreesTheCardTheWayThePinAlwaysDid() throws {
+    // R3: "el pin de la capture card es independite del de float por eso se
+    // pusieron los 2 btnes, cuando se presione pin no debe sacar tambien float
+    // solo pinerar..." The pin keeps doing what it always did to the card —
+    // fix and free it — and nothing else: no floating image from its press,
+    // because the card's two right-column buttons are two different actions.
+    func testThePinControlFixesAndFreesTheCardAndNeverFloatsIt() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let cards = CaptureCardController()
-        var pinned: [(image: CGImage, screen: NSScreen?)] = []
-        cards.onPin = { image, screen in pinned.append((image, screen)) }
+        var floated = 0
+        cards.onFloat = { _, _ in floated += 1 }
         let image = solid(120, 90)
         cards.show(image, on: try XCTUnwrap(NSScreen.screens.first))
         let card = try XCTUnwrap(cards.openCards.first)
@@ -401,11 +406,12 @@ final class CaptureCardActionsTests: XCTestCase {
 
         pin.performClick(nil)
         XCTAssertTrue(cardView.isPinned, "the pin fixes the card")
-        XCTAssertEqual(pinned.count, 1, "the pin floats the image through its one path")
-        XCTAssertTrue(pinned[0].image === image, "the pin floats the card's capture")
+        XCTAssertEqual(cards.openCards.count, 1, "the card stays exactly where it was")
+        XCTAssertEqual(floated, 0, "the pin never floats: that is the float button's press")
 
         pin.performClick(nil)
         XCTAssertFalse(cardView.isPinned, "the pin releases the card again")
+        XCTAssertEqual(floated, 0, "still no float from a pin press")
     }
 
     // MARK: - Discard: the close's own path

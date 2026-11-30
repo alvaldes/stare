@@ -782,12 +782,8 @@ final class OverlayController {
         history.onReopen = { [weak self] entry in
             self?.openCaptureEditor(entry.image)
         }
-        // The card's pin button (T4/S6): floats the image on the screen the
-        // card itself lives on, through the shared coordinator the global
-        // shortcut and the menu item also use.
-        cards.onPin = { [weak self] image, screen in
-            self?.pinImage(image, on: screen)
-        }
+        // R3: the card's pin button has no route out — it pins the card and
+        // nothing else, so the controller does not install a pin road at all.
         // The card's copy control (C3/S4): the capture tail's ONE pasteboard
         // write — the same `copy(_:to:)` the delivery, the history pick and
         // the write-failure fallback answer. The card carries no writer of
