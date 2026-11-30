@@ -322,4 +322,74 @@ final class HotkeyBindingsTests: XCTestCase {
         XCTAssertEqual(decoded[.drawOverlay], HotkeyAction.drawOverlay.defaultBinding)
         XCTAssertEqual(HotkeyAction.allCases.map { decoded[$0] }, HotkeyAction.allCases.map { $0.defaultBinding })
     }
+
+    // MARK: An ordinary, macOS-owned binding (v0.8 R8)
+
+    func testCommandShiftThreeBindsAsAnOrdinaryCaptureAreaShortcut() {
+        // R8: "al intentar poner cmd+shift+3 como shortcut para captura de
+        // area no me deja" — the app accepts it like any other binding and
+        // leaves the decision to the human, never refusing a combination on
+        // macOS's behalf.
+        var bindings = HotkeyBindings.standard
+        let commandShiftThree = HotkeyBinding(key: .three, modifiers: [.command, .shift])
+        XCTAssertTrue(bindings.assigning(commandShiftThree, to: .captureArea).isOk)
+        XCTAssertEqual(bindings[.captureArea], commandShiftThree)
+        // The map stays complete and conflict-free afterwards.
+        XCTAssertEqual(bindings.conflictingAction(for: commandShiftThree), .captureArea)
+        let values = HotkeyAction.allCases.map { bindings[$0] }
+        XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)
+    }
+
+    func testTheAppNamesTheMacOSOwnerOfAReservedBindingAndWhereToFreeIt() {
+        // R8: with the binding accepted, the companion line remembers the
+        // owner that macOS's own shortcut has to be unticked first, and
+        // where. The pure half this layer owns: the location, verbatim, and
+        // the entry, verbatim as macOS names it in that pane — the wording
+        // around them is pinned at the Stare layer beside `displayTitle`.
+        XCTAssertEqual(
+            ReservedMacOSShortcut.settingsPath,
+            "System Settings → Keyboard → Keyboard Shortcuts → Screenshots"
+        )
+        XCTAssertEqual(
+            ReservedMacOSShortcut.owner(for: HotkeyBinding(key: .three, modifiers: [.command, .shift]))?.menuEntry,
+            "Save picture of screen as a file",
+            "the entry is named as macOS names it in the Screenshots pane"
+        )
+        // A combination macOS does not itself answer has no owner.
+        XCTAssertNil(ReservedMacOSShortcut.owner(
+            for: HotkeyBinding(key: .nine, modifiers: [.command, .shift])
+        ))
+        XCTAssertNil(ReservedMacOSShortcut.owner(
+            for: HotkeyBinding(key: .a, modifiers: [.option, .shift])
+        ))
+    }
+
+    func testTheReservedOwnersAreTheScreenshotsPaneEntriesNamedAsMacOSNamesThem() {
+        // Every macOS-owned combination of the Screenshots pane, with the
+        // entry name this very machine's pane reads it under. Only these
+        // combos are owned; ⌘⇧1 and ⌘⇧2 are free, which is why the shipped
+        // defaults work.
+        let expected: [HotkeyBinding: String] = [
+            HotkeyBinding(key: .three, modifiers: [.command, .shift]):
+                "Save picture of screen as a file",
+            HotkeyBinding(key: .three, modifiers: [.control, .command, .shift]):
+                "Copy picture of screen to the clipboard",
+            HotkeyBinding(key: .four, modifiers: [.command, .shift]):
+                "Save picture of selected area as a file",
+            HotkeyBinding(key: .four, modifiers: [.control, .command, .shift]):
+                "Copy picture of selected area to the clipboard",
+            HotkeyBinding(key: .five, modifiers: [.command, .shift]):
+                "Screenshot and recording options",
+        ]
+        for (binding, entry) in expected {
+            XCTAssertEqual(ReservedMacOSShortcut.owner(for: binding)?.menuEntry, entry,
+                           "the combination of \(binding.key.character) and \(binding.modifiers.rawValue) is owned by macOS's “\(entry)”")
+        }
+        XCTAssertNil(ReservedMacOSShortcut.owner(
+            for: HotkeyBinding(key: .one, modifiers: [.command, .shift])
+        ))
+        XCTAssertNil(ReservedMacOSShortcut.owner(
+            for: HotkeyBinding(key: .two, modifiers: [.command, .shift])
+        ))
+    }
 }

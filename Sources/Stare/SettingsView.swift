@@ -1312,16 +1312,28 @@ private struct ToolsPane: View {
 // MARK: - Shortcuts
 
 /// The five global hotkeys (T9/S6, T2a/S2): each row shows its binding and
-/// offers Record. The captured binding goes through `HotkeyBindings.assigning` —
-/// conflicts with another action and modifier-less keys refuse visibly — and
-/// then through the AppDelegate's registration path, which reports a system
-/// rejection (usually another app owning the shortcut) while the previous
-/// binding stays registered.
-private struct ShortcutsPane: View {
+/// offers Record. The recording runs through `ShortcutRecording` (v0.8 R8):
+/// macOS answers its own Screenshots combinations before any app sees the
+/// keystroke, so while a global hotkey records, the reserved combinations
+/// are probed for its length — a press of ⇧⌘3 and friends reaches the
+/// recorder — and an accepted macOS-owned binding carries the line saying
+/// which macOS entry also answers and where that entry is unticked. The
+/// captured binding still goes through `HotkeyBindings.assigning` —
+/// conflicts with another action and modifier-less keys refuse visibly —
+/// and then through the AppDelegate's registration path, which reports a
+/// system rejection (usually another app owning the shortcut) while the
+/// previous binding stays registered — for a reserved binding, with the
+/// place its macOS twin is unticked.
+internal struct ShortcutsPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
-    @State private var recording: HotkeyAction?
-    @State private var notice: String?
+    @StateObject private var recorder: ShortcutRecording
+
+    init(model: PreferencesModel, cardsWidth: CGFloat) {
+        self.model = model
+        self.cardsWidth = cardsWidth
+        _recorder = StateObject(wrappedValue: ShortcutRecording(model: model))
+    }
 
     var body: some View {
         SettingsPane(title: "Shortcuts", subtitle: "The system-wide shortcuts Stare answers to.") {
@@ -1332,17 +1344,17 @@ private struct ShortcutsPane: View {
                         detail: detail(for: action),
                         content: HStack(spacing: 10) {
                             KeyBadge(title: model.hotkeys[action].displayTitle)
-                            Button(recording == action ? "Recording…" : "Record") {
-                                startRecording(action)
+                            Button(recorder.recording == action ? "Recording…" : "Record") {
+                                recorder.start(action)
                             }
-                            .disabled(recording != nil && recording != action)
+                            .disabled(recorder.recording != nil && recorder.recording != action)
                         }
                     )
                 }
                 if let rejection = model.hotkeyRejection {
                     RefusalNote(text: rejectionText(rejection))
                 }
-                if let notice {
+                if let notice = recorder.notice {
                     RefusalNote(text: notice)
                 }
                 Text("These shortcuts work in any app, without extra permissions. While recording, press a key together with at least one modifier; esc cancels.")
@@ -1353,52 +1365,30 @@ private struct ShortcutsPane: View {
 
             KeyCaptureField(
                 includesModifiers: true,
-                active: recording != nil,
-                onCapture: { record($0) },
-                onCancel: { recording = nil }
+                active: recorder.recording != nil,
+                onCapture: { recorder.captured($0) },
+                onCancel: { recorder.cancel() }
             )
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
         }
-    }
-
-    private func startRecording(_ action: HotkeyAction) {
-        notice = nil
-        model.hotkeyRejection = nil
-        recording = action
+        // Leaving the pane (or closing Settings) ends any recording, so the
+        // probe's temporary registrations never linger routing presses of
+        // the reserved combinations into a dead recording.
+        .onDisappear { recorder.cancel() }
     }
 
     /// The refusal the registration path reported for this pane's last
     /// attempt: the system refused the binding, the model went back to the
-    /// previous one, and that previous binding is still armed.
-    private func rejectionText(_ rejection: HotkeyRejection) -> String {
-        "Another app owns \(rejection.binding.displayTitle); \(rejection.action.title) kept \(model.hotkeys[rejection.action].displayTitle)."
-    }
-
-    /// Runs the captured binding through the bindings' own assignment, so the
-    /// same validation the registration relies on refuses it here, and a
-    /// refusal leaves the bindings exactly as they were.
-    private func record(_ binding: HotkeyBinding?) {
-        defer { recording = nil }
-        guard let action = recording else { return }
-        guard let binding else {
-            notice = "That key can't be a shortcut."
-            return
+    /// previous one, and that previous binding is still armed. A binding
+    /// macOS itself also answers says where its own twin is unticked as
+    /// well (v0.8 R8): the refusal must never be the only word he gets.
+    func rejectionText(_ rejection: HotkeyRejection) -> String {
+        var text = "Another app owns \(rejection.binding.displayTitle); \(rejection.action.title) kept \(model.hotkeys[rejection.action].displayTitle)."
+        if let owner = ReservedMacOSShortcut.owner(for: rejection.binding) {
+            text += " macOS's own “\(owner.menuEntry)” may be holding the combination — untick it in \(ReservedMacOSShortcut.settingsPath) to free it."
         }
-        guard binding.isValid else {
-            notice = "Add a modifier — a shortcut needs at least one modifier key."
-            return
-        }
-        var bindings = model.hotkeys
-        switch bindings.assigning(binding, to: action) {
-        case .success:
-            model.hotkeys = bindings
-            notice = nil
-        case .failure(.conflict(let holder)):
-            notice = "\(binding.displayTitle) is already used by \(holder.title)."
-        case .failure(.invalidBinding):
-            notice = "A shortcut needs at least one modifier key."
-        }
+        return text
     }
 
     private func detail(for action: HotkeyAction) -> String {

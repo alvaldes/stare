@@ -137,6 +137,58 @@ public struct HotkeyBinding: Codable, Hashable, Sendable {
     }
 }
 
+/// A global key combination macOS itself answers to, before any app sees the
+/// keystroke: the Screenshots pane of Keyboard Shortcuts. The app never
+/// refuses such a binding — the decision belongs to the owner, not to macOS
+/// (v0.8 R8) — it tells which macOS entry holds the same combination, named
+/// exactly as macOS names it, and where that pane lives. These are also the
+/// combinations whose press a focused recorder cannot hear at all, which is
+/// why a binding of theirs reaches the app only through a temporary
+/// registration while it is being recorded (see `ReservedShortcutProbe` in
+/// the Stare layer).
+public struct ReservedMacOSShortcut: Hashable, Sendable {
+    /// The combination macOS answers.
+    public let binding: HotkeyBinding
+    /// The entry macOS shows for it, verbatim.
+    public let menuEntry: String
+
+    /// The combinations the Screenshots pane answers out of the box, with
+    /// the entry names verbatim from macOS's own Keyboard Shortcuts table
+    /// (`DefaultShortcutsTable` of the Keyboard settings extension, this
+    /// OS build). ⇧⌘5 keeps its single entry: the menu it opens owns and
+    /// renames the recording shortcuts beside it.
+    public static let screenshotsPane: [ReservedMacOSShortcut] = [
+        ReservedMacOSShortcut(
+            binding: HotkeyBinding(key: .three, modifiers: [.command, .shift]),
+            menuEntry: "Save picture of screen as a file"
+        ),
+        ReservedMacOSShortcut(
+            binding: HotkeyBinding(key: .three, modifiers: [.control, .command, .shift]),
+            menuEntry: "Copy picture of screen to the clipboard"
+        ),
+        ReservedMacOSShortcut(
+            binding: HotkeyBinding(key: .four, modifiers: [.command, .shift]),
+            menuEntry: "Save picture of selected area as a file"
+        ),
+        ReservedMacOSShortcut(
+            binding: HotkeyBinding(key: .four, modifiers: [.control, .command, .shift]),
+            menuEntry: "Copy picture of selected area to the clipboard"
+        ),
+        ReservedMacOSShortcut(
+            binding: HotkeyBinding(key: .five, modifiers: [.command, .shift]),
+            menuEntry: "Screenshot and recording options"
+        ),
+    ]
+
+    /// Where the entries live, as a person reads it and clicks it.
+    public static let settingsPath = "System Settings → Keyboard → Keyboard Shortcuts → Screenshots"
+
+    /// The macOS entry holding `binding`, if macOS owns that combination.
+    public static func owner(for binding: HotkeyBinding) -> ReservedMacOSShortcut? {
+        screenshotsPane.first { $0.binding == binding }
+    }
+}
+
 /// A global hotkey the app registers. The defaults reproduce today's
 /// bindings exactly (S7): ⌥⇧A draw, ⌥⇧M pointer, ⌥⇧P pin, ⌥⇧W whiteboard —
 /// plus ⌥⇧I for the capture history (T2a/S2), and ⌘⇧1 / ⌘⇧2 / ⌘⇧4 for the
