@@ -68,3 +68,30 @@ L11. T4 cerrado en `476b6ff`. La causa de "no me deja", medida antes de tocar na
 - Sin engaño: si el registro igual se niega — otro app posee la combinación — el revertido "se queda el último que funcionó" mantiene su explicación de hoy, y para una combinación reservada añade: “macOS's own “Save picture of screen as a file” may be holding the combination — untick it in System Settings → Keyboard → Keyboard Shortcuts → Screenshots to free it.”
 
 L12. RED observado: contra el árbol de hoy `swift build --build-tests` falló (exit 1) — las superficies del pedido no existían (`ReservedMacOSShortcut` fuera de scope; `ShortcutRecording`, `ReservedShortcutProbe` y `ShortcutsPane.rejectionText` igual). GREEN con los nuevos: `testRecordedCommandShiftThreeBecomesTheCaptureAreaShortcutAndSaysWhatMacOSOwns`, `testAPressedCommandShiftThreeReachesTheRecordingThroughTheProbesRealRoute` (la entrega real del dueño, por la ruta que dispara el Carbon), `testArmingRegistersEveryScreenshotsCombinationStareDoesNotOwn` (registro Carbon real, las cinco), `testDisarmLetsEveryCombinationGo` (re-registrar tras desarmar), `testACombinationTheAppAlreadyOwnsStaysWithItsOwner` (live dueño, -9878), y en StareCore el mapeo de los cinco dueños con sus nombres macOS. PRESERVE: el contrato de v0.4/v0.5 queda íntegro — re-bindeable, defaults sin cambios (ningún bump de `defaultsVersion`), las cuatro atajos de captura y los cuatro de modo con sus bandas (HotkeyBindingsTests, HotkeyHandlerMapTests, StatusBarMenuSpecTests, SettingsShortcutTests, migraciones: todos verdes), y las notas de hoy se conservan palabra por palabra (`testTheRefusalNoticesKeepTodaysWords`). Suite completa **1728 tests, 0 fallos** (StareTests 704 + StareCoreTests 1024), exit 0 bajo `Scripts/tests/serial-test.sh`; `swift build -c release` compila.
+
+## Specs (segunda ronda)
+
+R9. "no quiero que salga el % en una esquina afuera sino en la esquina superior derecha como conn la x de cerrar pero en la izquierda y que se mantenga eso de que se meustra solo unos segundos." — el porcentaje del pin vive adentro del pin, en la fila de arriba, a la izquierda del ✕; se va solo a los pocos segundos como ya hace.
+
+R10. "no se ve bien la x no tiene sufiencete espacio corrigelo y que en el % tambien tenga espacio" — el ✕ y el porcentaje tienen aire suficiente: ni el glifo toca el borde del disco ni el porcentaje queda apretado.
+
+R11. "no se muestra el cursor de cambiar tabanno (el de las flechas) en los bordes del float" — sobre el borde o esquina del pin el cursor es el de redimensionar (horizontal, vertical o diagonal según el borde).
+
+R12. "en el interior del float se debe de ver el cursor hand y cuando se muega el hand que agarra" — sobre el cuerpo del pin el cursor es la mano abierta, y mientras se arrastra, la mano cerrada.
+
+R13. "si la card esta pineada y el usuario presiona float no deberia cerrarse. pinear significa no se cierra hazta que se despin (se cierra con el tiempo normal) o se cierre con la 'x'" — una card pineada sobrevive el flotar: sólo la cierra su ✕ o el paso del tiempo, nunca el botón de flotar.
+
+R14. "con settings abierto en un monitor aplico ⌘⇧4 en otro monitor y la guia funciona pero se imprime una guia en la posicion donde estaba el cursor cuando se apreto la combinacion lo que hace que esten duplicadas las guias." — con Settings abierto en un monitor, `⌘⇧4` en otro muestra una sola guía que sigue al puntero: ninguna guía queda clavada donde estaba el cursor al apretar el atajo.
+
+## Tasks (segunda ronda)
+
+| ID | Tarea | Specs | Ruta | Commit |
+| --- | --- | --- | --- | --- |
+| T6 | El porcentaje adentro del pin, y aire para el ✕ y el número | R9, R10 | worker | — |
+| T7 | Cursores del pin: redimensionar en los bordes, mano abierta y cerrada adentro | R11, R12 | worker | — |
+| T8 | La card pineada sobrevive el flotar | R13 | worker | — |
+| T9 | La guía no se clava donde se apretó el atajo | R14 | worker | — |
+
+## Log (segunda ronda)
+
+L13. Reporte del owner, textual: "1. - no quiero que salga el % en una esquina afuera sino en la esquina superior derecha como conn la x de cerrar pero en la izquierda y que se mantenga eso de que se meustra solo unos segundos. / - no se ve bien la x no tiene sufiencete espacio corrigelo y que en el % tambien tenga espacio / - no se muestra el cursor de cambiar tabanno (el de las flechas) en los bordes del float / - en el interior del float se debe de ver el cursor hand y cuando se muega el hand que agarra / 2. - si la card esta pineada y el usuario presiona float no deberia cerrarse. pinear significa no se cierra hazta que se despin (se cierra con el tiempo normal) o se cierre con la 'x' / Un issue que encontre: con settings abierto en un monitor aplico ⌘⇧4 en otro monitor y la guia funciona pero se imprime una guia en la posicion donde estaba el cursor cuando se apreto la combinacion lo que hace que esten duplicadas las guias. / Por lo demas todo bien y funcionando"
