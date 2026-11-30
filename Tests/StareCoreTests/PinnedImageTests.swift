@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 @testable import StareCore
@@ -210,6 +211,67 @@ final class PinnedImageTests: XCTestCase {
         XCTAssertFalse(
             PinnedImageControls.rects(in: bounds).contains { $0.contains(body) },
             "the middle of the image is drag surface, not a button")
+    }
+
+    // MARK: - The percentage inside the pin, and air for the ✕ and the number (T6: R9, R10)
+
+    // R9: "no quiero que salga el % en una esquina afuera sino en la esquina
+    // superior derecha como conn la x de cerrar pero en la izquierda..." — the
+    // number shares the ✕'s top row, immediately to its left.
+    func testTheReadoutSitsInTheTopRowLeftOfTheClose() {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
+        let close = PinnedImageControls.rect(for: .close, in: bounds)
+        let readout = PinnedImageControls.readoutRect(in: bounds)
+        // Both ride the top row at the same height...
+        XCTAssertEqual(readout.minY, close.minY, accuracy: 0.5, "the percentage shares the ✕'s top row")
+        XCTAssertLessThanOrEqual(readout.maxY, close.maxY + 0.5)
+        // ...and nothing stands between the number and the ✕ but the row's gap.
+        XCTAssertEqual(
+            close.minX - readout.maxX, PinnedImageControls.readoutGap, accuracy: 0.5,
+            "the number sits directly beside the ✕")
+        XCTAssertGreaterThanOrEqual(readout.minX, bounds.minX - 0.5, "the row fits inside the pin")
+    }
+
+    // The one-control contract (B7) is untouched: the percentage is a readout,
+    // not a button — it owns no click area, and the ✕ is still the surface's
+    // only control.
+    func testThePercentageIsAReadoutNotAButton() {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
+        let readout = PinnedImageControls.readoutRect(in: bounds)
+        XCTAssertEqual(
+            PinnedImageControls.rects(in: bounds).count, 1,
+            "the one-control contract stays: only the ✕ is a control")
+        XCTAssertFalse(
+            PinnedImageControls.rects(in: bounds).contains { $0.intersects(readout) },
+            "the percentage is never a click target of its own")
+    }
+
+    // R10: "que en el % tambien tenga espacio" — the pill carries the widest
+    // number the pin can say ("100 %") with air on both sides, the same metrics
+    // the pill draws with (11 pt semibold).
+    func testTheReadoutCarriesTheWidestPercentageWithoutSqueezingIt() {
+        let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
+        let readout = PinnedImageControls.readoutRect(in: bounds)
+        let text = NSAttributedString(
+            string: "100 %",
+            attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
+        XCTAssertLessThanOrEqual(
+            text.size().width,
+            readout.width - 2 * PinnedImageControls.readoutTextPadding,
+            "'100 %' at \(text.size().width) pt needs both its paddings inside '\(readout.width) pt'")
+    }
+
+    // Even the narrowest pin the resize floor allows holds the whole top row:
+    // the pill has to fit beside the ✕ there, or the number would go outside
+    // the pin again on a small pin (R9).
+    func testTheTopRowFitsEvenOnTheNarrowestPin() {
+        let bounds = CGRect(origin: .zero, size: CGSize(width: PinnedImageGeometry.minWidth, height: 90))
+        let close = PinnedImageControls.rect(for: .close, in: bounds)
+        let readout = PinnedImageControls.readoutRect(in: bounds)
+        XCTAssertGreaterThanOrEqual(
+            readout.minX, bounds.minX - 0.5,
+            "the narrowest pin \(bounds.width) pt still holds the whole row")
+        XCTAssertLessThanOrEqual(readout.maxX, close.minX - PinnedImageControls.readoutGap + 0.5)
     }
 
     // MARK: - The ⌥⇧I rule (T4 closing fix)

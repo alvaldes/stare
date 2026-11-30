@@ -63,13 +63,13 @@ final class PinnedImageWindow: NSPanel {
     /// Nil until the readout exists.
     private(set) var opacityReadout: PinnedImageOpacityReadout?
 
-    /// Says the percentage the alpha sits at, on the pill's own full-alpha
-    /// panel (the pin at 20 % cannot carry a readable number), and restart the
+    /// Says the percentage the alpha sits at, on the readout's own full-alpha
+    /// panel that rides INSIDE the pin's top row (T6: R9), and restarts the
     /// pill's stay. A closing pin says nothing more.
     func showOpacityReadout() {
         guard isVisible, !isClosing else { return }
         let readout = opacityReadout ?? {
-            let panel = PinnedImageOpacityReadout(beside: frame, in: screen)
+            let panel = PinnedImageOpacityReadout(inside: frame, on: screen)
             addChildWindow(panel, ordered: .above)
             opacityReadout = panel
             return panel
@@ -178,6 +178,7 @@ final class PinnedImageView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        cursor(at: point).set()
         if PinnedImageControls.rect(for: .close, in: bounds).contains(point) {
             onClose?()
             return
@@ -218,6 +219,79 @@ final class PinnedImageView: NSView {
 
     override func mouseUp(with event: NSEvent) { drag = nil }
 
+    // MARK: - Cursors (T7: R11, R12)
+
+    /// The cursor the surface hands the pointer at `point` (the view's own
+    /// top-down space): the frame-resize cursor of the zone `PinnedImageResize`
+    /// itself names (R11), the open hand over the body and the closed hand
+    /// while its drag is under way (R12), and the plain arrow over the ✕ — in
+    /// every case read from the SAME zone decision the press uses, so the
+    /// cursor and the behaviour cannot disagree.
+    func cursor(at point: CGPoint) -> NSCursor {
+        if let drag {
+            switch drag {
+            case .moving:
+                return .closedHand
+            case let .resizing(_, _, edge):
+                return Self.resizeCursor(for: edge)
+            }
+        }
+        if PinnedImageControls.rect(for: .close, in: bounds).contains(point) { return .arrow }
+        if let edge = PinnedImageResize.edge(at: point, in: bounds) {
+            return Self.resizeCursor(for: edge)
+        }
+        return .openHand
+    }
+
+    /// The frame-resize cursor of one resize zone: the same edge the drag will
+    /// hold, so the shape a human sees names the way that band resizes.
+    static func resizeCursor(for edge: PinnedImageResize.Edge) -> NSCursor {
+        switch edge {
+        case .left: return .frameResize(position: .left, directions: .all)
+        case .right: return .frameResize(position: .right, directions: .all)
+        case .top: return .frameResize(position: .top, directions: .all)
+        case .bottom: return .frameResize(position: .bottom, directions: .all)
+        case .topLeft: return .frameResize(position: .topLeft, directions: .all)
+        case .topRight: return .frameResize(position: .topRight, directions: .all)
+        case .bottomLeft: return .frameResize(position: .bottomLeft, directions: .all)
+        case .bottomRight: return .frameResize(position: .bottomRight, directions: .all)
+        }
+    }
+
+    /// Sets the cursor for the pointer's own window point — the one path the
+    /// event handlers and the monitor both take.
+    private func setPointerCursor(at windowPoint: NSPoint) {
+        cursor(at: convert(windowPoint, from: nil)).set()
+    }
+
+    /// The local event monitor that answers every pointer event this pin
+    /// receives. The pin's panel is a never-key, non-activating window, so
+    /// AppKit never honours its cursor rectangles and never delivers its
+    /// `cursorUpdate` — the same lesson the toolbar and the capture card
+    /// learned — so the surface answers the pointer's moves itself. Installed
+    /// for this window only (it goes when the view leaves the window), and
+    /// answered through `cursor(at:)`, so the monitor and the press can never
+    /// hand back different cursors.
+    private var cursorMonitor: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let cursorMonitor { NSEvent.removeMonitor(cursorMonitor) }
+        cursorMonitor = nil
+        guard window != nil else { return }
+        cursorMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .cursorUpdate, .leftMouseDragged, .leftMouseUp]
+        ) { [weak self, weak window] event in
+            guard let self, let window, event.window === window else { return event }
+            self.setPointerCursor(at: event.locationInWindow)
+            return event
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        setPointerCursor(at: event.locationInWindow)
+    }
+
     override func scrollWheel(with event: NSEvent) {
         handleScroll(deltaY: event.scrollingDeltaY, momentum: !event.momentumPhase.isEmpty)
     }
@@ -255,7 +329,9 @@ final class PinnedImageView: NSView {
     }
 
     /// One round control: a translucent dark circle with the glyph, readable
-    /// over anything the capture might show.
+    /// over anything the capture might show. The glyph is drawn at a size that
+    /// keeps air to the disc's rim (R10: "no se ve bien la x no tiene
+    /// sufiencete espacio corrigelo") — it never touches the edge.
     private func drawControl(_ kind: PinnedImageControls.Kind, symbol: String, in context: CGContext) {
         let rect = PinnedImageControls.rect(for: kind, in: bounds)
         let circle = CGPath(ellipseIn: rect, transform: nil)
@@ -263,22 +339,25 @@ final class PinnedImageView: NSView {
         context.addPath(circle)
         context.fillPath()
         guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: kind.rawValue) else { return }
-        let point = NSPoint(x: rect.midX - glyph.size.width / 2, y: rect.midY - glyph.size.height / 2)
-        let tinted = NSImage(size: glyph.size, flipped: false) { _ in
-            glyph.draw(in: NSRect(origin: .zero, size: glyph.size))
+        let sized = glyph.withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) ?? glyph
+        let point = NSPoint(x: rect.midX - sized.size.width / 2, y: rect.midY - sized.size.height / 2)
+        let tinted = NSImage(size: sized.size, flipped: false) { _ in
+            sized.draw(in: NSRect(origin: .zero, size: sized.size))
             NSColor.white.set()
-            NSRect(origin: .zero, size: glyph.size).fill(using: .sourceAtop)
+            NSRect(origin: .zero, size: sized.size).fill(using: .sourceAtop)
             return true
         }
         tinted.draw(at: point, from: .zero, operation: .sourceOver, fraction: 1)
     }
 }
 
-/// The pin's opacity, said where the human can read it (R1): while the scroll
-/// moves the alpha, a small pill beside the pin carries the exact percentage.
-/// It lives on its own full-alpha child panel because the pin at 20 % cannot
-/// carry a readable number — the panel's own alpha IS the number's visibility
-/// (a pill drawn on the pin's surface would fade away with the pin).
+/// The pin's opacity, said on the readout pill that lives INSIDE the pin's top
+/// row, to the left of the ✕ (T6: R9) — never in a corner beside the pin any
+/// more. It still rides its own full-alpha child panel, because the pin at its
+/// 20 % floor cannot carry a readable number — the pill's own alpha IS the
+/// number's visibility (a number drawn on the pin's surface would fade away
+/// with the pin) — but the panel is placed within the pin's own frame now, so
+/// the human sees the percentage in the pin's top row at every opacity.
 final class PinnedImageOpacityReadout: NSPanel {
     /// The pill's surface: a dark capsule with the centered percentage.
     private final class Pill: NSView {
@@ -307,16 +386,21 @@ final class PinnedImageOpacityReadout: NSPanel {
     private let pill: Pill
     var text: String? { pill.said == "" ? nil : pill.said }
 
-    /// Beside the pin: a little above its top-left corner, inside the screen
-    /// the pin lives on. The position is taken once at birth — children move
-    /// with their parents, so the pill follows the pin from here on.
-    init(beside pinFrame: CGRect, in screen: NSScreen?) {
-        let size = CGSize(width: 54, height: 22)
-        var origin = NSPoint(x: pinFrame.minX - 6, y: pinFrame.maxY + 4)
-        if let visible = (screen ?? NSScreen.main)?.visibleFrame {
-            origin.x = max(visible.minX, min(origin.x, visible.maxX - size.width))
-            origin.y = max(visible.minY, min(origin.y, visible.maxY - size.height))
-        }
+    /// Inside the pin's top row, in the row's slot directly to the ✕'s left
+    /// (`PinnedImageControls.readoutRect`, spoken in the pin's own top-down
+    /// space and mapped into screen coordinates y-grows-upward). Clamped
+    /// inside the pin's own frame — the readout can never sit outside the pin
+    /// again (R9) — and, the pin living wholly inside its screen, nothing more
+    /// is needed to keep it on screen.
+    init(inside pinFrame: CGRect, on screen: NSScreen?) {
+        let surface = CGRect(origin: .zero, size: pinFrame.size)
+        let row = PinnedImageControls.readoutRect(in: surface)
+        let size = CGSize(width: row.width, height: row.height)
+        var origin = NSPoint(
+            x: pinFrame.minX + row.minX,
+            y: pinFrame.maxY - row.minY - size.height)
+        origin.x = max(pinFrame.minX, min(origin.x, pinFrame.maxX - size.width))
+        origin.y = max(pinFrame.minY, min(origin.y, pinFrame.maxY - size.height))
         pill = Pill(frame: CGRect(origin: .zero, size: size))
         super.init(
             contentRect: CGRect(origin: origin, size: size),

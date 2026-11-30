@@ -277,6 +277,134 @@ final class PinnedImageWindowTests: XCTestCase {
             "nothing is drawn there any more, so a press there drags the pin instead of closing it")
     }
 
+    // The ✕'s own air (R10): "no se ve bien la x no tiene sufiencete espacio
+    // corrigelo" — the glyph keeps air from the disc's rim: no bright pixel
+    // anywhere near the edge, the glyph living inside the inner circle.
+    func testTheCloseGlyphKeepsItsAirInsideTheDisc() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the render needs a real display")
+        let image = try XCTUnwrap(solidImage(160, 120))
+        let view = PinnedImageView(frame: CGRect(x: 0, y: 0, width: 160, height: 120), image: image)
+        let rect = PinnedImageControls.rect(for: .close, in: view.bounds)
+        let rep = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.current = context
+        context.cgContext.translateBy(x: 0, y: view.bounds.height)
+        context.cgContext.scaleBy(x: 1, y: -1)
+        view.draw(view.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+
+        // rep pixel coordinates are the view's top-down ones (the flip above).
+        let radius = rect.width / 2
+        let centre = CGPoint(x: rect.midX, y: rect.midY)
+        func brightness(_ x: Int, _ y: Int) -> CGFloat? {
+            guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return nil }
+            return 0.299 * color.redComponent + 0.587 * color.greenComponent + 0.114 * color.blueComponent
+        }
+        var glyphPixels = 0
+        for y in Int(rect.minY)...Int(rect.maxY) {
+            for x in Int(rect.minX)...Int(rect.maxX) {
+                guard let white = brightness(x, y), white > 0.6 else { continue }
+                let distance = hypot(CGFloat(x) + 0.5 - centre.x, CGFloat(y) + 0.5 - centre.y)
+                // The disc's own rim: between the 2.5 pt margin and the disc's
+                // last rendered ring there may be no bright pixel — the
+                // outmost ring itself is the disc's antialiasing against the
+                // capture (it reads bright over a white one), so it is left
+                // out. Beyond the disc the capture's light is not the glyph's.
+                if distance <= radius - 1.25, distance >= radius - 2.5 {
+                    XCTFail("a bright pixel at \(distance) pt of \(radius) pt: the glyph touches the disc's rim")
+                    return
+                }
+                if distance < radius - 2.5 { glyphPixels += 1 }
+            }
+        }
+        XCTAssertGreaterThan(
+            glyphPixels, 10,
+            "the glyph is drawn: bright pixels inside the disc, \(glyphPixels) counted")
+    }
+
+    // MARK: - The band hands the resize cursor (T7: R11)
+
+    // R11: "no se muestra el cursor de cambiar tamaño (el de las flechas) en los
+    // bordes del float". The band hands the frame-resize cursor of its own axis,
+    // answered off the same zone function the resize uses — the cursor and the
+    // behaviour cannot disagree. Corners get the diagonal ones.
+    func testTheBandHandsTheResizeCursorOfItsOwnAxis() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the cursor needs a real display")
+        let image = try XCTUnwrap(solidImage(200, 100))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let view = try XCTUnwrap(coordinator.windows.first?.pinnedView)
+        let b = view.bounds
+        let leftRight = NSCursor.frameResize(position: .left, directions: .all)
+        let upDown = NSCursor.frameResize(position: .top, directions: .all)
+        let diagonalNWSE = NSCursor.frameResize(position: .topLeft, directions: .all)
+        let diagonalNESW = NSCursor.frameResize(position: .topRight, directions: .all)
+
+        XCTAssertTrue(view.cursor(at: CGPoint(x: 2, y: b.midY)) === leftRight, "the left band points left-right")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: b.maxX - 2, y: b.midY)) === leftRight, "the right band points left-right too")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: b.midX, y: 2)) === upDown, "the top band points up-down")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: b.midX, y: b.maxY - 2)) === upDown, "the bottom band points up-down too")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: 2, y: 2)) === diagonalNWSE, "the top-left corner points NW-SE")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: b.maxX - 2, y: b.maxY - 2)) === diagonalNWSE, "so does the bottom-right one")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: b.maxX - 2, y: 2)) === diagonalNESW, "the top-right corner points NE-SW")
+        XCTAssertTrue(view.cursor(at: CGPoint(x: 2, y: b.maxY - 2)) === diagonalNESW, "so does the bottom-left one")
+        // The three cursor shapes are distinct: an all-one-cursor band would be
+        // lying about the axis it resizes.
+        XCTAssertFalse(leftRight === upDown)
+        XCTAssertFalse(leftRight === diagonalNWSE)
+        XCTAssertFalse(upDown === diagonalNWSE)
+        XCTAssertFalse(diagonalNWSE === diagonalNESW)
+    }
+
+    // R12: "en el interior del float se debe de ver el cursor hand y cuando se
+    // mueva el hand que agarra" — the body is the open hand, and while its drag
+    // is under way, the closed hand; a resize drag keeps its own cursor.
+    func testTheBodySaysTheOpenHandAndADragOfItTheClosedHand() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the drag needs a real display")
+        let image = try XCTUnwrap(solidImage(160, 120))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.pinnedView)
+        let centre = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        func windowPoint(_ topDown: CGPoint) -> CGPoint {
+            CGPoint(x: topDown.x, y: view.bounds.height - topDown.y)
+        }
+
+        XCTAssertTrue(view.cursor(at: centre) === NSCursor.openHand, "the body is the open hand")
+
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: windowPoint(centre), window: window))
+        XCTAssertTrue(view.cursor(at: centre) === NSCursor.closedHand, "while the body is being dragged, the hand is closed")
+        view.mouseUp(with: mouseEvent(.leftMouseUp, at: windowPoint(centre), window: window))
+        XCTAssertTrue(view.cursor(at: centre) === NSCursor.openHand, "once the drag is over the hand opens again")
+
+        // A resize drag keeps its own cursor out there: the closed hand is the
+        // body's answer, not every drag's answer.
+        let band = CGPoint(x: view.bounds.midX, y: 2)
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: windowPoint(band), window: window))
+        XCTAssertTrue(
+            view.cursor(at: band) === NSCursor.frameResize(position: .top, directions: .all),
+            "while the band is being dragged its own cursor stays")
+        view.mouseUp(with: mouseEvent(.leftMouseUp, at: windowPoint(band), window: window))
+    }
+
+    // The ✕ answers the arrow: a press there closes, it never resizes, so the
+    // cursor must say so — the cursor rule reads the control before the band,
+    // exactly as the press does.
+    func testTheCloseControlAnswersTheArrow() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the control needs a real display")
+        let image = try XCTUnwrap(solidImage(160, 120))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let view = try XCTUnwrap(coordinator.windows.first?.pinnedView)
+        let close = PinnedImageControls.rect(for: .close, in: view.bounds)
+        XCTAssertTrue(
+            view.cursor(at: CGPoint(x: close.midX, y: close.midY)) === NSCursor.arrow,
+            "the ✕ is a button: the pointer over it is the arrow, never a resize or hand")
+    }
+
     // MARK: - The no-op feedback (T4 closing fix)
 
     func testAPinWithoutACaptureSaysNothingCapturedYet() {
@@ -469,6 +597,86 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(window.frame.size, before.size, "the wheel never changes the size")
     }
 
+    // MARK: - The percentage inside the pin (T6: R9, R10)
+
+    // R9: "no quiero que salga el % en una esquina afuera sino en la esquina
+    // superior derecha como conn la x de cerrar pero en la izquierda y que se
+    // mantenga eso de que se meustra solo unos segundos." The number lived in a
+    // corner OUTSIDE the pin — its panel rode above the pin's top-left. Now it
+    // lives INSIDE the pin, on the ✕'s own top row, to the left of it.
+    func testTheReadoutRidesInsideThePinsTopRowLeftOfTheClose() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the readout needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
+        view.handleScroll(deltaY: -5)
+        let readout = try XCTUnwrap(window.opacityReadout, "the pin says what it is at while scrolled")
+
+        // Inside the pin: every edge of the pill lies within the pin's own frame
+        // — a scrolled pin carries its number, it never carries it beside itself.
+        XCTAssertTrue(
+            window.frame.insetBy(dx: -1, dy: -1).contains(readout.frame),
+            "\(readout.frame) must live inside the pin \(window.frame), not outside it again (R9)")
+
+        // Left of the ✕: the close control's top-down rect mapped into screen
+        // coordinates (top-down y measured from the pin's top).
+        let closeTopDown = PinnedImageControls.rect(for: .close, in: view.bounds)
+        let closeOnScreen = CGRect(
+            x: window.frame.minX + closeTopDown.minX,
+            y: window.frame.maxY - closeTopDown.maxY,
+            width: closeTopDown.width, height: closeTopDown.height)
+        XCTAssertLessThanOrEqual(
+            readout.frame.maxX, closeOnScreen.minX + 0.5,
+            "the percentage sits to the LEFT of the ✕ (R9)")
+
+        // And on the top row: the pill's row is the ✕'s row, the pin's own top
+        // strip, not a corner floating free of the pin (R9).
+        XCTAssertEqual(
+            readout.frame.minY, closeOnScreen.minY, accuracy: 1,
+            "the pill rides the ✕'s own top row")
+        XCTAssertEqual(
+            readout.frame.height, closeOnScreen.height, accuracy: 1,
+            "the pill is row-sized, not a detached pill beside the pin")
+    }
+
+    // The percentage is a readout, not a button (the one-control contract): a
+    // press where the pill floats falls through to the pin's body and moves the
+    // pin — the readout eats no press and owns no click target of its own.
+    func testThePercentageStaysDragSurfaceThePillEatsNoPress() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the readout needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
+        view.handleScroll(deltaY: -5)
+        let readout = try XCTUnwrap(window.opacityReadout)
+
+        // The press lands where the pill floats — the pill ignores the mouse,
+        // so a press there is a press on the pin's body beneath it.
+        let pillPoint = CGPoint(
+            x: readout.frame.midX - window.frame.minX,
+            y: window.frame.maxY - readout.frame.midY)
+        let before = window.frame
+        drag(
+            view, in: window,
+            from: pillPoint,
+            to: CGPoint(x: pillPoint.x + 40, y: pillPoint.y - 20))
+
+        XCTAssertEqual(coordinator.windows.count, 1, "the pill's spot never closes or floats the pin")
+        XCTAssertEqual(window.frame.width, before.width, accuracy: 1, "and never resizes it there either")
+        XCTAssertEqual(window.frame.origin.x, before.origin.x + 40, accuracy: 1,
+                       "the pill's spot is drag surface: the readout is not clickable")
+    }
+
     // MARK: - The close is a fade, not a blink (B6)
 
     // "float pin image needs a better fade step, now just have 2 steps and it
@@ -528,17 +736,28 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(cards.openCards.count, 1, "the card is still there")
         XCTAssertEqual(controller.pinnedImageCount, 0, "the pin never floats: the image stays off the screen")
 
-        // Float: the only press that produces a floating image takes the card
-        // down — and the card it leaves behind is not a pinned one.
+        // Float on a PINNED card (R13): the image still floats — the float is
+        // the only press that floats — but the pinned card stays, exactly where
+        // the user left it, still pinned. Pinned closes on its timer or its ✕,
+        // never on a float press.
         let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier))
         float.performClick(nil)
         XCTAssertEqual(controller.pinnedImageCount, 1, "the float is the one way to float")
-        XCTAssertEqual(cards.openCards.count, 0, "the float takes the card away")
+        XCTAssertEqual(cards.openCards.count, 1, "a pinned card survives the float press")
+        XCTAssertTrue(view.isPinned, "the float does not unpin the card either")
 
-        // One press never does both: the pin press above left no floating
-        // image, and the float press leaves no pinned card behind.
-        XCTAssertEqual(cards.openCards.count, 0, "no pinned card survives a float press")
-        XCTAssertEqual(controller.pinnedImageCount, 1, "the floating image is the float's only effect")
+        // Unpin: still one thing each — a pin press never floats anything.
+        pin.performClick(nil)
+        XCTAssertFalse(view.isPinned, "the pin releases the card again")
+        XCTAssertEqual(cards.openCards.count, 1, "an unpinned card still waits for its own exit")
+        XCTAssertEqual(controller.pinnedImageCount, 1, "the unpin press floats nothing")
+
+        // Float now that the card is unpinned: the float is the road out — the
+        // image floats and the card goes.
+        float.performClick(nil)
+        XCTAssertEqual(controller.pinnedImageCount, 2, "the second float floats again")
+        XCTAssertEqual(cards.openCards.count, 0, "the float takes the UNPINNED card away")
+
         controller.pinnedImages.closeAll()
     }
 
