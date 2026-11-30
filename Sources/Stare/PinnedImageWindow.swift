@@ -3,10 +3,11 @@ import QuartzCore
 import StareCore
 
 /// One pinned capture image (T4/S6): a borderless always-on-top window that
-/// floats the captured pixels over any app — draggable, resizable by scroll,
-/// opacity-steppable by ⌥-scroll, and closed by its one control. Its lifecycle
-/// is its own: several coexist, each closes itself, and none of them belongs
-/// to a drawing session, so they outlive the overlay.
+/// floats the captured pixels over any app — draggable, faded by the scroll (R1:
+/// any percentage between almost invisible and fully visible), resizable by
+/// dragging a border, and closed by its one control. Its lifecycle is its own:
+/// several coexist, each closes itself, and none of them belongs to a drawing
+/// session, so they outlive the overlay.
 /// Local only — nothing here touches disk.
 final class PinnedImageWindow: NSPanel {
     override var canBecomeKey: Bool { false }
@@ -20,8 +21,7 @@ final class PinnedImageWindow: NSPanel {
     /// coordinator opens the next one at that size.
     var onUserResize: ((CGSize) -> Void)?
 
-    /// Set while the closing fade runs, so a second press on the ✕ cannot
-    /// start a second close.
+    /// Tests wait on this settle before they judge the alpha (B6/R1).
     private var isClosing = false
 
     init(image: CGImage, placement: CGRect) {
@@ -57,6 +57,35 @@ final class PinnedImageWindow: NSPanel {
     /// Test helper with production parity: the view draws and routes, and the
     /// test needs the same view a pin produces.
     var pinnedView: PinnedImageView? { contentView as? PinnedImageView }
+
+    /// The pin's opacity, said where the human can read it (R1): while the
+    /// scroll moves the alpha, this child panel carries the exact percentage.
+    /// Nil until the readout exists.
+    private(set) var opacityReadout: PinnedImageOpacityReadout?
+
+    /// Says the percentage the alpha sits at, on the pill's own full-alpha
+    /// panel (the pin at 20 % cannot carry a readable number), and restart the
+    /// pill's stay. A closing pin says nothing more.
+    func showOpacityReadout() {
+        guard isVisible, !isClosing else { return }
+        let readout = opacityReadout ?? {
+            let panel = PinnedImageOpacityReadout(beside: frame, in: screen)
+            addChildWindow(panel, ordered: .above)
+            opacityReadout = panel
+            return panel
+        }()
+        readout.say(percentage: Int((alphaValue * 100).rounded()))
+    }
+
+    /// The pin leaves: its pill must not linger — nothing scheduled may fire,
+    /// and the panel comes off the screen beside the pin that owned it.
+    private func takeReadoutDown() {
+        guard let readout = opacityReadout else { return }
+        readout.cancelHide()
+        removeChildWindow(readout)
+        readout.orderOut(nil)
+        opacityReadout = nil
+    }
 
     /// Closes itself, fading out first (B6), and tells its owner once the fade
     /// is done — so the coordinator's list never holds a window that is gone,
@@ -95,6 +124,7 @@ final class PinnedImageWindow: NSPanel {
     }
 
     override func close() {
+        takeReadoutDown()
         super.close()
         Diag.log("pin image closed")
     }
@@ -189,28 +219,22 @@ final class PinnedImageView: NSView {
     override func mouseUp(with event: NSEvent) { drag = nil }
 
     override func scrollWheel(with event: NSEvent) {
-        handleScroll(
-            deltaY: event.scrollingDeltaY,
-            optionDown: event.modifierFlags.contains(.option)
-        )
+        handleScroll(deltaY: event.scrollingDeltaY, momentum: !event.momentumPhase.isEmpty)
     }
 
-    /// Scroll resizes, ⌥-scroll steps opacity. Split out of the event so the
-    /// resize and opacity rules are drivable in a test without synthesizing a
-    /// scroll event.
-    func handleScroll(deltaY: CGFloat, optionDown: Bool) {
-        guard deltaY != 0, let window else { return }
-        if optionDown {
-            window.alphaValue = PinnedImageGeometry.steppedOpacity(window.alphaValue, direction: deltaY)
-            Diag.log("pin image opacity \(window.alphaValue)")
-            return
-        }
-        guard let screen = window.screen ?? NSScreen.main else { return }
-        let steps: CGFloat = deltaY > 0 ? 1 : -1
-        let frame = PinnedImageGeometry.resizedFrame(window.frame, steps: steps, in: screen.visibleFrame)
-        window.setFrame(frame, display: true)
-        pinWindow?.onUserResize?(frame.size)
-        Diag.log("pin image resize \(frame.width)x\(frame.height)")
+    /// The scroll IS the opacity gesture (R1): the scrolled points map straight
+    /// on the alpha through `PinnedImageGeometry.continuousOpacity`, so the pin
+    /// can rest at any percentage between the almost-invisible floor and full
+    /// alpha. Split out of the event so the rule is drivable without
+    /// synthesizing a scroll event; a `momentum` event is the trackpad's
+    /// coasting tail — the hardware's residual motion after the hand let go, not
+    /// a request to keep fading — so it answers everything but does not move
+    /// anything.
+    func handleScroll(deltaY: CGFloat, momentum: Bool = false) {
+        guard deltaY != 0, let window, !momentum else { return }
+        window.alphaValue = PinnedImageGeometry.continuousOpacity(window.alphaValue, delta: deltaY)
+        pinWindow?.showOpacityReadout()
+        Diag.log("pin image opacity \(window.alphaValue)")
     }
 
     // MARK: - Drawing
@@ -250,6 +274,108 @@ final class PinnedImageView: NSView {
     }
 }
 
+/// The pin's opacity, said where the human can read it (R1): while the scroll
+/// moves the alpha, a small pill beside the pin carries the exact percentage.
+/// It lives on its own full-alpha child panel because the pin at 20 % cannot
+/// carry a readable number — the panel's own alpha IS the number's visibility
+/// (a pill drawn on the pin's surface would fade away with the pin).
+final class PinnedImageOpacityReadout: NSPanel {
+    /// The pill's surface: a dark capsule with the centered percentage.
+    private final class Pill: NSView {
+        var said: String = "" { didSet { needsDisplay = true } }
+        override var isFlipped: Bool { true }
+        override func draw(_ dirtyRect: NSRect) {
+            guard let context = NSGraphicsContext.current?.cgContext else { return }
+            let radius = bounds.height / 2
+            let capsule = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            context.addPath(capsule)
+            context.setFillColor(CGColor(gray: 0.08, alpha: 0.92))
+            context.fillPath()
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            let draw = NSAttributedString(
+                string: said,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                    .foregroundColor: NSColor.white,
+                    .paragraphStyle: paragraph
+                ])
+            draw.draw(at: NSPoint(x: 0, y: (bounds.height - draw.size().height) / 2))
+        }
+    }
+
+    private let pill: Pill
+    var text: String? { pill.said == "" ? nil : pill.said }
+
+    /// Beside the pin: a little above its top-left corner, inside the screen
+    /// the pin lives on. The position is taken once at birth — children move
+    /// with their parents, so the pill follows the pin from here on.
+    init(beside pinFrame: CGRect, in screen: NSScreen?) {
+        let size = CGSize(width: 54, height: 22)
+        var origin = NSPoint(x: pinFrame.minX - 6, y: pinFrame.maxY + 4)
+        if let visible = (screen ?? NSScreen.main)?.visibleFrame {
+            origin.x = max(visible.minX, min(origin.x, visible.maxX - size.width))
+            origin.y = max(visible.minY, min(origin.y, visible.maxY - size.height))
+        }
+        pill = Pill(frame: CGRect(origin: .zero, size: size))
+        super.init(
+            contentRect: CGRect(origin: origin, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        // One over its pin, so the pill never hides the pin or hides behind it.
+        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        becomesKeyOnlyIfNeeded = true
+        ignoresMouseEvents = true
+        contentView = pill
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("PinnedImageOpacityReadout is created in code only")
+    }
+
+    /// Says the percentage, fully visible, and stays until the stay is over.
+    func say(percentage: Int) {
+        pill.said = "\(percentage) %"
+        alphaValue = 1
+        orderFrontRegardless()
+        scheduleHide()
+    }
+
+    private var hideWork: DispatchWorkItem?
+
+    private func scheduleHide() {
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.hide() }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + PinnedImageGeometry.opacityReadoutStay, execute: work)
+    }
+
+    /// Goes down with the fading animation (the same one the pin itself uses).
+    func hide() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = PinnedImageFade.duration
+            animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            guard let self, self.alphaValue == 0 else { return }
+            self.orderOut(nil)
+        }
+    }
+
+    /// The pin is going away: nothing scheduled may fire after it.
+    func cancelHide() {
+        hideWork?.cancel()
+    }
+}
 /// Owns every pinned image of the app: the coordinator outlives the overlay's
 /// branches and the drawing sessions, so a pinned capture keeps floating no
 /// matter what modes open and close around it. Shared, because the capture

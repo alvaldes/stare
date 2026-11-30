@@ -2,10 +2,10 @@ import CoreGraphics
 import Foundation
 
 /// The pure decisions behind pinning the captured image (T4/S6): the window's
-/// initial size and placement, how scroll resizes it, how opacity steps, and
-/// where the one control sits. The AppKit window is thin glue over this file —
-/// every determinable behaviour is decided here so it can be tested without a
-/// screen.
+/// initial size and placement, how the scroll fades it (R1), how the drag
+/// resizes it, and where the one control sits. The AppKit window is thin glue
+/// over this file — every determinable behaviour is decided here so it can be
+/// tested without a screen.
 public enum PinnedImageGeometry {
     /// The largest size a pinned image opens at. A capture is display-sized
     /// pixels; floating it at one point per pixel would cover the screen.
@@ -15,12 +15,8 @@ public enum PinnedImageGeometry {
     /// read is a pin that was resized away by accident.
     public static let minWidth: CGFloat = 100
 
-    /// Each scroll notch scales the image by this factor.
-    public static let resizeStep: Double = 1.1
-
-    /// Opacity steps and limits for ⌥-scroll.
+    /// Opacity limits for the scroll (R1).
     public static let minimumOpacity: CGFloat = 0.2
-    public static let opacityStep: CGFloat = 0.1
 
     /// The initial window size: the size the human last chose when there is one
     /// (B8 — "different sizes as need it"), otherwise the image at its own point
@@ -81,48 +77,27 @@ public enum PinnedImageGeometry {
         return CGPoint(x: x.rounded(), y: y.rounded())
     }
 
-    /// One resize step: the width grows or shrinks by the step factor per
-    /// unit of `steps`, the height follows the frame's own aspect, both are
-    /// clamped to the screen (`bounds`) and the minimum width, and the window
-    /// stays centred on where it was, clamped inside the screen. Steps are
-    /// signed: positive grows.
-    public static func resizedFrame(_ frame: CGRect, steps: CGFloat, in bounds: CGRect) -> CGRect {
-        guard frame.width > 0, frame.height > 0, bounds.width > 0, bounds.height > 0 else {
-            return frame
-        }
-        var width = frame.width * CGFloat(pow(resizeStep, Double(steps)))
-        width = max(minWidth, min(width, bounds.width))
-        var height = width * frame.height / frame.width
-        if height > bounds.height {
-            // A tall image fits the screen height first; the width follows the
-            // aspect and still respects the floor.
-            height = bounds.height
-            width = max(min(minWidth, bounds.width), height * frame.width / frame.height)
-        }
-        let centerX = max(
-            bounds.minX + width / 2,
-            min(frame.midX, bounds.maxX - width / 2)
-        )
-        let centerY = max(
-            bounds.minY + height / 2,
-            min(frame.midY, bounds.maxY - height / 2)
-        )
-        return CGRect(
-            x: (centerX - width / 2).rounded(),
-            y: (centerY - height / 2).rounded(),
-            width: width.rounded(),
-            height: height.rounded()
-        )
+    /// How much of one scrolled point the opacity moves (R1): the whole range
+    /// between the floor and full alpha takes 80 scrolled points — a couple of
+    /// wheel notches or a short trackpad stroke — so any intermediate percentage
+    /// sits within reach of the hand, not only at the two ends of one gesture.
+    public static let opacityPerPoint: CGFloat = 0.01
+
+    /// The opacity the scroll asks for (`deltaY` in scrolled points, positive
+    /// toward more visible), clamped between the floor and fully opaque. One
+    /// event moves the alpha by its own magnitude — never one flat step — so
+    /// the intermediate percentages are places the pin can rest at, and the
+    /// value is always a clean hundredth.
+    public static func continuousOpacity(_ current: CGFloat, delta: CGFloat) -> CGFloat {
+        let opacity = current + delta * opacityPerPoint
+        return (max(minimumOpacity, min(1, opacity)) * 100).rounded() / 100
     }
 
-    /// One opacity step in `direction` (positive brighter), clamped between
-    /// the floor and fully opaque, always a clean tenth.
-    public static func steppedOpacity(_ current: CGFloat, direction: CGFloat) -> CGFloat {
-        let sign = direction >= 0 ? 1.0 : -1.0
-        let stepped = current + sign * opacityStep
-        return (max(minimumOpacity, min(1, stepped)) * 100).rounded() / 100
-    }
+    /// The readout's stay: how long the pin keeps saying the percentage after
+    /// the last scroll event before hiding (R1).
+    public static let opacityReadoutStay: TimeInterval = 1.2
 }
+
 
 /// Resizing a pinned image by hand (B8: "float pin image should be able to
 /// resize it by the user, so can have diferent sizes as need it"). The surface

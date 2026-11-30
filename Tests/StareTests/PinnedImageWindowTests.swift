@@ -359,47 +359,114 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(next.frame.height, chosen.height, accuracy: 1)
     }
 
-    // MARK: - Scroll resize and opacity
+    // MARK: - Scroll opacity and resize
 
-    func testScrollResizesTheWindowInsideItsScreen() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "the resize needs a real display")
-        let image = try XCTUnwrap(solidImage(200, 100))
-        coordinator.pin(image, on: NSScreen.screens.first)
-        let window = try XCTUnwrap(coordinator.windows.first)
-        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
-        let before = window.frame
-        let bounds = NSScreen.screens.first!.visibleFrame
-
-        view.handleScroll(deltaY: 4, optionDown: false)
-        XCTAssertGreaterThan(window.frame.width, before.width, "scroll grows the image")
-
-        for _ in 0..<15 { view.handleScroll(deltaY: -4, optionDown: false) }
-        XCTAssertGreaterThanOrEqual(window.frame.width, PinnedImageGeometry.minWidth)
-        XCTAssertLessThanOrEqual(window.frame.width, PinnedImageGeometry.resizedFrame(
-            before, steps: 1_000, in: bounds).width + 1,
-            "growth clamps at the screen, and the scroll walker stops at the floor it is given")
-        XCTAssertTrue(bounds.contains(window.frame), "\(window.frame) left \(bounds)")
-    }
-
-    func testOptionScrollStepsTheWindowOpacityBetweenItsLimits() throws {
+    // R1: "la card de la captura flotando tiene que pasar por mas valores de
+    // opacidad, ahora solo tiene 2 visible completamente y casi invisible pero
+    // con el scrool debe de controlarse el % de opacidad intermedio entre esos
+    // 2 estados." The scroll itself is the opacity gesture now: it puts the pin
+    // on any percentage between the almost-invisible floor and full alpha —
+    // measured at the fix's RED run, the shipped branch put a fixed 0.1 on
+    // every wheel EVENT, so one gesture's event burst swept the whole range and
+    // parked at an end (the measured trajectory: [1.0, 0.9 … 0.2, stays 0.2]).
+    func testTheScrollMovesTheOpacityContinuouslyBetweenItsTwoEnds() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "the opacity needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
         coordinator.pin(image, on: NSScreen.screens.first)
         let window = try XCTUnwrap(coordinator.windows.first)
         let view = try XCTUnwrap(window.contentView as? PinnedImageView)
-
-        // The pin fades in on open now (B6), so wait for that fade to settle
-        // before stepping — the steps themselves are unchanged.
         XCTAssertTrue(
             waitUntil { window.isVisible && window.alphaValue == 1.0 },
             "the pin's opening fade settles at full alpha in time")
 
-        view.handleScroll(deltaY: -1, optionDown: true)
-        XCTAssertEqual(window.alphaValue, 0.9, accuracy: 0.001)
-        for _ in 0..<20 { view.handleScroll(deltaY: -1, optionDown: true) }
+        // A small scroll moves the pin to an intermediate percentage — never
+        // one flat step, and no longer a resize.
+        view.handleScroll(deltaY: -5)
+        XCTAssertEqual(window.alphaValue, 0.95, accuracy: 0.001)
+        // Walking down reaches any percentage in the middle, exactly.
+        for _ in 0..<9 { view.handleScroll(deltaY: -5) }
+        XCTAssertEqual(window.alphaValue, 0.5, accuracy: 0.001)
+        // The floor is where casi invisible is, and the walk up picks
+        // intermediates again.
+        for _ in 0..<6 { view.handleScroll(deltaY: -5) }
         XCTAssertEqual(window.alphaValue, PinnedImageGeometry.minimumOpacity, accuracy: 0.001)
-        for _ in 0..<20 { view.handleScroll(deltaY: 1, optionDown: true) }
-        XCTAssertEqual(window.alphaValue, 1.0, accuracy: 0.001)
+        view.handleScroll(deltaY: 24)
+        XCTAssertEqual(window.alphaValue, 0.44, accuracy: 0.001)
+    }
+
+    // The trackpad's momentum tail keeps scrolling long after the hand let
+    // go: the alpha it sets is the hardware's residual, not the user's
+    // request, so the pin holds where the hand left it instead of drifting
+    // toward an end.
+    func testAMomentumTailCannotMoveTheOpacity() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the opacity needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
+        view.handleScroll(deltaY: -5, momentum: true)
+        XCTAssertEqual(window.alphaValue, 1.0, accuracy: 0.001, "the coasting tail changes nothing")
+        view.handleScroll(deltaY: -5)
+        XCTAssertEqual(window.alphaValue, 0.95, accuracy: 0.001, "the hand's own scroll still fades")
+    }
+
+    // The percentage has to be readable by the human the moment he sets it —
+    // not a number he must hunt for: the pill rides its own full-alpha child
+    // panel, so it shows even when the pin itself is at 20 % (a pill on the
+    // pin's own surface would fade away with it).
+    func testWhileItIsScrolledThePinSaysThePercentageItIsAt() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the readout needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
+        view.handleScroll(deltaY: -5)
+        let readout = try XCTUnwrap(window.opacityReadout, "the pin says what it is at while scrolled")
+        XCTAssertEqual(readout.text, "95 %")
+        XCTAssertTrue(readout.isVisible, "the readout is on screen while the pin is being faded")
+        XCTAssertEqual(readout.alphaValue, 1.0, accuracy: 0.001, "the number never carries the pin's own alpha")
+        XCTAssertTrue(window.childWindows?.contains(readout) == true, "the pill rides the pin itself")
+
+        for _ in 0..<16 { view.handleScroll(deltaY: -5) }
+        XCTAssertEqual(window.opacityReadout?.text, "20 %", "the pill says where the floor is")
+
+        // Closing the pin takes the pill with it — no second window lingers.
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(
+            x: PinnedImageControls.rect(for: .close, in: view.bounds).midX,
+            y: view.bounds.height - PinnedImageControls.rect(for: .close, in: view.bounds).midY
+        ), window: window))
+        XCTAssertTrue(
+            waitUntil { !window.isVisible && (window.opacityReadout == nil || !window.opacityReadout!.isVisible) },
+            "the closed pin takes its readout down with it")
+        XCTAssertEqual(coordinator.windows.count, 0)
+    }
+
+    // The gesture map the scroll becomes: opacity by scroll, resize by drag —
+    // the pin's size never follows a wheel event any more (R1), while the
+    // v0.7 drag-resize B8 contract stays (the corner-drag test beside this
+    // one).
+    func testTheScrollIsNeverAResizeThePerimeterIs() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the gesture map needs a real display")
+        let image = try XCTUnwrap(solidImage(200, 100))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+        let before = window.frame
+
+        for _ in 0..<10 { view.handleScroll(deltaY: 4) }
+        for _ in 0..<10 { view.handleScroll(deltaY: -4) }
+        XCTAssertEqual(window.frame.size, before.size, "the wheel never changes the size")
     }
 
     // MARK: - The close is a fade, not a blink (B6)
@@ -429,53 +496,50 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(coordinator.windows.count, 0, "and it left the coordinator's list")
     }
 
-    // MARK: - The capture card's pin action
+    // MARK: - The capture card's pin and float buttons (R3)
 
-    func testTheCardPinButtonFloatsTheImageAndTheRestOfTheCardStillOpens() throws {
+    // R3: "el pin de la capture card es independite del de float por eso se
+    // pusieron los 2 btnes, cuando se presione pin no debe sacar tambien float
+    // solo pinerar si el usuario quiere float que toque el btn de float." One
+    // button, one thing: the pin keeps only fixing the CARD, the float is the
+    // only road to a floating image — never both from one press. This drives
+    // the real controller wiring, so the observed effect is a pin count.
+    func testTheCardButtonsDoExactlyOneThingEach() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "the card needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
-        let card = CaptureCardController()
-        var pinnedImages: [CGImage] = []
-        card.onPin = { pinnedImage, _ in pinnedImages.append(pinnedImage) }
-
-        var opened = 0
-        card.onOpen = { _ in opened += 1 }
+        let controller = OverlayController(
+            captureService: CaptureService(),
+            history: CaptureHistory(capacity: 2),
+            editorHandoff: { _, _ in }
+        )
+        let cards = controller.captureCardsForTesting
         let screen = try XCTUnwrap(NSScreen.screens.first)
-        card.show(image, on: screen)
-        let cardWindow = try XCTUnwrap(card.openCards.first)
-        defer { cardWindow.close() }
-
-        // The placement the controller chose is confined to the screen it was
-        // given, exactly like the pinned window's.
-        XCTAssertTrue(screen.visibleFrame.contains(cardWindow.frame), "\(cardWindow.frame) outside \(screen.visibleFrame)")
-
+        cards.show(image, on: screen)
+        let cardWindow = try XCTUnwrap(cards.openCards.first)
         let view = try XCTUnwrap(cardWindow.contentView as? CaptureCardView)
-        // The card carries real buttons now, so the press goes to the pin
-        // control itself instead of a hit-tested rect.
-        let pinButton = try XCTUnwrap(
-            view.subviews.compactMap { $0 as? NSButton }.first {
-                $0.identifier?.rawValue == CaptureCardView.pinButtonIdentifier
-            }
-        )
-        pinButton.performClick(nil)
-        XCTAssertEqual(pinnedImages.count, 1, "the pin button floats the image")
-        XCTAssertEqual(opened, 0, "the pin button never opens the editor")
+        func button(_ identifier: String) -> NSButton? {
+            view.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == identifier }
+        }
 
-        // The control's own place and click area, which performClick bypasses:
-        // no sibling may cover the button's centre, and the controls must ride
-        // the plate's top-right corner.
-        let centre = NSPoint(x: pinButton.frame.midX, y: pinButton.frame.midY)
-        let covering = view.subviews.last { !$0.isHidden && $0.frame.contains(centre) }
-        XCTAssertTrue(
-            covering === pinButton,
-            "a press at the control's centre must land on the control, not on whatever sits over it"
-        )
-        XCTAssertGreaterThan(pinButton.frame.midX, view.bounds.midX, "the controls ride the plate's right edge")
-        XCTAssertLessThan(pinButton.frame.midY, view.bounds.midY, "and its top edge")
+        // Pin: the card stays, pinned — and no floating image appears.
+        let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier))
+        pin.performClick(nil)
+        XCTAssertTrue(view.isPinned, "the pin fixes the card")
+        XCTAssertEqual(cards.openCards.count, 1, "the card is still there")
+        XCTAssertEqual(controller.pinnedImageCount, 0, "the pin never floats: the image stays off the screen")
 
-        view.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(x: view.bounds.midX, y: view.bounds.midY), window: cardWindow))
-        XCTAssertEqual(opened, 1, "a click anywhere else keeps opening the editor")
-        XCTAssertEqual(pinnedImages.count, 1)
+        // Float: the only press that produces a floating image takes the card
+        // down — and the card it leaves behind is not a pinned one.
+        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier))
+        float.performClick(nil)
+        XCTAssertEqual(controller.pinnedImageCount, 1, "the float is the one way to float")
+        XCTAssertEqual(cards.openCards.count, 0, "the float takes the card away")
+
+        // One press never does both: the pin press above left no floating
+        // image, and the float press leaves no pinned card behind.
+        XCTAssertEqual(cards.openCards.count, 0, "no pinned card survives a float press")
+        XCTAssertEqual(controller.pinnedImageCount, 1, "the floating image is the float's only effect")
+        controller.pinnedImages.closeAll()
     }
 
     // MARK: - The card path through the controller

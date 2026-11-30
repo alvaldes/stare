@@ -104,62 +104,37 @@ final class PinnedImageTests: XCTestCase {
         XCTAssertTrue(CGRect(x: 0, y: 0, width: 1000, height: 800).contains(frame))
     }
 
-    // MARK: - Scroll resize
+    // MARK: - Opacity (R1)
 
-    func testScrollGrowsTheWindowAndKeepsTheAspect() {
-        let frame = PinnedImageGeometry.resizedFrame(
-            CGRect(x: 100, y: 100, width: 300, height: 200),
-            steps: 1,
-            in: CGRect(x: 0, y: 0, width: 2000, height: 1200)
-        )
-        XCTAssertGreaterThan(frame.width, 300)
-        XCTAssertLessThanOrEqual(frame.width, 2000)
-        let aspect = Double(frame.width) / Double(frame.height)
-        XCTAssertEqual(aspect, 1.5, accuracy: 0.02)
-    }
-
-    func testScrollShrinksTheWindowNeverBelowTheMinimumWidth() {
-        var frame = CGRect(x: 100, y: 100, width: 200, height: 100)
-        for _ in 0..<12 {
-            frame = PinnedImageGeometry.resizedFrame(
-                frame, steps: -1, in: CGRect(x: 0, y: 0, width: 2000, height: 1200))
-        }
-        XCTAssertGreaterThanOrEqual(
-            frame.width, PinnedImageGeometry.minWidth,
-            "shrinking stops at the floor instead of collapsing to nothing")
-    }
-
-    func testScrollGrowthNeverLeavesTheScreen() {
-        var frame = CGRect(x: 100, y: 100, width: 400, height: 200)
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
-        for _ in 0..<12 {
-            frame = PinnedImageGeometry.resizedFrame(frame, steps: 1, in: bounds)
-        }
-        XCTAssertTrue(bounds.contains(frame), "\(frame) left \(bounds)")
-    }
-
-    func testAResizedWindowStaysInsideTheScreen() {
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
-        // A window pinned near a corner grows toward the screen, not off it.
-        let frame = PinnedImageGeometry.resizedFrame(
-            CGRect(x: 650, y: 500, width: 140, height: 90),
-            steps: 1,
-            in: bounds
-        )
-        XCTAssertTrue(bounds.contains(frame), "\(frame) left \(bounds)")
-    }
-
-    // MARK: - Opacity
-
-    func testOpacityStepsByATenthAndClampsAtBothEnds() {
-        var opacity = PinnedImageGeometry.steppedOpacity(1.0, direction: 1)
-        XCTAssertEqual(opacity, 1.0, accuracy: 0.001, "the ceiling is 1.0")
-        opacity = PinnedImageGeometry.steppedOpacity(opacity, direction: -1)
-        XCTAssertEqual(opacity, 0.9, accuracy: 0.001)
-        for _ in 0..<20 { opacity = PinnedImageGeometry.steppedOpacity(opacity, direction: -1) }
+    // R1 is a re-reading of the v0.7 two-steps complaint (L2): the owner wants
+    // the scroll to take the pin to ANY percentage between the two ends — the
+    // shipped step of a flat 0.1 per wheel event measured at the fix's RED run
+    // as one gesture's burst sweeping the whole range and parking at an end.
+    // The rule now: the alpha follows the scrolled points, so an intermediate
+    // is a place the pin rests at.
+    func testTheScrollMovesTheOpacityContinuouslyBetweenItsEnds() {
+        var opacity = PinnedImageGeometry.continuousOpacity(1.0, delta: -5)
+        XCTAssertEqual(opacity, 0.95, accuracy: 0.001, "a small scroll leaves full alpha behind")
+        opacity = PinnedImageGeometry.continuousOpacity(opacity, delta: -20)
+        XCTAssertEqual(opacity, 0.75, accuracy: 0.001, "any intermediate percentage is reachable exactly")
+        for _ in 0..<60 { opacity = PinnedImageGeometry.continuousOpacity(opacity, delta: -5) }
         XCTAssertEqual(
             opacity, PinnedImageGeometry.minimumOpacity, accuracy: 0.001,
-            "the floor is \(PinnedImageGeometry.minimumOpacity)")
+            "the floor is where casi invisible is")
+        opacity = PinnedImageGeometry.continuousOpacity(opacity, delta: 24)
+        XCTAssertEqual(opacity, 0.44, accuracy: 0.001, "the walk up reaches intermediates too")
+        opacity = PinnedImageGeometry.continuousOpacity(opacity, delta: 5_000)
+        XCTAssertEqual(opacity, 1.0, accuracy: 0.001, "the ceiling is fully visible")
+    }
+
+    func testASingleScrollEventCanNeverJumpAFullStepOfTheRange() {
+        // The two-states defect: whatever the event's own magnitude, one event
+        // moves the alpha by that magnitude's worth — never a flat tenth.
+        let after = PinnedImageGeometry.continuousOpacity(1.0, delta: -2)
+        XCTAssertEqual(after, 0.98, accuracy: 0.001)
+        XCTAssertGreaterThan(
+            after, PinnedImageGeometry.minimumOpacity,
+            "one event alone cannot reach the floor from the top")
     }
 
     // MARK: - The fade curve (B6)
