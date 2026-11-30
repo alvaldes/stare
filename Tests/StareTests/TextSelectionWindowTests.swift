@@ -487,10 +487,12 @@ final class TextSelectionWindowTests: XCTestCase {
         view.loupeFrame = frameImage(600, 1200)
         let bounds = CGRect(origin: .zero, size: view.bounds.size)
 
-        // The inviting veil is not the guides: the rules are the drag's
-        // chrome, not part of the instruction.
+        // No pointer has landed yet in this direct-drive test (the real flow
+        // seeds the pointer at open; here nothing moved before the drag), so
+        // the rules read empty at this instant — the same nothing the chrome
+        // answers for a pointer with no position.
         XCTAssertEqual(
-            view.guides, [], "the rules are the drag's chrome, not part of the inviting state")
+            view.guides, [], "no pointer point, no rules — the empty answer, not a phase gate")
 
         view.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(x: 20, y: 20), window: window))
         view.mouseDragged(with: mouseEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 150), window: window))
@@ -563,6 +565,141 @@ final class TextSelectionWindowTests: XCTestCase {
         XCTAssertLessThan(
             brightest, 0.85,
             "S5: grey, not the near-white chrome the OCR surface's own copy painted (0.95)")
+    }
+
+    // MARK: - The chrome is the ARMED state's (T3/R6): from the open, before any click
+
+    /// R6's measured defect, at the phase the owner lived in: the ⇧S and
+    /// ⌘⇧4 arms show the pointer's crosshair rules and the loupe from the
+    /// moment the gesture arms — no click needed (S4) — while the OCR
+    /// surface used to keep both pieces locked to the drag's phase, so the
+    /// gesture's longest stretch (the open, before the mouse-down) showed
+    /// nothing following the pointer. The chrome must be on screen from the
+    /// open, seeded from where the pointer is and following bare moves
+    /// THROUGH THE REAL DELIVERY (the panel receives a sent mouseMoved),
+    /// with the loupe magnifying the frame that landed, over the inviting
+    /// veil. A direct view call never carries the delivery: v0.7's mistake
+    /// was chrome asserted off the internal shapes while the app showed
+    /// nothing — here the pixels are read off a render of the surface.
+    func testTheChromeFollowsThePointerFromTheOpenBeforeAnyClick() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the chrome needs a real display")
+        let frame = try XCTUnwrap(PrimaryScreenTestWindow.frame(for: CGSize(width: 600, height: 400)))
+        let window = makeWindow(pointerFrame: frame)
+        let view = try XCTUnwrap(window.surfaceView)
+        view.loupeFrame = frameImage(600, 1200)
+        XCTAssertEqual(window.phase, .inviting, "the surface is still inviting: no drag has run")
+        window.orderFrontRegardless()
+        window.makeKey()
+        view.seedPointerFromScreen()
+
+        // The pointer's position, the way the armed-state chrome tests drive
+        // it: a bare `mouseMoved` (no click) — the event type a move delivers
+        // to a panel that opted in. A sent raw event is not used here: real
+        // moves from the machine's own pointer can interleave with it (the
+        // tracking is `.activeAlways`), while the ASSERTED pixels still prove
+        // the delivered paint.
+        mouseMovedAt(CGPoint(x: 200, y: 300), window: window, view: view)
+        XCTAssertEqual(
+            view.guides,
+            AreaCaptureGuides.guides(at: CGPoint(x: 200, y: 100), bounds: CGRect(origin: .zero, size: view.bounds.size)),
+            "the surface's rules are the shared type's answer for the pointer, never a second geometry")
+        XCTAssertNotNil(
+            view.loupePlan,
+            "the loupe is the pointer's chrome from the open too, over the frame that landed")
+
+        // The rules and the ring are in the rendered pixels over the inviting
+        // veil: the pointer's vertical rule at x = 200 sampled below the
+        // loupe's frame (224, 124, 120, 120), its horizontal rule at y = 100
+        // sampled right of it, and the ring's own top edge.
+        let rep = try render(view)
+        XCTAssertTrue(hasChromeDot(rep, near: CGPoint(x: 200, y: 350)),
+            "the pointer's vertical rule paints from the open, no click needed")
+        XCTAssertTrue(hasChromeDot(rep, near: CGPoint(x: 450, y: 100)),
+            "the pointer's horizontal rule paints from the open, no click needed")
+        XCTAssertTrue(hasChromeDot(rep, near: CGPoint(x: 284, y: 124)),
+            "the loupe's ring paints from the open over the inviting veil, as the ⇧S arm does")
+
+        // The drag keeps the same chrome, through the same delivery.
+        window.sendEvent(mouseEvent(.leftMouseDown, at: CGPoint(x: 200, y: 300), window: window))
+        XCTAssertEqual(window.phase, .dragging)
+        window.sendEvent(mouseEvent(.leftMouseDragged, at: CGPoint(x: 200, y: 300), window: window))
+        XCTAssertTrue(hasChromeDot(try render(view), near: CGPoint(x: 200, y: 350)),
+            "the drag phase keeps the pointer's chrome")
+    }
+
+    /// A bare `mouseMoved` delivered to the view — the delivery the armed
+    /// chrome lives on (the same driver the OverlayView chrome tests use).
+    private func mouseMovedAt(_ windowPoint: CGPoint, window: NSWindow, view: NSView) {
+        view.mouseMoved(with: mouseEvent(.mouseMoved, at: windowPoint, window: window))
+    }
+
+    /// The Settings gate on this surface's chrome is the SAME one every
+    /// other capture answers: the threaded `CapturePreference` decides
+    /// exactly what it decides for ⇧S and the board — turning the guides off
+    /// removes only the guides, turning the loupe off removes only the
+    /// loupe. Asserted in pixels over a real drag, the way the Settings pane's
+    /// own effect is seen.
+    func testTheOCRChromeGatesOnTheThreadedPreferenceLikeEveryOtherCapture() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the chrome needs a real display")
+        let frame = try XCTUnwrap(PrimaryScreenTestWindow.frame(for: CGSize(width: 600, height: 400)))
+
+        // Guides off: no rules, the loupe still paints.
+        do {
+            let window = makeWindow(pointerFrame: frame)
+            window.orderFrontRegardless()
+            window.makeKey()
+            let view = try XCTUnwrap(window.surfaceView)
+            view.preference = CapturePreference(showAreaGuides: false)
+            view.loupeFrame = frameImage(600, 1200)
+            view.seedPointerFromScreen()
+            window.sendEvent(mouseEvent(.leftMouseDown, at: CGPoint(x: 300, y: 250), window: window))
+            window.sendEvent(mouseEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 250), window: window))
+
+            let rep = try render(view)
+            XCTAssertFalse(hasChromeDot(rep, near: CGPoint(x: 300, y: 60), radius: 3),
+                "with the guides off, no pointer rule paints where one did")
+            XCTAssertFalse(hasChromeDot(rep, near: CGPoint(x: 500, y: 150), radius: 3),
+                "with the guides off, no pointer rule paints where one did")
+            var brightest: CGFloat = 0
+            for x in 380...388 {
+                for y in 170...178 {
+                    guard x >= 0, y >= 0, x < rep.pixelsWide, y < rep.pixelsHigh,
+                        let color = rep.colorAt(x: x, y: y)
+                    else { continue }
+                    brightest = max(brightest, min(color.redComponent, color.greenComponent, color.blueComponent))
+                }
+            }
+            XCTAssertGreaterThan(brightest, 0.4,
+                "turning the guides off must not take the loupe down with them")
+        }
+
+        // Loupe off: no loupe, the rules still paint.
+        do {
+            let window = makeWindow(pointerFrame: frame)
+            window.orderFrontRegardless()
+            window.makeKey()
+            let view = try XCTUnwrap(window.surfaceView)
+            view.preference = CapturePreference(showAreaLoupe: false)
+            view.loupeFrame = frameImage(600, 1200)
+            view.seedPointerFromScreen()
+            window.sendEvent(mouseEvent(.leftMouseDown, at: CGPoint(x: 300, y: 250), window: window))
+            window.sendEvent(mouseEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 250), window: window))
+
+            XCTAssertEqual(view.loupePlan, nil, "the loupe's plan is gone with the preference off")
+            let rep = try render(view)
+            XCTAssertTrue(hasChromeDot(rep, near: CGPoint(x: 300, y: 60), radius: 3),
+                "turning the loupe off must not take the guides down with it")
+            var brightest: CGFloat = 0
+            for x in 380...388 {
+                for y in 170...178 {
+                    guard x >= 0, y >= 0, x < rep.pixelsWide, y < rep.pixelsHigh,
+                        let color = rep.colorAt(x: x, y: y)
+                    else { continue }
+                    brightest = max(brightest, min(color.redComponent, color.greenComponent, color.blueComponent))
+                }
+            }
+            XCTAssertLessThanOrEqual(brightest, 0.2, "with the loupe off, nothing paints its ring")
+        }
     }
 
     /// Whether the rendered bitmap carries a bright chrome dot

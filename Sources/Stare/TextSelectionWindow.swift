@@ -88,6 +88,10 @@ final class TextSelectionWindow: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         becomesKeyOnlyIfNeeded = true
+        // The chrome is the pointer's from the surface's open (T3/R6): the
+        // armed state's crosshair follows bare moves exactly the ⇧S arm's
+        // does, and moves only arrive on a window that opts in.
+        acceptsMouseMovedEvents = true
         contentView = TextSelectionSurfaceView(frame: CGRect(origin: .zero, size: pointerFrame.size))
         surfaceView?.onFinished = { [weak self] start, end, shift in
             self?.finishSelection(from: start, to: end, square: shift)
@@ -220,6 +224,16 @@ final class TextSelectionSurfaceView: NSView {
     }
     var onDragStarted: (() -> Void)?
 
+    /// The Settings gate (T3/S6): this surface has no `EditorState`, so the
+    /// SAME `CapturePreference` the ⇧S drag and the board serve decides
+    /// whether either piece of chrome paints. Threaded in by
+    /// `TextRecognitionFlow` from the app's one preferences owner at open
+    /// time; the detached default is the shipped ON so a harness never
+    /// mutes the chrome by accident.
+    var preference = CapturePreference.standard {
+        didSet { needsDisplay = true }
+    }
+
     /// The frame the loupe magnifies (T5 follow-up): the pointer's display
     /// as it was when the surface opened, captured once in the background by
     /// the flow and dropped off here when it lands. Not a per-event capture:
@@ -245,20 +259,37 @@ final class TextSelectionSurfaceView: NSView {
 
     /// The pointer, lifted into the display's top-left space — the one
     /// spatial convention the shared chrome (`AreaCaptureGuides`,
-    /// `AreaCaptureLoupe`) speaks — or nil when no drag event has landed
-    /// yet.
+    /// `AreaCaptureLoupe`) speaks — or nil when no move has landed yet.
     private var pointerTopLeft: CGPoint? {
         guard let point = pointerPoint else { return nil }
         return CGPoint(x: point.x, y: bounds.height - point.y)
     }
 
+    /// Whether the pointer's chrome lives right now: from the surface's open
+    /// (inviting, the ⇧S arm's contract — S4, no click needed — T3/R6) and
+    /// for the whole drag.
+    private var showsChrome: Bool { phase == .inviting || phase == .dragging }
+
+    /// Seeds the pointer's chrome from the screen's pointer at open — the
+    /// same read straight off the screen the ⇧S arm does
+    /// (`OverlayView.areaPointerFromScreen`), so the crosshair and the loupe
+    /// sit where the pointer is before the first event arrives.
+    func seedPointerFromScreen() {
+        guard let window else { return }
+        pointerPoint = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        needsDisplay = true
+    }
+
     /// The drag's guides (B10/S1): the pointer's crosshair rules EXACTLY as
     /// `AreaCaptureGuides` answers for this pointer over this display — the
     /// same geometry, and the same clipping at the display's edges, the
-    /// ⇧S drag shows. Empty while inviting: the rules are the drag's
-    /// chrome, not part of the veil with the instruction.
+    /// ⇧S drag shows. From the OPEN (T3/R6): the chrome is the armed state's
+    /// — the rules follow the pointer during the inviting phase too, the
+    /// way the ⇧S arm shows them before any click — and the Settings gate
+    /// is the same `CapturePreference` every other capture answers to.
     var guides: [AreaCaptureGuides.Guide] {
-        guard phase == .dragging, let point = pointerTopLeft else { return [] }
+        guard showsChrome, let point = pointerTopLeft else { return [] }
+        guard preference.showAreaGuides else { return [] }
         return AreaCaptureGuides.guides(
             at: point, bounds: CGRect(origin: .zero, size: bounds.size))
     }
@@ -266,11 +297,14 @@ final class TextSelectionSurfaceView: NSView {
     /// The loupe plan the drag paints right now: the pure geometry the ⇧S
     /// area drag already trusts (`AreaCaptureLoupe`), fed with the same
     /// lifted pointer and bounds as the guides — both pieces of chrome
-    /// follow one pointer and never a second geometry. nil whenever there
-    /// is nothing truthful to magnify: no pixels captured, no drag under
-    /// way, or no pointer on the display.
+    /// follow one pointer and never a second geometry. From the open too
+    /// (T3/R6), over the frame the open captured, and gated on the same
+    /// preference. nil whenever there is nothing truthful to magnify: no
+    /// pixels captured, no pointer on the display, or the user turned the
+    /// loupe off.
     var loupePlan: AreaCaptureLoupe.Plan? {
-        guard phase == .dragging, let point = pointerTopLeft, let base = loupeFrame else { return nil }
+        guard showsChrome, let point = pointerTopLeft, let base = loupeFrame else { return nil }
+        guard preference.showAreaLoupe else { return nil }
         let pixelsPerPoint = CGFloat(base.width) / max(bounds.width, 1)
         return AreaCaptureLoupe.plan(
             at: point,
@@ -299,6 +333,36 @@ final class TextSelectionSurfaceView: NSView {
         // AppKit resets any pushed cursor to the arrow on the first event.
         guard phase == .inviting || phase == .dragging else { return }
         addCursorRect(bounds, cursor: .crosshair)
+    }
+
+    // The armed state's chrome follows bare moves (T3/R6): a tracking area
+    // delivers `mouseMoved` and `mouseExited`, the same delivery the ⇧S arm
+    // holds the pointer with.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+            owner: self,
+            userInfo: nil))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard showsChrome else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard pointerPoint != point else { return }
+        pointerPoint = point
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        // The pointer left this display: the open surface's chrome draws
+        // nothing here until it returns — a pointer that is not on the
+        // display has no crosshair to draw.
+        guard pointerPoint != nil else { return }
+        pointerPoint = nil
+        needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -332,6 +396,8 @@ final class TextSelectionSurfaceView: NSView {
             NSColor.black.withAlphaComponent(0.25).setFill()
             bounds.fill()
             drawInstruction()
+            drawGuides()
+            drawLoupe()
         case .dragging:
             guard let start = dragStart, let current = dragCurrent else { return }
             let selection = AreaSelectionGeometry.rect(from: start, to: current, square: false, bounds: bounds)
@@ -507,8 +573,16 @@ final class TextRecognitionFlow {
     private var escapeMonitor: Any?
     private var idleDismiss: DispatchWorkItem?
 
-    init(client: TextRecognitionClient) {
+    /// The one preferences owner's chrome switches, read at every open (T3/
+    /// S6): the OCR gesture has no EditorState, so the same
+    /// `CapturePreference` the ⇧S drag and the board answer to is threaded
+    /// in here instead of a second gate. The default keeps the detached
+    /// harnesses and tests on the shipped ON chrome without a model.
+    private let capturePreference: () -> CapturePreference
+
+    init(client: TextRecognitionClient, capturePreference: @escaping () -> CapturePreference = { .standard }) {
         self.client = client
+        self.capturePreference = capturePreference
     }
 
     /// Arms the gesture. Every path says something: no display under the
@@ -549,6 +623,7 @@ final class TextRecognitionFlow {
             return nil
         }
         let window = TextSelectionWindow(pointerFrame: pointerFrame)
+        window.surfaceView?.preference = capturePreference()
         window.onSelected = { [weak self] selected in
             self?.recognise(selected, on: pointerFrame)
         }
@@ -561,6 +636,10 @@ final class TextRecognitionFlow {
         // focus without activating the app, so Escape reaches an accessory
         // app that is never frontmost — with no new permission (S9).
         window.makeKey()
+        // The pointer's chrome is seeded at once (T3/R6): the chrome is the
+        // armed state's, present before any click, from WHERE THE POINTER
+        // IS — the same read the ⇧S arm does.
+        window.surfaceView?.seedPointerFromScreen()
         scheduleIdleDismiss()
         // The loupe's frame: one capture of the pointer display, taken in the
         // background the moment the surface opens (the same off-main ask the
