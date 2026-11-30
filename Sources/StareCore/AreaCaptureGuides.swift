@@ -51,8 +51,16 @@ public enum AreaCaptureGuides {
     /// origin view space), or none when there is nothing to rule: no pointer,
     /// no room on an axis (outside the display, or a point sitting on the
     /// display's edge — a rule there would sit exactly on the boundary).
+    ///
+    /// The pointer must be INSIDE the display for any rule to exist. The
+    /// per-axis guard below is what keeps a rule off an edge, but on its own
+    /// it let a pointer on ANOTHER display rule this one on the axis that
+    /// happened to line up — a full-width rule painted at the height where the
+    /// cursor was when the shortcut was pressed, which is the owner's
+    /// duplicated guide (R14). One containment test, then the axes.
     public static func guides(at point: CGPoint?, bounds: CGRect) -> [Guide] {
         guard let point, bounds.width > 0, bounds.height > 0 else { return [] }
+        guard bounds.contains(point) else { return [] }
 
         var guides: [Guide] = []
         func rule(vertical: Bool) {
