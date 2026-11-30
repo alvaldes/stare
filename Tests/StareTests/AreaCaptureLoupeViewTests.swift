@@ -24,14 +24,16 @@ final class AreaCaptureLoupeViewTests: XCTestCase {
     }
 
     /// A plain overlay canvas wired the way the controller wires a display:
-    /// the freeze ask exists (a no-op here), which is what marks the canvas
-    /// as one that remembers its confirmed areas. Board canvases never get
-    /// this wiring, so they never remember.
+    /// the freeze ask exists (a no-op here) and the canvas remembers its
+    /// confirmed areas — both what the controller's display wiring gives a
+    /// display canvas. Board canvases get the freeze ask too (R5), but never
+    /// the memory (S11 kept.
     private func makeView(state: EditorState = EditorState()) -> OverlayView {
         let view = OverlayView(
             frame: CGRect(origin: .zero, size: size),
             state: state, onEscape: {})
         view.onAreaSelectionFrame = {}
+        view.isAreaCaptureCanvas = true
         return view
     }
 
@@ -266,6 +268,13 @@ final class AreaCaptureLoupeViewTests: XCTestCase {
 
     // MARK: The whiteboard gains nothing
 
+    /// A canvas whose freeze ask does not exist remembers nothing (the
+    /// memory follows `isAreaCaptureCanvas`, the display canvases only).
+    /// The board's own route is pinned by
+    /// `testABoardAreaDragFreezesOnThePageContentAndMagnifiesItThroughTheSharedLoupe`
+    /// — the real open board through its controller: the freeze ask wired
+    /// (R5) and the memory — `isAreaCaptureCanvas` — left off (S11 kept).
+
     func testACanvasWithoutTheFreezeWiringRemembersNothing() throws {
         // A board canvas's wiring: `onCaptureRequest` exists, the freeze ask
         // does not. Its area drag must capture as always and never remember.
@@ -402,6 +411,111 @@ final class AreaCaptureLoupeViewTests: XCTestCase {
             }
         }
         return false
+    }
+    // MARK: The board's own loupe (T3/R5): one system with the rest
+
+    /// The board's area drag freezes on the page's OWN content through the
+    /// same freeze lifecycle and the same `AreaCaptureLoupe` geometry, and
+    /// never remembers — S11 kept — the exact wiring the open board's
+    /// controller now gives its canvases: the freeze ask exists (R5), the
+    /// memory flag does not. Asserted in pixels plus the frozen base itself:
+    /// the loupe must magnify the page, not the desktop behind it (a display
+    /// capture would exclude the board's own window and lie).
+    func testABoardAreaDragFreezesOnThePageContentAndMagnifiesItThroughTheSharedLoupe() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the board canvases need one")
+        _ = NSApplication.shared
+        let controller = OverlayController(captureService: CaptureService())
+        controller.toggleBoard()
+        guard controller.isBoardActive,
+            let view = controller.selfTestViews.compactMap({ $0 as? WhiteboardView }).first
+        else {
+            controller.toggleBoard()
+            throw XCTSkip("board canvas could not be created")
+        }
+        addTeardownBlock {
+            if controller.isActive { controller.deactivate(restoringFocus: false) }
+            if controller.isBoardActive { controller.toggleBoard() }
+        }
+
+        XCTAssertTrue(
+            view.onAreaSelectionFrame != nil,
+            "the board's canvases carry the freeze ask: the chrome is one system (R5)")
+        XCTAssertFalse(
+            view.isAreaCaptureCanvas,
+            "the board draws the chrome but never remembers (S11 kept)")
+
+        // ⇧S on the board: the freeze is the board's own composition, ready
+        // at arm time — no Screen Recording, no capture latency to wait out.
+        view.beginAreaSelection()
+        let base = try XCTUnwrap(view.frozenAreaBase, "the board's drag freezes on its own content")
+        try XCTAssertEqual(
+            centreMinChannel(base),
+            centreMinChannel(try XCTUnwrap(view.board.currentPage.background.captureBase(
+                width: base.width, height: base.height, isDark: view.isDarkAppearance))),
+            accuracy: 0.05,
+            "the frozen base is the page's own background, not the desktop behind it")
+        let quietRep = try render(view)
+        XCTAssertGreaterThan(alphaMax(quietRep), 0.9,
+            "the frozen base composes opaque page content, never transparent desktop")
+
+        // The loupe is the shared geometry for the same pointer. The events
+        // speak window coordinates for THIS view's own height (the shared
+        // helper assumes the class's 900×600 probe; the board view is
+        // display-sized).
+        let window = try XCTUnwrap(view.window)
+        let height = view.bounds.height
+        func boardEvent(_ type: NSEvent.EventType, at viewPoint: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: viewPoint.x, y: height - viewPoint.y),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                clickCount: 1, pressure: 1)!
+        }
+        view.mouseDown(with: boardEvent(.leftMouseDown, at: CGPoint(x: 300, y: 200)))
+        view.mouseDragged(with: boardEvent(.leftMouseDragged, at: CGPoint(x: 300, y: 200)))
+        // The bounds are the FLIPPED view's own space — top-left origin —
+        // the one spatial convention the shared chrome speaks.
+        let pointer = CGPoint(x: 300, y: 200)
+        XCTAssertEqual(
+            view.loupePlan?.frame,
+            AreaCaptureLoupe.frame(around: pointer, bounds: CGRect(origin: .zero, size: view.bounds.size)),
+            "the board's loupe hangs where the shared geometry answers: same side, same gap")
+        // And the ring is in the rendered pixels.
+        let plan = try XCTUnwrap(view.loupePlan)
+        let rep = try render(view)
+        XCTAssertTrue(
+            hasRingPixel(rep, near: CGPoint(x: plan.frame.maxX - 20, y: plan.frame.minY + 1)),
+            "the board's drag paints the loupe's ring in pixels, like every other capture")
+
+        view.mouseUp(with: boardEvent(.leftMouseUp, at: CGPoint(x: 300, y: 200)))
+        XCTAssertNil(view.frozenAreaBase, "released with the drag, exactly like the ⇧S drag's frame")
+    }
+
+    /// The min colour channel at the centre of one image, so the frozen base
+    /// can be told from any other content by its own pixels.
+    private func centreMinChannel(_ image: CGImage) throws -> CGFloat {
+        let width = image.width, height = image.height
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = try XCTUnwrap(context.data!).assumingMemoryBound(to: UInt8.self)
+        let index = (height / 2) * width * 4 + (width / 2) * 4
+        return CGFloat(min(bytes[index], bytes[index + 1], bytes[index + 2])) / 255
+    }
+
+    /// The maximum alpha component anywhere in a rendered rep — whether the
+    /// view painted anything at all.
+    private func alphaMax(_ rep: NSBitmapImageRep) -> CGFloat {
+        var largest: CGFloat = 0
+        for y in stride(from: 0, to: rep.pixelsHigh, by: 7) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 7) {
+                guard let color = rep.colorAt(x: x, y: y) else { continue }
+                largest = max(largest, color.alphaComponent)
+            }
+        }
+        return largest
     }
 }
 

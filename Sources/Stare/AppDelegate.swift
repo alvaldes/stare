@@ -123,9 +123,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The OCR/QR gesture (T5/S7): ⌘⇧0, its own selection surface, on-device
     /// Vision, clipboard copy. Works with no drawing session; the recogniser
     /// reuses the capture service's permission preflight so the gesture never
-    /// prompts mid-way.
+    /// prompts mid-way. The one preferences owner is the chrome gate (T3/R6):
+    /// the SAME `CapturePreference` the ⇧S drag, ⌘⇧4 and the board answer to
+    /// is threaded into the flow at every open — the Settings toggles govern
+    /// the OCR surface's loupe and guides exactly like every other capture.
     @MainActor private lazy var recognitionFlow = TextRecognitionFlow(
-        client: TextRecognitionClient(captureService: captureService)
+        client: TextRecognitionClient(captureService: captureService),
+        capturePreference: { [preferences] in preferences.capture }
     )
     @MainActor private lazy var onboarding: OnboardingWindowController = OnboardingWindowController(
         permission: screenRecording,

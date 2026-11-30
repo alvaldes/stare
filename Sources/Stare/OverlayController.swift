@@ -1962,7 +1962,18 @@ final class OverlayController {
         displayID: CGDirectDisplayID,
         landing: AreaFrameLanding
     ) {
-        guard let canvas = canvases[displayID] else { return }
+        guard let canvas = (isBoardActive ? boardCanvases : canvases)[displayID] else { return }
+        // R5/T3: an OPEN board freezes on its own content — the page's
+        // background with its image layer, composed right here (a page
+        // composition is the same CG work a board capture already runs on
+        // the main thread), so the base is exact at the arm and the drag
+        // never waits on a capture. A failure lands nil, releasing the
+        // pending state: the drag runs live, the display path's own
+        // no-truthful-base contract.
+        if isBoardActive {
+            canvas.view.landAreaFrame(boardAreaBase(for: canvas, displayID: displayID))
+            return
+        }
         // B11: the armed sweep's own operation answers this ask when one is
         // running — the arm's stocked frame, a lean press's drag ask and the
         // press's delivery all share ONE operation, so no press enumerates the
@@ -2040,34 +2051,13 @@ final class OverlayController {
     /// blur, and the desktop behind the board never shows through a patch.
     private func captureBoardMarks(_ canvas: DisplayCanvas, displayID: CGDirectDisplayID, area: CGRect?) {
         guard let boardView = canvas.boardView else { return }
-        let frameSize = canvas.panel.frame.size
-        var pixelSize = frameSize
-        // Retina captures need the pixel mode, not `CGDisplayPixelsWide`.
-        if let mode = CGDisplayCopyDisplayMode(displayID) {
-            pixelSize = CGSize(width: mode.pixelWidth, height: mode.pixelHeight)
-        }
-        let scale = pixelSize.width / max(frameSize.width, 1)
-
-        guard let base = boardView.board.currentPage.background.captureBase(
-            width: Int(pixelSize.width),
-            height: Int(pixelSize.height),
-            isDark: boardView.isDarkAppearance
-        ) else {
+        guard let (page, scale) = boardPageComposition(for: canvas, displayID: displayID) else {
             Diag.log("board capture failed: background base image")
             return
         }
-        // The page's image layer (T2b/S2) is part of everything the board
-        // shows: composited into the base beneath the marks, at exactly the
-        // pixels the view shows it at — the same page transform and scale the
-        // marks move by below.
-        let withImage = boardView.board.currentPage.image?.composited(
-            over: base,
-            transform: boardView.board.currentPage.transform,
-            scale: scale
-        ) ?? base
         guard let composed = MarkCompositor.composite(
             marks: canvas.view.session.strokes,
-            over: withImage,
+            over: page,
             scale: scale,
             diffusesContent: true,
             // The marks are stored in page space; the capture copies what the
@@ -2080,6 +2070,57 @@ final class OverlayController {
             return
         }
         deliver(composed, area: area, canvas: canvas, displayID: displayID)
+    }
+
+    /// The page's own pixels at one board display (T3/R5): the background
+    /// base at the display's real framebuffer size with the page's image
+    /// layer composited at the page transform — everything EXCEPT the live
+    /// marks, which the caller layers on. Where the board capture delivers
+    /// this composition (the capture the area crop composes over), and
+    /// `boardAreaBase` hands the same composition to the open board's area
+    /// drag as its frozen base (R5) — the loupe magnifies the page the user
+    /// is framing, never the desktop behind the board's own window, and
+    /// never a second composition of either shape. On the board MARKS are
+    /// NOT part of the base either: they draw live over it during the drag
+    /// (the ⇧S display path's frozen base also has none in it — the screen
+    /// capture excludes Stare's windows), and every mark already committed
+    /// paints below the loupe through the view's own pass.
+    private func boardPageComposition(
+        for canvas: DisplayCanvas,
+        displayID: CGDirectDisplayID
+    ) -> (page: CGImage, scale: CGFloat)? {
+        guard let boardView = canvas.boardView else { return nil }
+        let frameSize = canvas.panel.frame.size
+        var pixelSize = frameSize
+        // Retina captures need the pixel mode, not `CGDisplayPixelsWide`.
+        if let mode = CGDisplayCopyDisplayMode(displayID) {
+            pixelSize = CGSize(width: mode.pixelWidth, height: mode.pixelHeight)
+        }
+        let scale = pixelSize.width / max(frameSize.width, 1)
+
+        guard let base = boardView.board.currentPage.background.captureBase(
+            width: Int(pixelSize.width),
+            height: Int(pixelSize.height),
+            isDark: boardView.isDarkAppearance
+        ) else { return nil }
+        // The page's image layer (T2b/S2) is part of everything the board
+        // shows: composited into the base, at exactly the pixels the view
+        // shows it at — the same page transform the marks move by.
+        let withImage = boardView.board.currentPage.image?.composited(
+            over: base,
+            transform: boardView.board.currentPage.transform,
+            scale: scale
+        ) ?? base
+        return (withImage, scale)
+    }
+
+    /// The board's frozen area-drag base (T3/R5): the page's own composition
+    /// for this display, landed through the same area-frame lifecycle the
+    /// display canvases serve. Nil means no truthful base — the ask then
+    /// releases the pending drag and it runs live, the same contract the
+    /// display capture keeps on failure.
+    private func boardAreaBase(for canvas: DisplayCanvas, displayID: CGDirectDisplayID) -> CGImage? {
+        boardPageComposition(for: canvas, displayID: displayID)?.page
     }
 
     /// The shared capture tail: crop to the requested area, then put the
@@ -2401,12 +2442,16 @@ final class OverlayController {
             canvas.view.onBlurMarksChanged = { [weak self] in self?.liveFrames.wake() }
             // The area drag's frozen frame (S11/T2b slice A): the drag asks
             // for one capture of this display only when no stocked frame
-            // exists. Board canvases never get this wiring — the freeze is
-            // out of the whiteboard's scope (S11), so a board drag stays
-            // pending and paints nothing, exactly as before.
+            // exists. The board's canvases ask for the page's own composed
+            // content instead (R5) — the wiring call is the same one; the
+            // controller decides what the base is.
             canvas.view.onAreaSelectionFrame = { [weak self] in
                 self?.captureAreaFreezeFrame(displayID: displayID, landing: .drag)
             }
+            // S11/T2b slice B: a display canvas remembers its confirmed
+            // areas — the board's never do (its view space moves with the
+            // page's pan and zoom).
+            canvas.view.isAreaCaptureCanvas = true
             // The source of the stocked frame (S11/T2b follow-up): captured
             // when the canvas is built and again after each capture, so the
             // frame exists before ⇧S is ever pressed. Board canvases stock
@@ -2627,6 +2672,14 @@ final class OverlayController {
             wireHistoryAndSelection(canvas.view, displayID: displayID)
             canvas.view.onCaptureRequest = { [weak self] area in
                 self?.capture(displayID: displayID, area: area)
+            }
+            // R5/T3: the board's area drag freezes on the page's own content
+            // through the SAME freeze ask and lifecycle the display canvases
+            // keep — one chrome system everywhere — served by the controller
+            // as a composition of the page (no Screen Recording, no stale
+            // stock: the page cannot change while the drag owns the pointer).
+            canvas.view.onAreaSelectionFrame = { [weak self] in
+                self?.captureAreaFreezeFrame(displayID: displayID, landing: .drag)
             }
             // S1: nothing on the board asks for frames or Screen Recording —
             // a board canvas never gets a live frame source or a display id;

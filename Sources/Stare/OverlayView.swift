@@ -76,9 +76,8 @@ class OverlayView: NSView {
     /// — so a `⇧S` drag freezes on a frame that already exists instead of
     /// waiting out a capture that starts with the drag itself (whose latency
     /// is longer than most drags). The per-drag ask survives only as the
-    /// fallback for arming with no stocked frame. The whiteboard is out of the
-    /// freeze's scope: its canvases get neither ask, so a board drag stays
-    /// `pending` and paints nothing, exactly as before the freeze existed.
+    /// fallback for arming with no stocked frame. The board composes its own
+    /// base at the arm through the same lifecycle (R5), not through a stock.
     private(set) var areaFrame = AreaCaptureFrameState()
     /// The frozen frame itself. Only read through `frozenAreaBase`, which
     /// gates on the lifecycle, so a stale image can never paint.
@@ -93,13 +92,17 @@ class OverlayView: NSView {
     /// own ask once that landing comes home.
     private var areaFrameAskQueued = false
     /// Asks the controller to capture this display once for the drag's base —
-    /// the fallback for a drag that finds no stocked frame. Nil where there is
-    /// nothing to freeze (the whiteboard).
+    /// the fallback for a drag that finds no stocked frame. Every canvas with
+    /// freeze-capable chrome carries it: the controller decides WHAT the base
+    /// is (a screen capture on the display canvases; the board's own composed
+    /// page on the board's, never Screen Recording — R5).
     var onAreaSelectionFrame: (() -> Void)?
     /// Asks the controller to capture this display to stock the drag's base
     /// ahead of any drag. The controller calls `stockAreaFrame` when it builds
     /// the canvas (activation, display rebuilds) and the view asks again after
-    /// each area capture; nil on the whiteboard.
+    /// each area capture; nil on the board, whose base is composed at the arm
+    /// itself — the page cannot change while the drag owns the pointer, so
+    /// there is nothing to pre-arm.
     var onAreaSelectionStockFrame: (() -> Void)?
 
     /// The frame stocked for the next drag: captured in the background when
@@ -250,11 +253,15 @@ class OverlayView: NSView {
     /// it. The guides read it too: both pieces are the pointer's own chrome.
     private var areaPointerPoint: CGPoint?
 
-    /// Whether this canvas is an area-capture display. The controller wires
-    /// `onAreaSelectionFrame` on display canvases only — board canvases never
-    /// get it (the freeze's own scope rule) — and a board drag must gain
-    /// neither the loupe nor the remembered rectangle (S11).
-    var isAreaCaptureCanvas: Bool { onAreaSelectionFrame != nil }
+    /// Whether this canvas remembers its confirmed areas (S11/T2b slice B):
+    /// the next `⇧S` pre-loads the last rectangle and plain `Return` captures
+    /// it. The controller sets it on the drawing overlay's display canvases
+    /// only. The board draws the SAME live chrome (R5 made the loupe one
+    /// system with the rest) but never remembers: the board's view space
+    /// moves with the page's pan and zoom, so a remembered view-space
+    /// rectangle would frame different page content after a pan — the S11
+    /// display-only scope rule for the memory, kept while the chrome unified.
+    var isAreaCaptureCanvas = false
 
     /// The page this display's edits belong to in the global history: nil on
     /// the plain overlay, which has no pages. The whiteboard's current page
@@ -1442,32 +1449,11 @@ class OverlayView: NSView {
     /// `committedBounds`, never in the capture.
     private func drawAreaGuides(in context: CGContext) {
         guard state.showAreaGuides, isSelectingArea else { return }
-        let guides = AreaCaptureGuides.guides(at: areaPointerPoint, bounds: bounds)
-        guard !guides.isEmpty else { return }
-        context.saveGState()
-        context.setLineDash(
-            phase: 0,
-            lengths: [AreaCaptureGuides.dotLength, AreaCaptureGuides.gapLength]
-        )
-        for guide in guides {
-            for (colour, width) in [
-                (CGColor(gray: 0, alpha: 0.35), AreaCaptureGuides.lineWidth + 1),
-                // S5: "un color mas gris no tan blanco" — the top stroke is
-                // a mid grey now (L5 had near-white (1, 1, 1)); the alpha
-                // compensates (0.8 → 0.9) so the smaller stroke still reads
-                // at 1×, and the dark under-stroke keeps it legible on light
-                // and dark content.
-                (CGColor(gray: 0.75, alpha: 0.9), AreaCaptureGuides.lineWidth + 0.6),
-            ] {
-                context.setStrokeColor(colour)
-                context.setLineWidth(width)
-                context.move(to: CGPoint(x: guide.line.minX, y: guide.line.minY))
-                context.addLine(to: CGPoint(x: guide.line.maxX, y: guide.line.maxY))
-                context.strokePath()
-            }
-        }
-        context.setLineDash(phase: 0, lengths: [])
-        context.restoreGState()
+        // T3/R5: the shared `AreaCaptureGuides.paint` pass — one paint pass for
+        // every capture surface, never a second copy of the strokes.
+        AreaCaptureGuides.paint(
+            AreaCaptureGuides.guides(at: areaPointerPoint, bounds: bounds),
+            in: context)
     }
 
     /// The selection marquee (T6/S8): a thin accent rectangle over the drag it
@@ -1487,59 +1473,29 @@ class OverlayView: NSView {
     /// chosen. It reads the frozen frame only — without Screen Recording there
     /// is no frozen frame, so there is nothing truthful to magnify and the
     /// loupe stays absent, leaving the drag live exactly as before the freeze.
-    /// Board canvases never freeze either, so a board drag never grows one.
-    /// View chrome only: the capture composes from the frozen base and the
-    /// marks, so the loupe can never enter the captured image.
-    private func drawAreaLoupe(in context: CGContext) {
-        guard state.showAreaLoupe, isSelectingArea, let point = areaPointerPoint, let base = frozenAreaBase else { return }
-        let pixelsPerPoint = CGFloat(base.width) / max(bounds.width, 1)
-        guard let plan = AreaCaptureLoupe.plan(
+    /// Board canvases ask their own composed base (R5), so a board drag's
+    /// loupe magnifies the page the user frames. View chrome only: the
+    /// capture composes from the frozen base and the marks, so the loupe can
+    /// never enter the captured image.
+    /// The loupe's plan right now — the pure geometry the shared
+    /// `AreaCaptureLoupe` answers for this pointer over this frozen base, nil
+    /// when nothing truthful magnifies. Read by the tests at "the rects the
+    /// surface will draw" level and by `drawAreaLoupe`, so the painter and
+    /// the observation are never two answers.
+    var loupePlan: AreaCaptureLoupe.Plan? {
+        guard state.showAreaLoupe, isSelectingArea, let point = areaPointerPoint,
+            let base = frozenAreaBase else { return nil }
+        return AreaCaptureLoupe.plan(
             at: point,
             bounds: bounds,
             framePixelSize: CGSize(width: base.width, height: base.height),
-            pixelsPerPoint: pixelsPerPoint
-        ), let crop = base.cropping(to: plan.source) else { return }
+            pixelsPerPoint: CGFloat(base.width) / max(bounds.width, 1))
+    }
 
-        // The magnified source, clipped to the loupe: near an edge the source
-        // stops at the frame's edge and the rest of the loupe stays empty
-        // instead of stretching the pixels.
-        context.saveGState()
-        context.addPath(CGPath(
-            roundedRect: plan.frame,
-            cornerWidth: 8,
-            cornerHeight: 8,
-            transform: nil
-        ))
-        context.clip()
-        context.translateBy(x: plan.destination.minX, y: plan.destination.maxY)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(crop, in: CGRect(origin: .zero, size: plan.destination.size))
-        context.restoreGState()
-
-        // Chrome: a bordered ring and the crosshair through the pointer's
-        // pixel, dark-under/grey-on-top (S5: the top stroke is a mid grey —
-        // 0.75, no longer the near-white α 0.95 chrome L5 pinned) so it
-        // reads on light and dark content — the same trick the drawn
-        // cursors use.
-        let ring = CGPath(
-            roundedRect: plan.frame.insetBy(dx: 1.5, dy: 1.5),
-            cornerWidth: 7,
-            cornerHeight: 7,
-            transform: nil
-        )
-        context.saveGState()
-        for (colour, width) in [(CGColor(gray: 0, alpha: 0.85), CGFloat(3)), (CGColor(gray: 0.75, alpha: 0.95), CGFloat(1))] {
-            context.setStrokeColor(colour)
-            context.setLineWidth(width)
-            context.addPath(ring)
-            context.strokePath()
-            context.move(to: CGPoint(x: plan.frame.minX, y: plan.crosshair.y))
-            context.addLine(to: CGPoint(x: plan.frame.maxX, y: plan.crosshair.y))
-            context.move(to: CGPoint(x: plan.crosshair.x, y: plan.frame.minY))
-            context.addLine(to: CGPoint(x: plan.crosshair.x, y: plan.frame.maxY))
-            context.strokePath()
-        }
-        context.restoreGState()
+    private func drawAreaLoupe(in context: CGContext) {
+        guard let base = frozenAreaBase, let plan = loupePlan,
+            base.cropping(to: plan.source) != nil else { return }
+        AreaCaptureLoupe.paint(plan: plan, frameImage: base, in: context)
     }
 
     // MARK: - Eraser
