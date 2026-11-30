@@ -81,9 +81,14 @@ final class CaptureCard: NSPanel {
         // B5/S2: the float hands the picture to the same coordinator — the
         // screen is read here, before the card goes — and then takes the card
         // down. The pin's difference is exactly that the card stays.
+        // R13: pinned means the card does not go down until it is unpinned —
+        // it closes on its normal timer or with its ✕. The float keeps its
+        // whole effect on the image (the coordinator's road) but is only the
+        // road OUT for an UNPINNED card: a pinned card survives the press.
         view.onFloat = { [weak self] in
             guard let self else { return }
             onFloatRequested(image, self.screen)
+            guard !cardView.isPinned else { return }
             onDismiss()
         }
     }

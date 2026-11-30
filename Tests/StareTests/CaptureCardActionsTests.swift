@@ -230,6 +230,37 @@ final class CaptureCardActionsTests: XCTestCase {
         XCTAssertEqual(floated.count, 1, "the float opens the pinned image through its own path")
         XCTAssertTrue(floated[0].image === image, "the float carries the card's own capture")
         XCTAssertEqual(cards.openCards.count, 0, "floating closes the card")
+        cards.dismiss(card)
+    }
+
+    // R13: "si la card esta pineada y el usuario presiona float no deberia
+    // cerrarse. pinear significa no se cierra hazta que se despin (se cierra con
+    // el tiempo normal) o se cierre con la 'x'". The float keeps its own effect
+    // — the image floats on the coordinator's road — but a PINNED card stays:
+    // only its ✕ or its unpinned state's timer closes it.
+    func testAFloatCannotTakeAPinnedCardDown() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
+        let cards = CaptureCardController()
+        var floated: [(image: CGImage, screen: NSScreen?)] = []
+        cards.onFloat = { image, screen in floated.append((image, screen)) }
+        let image = solid(120, 90)
+        cards.show(image, on: try XCTUnwrap(NSScreen.screens.first))
+        let card = try XCTUnwrap(cards.openCards.first)
+        let cardView = try cardView(of: card)
+        defer { cards.dismiss(card) }
+
+        let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier, in: cardView))
+        pin.performClick(nil)
+        XCTAssertTrue(cardView.isPinned, "the card is pinned before the float press")
+
+        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier, in: cardView))
+        float.performClick(nil)
+
+        XCTAssertEqual(floated.count, 1, "the float still floats the capture")
+        XCTAssertTrue(floated[0].image === image, "the float carries the card's own capture")
+        XCTAssertEqual(cards.openCards.count, 1, "a pinned card survives the float press")
+        XCTAssertTrue(cards.openCards.contains { $0 === card }, "the surviving card is this one")
+        XCTAssertTrue(cardView.isPinned, "the float does not unpin the card either")
     }
 
     // MARK: - Copy: the capture tail's own pasteboard write
