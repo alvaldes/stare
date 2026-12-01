@@ -628,6 +628,10 @@ final class TextRecognitionFlow {
     private var escapeMonitor: Any?
     private var idleDismiss: DispatchWorkItem?
 
+    /// Whether this gesture brought Stare to the front, so it hands the front
+    /// back when it ends instead of leaving the app there.
+    private var didActivateForTheGesture = false
+
     /// The one preferences owner's chrome switches, read at every open (T3/
     /// S6): the OCR gesture has no EditorState, so the same
     /// `CapturePreference` the ⇧S drag and the board answer to is threaded
@@ -686,10 +690,21 @@ final class TextRecognitionFlow {
             self?.closeSurface()
         }
         self.window = window
+        // A panel can only BE key while its app is active, and macOS honours a
+        // window's own cursor only while that window is key. Ordering front
+        // without activating left the panel non-key, which is why the crosshair
+        // showed only when another app's cursor management was not in the way
+        // (R17, measured on the owner's machine). The gesture is modal and needs
+        // Esc, so it takes the front for its own life and gives it back when it
+        // ends.
+        if !NSApp.isActive {
+            didActivateForTheGesture = true
+            NSApp.activate(ignoringOtherApps: true)
+        }
         window.orderFrontRegardless()
         // The dismissal channel: a key-capable nonactivating panel holds key
-        // focus without activating the app, so Escape reaches an accessory
-        // app that is never frontmost — with no new permission (S9).
+        // focus once the app is active, so Escape reaches an accessory app —
+        // with no new permission (S9).
         window.makeKey()
         // The pointer's chrome is seeded at once (T3/R6): the chrome is the
         // armed state's, present before any click, from WHERE THE POINTER
@@ -749,6 +764,12 @@ final class TextRecognitionFlow {
         cancelIdleDismiss()
         window?.closeWithoutCallbacks()
         window = nil
+        // The front the gesture borrowed goes back when it ends, so a mode that
+        // is not Stare's keeps working exactly as it did before the gesture.
+        if didActivateForTheGesture {
+            didActivateForTheGesture = false
+            NSApp.deactivate()
+        }
     }
 
     private func recognise(_ selected: CGRect, on pointerFrame: CGRect) {
