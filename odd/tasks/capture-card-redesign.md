@@ -19,8 +19,8 @@ S5. Nada más cambia: el stack, el tope de 4 cards sin candado, el drag-out, el 
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Capa de hover, nuevos botones/íconos/etiquetas, sin Edit, hint | S1, S2, S5 | inline | hecho (suite 1035 verde) | ver log L6 |
-| T2 | Acción principal y secundaria según la entrega, Show in Finder | S3, S5 | inline | pendiente | |
+| T1 | Capa de hover, nuevos botones/íconos/etiquetas, sin Edit, hint | S1, S2, S5 | inline | hecho (StareTests + StareCoreTests verdes) | `c74ed57` |
+| T2 | Acción principal y secundaria según la entrega, Show in Finder | S3, S5 | inline | hecho (732 + 1035 verdes; RED: compilación sin `savedFile`/`onShowInFinder`) | ver git log |
 | T3 | Timer en el borde con la nueva regla (sigue, mínimo 1.5 s) | S4, S5 | inline | pendiente | |
 
 Ruta: inline en las tres; las tres tocan `Sources/Stare/CaptureCard.swift`, así que no hay unidades con superficies disjuntas para escritores en paralelo.

@@ -204,6 +204,25 @@ final class CaptureCardTests: XCTestCase {
         )
     }
 
+    // MARK: - What the card offers (card redesign S3)
+
+    /// The labelled button names the step the delivery did not take, and Show
+    /// in Finder only appears where a file exists.
+    func testTheActionsFollowWhatTheDeliveryAlreadyDid() {
+        let file = URL(fileURLWithPath: "/tmp/Stare-capture.png")
+        let cases: [(CaptureCardDelivery, CaptureCardAction, CaptureCardAction)] = [
+            (CaptureCardDelivery(copied: true, savedFile: nil), .save, .copyAgain),
+            (CaptureCardDelivery(copied: false, savedFile: file), .copy, .showInFinder),
+            (CaptureCardDelivery(copied: true, savedFile: file), .showInFinder, .copyAgain),
+            (CaptureCardDelivery(copied: false, savedFile: nil), .save, .copy),
+        ]
+        for (delivery, primary, secondary) in cases {
+            XCTAssertEqual(delivery.primaryAction, primary, "primary for \(delivery)")
+            XCTAssertEqual(delivery.secondaryAction, secondary, "secondary for \(delivery)")
+        }
+        XCTAssertEqual(CaptureCardDelivery.clipboard, CaptureCardDelivery(copied: true, savedFile: nil))
+    }
+
     // MARK: - Stacking
 
     func testTheStackStartsAtTheCornerMarginAndGrowsUpwards() {

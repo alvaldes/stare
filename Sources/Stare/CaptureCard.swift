@@ -26,7 +26,9 @@ final class CaptureCard: NSPanel {
         onDismiss: @escaping () -> Void,
         onPinToScreen: @escaping (CGImage, NSScreen?) -> Void,
         onCopy: @escaping (CGImage) -> Void,
-        onDownload: @escaping (CGImage) -> Void
+        onDownload: @escaping (CGImage) -> Void,
+        delivery: CaptureCardDelivery = .clipboard,
+        onShowInFinder: @escaping (URL) -> Void = { _ in }
     ) {
         let size = CaptureCardView.preferredSize(for: image)
         let view = CaptureCardView(
@@ -36,7 +38,9 @@ final class CaptureCard: NSPanel {
                 onDismiss()
             },
             onCopy: { onCopy(image) },
-            onDownload: { onDownload(image) }
+            onDownload: { onDownload(image) },
+            delivery: delivery,
+            onShowInFinder: onShowInFinder
         )
         // The lock only flips the card's own state: it never floats the image.
         // The image leaves the card only through Pin to screen, whose road
@@ -125,6 +129,31 @@ enum CaptureCardAction: Equatable {
     }
 }
 
+/// What a capture's delivery already did, read by the card so it offers what
+/// is left: the labelled button names the step the capture has not taken yet,
+/// and Show in Finder only exists where a file was written.
+struct CaptureCardDelivery: Equatable {
+    /// The delivery put the capture on the clipboard.
+    var copied: Bool
+    /// The file the delivery wrote, if it wrote one.
+    var savedFile: URL?
+
+    /// The clipboard destination's delivery: copied, nothing written.
+    static let clipboard = CaptureCardDelivery(copied: true, savedFile: nil)
+
+    /// Not saved: Save. Saved but not copied: Copy. Both done: the file leads.
+    var primaryAction: CaptureCardAction {
+        guard savedFile != nil else { return .save }
+        return copied ? .showInFinder : .copy
+    }
+
+    /// The corner companion of the primary action.
+    var secondaryAction: CaptureCardAction {
+        guard savedFile != nil else { return copied ? .copyAgain : .copy }
+        return copied ? .copyAgain : .showInFinder
+    }
+}
+
 /// The card's surface: the picture, and over it the hover layer that carries
 /// the commands. The whole card is a drag source for dragging into another
 /// app as a file promise, and the click on the picture is the annotate entry.
@@ -184,6 +213,10 @@ final class CaptureCardView: NSView, NSDraggingSource {
     private let onClose: () -> Void
     private let onCopy: () -> Void
     private let onDownload: () -> Void
+    private let onShowInFinder: (URL) -> Void
+    /// The file the delivery wrote, which Show in Finder reveals; nil when
+    /// the capture only went to the clipboard.
+    let savedFile: URL?
     /// The card's drag payload, from the shared StareCore promise source
     /// (T13): the card and the history rows promise the same file through the
     /// one writer — the card's own tests still read the promise out of it.
@@ -259,7 +292,9 @@ final class CaptureCardView: NSView, NSDraggingSource {
         onOpen: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onCopy: @escaping () -> Void = {},
-        onDownload: @escaping () -> Void = {}
+        onDownload: @escaping () -> Void = {},
+        delivery: CaptureCardDelivery = .clipboard,
+        onShowInFinder: @escaping (URL) -> Void = { _ in }
     ) {
         let dragSource = CaptureFileDragSource(image: image)
         self.image = image
@@ -268,8 +303,10 @@ final class CaptureCardView: NSView, NSDraggingSource {
         self.onClose = onClose
         self.onCopy = onCopy
         self.onDownload = onDownload
-        primaryAction = .save
-        secondaryAction = .copyAgain
+        self.onShowInFinder = onShowInFinder
+        savedFile = delivery.savedFile
+        primaryAction = delivery.primaryAction
+        secondaryAction = delivery.secondaryAction
         closeButton = CaptureCardControlButton(
             symbol: "xmark",
             accessibilityLabel: "Close the card",
@@ -427,7 +464,8 @@ final class CaptureCardView: NSView, NSDraggingSource {
         case .copy, .copyAgain:
             onCopy()
         case .showInFinder:
-            break
+            guard let savedFile else { return }
+            onShowInFinder(savedFile)
         }
     }
 
@@ -842,6 +880,8 @@ final class CaptureCardController {
     /// histories, whose entries were written when the capture was delivered.
     var onCopy: ((CGImage) -> Void)?
     var onDownload: ((CGImage) -> Void)?
+    /// Show in Finder's road: reveals the file a delivery wrote.
+    var onShowInFinder: ((URL) -> Void)?
 
     /// S1: the cap counts the cards that may still go away by themselves. A
     /// card kept open never counts and is never closed, so locking one is a way
@@ -857,7 +897,9 @@ final class CaptureCardController {
     /// crosshair over the rest of the display (B9).
     var visibleCardFrames: [CGRect] { cards.filter(\.isVisible).map(\.frame) }
 
-    func show(_ image: CGImage, on screen: NSScreen?) {
+    /// Shows one capture's card. `delivery` says what the capture tail already
+    /// did with it, which decides the card's primary and secondary actions.
+    func show(_ image: CGImage, on screen: NSScreen?, delivery: CaptureCardDelivery = .clipboard) {
         var card: CaptureCard!
         card = CaptureCard(
             image: image,
@@ -865,7 +907,9 @@ final class CaptureCardController {
             onDismiss: { [weak self] in self?.dismiss(card) },
             onPinToScreen: { [weak self] image, screen in self?.onPinToScreen?(image, screen) },
             onCopy: { [weak self] image in self?.onCopy?(image) },
-            onDownload: { [weak self] image in self?.onDownload?(image) }
+            onDownload: { [weak self] image in self?.onDownload?(image) },
+            delivery: delivery,
+            onShowInFinder: { [weak self] url in self?.onShowInFinder?(url) }
         )
         cards.append(card)
         evictOverflow()

@@ -795,6 +795,11 @@ final class OverlayController {
         cards.onDownload = { [weak self] image in
             self?.saveFromCard(image)
         }
+        // Show in Finder (card redesign S3): the file the delivery wrote,
+        // selected in a Finder window — the history row's reveal does the same.
+        cards.onShowInFinder = { url in
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
         // The card's Pin to screen takes the same road as the ⌥⇧I pin — the
         // shared coordinator, on the card's own screen — and the card closes
         // itself afterwards unless it is kept open. One road to the floating
@@ -2165,29 +2170,38 @@ final class OverlayController {
         editorIdentities.register(
             result, identity: CaptureEditorIdentity(app: appName, displayName: displayName))
         captureHistoryStore.add(result, date: date)
+        // What this delivery did with the capture, so the card offers what is
+        // left (card redesign S3): the clipboard write and the file it wrote.
+        var delivery = CaptureCardDelivery(copied: false, savedFile: nil)
         if case .folder = preference.destination, preference.destination.isUsablePath {
             if let url = CaptureFile.write(
                 result, preference: preference, date: date, scale: scale,
                 app: appName, displayName: displayName
             ) {
+                delivery.savedFile = url
                 canvas.view.showHint("Capture saved to \(url.lastPathComponent)", seconds: 3)
                 Diag.log("capture saved \(result.width)x\(result.height) marks=\(canvas.view.session.strokes.count) file=\(url.lastPathComponent)")
             } else {
                 copy(result, to: pasteboard)
+                delivery.copied = true
                 canvas.view.showHint("Capture couldn't be saved; copied it to the clipboard", seconds: 3.5)
                 Diag.log("capture file write failed; pasted \(result.width)x\(result.height) marks=\(canvas.view.session.strokes.count)")
             }
         } else {
             copy(result, to: pasteboard)
+            delivery.copied = true
             canvas.view.showHint("Capture copied to the clipboard", seconds: 2.2)
             Diag.log("capture copied \(result.width)x\(result.height) marks=\(canvas.view.session.strokes.count)")
         }
-        applyCapturePreferences(result, preference: preference, date: date, scale: scale, app: appName, displayName: displayName)
+        delivery = applyCapturePreferences(
+            result, preference: preference, date: date, scale: scale, app: appName, displayName: displayName,
+            delivered: delivery
+        )
         // The session history (T3/S12): the composed capture as delivered —
         // the image the card shows and would open in the editor — is what
         // the History pane remembers and reopens.
         history.record(result, at: date)
-        cards.show(result, on: screen(for: displayID))
+        cards.show(result, on: screen(for: displayID), delivery: delivery)
         // B3/T3: an open board takes the capture as insertable content, on the
         // page the user is looking at. Everything above — the session history,
         // the card, the pasteboard or the folder — happens as it always did.
@@ -3187,15 +3201,19 @@ extension OverlayController {
     /// `deliveredSaved` mirrors the condition `deliver` itself uses to write
     /// a file (`case .folder = preference.destination` and
     /// `isUsablePath`), so the two parties can never disagree about who
-    /// wrote or copied.
+    /// wrote or copied. It answers `delivered` — what the delivery itself did —
+    /// with this step's own copy and file added, for the capture card.
+    @discardableResult
     func applyCapturePreferences(
         _ image: CGImage,
         preference: CapturePreference,
         date: Date,
         scale: CGFloat,
         app: String?,
-        displayName: String?
-    ) {
+        displayName: String?,
+        delivered delivery: CaptureCardDelivery = CaptureCardDelivery(copied: false, savedFile: nil)
+    ) -> CaptureCardDelivery {
+        var delivery = delivery
         let delivered = preference.destination
         let deliveredSaved: Bool
         if case .folder = delivered {
@@ -3204,7 +3222,7 @@ extension OverlayController {
             deliveredSaved = false
         }
         guard preference.copyAfterCapture || preference.saveAfterCapture else {
-            return
+            return delivery
         }
         if preference.saveAfterCapture, !deliveredSaved {
             // Only reachable when the delivery wrote nothing, so the preference
@@ -3216,15 +3234,19 @@ extension OverlayController {
                 image, preference: resolved, date: date, scale: scale,
                 app: app, displayName: displayName
             ) {
+                delivery.savedFile = url
                 Diag.log("saved after capture \(image.width)x\(image.height) file=\(url.lastPathComponent)")
             } else {
                 copy(image, to: pasteboard)
+                delivery.copied = true
                 Diag.log("save after capture failed; copied \(image.width)x\(image.height) to the clipboard")
             }
         }
         if preference.copyAfterCapture, deliveredSaved {
             copy(image, to: pasteboard)
+            delivery.copied = true
             Diag.log("copied after capture \(image.width)x\(image.height)")
         }
+        return delivery
     }
 }
