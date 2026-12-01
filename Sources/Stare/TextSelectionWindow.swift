@@ -343,12 +343,32 @@ final class TextSelectionSurfaceView: NSView {
         for area in trackingAreas { removeTrackingArea(area) }
         addTrackingArea(NSTrackingArea(
             rect: bounds,
-            options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+            options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
             owner: self,
             userInfo: nil))
     }
 
+    /// The gesture's cursor, answered the way a panel that is not always key
+    /// must (R17: "el cursor de la captura de texto no es la cruz como en las
+    /// otras capturas"). The cursor rect above is AppKit's own way, but AppKit
+    /// honours cursor rects only for the window it considers active, and this
+    /// panel is key for part of the gesture and not for the rest — which is
+    /// when the pointer showed the arrow. The tracking area asks with
+    /// `cursorUpdate` and the view answers here instead, the same
+    /// event-driven answer the floating pin uses for its own never-key panel.
+    override func cursorUpdate(with event: NSEvent) {
+        assertGestureCursor()
+    }
+
+    /// The one place the gesture's cursor is set, so the pointer's moves and
+    /// AppKit's own cursor updates can never disagree.
+    func assertGestureCursor() {
+        guard phase == .inviting || phase == .dragging else { return }
+        NSCursor.crosshair.set()
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        assertGestureCursor()
         guard showsChrome else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard pointerPoint != point else { return }

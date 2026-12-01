@@ -124,7 +124,7 @@ R19. "al copiar (arrastrar una imagen de la card de captura hacia otra app) se e
 | --- | --- | --- | --- | --- |
 | T10 | El porcentaje sigue al pin, centrado y bien ubicado | R15 | worker | `8a99a25` |
 | T11 | Los cursores del pin sobreviven perder y recuperar el foco | R16 | worker | `8a99a25` |
-| T12 | La cruz del gesto de reconocer texto | R17 | worker | — |
+| T12 | La cruz del gesto de reconocer texto | R17 | parent | ver L24 |
 | T13 | Arrastrar del historial copia la imagen | R18 | worker | `39c85eb` |
 | T14 | Arrastrar de la card copia y no abre el editor | R19 | worker | `39c85eb` |
 
@@ -153,3 +153,5 @@ L20. T10/T11 cerrados en `8a99a25`. RED medido contra el árbol de hoy, con el o
 - PRESERVE: la suite entera bajo `Scripts/tests/serial-test.sh` — **1746 tests, 0 fallos** (StareTests 715 + StareCoreTests 1031) — y `swift build -c release` compila. El contrato del pin queda entero: un solo control, redimensionar con tamaño recordado, opacidad continua con el scroll, fade, autohide del lector, y los cursores del T7 (los mismos tres tests, verdes).
 ||||||| b5863eb
 =======
+
+L24. T12 cerrado por el parent. La superficie del OCR ya tenía cursor rect y push del crosshair, pero AppKit honra los cursor rects sólo para la ventana que considera activa, y ese panel es key durante una parte del gesto y no durante el resto — ahí aparecía la flecha. El arreglo es el mismo mecanismo que el pin usa para su panel que nunca es key: la tracking area pide con `.cursorUpdate` y la vista contesta desde UN solo lugar (`assertGestureCursor`, con guard por fase), al que también llama `mouseMoved`. RED medido quitando la opción: `XCTAssertTrue failed - R17: the tracking area must ask for cursor updates`; GREEN 2/2 con ella.
