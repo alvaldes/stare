@@ -10,7 +10,17 @@ import StareCore
 /// session, so they outlive the overlay.
 /// Local only — nothing here touches disk.
 final class PinnedImageWindow: NSPanel {
-    override var canBecomeKey: Bool { false }
+    /// The pin CAN be key, and only for the pointer's sake: macOS honours a
+    /// window's own cursors (cursor rects, and a `NSCursor.set` the system will
+    /// not override) only for the KEY window, so with `false` here the owner saw
+    /// the plain arrow over a pin whose log said `openHand, key=false,
+    /// active=true` — our answer was right and the window server threw it away.
+    /// The decision and its price are the owner's: while the pointer is over the
+    /// pin it holds the key, and keystrokes typed with the pointer there go
+    /// nowhere. It is still a `.nonactivatingPanel`, so taking the key never
+    /// activates Stare, and the key goes back to whatever held it as soon as
+    /// the pointer leaves.
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     /// Fired when this window closes itself, so its owner takes it off the
@@ -332,9 +342,21 @@ final class PinnedImageView: NSView {
     /// focus round trip (R16) knows where the pin last answered.
     private var lastAnsweredPoint: NSPoint?
 
+    /// Whatever held the key when the pointer arrived, so leaving the pin gives
+    /// it back instead of leaving the app with no key window.
+    private weak var previousKeyWindow: NSWindow?
+
     private func setPointerCursor(at windowPoint: NSPoint) {
         lastAnsweredPoint = windowPoint
-        cursor(at: convert(windowPoint, from: nil)).set()
+        let point = convert(windowPoint, from: nil)
+        let answer = cursor(at: point)
+        answer.set()
+        // Measured, not assumed: the owner sees the wrong cursor (or none) and
+        // the harness cannot see a real pointer, so every answer says what it
+        // decided and where — `STARE_DIAG=1` turns it on.
+        Diag.log(
+            "pin cursor \(answer === NSCursor.openHand ? "openHand" : answer === NSCursor.closedHand ? "closedHand" : answer === NSCursor.arrow ? "arrow" : "resize") at \(Int(point.x)),\(Int(point.y)) bounds \(Int(bounds.width))x\(Int(bounds.height)) key=\(window?.isKeyWindow == true) active=\(NSApp.isActive)"
+        )
     }
 
     /// The app regained the focus (T11: R16): the window server handed the
@@ -407,8 +429,84 @@ final class PinnedImageView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        takeKeyForTheCursor()
         setPointerCursor(at: event.locationInWindow)
     }
+
+    override func mouseExited(with event: NSEvent) {
+        giveTheKeyBack()
+    }
+
+    /// The pointer's arrival: hold the key so the window server honours the
+    /// cursor this pin answers (R16, owner's decision). `.nonactivatingPanel`
+    /// keeps the app itself unactivated.
+    private func takeKeyForTheCursor() {
+        guard let window, !window.isKeyWindow else { return }
+        let holder = NSApp.keyWindow
+        window.makeKey()
+        if window.isKeyWindow, holder !== window { previousKeyWindow = holder }
+        Diag.log("pin took the key for its cursors, previous=\(previousKeyWindow != nil)")
+        window.invalidateCursorRects(for: self)
+    }
+
+    /// The pointer's departure: the key goes back to whoever had it, so typing
+    /// with the pointer anywhere else reaches the app underneath.
+    private func giveTheKeyBack() {
+        guard let window, window.isKeyWindow else { return }
+        if let previousKeyWindow, previousKeyWindow.isVisible {
+            previousKeyWindow.makeKey()
+        } else {
+            window.resignKey()
+        }
+        previousKeyWindow = nil
+        Diag.log("pin gave the key back")
+    }
+
+    /// The cursor, the way AppKit wants it on a key window: one rect per zone,
+    /// answered from the SAME band geometry the press uses. This is what makes
+    /// the cursor survive every pointer move without a monitor: AppKit asks for
+    /// the rects itself. The monitor stays as the belt to this braces.
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        // The body goes FIRST: AppKit hands back the last rect added that holds
+        // the point, so the bands and the ✕ must come after it to win their
+        // own spots.
+        addCursorRect(bounds.insetBy(dx: PinnedImageResize.band, dy: PinnedImageResize.band), cursor: .openHand)
+        for edge in Self.allEdges {
+            addCursorRect(bandRect(for: edge), cursor: Self.resizeCursor(for: edge))
+        }
+        addCursorRect(PinnedImageControls.rect(for: .close, in: bounds), cursor: .arrow)
+    }
+
+    /// One resize band's rectangle, in the view's own top-down space — the
+    /// corners own their squares and the sides stop where the corners begin,
+    /// which is the same partition `PinnedImageResize.edge(at:in:)` decides.
+    private func bandRect(for edge: PinnedImageResize.Edge) -> CGRect {
+        let band = PinnedImageResize.band
+        let b = bounds
+        switch edge {
+        case .left:
+            return CGRect(x: b.minX, y: b.minY + band, width: band, height: b.height - 2 * band)
+        case .right:
+            return CGRect(x: b.maxX - band, y: b.minY + band, width: band, height: b.height - 2 * band)
+        case .top:
+            return CGRect(x: b.minX + band, y: b.minY, width: b.width - 2 * band, height: band)
+        case .bottom:
+            return CGRect(x: b.minX + band, y: b.maxY - band, width: b.width - 2 * band, height: band)
+        case .topLeft:
+            return CGRect(x: b.minX, y: b.minY, width: band, height: band)
+        case .topRight:
+            return CGRect(x: b.maxX - band, y: b.minY, width: band, height: band)
+        case .bottomLeft:
+            return CGRect(x: b.minX, y: b.maxY - band, width: band, height: band)
+        case .bottomRight:
+            return CGRect(x: b.maxX - band, y: b.maxY - band, width: band, height: band)
+        }
+    }
+
+    private static let allEdges: [PinnedImageResize.Edge] = [
+        .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight,
+    ]
 
     override func mouseMoved(with event: NSEvent) {
         setPointerCursor(at: event.locationInWindow)

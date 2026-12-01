@@ -365,6 +365,12 @@ final class TextSelectionSurfaceView: NSView {
     func assertGestureCursor() {
         guard phase == .inviting || phase == .dragging else { return }
         NSCursor.crosshair.set()
+        // Same reason as the pin's: the owner sees the crosshair only sometimes
+        // and only with another app in front, which is a fact about who owns
+        // the cursor, not about this code. Measured with `STARE_DIAG=1`.
+        Diag.log(
+            "ocr cursor crosshair phase=\(phase == .inviting ? "inviting" : "dragging") key=\(window?.isKeyWindow == true) active=\(NSApp.isActive)"
+        )
     }
 
     override func mouseMoved(with event: NSEvent) {

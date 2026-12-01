@@ -76,7 +76,19 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertFalse(
             window.isMovableByWindowBackground,
             "the surface moves itself, so the perimeter can resize instead of dragging the window")
-        XCTAssertFalse(window.canBecomeKey, "it never steals typing focus from the app underneath")
+        // The pin CAN hold the key, and only for the pointer's sake: macOS
+        // honours a window's own cursors only while it is key, so with a
+        // never-key panel the owner saw the plain arrow over a pin whose own
+        // answer was the open hand (R16, measured: `key=false active=true`).
+        // It is still a `.nonactivatingPanel` — taking the key never activates
+        // Stare — and the view gives the key back when the pointer leaves, which
+        // is the half that keeps typing reaching the app underneath.
+        XCTAssertTrue(
+            window.canBecomeKey,
+            "the pin holds the key while the pointer is on it, so its cursors are honoured")
+        XCTAssertTrue(
+            window.styleMask.contains(.nonactivatingPanel),
+            "and it never activates Stare to do it")
 
         // The placement the coordinator chose sits wholly inside the screen it
         // was given — never on another display.
