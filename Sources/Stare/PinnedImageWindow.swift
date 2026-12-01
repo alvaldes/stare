@@ -51,6 +51,7 @@ final class PinnedImageWindow: NSPanel {
         let view = PinnedImageView(frame: CGRect(origin: .zero, size: placement.size), image: image)
         view.onClose = { [weak self] in self?.closeSelf() }
         contentView = view
+        startFocusObserving()
         Diag.log("pin image shown \(image.width)x\(image.height)")
     }
 
@@ -65,7 +66,8 @@ final class PinnedImageWindow: NSPanel {
 
     /// Says the percentage the alpha sits at, on the readout's own full-alpha
     /// panel that rides INSIDE the pin's top row (T6: R9), and restarts the
-    /// pill's stay. A closing pin says nothing more.
+    /// pill's stay. The pill speaks from where the pin is standing NOW (R15)
+    /// — never from where it first appeared. A closing pin says nothing more.
     func showOpacityReadout() {
         guard isVisible, !isClosing else { return }
         let readout = opacityReadout ?? {
@@ -74,6 +76,7 @@ final class PinnedImageWindow: NSPanel {
             opacityReadout = panel
             return panel
         }()
+        readout.follow(pinFrame: frame)
         readout.say(percentage: Int((alphaValue * 100).rounded()))
     }
 
@@ -125,8 +128,74 @@ final class PinnedImageWindow: NSPanel {
 
     override func close() {
         takeReadoutDown()
+        stopFocusObserving()
         super.close()
         Diag.log("pin image closed")
+    }
+
+    // MARK: - The readout's ride (T10: R15)
+
+    // R15: "cuando muevo el pin el % se queda fijo donde estaba y no se va con el
+    // pin." Two time bombs the pill had: its screen origin was derived once, at
+    // its panel's creation, and only ever re-SAYn (`say` never re-placed it), and
+    // its child window's own tracking follows the parent's ORIGIN — the pin's
+    // bottom-left — so every frame change that moved that origin (a resize) left
+    // the pill at an offset the pin's top row no longer named. Both are gone:
+    // the pill is re-placed from the pin's CURRENT frame whenever the frame
+    // changes, run even while the pill is hidden, so the next `say` speaks from
+    // wherever the pin is standing — and it stands in the pin's top row OF THAT
+    // frame, never at an offset from an old corner.
+    private func repositionReadout() {
+        guard let readout = opacityReadout, !isClosing else { return }
+        readout.follow(pinFrame: frame)
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        repositionReadout()
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(frameRect, display: flag)
+        repositionReadout()
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool, animate animateFlag: Bool) {
+        super.setFrame(frameRect, display: flag, animate: animateFlag)
+        repositionReadout()
+    }
+
+    // MARK: - The cursors' focus round trip (T11: R16)
+
+    // R16: "funciona pero cuando pierde el foco y regreso al pin ya no salen los
+    // cursores." Measured against the pre-fix tree: the monitor was NOT the
+    // casualty (its only removal path is the view leaving its window, which a
+    // focus change is not) and no stale state was stored — what the pin lacked
+    // was any mechanism keyed to the ACTIVATION round trip itself (the pin's
+    // panel is never-key and non-activating, so the focus swap it survives is
+    // the app's). The fix: the app's own reactivation re-answers the pin's
+    // cursor at the spot it last answered.
+    private var focusObserver: NSObjectProtocol?
+
+    private func startFocusObserving() {
+        guard focusObserver == nil else { return }
+        focusObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pinnedView?.noteFocusRegained() }
+        }
+    }
+
+    private func stopFocusObserving() {
+        guard let observer = focusObserver else { return }
+        NotificationCenter.default.removeObserver(observer)
+        focusObserver = nil
+    }
+
+    deinit {
+        if let observer = focusObserver { NotificationCenter.default.removeObserver(observer) }
     }
 }
 
@@ -177,8 +246,8 @@ final class PinnedImageView: NSView {
     // MARK: - Actions
 
     override func mouseDown(with event: NSEvent) {
+        setPointerCursor(at: event.locationInWindow)
         let point = convert(event.locationInWindow, from: nil)
-        cursor(at: point).set()
         if PinnedImageControls.rect(for: .close, in: bounds).contains(point) {
             onClose?()
             return
@@ -259,9 +328,24 @@ final class PinnedImageView: NSView {
     }
 
     /// Sets the cursor for the pointer's own window point — the one path the
-    /// event handlers and the monitor both take.
+    /// event handlers and the monitor both take — and records the spot, so the
+    /// focus round trip (R16) knows where the pin last answered.
+    private var lastAnsweredPoint: NSPoint?
+
     private func setPointerCursor(at windowPoint: NSPoint) {
+        lastAnsweredPoint = windowPoint
         cursor(at: convert(windowPoint, from: nil)).set()
+    }
+
+    /// The app regained the focus (T11: R16): the window server handed the
+    /// cursor back at the arrow, and the `cursorUpdate` stream a focus round
+    /// trip breaks is not going to speak first — the pin answers again at the
+    /// spot it last answered, and its next real event re-answers it from
+    /// wherever the pointer then is.
+    func noteFocusRegained() {
+        if cursorMonitor == nil, window != nil { installCursorMonitor() }
+        guard let lastAnsweredPoint else { return }
+        setPointerCursor(at: lastAnsweredPoint)
     }
 
     /// The local event monitor that answers every pointer event this pin
@@ -274,18 +358,60 @@ final class PinnedImageView: NSView {
     /// hand back different cursors.
     private var cursorMonitor: Any?
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let cursorMonitor { NSEvent.removeMonitor(cursorMonitor) }
-        cursorMonitor = nil
-        guard window != nil else { return }
+    /// The local event monitor that answers every pointer event this pin
+    /// receives (see `viewDidMoveToWindow`): installed for this window only,
+    /// answered through `cursor(at:)`, so the monitor and the press can never
+    /// hand back different cursors.
+    private func installCursorMonitor() {
+        guard cursorMonitor == nil else { return }
+        guard let theWindow = window else { return }
         cursorMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.mouseMoved, .cursorUpdate, .leftMouseDragged, .leftMouseUp]
-        ) { [weak self, weak window] event in
-            guard let self, let window, event.window === window else { return event }
+        ) { [weak self, weak theWindow] event in
+            guard let self, let theWindow, event.window === theWindow else { return event }
             self.setPointerCursor(at: event.locationInWindow)
             return event
         }
+    }
+
+    private func removeCursorMonitor() {
+        if let cursorMonitor { NSEvent.removeMonitor(cursorMonitor) }
+        cursorMonitor = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeCursorMonitor()
+        guard window != nil else { return }
+        installCursorMonitor()
+    }
+
+    // The delivery half of the pin's cursors (T11: R16): the same
+    // `.activeAlways` tracking area every other cursor surface of the app uses
+    // — the overlay canvas, the toolbar bar and panel, the cards, the editor
+    // canvas — the one mechanism AppKit honours on a never-key window
+    // regardless of which app owns the focus, and the one that survives a
+    // focus round trip with the pointer's crossings intact. Without it the
+    // monitor's event stream had nothing keyed to the surface to resurrect it.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(
+            NSTrackingArea(
+                rect: bounds,
+                options: [.cursorUpdate, .mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+        )
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        setPointerCursor(at: event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        setPointerCursor(at: event.locationInWindow)
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -359,7 +485,9 @@ final class PinnedImageView: NSView {
 /// with the pin) — but the panel is placed within the pin's own frame now, so
 /// the human sees the percentage in the pin's top row at every opacity.
 final class PinnedImageOpacityReadout: NSPanel {
-    /// The pill's surface: a dark capsule with the centered percentage.
+    /// The pill's surface: a dark capsule with the percentage centred in it on
+    /// both axes (R15: "no esta centrado con su fondo negro") — the text's own
+    /// measured size sits at the capsule's middle, not clumped to an edge.
     private final class Pill: NSView {
         var said: String = "" { didSet { needsDisplay = true } }
         override var isFlipped: Bool { true }
@@ -370,16 +498,14 @@ final class PinnedImageOpacityReadout: NSPanel {
             context.addPath(capsule)
             context.setFillColor(CGColor(gray: 0.08, alpha: 0.92))
             context.fillPath()
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
             let draw = NSAttributedString(
                 string: said,
                 attributes: [
                     .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                    .foregroundColor: NSColor.white,
-                    .paragraphStyle: paragraph
+                    .foregroundColor: NSColor.white
                 ])
-            draw.draw(at: NSPoint(x: 0, y: (bounds.height - draw.size().height) / 2))
+            let size = draw.size()
+            draw.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
         }
     }
 
@@ -393,14 +519,8 @@ final class PinnedImageOpacityReadout: NSPanel {
     /// again (R9) — and, the pin living wholly inside its screen, nothing more
     /// is needed to keep it on screen.
     init(inside pinFrame: CGRect, on screen: NSScreen?) {
-        let surface = CGRect(origin: .zero, size: pinFrame.size)
-        let row = PinnedImageControls.readoutRect(in: surface)
-        let size = CGSize(width: row.width, height: row.height)
-        var origin = NSPoint(
-            x: pinFrame.minX + row.minX,
-            y: pinFrame.maxY - row.minY - size.height)
-        origin.x = max(pinFrame.minX, min(origin.x, pinFrame.maxX - size.width))
-        origin.y = max(pinFrame.minY, min(origin.y, pinFrame.maxY - size.height))
+        let size = CGSize(width: PinnedImageControls.readoutWidth, height: PinnedImageControls.readoutHeight)
+        let origin = Self.origin(inside: pinFrame, size: size)
         pill = Pill(frame: CGRect(origin: .zero, size: size))
         super.init(
             contentRect: CGRect(origin: origin, size: size),
@@ -419,6 +539,28 @@ final class PinnedImageOpacityReadout: NSPanel {
         becomesKeyOnlyIfNeeded = true
         ignoresMouseEvents = true
         contentView = pill
+    }
+
+    /// The screen origin the pill takes inside `pinFrame` (the pill's own size
+    /// given): the readout's row slot in the pin's top-down space, mapped into
+    /// y-grows-upward screen coordinates, clamped inside the pin's own frame —
+    /// the readout can never sit outside the pin again (R9).
+    private static func origin(inside pinFrame: CGRect, size: CGSize) -> NSPoint {
+        let row = PinnedImageControls.readoutRect(in: CGRect(origin: .zero, size: pinFrame.size))
+        var origin = NSPoint(
+            x: pinFrame.minX + row.minX,
+            y: pinFrame.maxY - row.minY - size.height)
+        origin.x = max(pinFrame.minX, min(origin.x, pinFrame.maxX - size.width))
+        origin.y = max(pinFrame.minY, min(origin.y, pinFrame.maxY - size.height))
+        return origin
+    }
+
+    /// Re-placed wherever the pin currently stands (T10: R15): the same top-row
+    /// slot — the one left of the ✕ — computed from the pin's CURRENT frame, so
+    /// every move and every resize carries the pill with the pin, and hiding
+    /// keeps its place for the next time it speaks.
+    func follow(pinFrame: CGRect) {
+        setFrameOrigin(Self.origin(inside: pinFrame, size: frame.size))
     }
 
     @available(*, unavailable)

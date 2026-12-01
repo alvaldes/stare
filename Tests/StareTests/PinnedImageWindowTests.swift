@@ -57,6 +57,12 @@ final class PinnedImageWindowTests: XCTestCase {
             clickCount: 1, pressure: 1)!
     }
 
+    // Top-down view coordinates mapped onto the window coordinates the events
+    // speak (the surface is flipped).
+    private func windowPoint(_ topDown: CGPoint, in view: NSView) -> CGPoint {
+        CGPoint(x: topDown.x, y: view.bounds.height - topDown.y)
+    }
+
     // MARK: - Window shape
 
     func testAPinnedImageIsABorderlessAlwaysOnTopWindowThatNeverStealsFocus() throws {
@@ -791,5 +797,275 @@ final class PinnedImageWindowTests: XCTestCase {
         // coordinator's windows are not the canvases.
         controller.pinnedImages.closeAll()
         XCTAssertEqual(controller.pinnedImageCount, 0)
+    }
+
+    // MARK: - The percentage rides the pin, centred, in its own corner (T10: R15)
+
+    // R15: "cuando muevo el pin el % se queda fijo donde estaba y no se va con
+    // el pin. ademas no esta centrado con su fondo negro ni en la esquina
+    // izquierda el pin."
+
+    // The pill's slot on screen, derived from the pin's CURRENT frame the same
+    // way the readout derives its panel: the top row, in the slot left of the
+    // ✕ (the corner R9 settled), mapped out of the pin's own top-down space.
+    private func readoutSlot(onScreenFor pinFrame: CGRect) -> CGRect {
+        let row = PinnedImageControls.readoutRect(in: CGRect(origin: .zero, size: pinFrame.size))
+        return CGRect(
+            x: pinFrame.minX + row.minX,
+            y: pinFrame.maxY - row.minY - row.height,
+            width: row.width,
+            height: row.height)
+    }
+
+    private func assertPillRides(
+        _ readout: PinnedImageOpacityReadout, at slot: CGRect,
+        _ message: String
+    ) {
+        XCTAssertEqual(readout.frame.minX, slot.minX, accuracy: 0.5, message)
+        XCTAssertEqual(readout.frame.minY, slot.minY, accuracy: 0.5, message)
+        XCTAssertEqual(readout.frame.width, slot.width, accuracy: 0.5, message)
+        XCTAssertEqual(readout.frame.height, slot.height, accuracy: 0.5, message)
+    }
+
+    // The pin moves — by the everyday body drag and by a corner resize — and
+    // the percentage must ride EVERY new frame, standing in the pin's top row
+    // of the CURRENT frame, and it must be there again at the pin's current
+    // corner after the pill hid and the pin moved on. The pill's origin was
+    // captured once, at its panel's creation, and only ever re-SAYn, never
+    // re-placed, so today it stays where it appeared while the pin leaves.
+    func testTheReadoutRidesThePinToEveryNewFrameAndSitsAtItsOwnCornerThere() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the readout needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
+        view.handleScroll(deltaY: -5)
+        let readout = try XCTUnwrap(window.opacityReadout, "the pin says what it is at while scrolled")
+        assertPillRides(readout, at: readoutSlot(onScreenFor: window.frame), "the pill starts in the pin's own top row")
+
+        // The everyday move: a body drag. The pin goes where the hand goes, and
+        // the number has to go with it — never stay where it was (R15).
+        let centre = windowPoint(CGPoint(x: view.bounds.midX, y: view.bounds.midY), in: view)
+        drag(
+            view, in: window,
+            from: centre,
+            to: CGPoint(x: centre.x + 40, y: centre.y - 30))
+        XCTAssertEqual(window.frame.width, try XCTUnwrap(coordinator.windows.first).frame.width)
+        XCTAssertTrue(readout.isVisible, "the pill rides along, visible, not left behind")
+        assertPillRides(
+            readout, at: readoutSlot(onScreenFor: window.frame),
+            "the body drag carried the pill with the pin (R15: it never stays where it was)")
+
+        // A corner drag resizes: the pin's frame changes size, and the pill
+        // has to keep its corner place in the top row OF THE NEW frame — not
+        // hold an offset from some corner the pin no longer has.
+        let cornerTopDown = CGPoint(x: view.bounds.maxX - 2, y: 2)
+        let corner = windowPoint(cornerTopDown, in: view)
+        let widthBeforeResizing = window.frame.width
+        drag(
+            view, in: window,
+            from: corner,
+            to: CGPoint(x: corner.x - 60, y: corner.y - 40))
+        XCTAssertLessThan(window.frame.width, widthBeforeResizing, "sanity: the drag really resized")
+        XCTAssertTrue(readout.isVisible)
+        assertPillRides(
+            readout, at: readoutSlot(onScreenFor: window.frame),
+            "the resized pin's top row still holds the pill: its corner moved with the frame (R15)")
+
+        // The round trip the report describes end to end: the pill's stay runs
+        // out and it hides (the auto-hide the owner kept is untouched); the
+        // pin moves again; the next scroll speaks. What comes back has to
+        // stand at the pin's CURRENT corner — the pill's origin was captured
+        // once at creation and never re-derived, so today it comes back at
+        // the place the pin already left.
+        XCTAssertTrue(
+            waitUntil { !readout.isVisible },
+            "the pill's stay runs out and it hides, as the auto-hide always did")
+        let centreAfterMove = windowPoint(CGPoint(x: view.bounds.midX, y: view.bounds.midY), in: view)
+        drag(
+            view, in: window,
+            from: centreAfterMove,
+            to: CGPoint(x: centreAfterMove.x + 30, y: centreAfterMove.y))
+        view.handleScroll(deltaY: -5)
+        XCTAssertEqual(readout.text, "90 %", "the reshowed pill says the percentage it is at")
+        assertPillRides(
+            readout, at: readoutSlot(onScreenFor: window.frame),
+            "the pill came back at the pin's current corner, never at its first appearance (R15)")
+    }
+
+    // R15: "no esta centrado con su fondo negro" — the number is centred
+    // inside its own dark pill on both axes. Measured on the pixels that are
+    // drawn, not a flag: the white text's rendered bounds are compared
+    // against the pill's bounds.
+    func testThePercentageIsCentredInsideItsDarkPillOnBothAxes() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the render needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.contentView as? PinnedImageView)
+        XCTAssertTrue(
+            waitUntil { window.isVisible && window.alphaValue == 1.0 },
+            "the pin's opening fade settles at full alpha in time")
+
+        view.handleScroll(deltaY: -5)
+        let readout = try XCTUnwrap(window.opacityReadout)
+        readout.say(percentage: 73)
+
+        let pill = try XCTUnwrap(readout.contentView, "the number is drawn on the pill's own surface")
+        let rep = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(pill.bounds.width), pixelsHigh: Int(pill.bounds.height),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0),
+            "the bitmap needs real pixel dimensions")
+        NSGraphicsContext.saveGraphicsState()
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep))
+        NSGraphicsContext.current = context
+        // The pill is flipped: AppKit hands `draw(_:)` a top-down context, and
+        // the manual flip reproduces it so `colorAt`'s rows are top-down too.
+        context.cgContext.translateBy(x: 0, y: pill.bounds.height)
+        context.cgContext.scaleBy(x: 1, y: -1)
+        pill.draw(pill.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+
+        var bright = [CGPoint]()
+        for y in 0..<Int(pill.bounds.height) {
+            for x in 0..<Int(pill.bounds.width) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let white = 0.299 * color.redComponent + 0.587 * color.greenComponent + 0.114 * color.blueComponent
+                if white > 0.6 { bright.append(CGPoint(x: x, y: y)) }
+            }
+        }
+        XCTAssertGreaterThan(bright.count, 20, "the number is drawn: bright pixels on the dark pill")
+
+        let textBounds = bright.reduce(
+            (minX: CGFloat.greatestFiniteMagnitude, maxX: -CGFloat.greatestFiniteMagnitude,
+             minY: CGFloat.greatestFiniteMagnitude, maxY: -CGFloat.greatestFiniteMagnitude)
+        ) { box, point in
+            (minX: min(box.minX, point.x), maxX: max(box.maxX, point.x),
+             minY: min(box.minY, point.y), maxY: max(box.maxY, point.y))
+        }
+        let textRect = CGRect(
+            x: textBounds.minX, y: textBounds.minY,
+            width: textBounds.maxX - textBounds.minX, height: textBounds.maxY - textBounds.minY)
+        XCTAssertEqual(
+            textRect.midX, pill.bounds.midX, accuracy: 1.5,
+            "the number is centred on the pill's own bounds horizontally (R15)")
+        XCTAssertEqual(
+            textRect.midY, pill.bounds.midY, accuracy: 1.5,
+            "and vertically (R15): the number sits in the middle of its dark background")
+        XCTAssertEqual(
+            textRect.minX - pill.bounds.minX, pill.bounds.maxX - textRect.maxX, accuracy: 2.0,
+            "equal air to the pill's two ends: nothing clumps the number to one side")
+    }
+
+    // MARK: - The cursors survive losing and regaining the focus (T11: R16)
+
+    // R16: "funciona pero cuando pierde el foco y regreso al pin ya no salen
+    // los cursores."
+    //
+    // Measured against today's tree, two candidates are out by the code itself:
+    // nothing removes the local event monitor on resign (its one removal path
+    // is the view leaving its window, which a focus change is not), and no
+    // cursor state is stored for the focus change to stale. What the pin is
+    // missing is what every other cursor surface of this app has — the overlay
+    // canvas, the toolbar bar and panel, the cards, the editor canvas: the
+    // `.activeAlways` tracking area, the delivery AppKit itself honours on a
+    // never-key window regardless of what app owns the focus, and the
+    // re-assertion that comes back with the app's own reactivation.
+    func testTheCursorDeliveryRidesTheActiveAlwaysAreaEveryOtherSurfaceUses() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the area needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let view = try XCTUnwrap(coordinator.windows.first?.pinnedView)
+        view.updateTrackingAreas()
+
+        let area = try XCTUnwrap(
+            view.trackingAreas.first { $0.owner === view && $0.options.contains(.cursorUpdate) },
+            "the pin answers its cursors through the area delivery every other cursor surface uses, not only through the event monitor's stream")
+        XCTAssertTrue(
+            area.options.contains(.activeAlways),
+            "the area answers even while another app owns the focus: .activeAlways is the one delivery that survives a focus round trip on a never-key window")
+        XCTAssertTrue(
+            area.options.contains(.mouseEnteredAndExited),
+            "the pointer's crossing back into the pin re-answers it")
+        XCTAssertTrue(
+            area.options.contains(.mouseMoved),
+            "the pin's hover answers on the move as well, the way the overlay canvas gets its moves")
+    }
+
+    // The answers come back. The pin answers a real delivered cursor update at
+    // the edge; the focus goes to another app (the state a loss leaves behind:
+    // the system arrow); the app regains the focus (the notification NSApp
+    // itself posts when it is reactivated) — and the pin's cursors answer
+    // again, standing at an edge, over the body and over the ✕.
+    //
+    // What this harness cannot do: swap the window-server focus the way the
+    // owner's hand does. The test drives exactly what that swap posts — the
+    // app's own resign/become notifications — and the real delivered entry
+    // points in between; the system-level round trip itself is the owner's
+    // observation, not something reproducible headless.
+    func testTheCursorAnswersComeBackAfterTheAppLosesAndRegainsTheFocus() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the round trip needs a real display")
+        let image = try XCTUnwrap(solidImage(120, 90))
+        coordinator.pin(image, on: NSScreen.screens.first)
+        let window = try XCTUnwrap(coordinator.windows.first)
+        let view = try XCTUnwrap(window.pinnedView)
+        let b = view.bounds
+        let edgeTopDown = CGPoint(x: 2, y: b.midY)
+        let bodyTopDown = CGPoint(x: b.midX, y: b.midY)
+        let closeRect = PinnedImageControls.rect(for: .close, in: view.bounds)
+        let closeTopDown = CGPoint(x: closeRect.midX, y: closeRect.midY)
+
+        // The three answers the pin owns stand right now (T7's contract).
+        XCTAssertTrue(
+            view.cursor(at: edgeTopDown) === NSCursor.frameResize(position: .left, directions: .all),
+            "the edge is the frame-resize cursor")
+        XCTAssertTrue(view.cursor(at: bodyTopDown) === NSCursor.openHand, "the body is the open hand")
+        XCTAssertTrue(view.cursor(at: closeTopDown) === NSCursor.arrow, "the ✕ is the arrow")
+
+        // The pin answered the pointer at the edge, the way every real press
+        // answers it: a press onto the band sets its cursor (and stores where
+        // it answered), then the press lifts. A synthesized `.cursorUpdate`
+        // event is not constructible headless — AppKit owns that one — so the
+        // answer is delivered through the press, the surface's own route.
+        view.mouseDown(with: mouseEvent(.leftMouseDown, at: windowPoint(edgeTopDown, in: view), window: window))
+        view.mouseUp(with: mouseEvent(.leftMouseUp, at: windowPoint(edgeTopDown, in: view), window: window))
+        XCTAssertEqual(
+            NSCursor.current === NSCursor.frameResize(position: .left, directions: .all), true,
+            "the pointer was carrying the pin's own answer when the focus left")
+        XCTAssertTrue(
+            NSCursor.current === NSCursor.frameResize(position: .left, directions: .all),
+            "the pointer was carrying the pin's own answer when the focus left")
+
+        // The focus goes to another app...
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        NSCursor.arrow.set()
+        // ... and comes back onto the pin.
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertTrue(
+            NSCursor.current === NSCursor.frameResize(position: .left, directions: .all),
+            "after the round trip the pin answered again: the cursors come back with the focus (R16)")
+        XCTAssertTrue(
+            view.cursor(at: edgeTopDown) === NSCursor.frameResize(position: .left, directions: .all),
+            "the edge still answers the resize cursor after the trip")
+        XCTAssertTrue(
+            view.cursor(at: bodyTopDown) === NSCursor.openHand,
+            "the body still answers the open hand after the trip")
+        XCTAssertTrue(
+            view.cursor(at: closeTopDown) === NSCursor.arrow,
+            "the ✕ still answers the arrow after the trip")
+    }
+
+    private func cursorUpdateEvent(at point: CGPoint, windowNumber: Int) -> NSEvent {
+        NSEvent.otherEvent(
+            with: .cursorUpdate, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: windowNumber, context: nil, subtype: 0, data1: 0, data2: 0)!
     }
 }
