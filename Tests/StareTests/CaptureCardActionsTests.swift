@@ -393,7 +393,9 @@ final class CaptureCardActionsTests: XCTestCase {
         NSPasteboard.general.clearContents()
     }
 
-    func testAClickOnThePictureOpensTheEditor() throws {
+    /// R19: the same click either way — but a click is now a press and its
+    /// release with no drag between, since the drag leaves from the same press.
+    func testAPlainClickOnThePictureStillOpensTheEditor() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         var handed: [(image: CGImage, capture: CapturePreference)] = []
         let controller = OverlayController(
@@ -409,6 +411,8 @@ final class CaptureCardActionsTests: XCTestCase {
         let cardView = try cardView(of: card)
 
         cardView.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(x: 20, y: 20)))
+        XCTAssertEqual(handed.count, 0, "the press only arms the entry; the release is the annotate click")
+        cardView.mouseUp(with: mouseEvent(.leftMouseUp, at: CGPoint(x: 20, y: 20)))
         XCTAssertEqual(handed.count, 1, "the click hands the capture to the editor")
         XCTAssertTrue(handed[0].image === image, "the click carries the card's own capture")
         XCTAssertEqual(handed[0].capture, .standard)
@@ -490,12 +494,12 @@ final class CaptureCardActionsTests: XCTestCase {
     /// bytes are the capture file path's own encode.
     func testTheDragPromisesTheCaptureAsAFile() throws {
         let card = view()
-        let item = card.dragItem()
+        _ = card.dragItem()
         let provider = try XCTUnwrap(
             card.lastPromiseProvider,
             "the card's drag item carries a file promise provider"
         )
-        XCTAssertTrue(item !== nil, "the drag item was built")
+        XCTAssertTrue(provider.delegate === card.dragSource, "the drag item's promise is the card's own shared source")
 
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("stare-card-drag-test"))
         pasteboard.releaseGlobally()
@@ -510,8 +514,11 @@ final class CaptureCardActionsTests: XCTestCase {
         let receiver = try XCTUnwrap(receivers.first)
         XCTAssertEqual(receiver.fileTypes, [UTType.png.identifier], "the promised file is a PNG")
 
-        // The promise's name follows the app's own naming idiom.
-        let name = card.filePromiseProvider(provider, fileNameForType: UTType.png.identifier)
+        // The promise's name follows the app's own naming idiom — read
+        // through the shared promise source the card now delegates to
+        // (T13: one promise for the card and the history rows).
+        let promise = card.dragSource
+        let name = promise.filePromiseProvider(provider, fileNameForType: UTType.png.identifier)
         XCTAssertTrue(name.hasPrefix("Stare-"), "the promised file names itself like the app's captures")
         XCTAssertTrue(name.hasSuffix(".png"))
 
@@ -521,10 +528,50 @@ final class CaptureCardActionsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let promised = folder.appendingPathComponent(name)
         var writeError: Error?
-        card.filePromiseProvider(provider, writePromiseTo: promised) { writeError = $0 }
+        promise.filePromiseProvider(provider, writePromiseTo: promised) { writeError = $0 }
         XCTAssertNil(writeError, "the promise write must succeed")
         let expected = try XCTUnwrap(CaptureFile.data(for: card.shownImage, format: .png))
         XCTAssertEqual(try Data(contentsOf: promised), expected)
+    }
+
+    /// R19: the owner dragged a capture from the card into another app and
+    /// "se esta abiendo el editor por defecto pero eso no deberia pasar, deberia
+    /// hacer solo la accion de copiar". Measured cause (L-baseline): the press
+    /// itself opened the editor — `mouseDown` ran `onOpen` before any movement
+    /// existed to tell a click from a drag — and the drag began from the SAME
+    /// press in `mouseDragged`. So the annotate click moves to the press's
+    /// RELEASE: the press arms the open, a drag leaves with the file promise
+    /// and cancels it, a plain press-and-release still opens exactly the same
+    /// editor the v0.7 contract pinned. No real dragging session is begun here
+    /// (the suite's measured poison: a live session claims the general
+    /// pasteboard for a promise nobody requests and stalls later reads); the
+    /// starter seam is observed instead, the card's own drag item bound to it.
+    func testADragOutOfTheCardCopiesAndNeverOpensTheEditor() throws {
+        var opened = 0
+        var dragBegan = 0
+        let card = view(onOpen: { opened += 1 })
+        let promiseBeforeThePress = card.lastPromiseProvider
+        var starterSawAnItem = false
+        card.dragSessionStarter = { item, _ in
+            starterSawAnItem = item !== nil
+            dragBegan += 1
+            return nil
+        }
+
+        card.mouseDown(with: mouseEvent(.leftMouseDown, at: CGPoint(x: 20, y: 20)))
+        card.mouseDragged(with: mouseEvent(.leftMouseDragged, at: CGPoint(x: 60, y: 60)))
+
+        XCTAssertTrue(starterSawAnItem, "the drag from the same press leaves with the card's own drag item")
+        XCTAssertEqual(dragBegan, 1, "the drag from the same press leaves as the card's file promise")
+        let providerAfterThePress = try XCTUnwrap(
+            card.lastPromiseProvider,
+            "the drag-out press built the card's file promise — the payload the receiver gets"
+        )
+        XCTAssertTrue(
+            providerAfterThePress !== promiseBeforeThePress,
+            "the promise carried out is the one the drag built, not a payload of another shape"
+        )
+        XCTAssertEqual(opened, 0, "a drag-out press copies only: it must not open the editor")
     }
 
     // MARK: - The cursor over the controls

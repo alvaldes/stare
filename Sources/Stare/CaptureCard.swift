@@ -1,6 +1,5 @@
 import AppKit
 import StareCore
-import UniformTypeIdentifiers
 
 /// A capture, shown as a card in the corner: hover extends its life, the click
 /// on the picture opens the editor, one control per corner carries the copy,
@@ -99,7 +98,7 @@ final class CaptureCard: NSPanel {
 /// (B5/S2) — and the whole thing a drag source for dragging into another app
 /// as a file promise. The click on the picture is the annotate entry: it opens
 /// the editor exactly the way the edit control does.
-final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDelegate {
+final class CaptureCardView: NSView, NSDraggingSource {
     /// S1: the card shrank. It used to cap the thumbnail at 260×170 with an 8 pt
     /// backdrop, which made a small result look like a window; 190×126 keeps the
     /// capture readable and the card a card.
@@ -151,6 +150,10 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
     private let onClose: () -> Void
     private let onCopy: () -> Void
     private let onDownload: () -> Void
+    /// The card's drag payload, from the shared StareCore promise source
+    /// (T13): the card and the history rows promise the same file through the
+    /// one writer — the card's own tests still read the promise out of it.
+    let dragSource: CaptureFileDragSource
     private let copyButton: CaptureCardControlButton
     private let editButton: CaptureCardControlButton
     private let downloadButton: CaptureCardControlButton
@@ -212,7 +215,9 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
         onCopy: @escaping () -> Void = {},
         onDownload: @escaping () -> Void = {}
     ) {
+        let dragSource = CaptureFileDragSource(image: image)
         self.image = image
+        self.dragSource = dragSource
         self.onOpen = onOpen
         self.onClose = onClose
         self.onCopy = onCopy
@@ -269,6 +274,17 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
             button.target = self
             button.action = action
             addSubview(button)
+        }
+
+        // R19: the drag road production takes — a real dragging session. A
+        // var set here, not a let, because the tests exchange it for a
+        // witness: a live session begun in xctest claims the general
+        // pasteboard for a promise nobody will ever request, and every later
+        // read of that board waits for it (the measured poison noted on the
+        // drag tests).
+        dragSessionStarter = { [weak self] item, event in
+            guard let self else { return nil }
+            return self.beginDraggingSession(with: [item], event: event, source: self)
         }
 
         rescheduleDismiss()
@@ -425,7 +441,6 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
             self.onClose()
         }
     }
-
     // MARK: - Drawing
 
     override func draw(_ dirtyRect: NSRect) {
@@ -473,13 +488,27 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
 
     // MARK: - Actions
 
+    /// Whether this press is still armed as the annotate entry. R19: the
+    /// press ARMS the open and the release delivers it — the measured cause
+    /// of the owner's report ("al copiar... se esta abiendo el editor por
+    /// defecto pero eso no deberia pasar") was `mouseDown` running `onOpen`
+    /// outright, before any movement existed to tell a click from the drag
+    /// the SAME press begins — so the drag lands in `mouseDragged`, which
+    /// disarms the entry and leaves as the file promise, while a plain
+    /// press-and-release still opens exactly the editor the v0.7 contract
+    /// pinned for the click on the picture.
+    private var isAnnotateClickPending = false
+
     override func mouseDown(with event: NSEvent) {
-        // The click on the picture IS the annotate entry (C3/S4): the press
-        // opens the editor on mouse-down, exactly as the old annotate button
-        // did — the mouse-down rule a test outside this file pins — and the
-        // drag that begins from the same press-and-hold still starts in
-        // `mouseDragged` below, unchanged.
+        // The click on the picture IS the annotate entry (C3/S4). The press
+        // does not speak yet: it arms the click (R19 above).
         dismissTimer?.invalidate()
+        isAnnotateClickPending = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isAnnotateClickPending else { return }
+        isAnnotateClickPending = false
         onOpen()
     }
 
@@ -493,76 +522,34 @@ final class CaptureCardView: NSView, NSDraggingSource, NSFilePromiseProviderDele
     /// name and its bytes are asserted without a receiver taking them.
     private(set) var lastPromiseProvider: NSFilePromiseProvider?
 
+    /// R19: the road the card's drag-out takes (see init for why it is a var
+    /// the tests swap).
+    var dragSessionStarter: (_ item: NSDraggingItem, _ event: NSEvent) -> NSDraggingSession? = { _, _ in nil }
+
     override func mouseDragged(with event: NSEvent) {
-        let item = self.dragItem()
-        lastDragSession = beginDraggingSession(with: [item], event: event, source: self)
+        // R19: the drag-out press and the annotate click are two different
+        // gestures — the drag disarms the armed open and leaves as the card's
+        // file promise: copying only, nothing opens.
+        isAnnotateClickPending = false
+        let item = dragItem()
+        lastDragSession = dragSessionStarter(item, event)
         Diag.log("card dragged out as a file promise")
     }
 
-    /// The drag item the card drags out (S3): a FILE promise of the capture in
-    /// PNG — the file drag other apps accept, replacing the bare image the
-    /// pasteboard used to carry.
-    /// The bytes stay unwritten until the receiver actually takes the promise:
-    /// `writePromiseTo` encodes them through the capture file path's own
-    /// encoder, `CaptureFile.data(for:format:)`, so the promised file lands
-    /// byte for byte like a saved capture, in the same format the app saves
-    /// everything in. The promise's file name follows the app's own default
-    /// naming idiom ("Stare-<date>-at-<time>.png").
+    /// The drag item the card drags out (S3, now through the shared StareCore
+    /// promise source of T13): a FILE promise of the capture in PNG — the
+    /// file drag other apps accept — built by the one writer the history
+    /// rows use too. The bytes stay unwritten until the receiver actually
+    /// takes the promise; the promise's file name follows the app's own
+    /// default naming idiom ("Stare-<date>-at-<time>.png").
     func dragItem() -> NSDraggingItem {
-        let provider = NSFilePromiseProvider(
-            fileType: UTType.png.identifier,
-            delegate: self
-        )
+        let provider = dragSource.promiseProvider()
         lastPromiseProvider = provider
         let visual = NSImage(cgImage: image, size: bounds.size)
         let item = NSDraggingItem(pasteboardWriter: provider)
         item.setDraggingFrame(bounds, contents: visual)
         return item
     }
-
-    /// The promised file's name, in the app's own naming idiom (the same
-    /// date/at/time shape the default file name template renders).
-    func filePromiseProvider(
-        _ filePromiseProvider: NSFilePromiseProvider,
-        fileNameForType fileType: String
-    ) -> String {
-        let stamp = Self.promiseDateFormatter.string(from: Date())
-        return "Stare-\(stamp).png"
-    }
-
-    func filePromiseProvider(
-        _ filePromiseProvider: NSFilePromiseProvider,
-        writePromiseTo url: URL,
-        completionHandler: @escaping (Error?) -> Void
-    ) {
-        guard let data = CaptureFile.data(for: image, format: .png) else {
-            completionHandler(NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.coderReadCorrupt.rawValue))
-            return
-        }
-        do {
-            try data.write(to: url)
-            Diag.log("card drag promise wrote \(url.lastPathComponent)")
-            completionHandler(nil)
-        } catch {
-            completionHandler(error)
-        }
-    }
-
-    /// The promise's write runs off the main thread, serially: an image encode
-    /// has no reason to sit under the pointer.
-    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        queue.qualityOfService = .userInitiated
-        return queue
-    }
-
-    static let promiseDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-at-HH-mm-ss"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        return formatter
-    }()
 
     func draggingSession(
         _ session: NSDraggingSession,
