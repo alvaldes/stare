@@ -4,7 +4,7 @@ Each `## <version>` section becomes that version's GitHub release notes
 (`Scripts/release.sh --upload`). Keep each bullet one short line about what a
 user gets.
 
-## Unreleased
+## 0.5.0
 
 - Recognise text: the OCR/QR gesture answers to `⌘⇧0` — it joins `⌘⇧1` / `⌘⇧2` / `⌘⇧4` in the same digit group, which is where the menu now shows it beside the other three; `⌥⇧O` is gone everywhere the app and the site name it, and the shift away from `⌥⇧` means the four mode shortcuts and the four capture shortcuts each keep their own band
 - Menu bar: the menu now carries only what has no other surface, and every shortcut reads the way `Delete Page`'s `⌘⌫` did — the drawing commands carried their shortcut as text inside the title (`Draw Over Screen  ⌥⇧A`) beside the real key equivalents, so two conventions sat side by side; AppKit now draws all of them, the shortcut shown is the one you have bound (rebind it in Settings and the menu follows on the next open), the three captures that need no mode (`⌘⇧1` display, `⌘⇧2` app, `⌘⇧4` area) sit in one section beside Recognise Text, and `Pin Drawing`, the whiteboard's page actions, `Reset Pan` and **Setup Guide…** left the menu — they keep their own shortcuts, toolbar buttons and board keys, and the guide still opens by itself on the first run, with Settings → Permissions → **Open the Guide** to reopen it
