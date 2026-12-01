@@ -408,7 +408,17 @@ final class CaptureEditorBackdropTests: XCTestCase {
         // pre-fix defect (the inset on two sides only) was a spread of 173 pt
         // against a one-pixel tolerance.
         let widths = bands.map(\.width)
-        let spread = (widths.max() ?? 0) - (widths.min() ?? 0)
+        // R3-A (from the review): a `max() ?? 0` / `min() ?? 0` pair would make
+        // both assertions below pass on an empty list — spread 0, nothing
+        // measured at all — so the four sides are required before anything is
+        // compared.
+        XCTAssertEqual(
+            widths.count, 4,
+            "R21: the four sides must be measured — an empty list would make every band assertion below pass without measuring anything")
+        guard let widest = widths.max(), let narrowest = widths.min() else {
+            return XCTFail("R21: no band was measured at all")
+        }
+        let spread = widest - narrowest
         XCTAssertLessThanOrEqual(
             spread, onePixel,
             "R21: the four bands must equal each other (tolerated: one raster pixel, \(onePixel) pt), but they are "

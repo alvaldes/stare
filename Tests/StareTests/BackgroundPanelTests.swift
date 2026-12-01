@@ -45,36 +45,57 @@ final class BackgroundPanelTests: XCTestCase {
                 "R24: the panel must still draw a '\(title)' dial — the fixture below names the field it has to edit")
         }
         let state = EditorState()
+        // The state before any dial moves: the per-step checks below compare
+        // against it. R3-B (from the review): one re-read at the end could not
+        // tell a cross-write from the value a LATER dial sets anyway — that
+        // dial would overwrite the contaminated field before anyone looked. So
+        // every step checks the other three the moment they should still be
+        // where they were.
+        let untouched = (
+            padding: state.backdropPadding,
+            inset: state.backdropInset,
+            corners: state.backdropCornerRadius,
+            shadow: state.backdropShadowStrength
+        )
 
-        // Distinct values, set one dial at a time.
         try dial("Padding").binding(into: state).wrappedValue = 7
         XCTAssertEqual(
             state.backdropPadding, 7,
             "R24: the Padding dial edits EditorState.backdropPadding and nothing else")
+        XCTAssertEqual(state.backdropInset, untouched.inset, "moving Padding never rewrote Inset")
+        XCTAssertEqual(state.backdropCornerRadius, untouched.corners, "moving Padding never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowStrength, untouched.shadow, accuracy: 0.0001,
+            "moving Padding never rewrote Shadow")
 
         try dial("Inset").binding(into: state).wrappedValue = 9
         XCTAssertEqual(
             state.backdropInset, 9,
             "R24: the Inset dial edits EditorState.backdropInset and nothing else")
+        XCTAssertEqual(state.backdropPadding, 7, "moving Inset never rewrote Padding")
+        XCTAssertEqual(state.backdropCornerRadius, untouched.corners, "moving Inset never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowStrength, untouched.shadow, accuracy: 0.0001,
+            "moving Inset never rewrote Shadow")
 
         try dial("Corners").binding(into: state).wrappedValue = 11
         XCTAssertEqual(
             state.backdropCornerRadius, 11,
             "R24: the Corners dial edits EditorState.backdropCornerRadius and nothing else")
+        XCTAssertEqual(state.backdropPadding, 7, "moving Corners never rewrote Padding")
+        XCTAssertEqual(state.backdropInset, 9, "moving Corners never rewrote Inset")
+        XCTAssertEqual(
+            state.backdropShadowStrength, untouched.shadow, accuracy: 0.0001,
+            "moving Corners never rewrote Shadow")
 
         try dial("Shadow").binding(into: state).wrappedValue = 0.25
         XCTAssertEqual(
             state.backdropShadowStrength, 0.25, accuracy: 0.0001,
             "R24: the Shadow dial edits EditorState.backdropShadowStrength and nothing else")
+        XCTAssertEqual(state.backdropPadding, 7, "moving Shadow never rewrote Padding")
+        XCTAssertEqual(state.backdropInset, 9, "moving Shadow never rewrote Inset")
+        XCTAssertEqual(state.backdropCornerRadius, 11, "moving Shadow never rewrote Corners")
 
-        // One dial, one field: after all four moved, each still holds its own
-        // value and the retired flag is untouched — no dial feeds another.
-        XCTAssertEqual(state.backdropPadding, 7, "moving the other dials never rewrote Padding")
-        XCTAssertEqual(state.backdropInset, 9, "moving the other dials never rewrote Inset")
-        XCTAssertEqual(state.backdropCornerRadius, 11, "moving the other dials never rewrote Corners")
-        XCTAssertEqual(
-            state.backdropShadowStrength, 0.25, accuracy: 0.0001,
-            "moving the other dials never rewrote Shadow")
         XCTAssertFalse(
             state.backdropAutoBalance,
             "R24: no dial of the panel touches the retired backdropAutoBalance, not even as a side effect")
