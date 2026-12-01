@@ -614,7 +614,7 @@ final class PinnedImageOpacityReadout: NSPanel {
     private let pill: Pill
     var text: String? { pill.said == "" ? nil : pill.said }
 
-    /// Inside the pin's top row, in the row's slot directly to the ✕'s left
+    /// Inside the pin's top row, in the pin's own LEFT corner at the ✕'s inset
     /// (`PinnedImageControls.readoutRect`, spoken in the pin's own top-down
     /// space and mapped into screen coordinates y-grows-upward). Clamped
     /// inside the pin's own frame — the readout can never sit outside the pin
@@ -657,10 +657,10 @@ final class PinnedImageOpacityReadout: NSPanel {
         return origin
     }
 
-    /// Re-placed wherever the pin currently stands (T10: R15): the same top-row
-    /// slot — the one left of the ✕ — computed from the pin's CURRENT frame, so
-    /// every move and every resize carries the pill with the pin, and hiding
-    /// keeps its place for the next time it speaks.
+    /// Re-placed wherever the pin currently stands (T10: R15): the same
+    /// top-row left corner computed from the pin's CURRENT frame, so every move
+    /// and every resize carries the pill with the pin, and hiding keeps its
+    /// place for the next time it speaks.
     func follow(pinFrame: CGRect) {
         setFrameOrigin(Self.origin(inside: pinFrame, size: frame.size))
     }

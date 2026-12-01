@@ -244,16 +244,17 @@ public enum PinnedImageControls {
         case close
     }
 
-    /// The round control's side, its inset from the corner, the number's row
-    /// beside it, and how much air each keeps (R10): the ✕ grew from 16 pt to
-    /// 20 pt at an inset of 6 — the owner saw a gliff crammed against the
-    /// disc's rim — and the percentage pill shares the row directly to the
-    /// ✕'s left, wide enough to carry "100 %" without squeezing it.
+    /// The round control's side, its inset from the corner, the readout's own
+    /// size, and how much air each keeps (R10): the ✕ grew from 16 pt to 20 pt
+    /// at an inset of 6 — the owner saw a gliff crammed against the disc's rim —
+    /// and the percentage pill takes the opposite corner at the same inset,
+    /// wide enough to carry "100 %" without squeezing it.
     public static let controlSize: CGFloat = 20
     public static let cornerInset: CGFloat = 6
     public static let readoutWidth: CGFloat = 56
     public static let readoutHeight: CGFloat = 20
-    /// The air kept between the number and the ✕ on the shared row (R9).
+    /// The least air the number and the ✕ keep between them when a resize
+    /// squeezes the row (R9): a pin at the floor still clears the close.
     public static let readoutGap: CGFloat = 6
     /// The air the number keeps from its pill's own ends (R10). The pill draws
     /// its number at 11 pt semibold (the window's `PinnedImageOpacityReadout`),
@@ -277,18 +278,18 @@ public enum PinnedImageControls {
         )
     }
 
-    /// Where the opacity readout rides (R9): on the ✕'s own top row, in the
-    /// row's slot directly to its left — never a corner beside the pin any
-    /// more. It is NOT a control: `rects(in:)` stays the close alone, and the
-    /// press-through contract keeps the pill's spot drag surface (the pin at
-    /// the resize floor cannot carry a readable number; the pill's own
-    /// full-alpha panel is still what keeps the number readable — see
-    /// `PinnedImageOpacityReadout`).
+    /// Where the opacity readout rides (R9, as the owner closed it in
+    /// backlog-v0.8 L29: "el porcentaje va en la esquina superior izquierda"):
+    /// the pin's own top-LEFT corner, at the very inset the ✕ keeps on the
+    /// right, on the same row. It is NOT a control: `rects(in:)` stays the
+    /// close alone, and the press-through contract keeps the pill's spot drag
+    /// surface (the pin at the resize floor cannot carry a readable number;
+    /// the pill's own full-alpha panel is still what keeps the number readable
+    /// — see `PinnedImageOpacityReadout`).
     public static func readoutRect(in bounds: CGRect) -> CGRect {
-        let close = rect(for: .close, in: bounds)
-        return CGRect(
-            x: close.minX - readoutGap - readoutWidth,
-            y: close.minY,
+        CGRect(
+            x: bounds.minX + cornerInset,
+            y: cornerInset,
             width: readoutWidth,
             height: readoutHeight
         )

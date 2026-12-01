@@ -215,21 +215,22 @@ final class PinnedImageTests: XCTestCase {
 
     // MARK: - The percentage inside the pin, and air for the ✕ and the number (T6: R9, R10)
 
-    // R9: "no quiero que salga el % en una esquina afuera sino en la esquina
-    // superior derecha como conn la x de cerrar pero en la izquierda..." — the
-    // number shares the ✕'s top row, immediately to its left.
-    func testTheReadoutSitsInTheTopRowLeftOfTheClose() {
+    // R9 as the owner closed it (backlog-v0.8 L29): "el porcentaje va en la
+    // esquina superior izquierda" — the number takes the pin's own top-LEFT
+    // corner, at the same inset the ✕ keeps on the right, sharing its row.
+    func testTheReadoutSitsInTheTopLeftCornerOfThePin() {
         let bounds = CGRect(x: 0, y: 0, width: 300, height: 220)
         let close = PinnedImageControls.rect(for: .close, in: bounds)
         let readout = PinnedImageControls.readoutRect(in: bounds)
         // Both ride the top row at the same height...
         XCTAssertEqual(readout.minY, close.minY, accuracy: 0.5, "the percentage shares the ✕'s top row")
         XCTAssertLessThanOrEqual(readout.maxY, close.maxY + 0.5)
-        // ...and nothing stands between the number and the ✕ but the row's gap.
+        // ...and the number sits in the left corner, as far from the pin's left
+        // edge as the ✕ sits from its right one.
         XCTAssertEqual(
-            close.minX - readout.maxX, PinnedImageControls.readoutGap, accuracy: 0.5,
-            "the number sits directly beside the ✕")
-        XCTAssertGreaterThanOrEqual(readout.minX, bounds.minX - 0.5, "the row fits inside the pin")
+            readout.minX - bounds.minX, bounds.maxX - close.maxX, accuracy: 0.5,
+            "the percentage takes the pin's top-left corner, mirroring the ✕'s inset")
+        XCTAssertLessThanOrEqual(readout.maxX, close.minX - 0.5, "the number and the ✕ never overlap")
     }
 
     // The one-control contract (B7) is untouched: the percentage is a readout,
@@ -262,16 +263,18 @@ final class PinnedImageTests: XCTestCase {
     }
 
     // Even the narrowest pin the resize floor allows holds the whole top row:
-    // the pill has to fit beside the ✕ there, or the number would go outside
-    // the pin again on a small pin (R9).
+    // the pill keeps its corner inset and still clears the ✕, or the number
+    // would collide with the close on a small pin (R9).
     func testTheTopRowFitsEvenOnTheNarrowestPin() {
         let bounds = CGRect(origin: .zero, size: CGSize(width: PinnedImageGeometry.minWidth, height: 90))
         let close = PinnedImageControls.rect(for: .close, in: bounds)
         let readout = PinnedImageControls.readoutRect(in: bounds)
-        XCTAssertGreaterThanOrEqual(
-            readout.minX, bounds.minX - 0.5,
-            "the narrowest pin \(bounds.width) pt still holds the whole row")
-        XCTAssertLessThanOrEqual(readout.maxX, close.minX - PinnedImageControls.readoutGap + 0.5)
+        XCTAssertEqual(
+            readout.minX - bounds.minX, PinnedImageControls.cornerInset, accuracy: 0.5,
+            "the narrowest pin \(bounds.width) pt still holds the pill in its corner")
+        XCTAssertLessThanOrEqual(
+            readout.maxX, close.minX - PinnedImageControls.readoutGap + 0.5,
+            "the pill still keeps its gap from the ✕ at the resize floor")
     }
 
     // MARK: - The ⌥⇧I rule (T4 closing fix)

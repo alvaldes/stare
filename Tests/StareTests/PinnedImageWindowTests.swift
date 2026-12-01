@@ -617,12 +617,11 @@ final class PinnedImageWindowTests: XCTestCase {
 
     // MARK: - The percentage inside the pin (T6: R9, R10)
 
-    // R9: "no quiero que salga el % en una esquina afuera sino en la esquina
-    // superior derecha como conn la x de cerrar pero en la izquierda y que se
-    // mantenga eso de que se meustra solo unos segundos." The number lived in a
-    // corner OUTSIDE the pin — its panel rode above the pin's top-left. Now it
-    // lives INSIDE the pin, on the ✕'s own top row, to the left of it.
-    func testTheReadoutRidesInsideThePinsTopRowLeftOfTheClose() throws {
+    // R9, as the owner closed it (backlog-v0.8 L29: "el porcentaje va en la
+    // esquina superior izquierda"): the number lived in a corner OUTSIDE the
+    // pin — its panel rode above the pin's top-left. Now it lives INSIDE the
+    // pin, in the pin's own top-LEFT corner, on the ✕'s row and at the ✕'s inset.
+    func testTheReadoutRidesInsideThePinsTopLeftCorner() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "the readout needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
         coordinator.pin(image, on: NSScreen.screens.first)
@@ -641,16 +640,19 @@ final class PinnedImageWindowTests: XCTestCase {
             window.frame.insetBy(dx: -1, dy: -1).contains(readout.frame),
             "\(readout.frame) must live inside the pin \(window.frame), not outside it again (R9)")
 
-        // Left of the ✕: the close control's top-down rect mapped into screen
-        // coordinates (top-down y measured from the pin's top).
+        // The left corner: as far from the pin's left edge as the ✕ sits from
+        // its right one, and never reaching it.
         let closeTopDown = PinnedImageControls.rect(for: .close, in: view.bounds)
         let closeOnScreen = CGRect(
             x: window.frame.minX + closeTopDown.minX,
             y: window.frame.maxY - closeTopDown.maxY,
             width: closeTopDown.width, height: closeTopDown.height)
+        XCTAssertEqual(
+            readout.frame.minX - window.frame.minX, PinnedImageControls.cornerInset, accuracy: 1,
+            "the percentage takes the pin's top-left corner (R9)")
         XCTAssertLessThanOrEqual(
             readout.frame.maxX, closeOnScreen.minX + 0.5,
-            "the percentage sits to the LEFT of the ✕ (R9)")
+            "the number never reaches the ✕'s own slot (R9)")
 
         // And on the top row: the pill's row is the ✕'s row, the pin's own top
         // strip, not a corner floating free of the pin (R9).
