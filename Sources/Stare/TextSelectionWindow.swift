@@ -632,6 +632,12 @@ final class TextRecognitionFlow {
     /// back when it ends instead of leaving the app there.
     private var didActivateForTheGesture = false
 
+    /// The app that was frontmost when the gesture took the front. `NSApp`
+    /// deactivating is not enough to give the focus back — it only stands Stare
+    /// down and leaves nobody in front — so the gesture remembers who it took
+    /// the front from and hands it back to that app (R17, the owner's report).
+    private var appToRestore: NSRunningApplication?
+
     /// The one preferences owner's chrome switches, read at every open (T3/
     /// S6): the OCR gesture has no EditorState, so the same
     /// `CapturePreference` the ⇧S drag and the board answer to is threaded
@@ -699,6 +705,8 @@ final class TextRecognitionFlow {
         // ends.
         if !NSApp.isActive {
             didActivateForTheGesture = true
+            let front = NSWorkspace.shared.frontmostApplication
+            appToRestore = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
             NSApp.activate(ignoringOtherApps: true)
         }
         window.orderFrontRegardless()
@@ -764,12 +772,16 @@ final class TextRecognitionFlow {
         cancelIdleDismiss()
         window?.closeWithoutCallbacks()
         window = nil
-        // The front the gesture borrowed goes back when it ends, so a mode that
-        // is not Stare's keeps working exactly as it did before the gesture.
-        if didActivateForTheGesture {
-            didActivateForTheGesture = false
+        // The front the gesture borrowed goes back when it ends: to the app it
+        // was taken from, by name — standing Stare down alone leaves the focus
+        // nowhere, which is what the owner kept seeing after Escape.
+        if let appToRestore {
+            self.appToRestore = nil
+            appToRestore.activate()
+        } else if didActivateForTheGesture {
             NSApp.deactivate()
         }
+        didActivateForTheGesture = false
     }
 
     private func recognise(_ selected: CGRect, on pointerFrame: CGRect) {
