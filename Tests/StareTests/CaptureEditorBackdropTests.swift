@@ -207,6 +207,20 @@ final class CaptureEditorBackdropTests: XCTestCase {
         return rep.cgImage
     }
 
+    /// A rendered canvas in a directly readable RGBA buffer, top-down: x
+    /// left-to-right, y top-to-bottom, one pixel per point.
+    private func pixelScan(_ image: CGImage) -> (buffer: [UInt8], width: Int, height: Int)? {
+        var buffer = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        guard let context = CGContext(
+            data: &buffer, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return (buffer, image.width, image.height)
+    }
+
     /// S5: changing each of the three background values must change what the
     /// editor SHOWS — the dead control's defect (L4) was that the canvas
     /// never composed or invalidated the backdrop — and the composed pixels
@@ -263,6 +277,8 @@ final class CaptureEditorBackdropTests: XCTestCase {
             "the shadow must change the composed pixels")
     }
 
+    // MARK: - R21: the inset is the frame's thickness on all four sides
+
     /// The liveness must not fork the pixels: with the knobs live in the
     /// view, the copy, the save and the history delivery still take the same
     /// composed pixels (L3's property).
@@ -282,6 +298,87 @@ final class CaptureEditorBackdropTests: XCTestCase {
         content.deliverComposed()
         let deliveredPixels = try XCTUnwrap(delivered.first)
         XCTAssertEqual(pngData(deliveredPixels), pngData(copyPixels), "the history delivery takes the same pixels")
+    }
+
+    /// R21 on the canvas the editor SHOWS: the Inset dial is the frame's
+    /// inner thickness, so the four bands between the display rect's edges
+    /// and the picture's own edges must come out equal. The owner reports
+    /// against build 4: "la tecla g funciona pero el inset solo en los
+    /// bordes left y bottom" — and the composed pixels are already symmetric
+    /// (the core suite pins them), so the live presentation is what is under
+    /// test here. The picture found by its own colour, not by arithmetic:
+    /// whatever the canvas draws, this reads what it shows.
+    func testTheLiveCanvasInsetsTheCaptureOnAllFourSides() throws {
+        var preference = CapturePreference(destination: .clipboard)
+        preference.backdropBackground = CaptureBackdropBackground(kind: .plainColour, index: 9)
+        preference.backdropPadding = 0
+        preference.backdropInset = 20
+        preference.backdropShadow = false
+        preference.backdropShadowStrength = 0
+
+        let image = solid(60, 40)
+        let content = CaptureEditorContent(image: image, capture: preference, redactionStyle: .blur)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: CGSize(width: 480, height: 400)),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.contentView = content
+        window.confineToPrimaryScreen()
+        window.orderFrontRegardless()
+        content.layoutSubtreeIfNeeded()
+        defer { window.orderOut(nil) }
+
+        let canvas = content.canvas
+        let state = try XCTUnwrap(canvas.state)
+        XCTAssertEqual(state.backdropStyle.padding, 0)
+        XCTAssertEqual(state.backdropStyle.inset, 20)
+        XCTAssertEqual(state.backdropStyle.shadowStrength, 0, "an inset alone composes the frame: no shadow")
+
+        let rendered = try XCTUnwrap(renderedCanvas(canvas), "the canvas renders")
+        let scan = try XCTUnwrap(pixelScan(rendered), "the render is readable")
+        // The capture's own colour, top-down. A one-pixel slack takes the
+        // antialiasing at the two edges; the bands themselves are far wider.
+        var minX = scan.width, minY = scan.height, maxX = -1, maxY = -1
+        for y in 0..<scan.height {
+            for x in 0..<scan.width {
+                let red = Double(scan.buffer[((y * scan.width + x) * 4)]) / 255
+                let green = Double(scan.buffer[((y * scan.width + x) * 4) + 1]) / 255
+                let blue = Double(scan.buffer[((y * scan.width + x) * 4) + 2]) / 255
+                guard abs(red - 1) < 0.04, abs(green - 0.9) < 0.04, abs(blue - 0.7) < 0.04 else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        XCTAssertGreaterThan(maxX, 0, "the capture shows on the canvas at all")
+
+        // The display rect the fit names (the canvas's flipped view space is
+        // top-down like the raster): the ground the fit sized is what the
+        // bands are measured against.
+        let layout = CaptureBackdrop.layout(for: CGSize(width: image.width, height: image.height), style: state.backdropStyle)
+        var coverage = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        coverage = CGRect(
+            x: coverage.minX - CGFloat(layout.horizontalMargin),
+            y: coverage.minY - CGFloat(layout.topMargin),
+            width: coverage.width + CGFloat(2 * layout.horizontalMargin),
+            height: coverage.height + CGFloat(layout.topMargin + layout.bottomMargin))
+        let display = EditorCropSpace.fitted(coverage: coverage, inCanvas: canvas.bounds).display
+        let pixelsPerPoint = coverage.width / display.width
+        let inset = CGFloat(state.backdropStyle.inset)
+        let expected = inset / pixelsPerPoint
+
+        let bands: [(side: String, width: Double)] = [
+            ("left", Double(CGFloat(minX) - display.minX)),
+            ("top", Double(CGFloat(minY) - display.minY)),
+            ("right", Double(display.maxX - CGFloat(maxX + 1))),
+            ("bottom", Double(display.maxY - CGFloat(maxY + 1))),
+        ]
+        let wrong = bands.filter { abs($0.width - Double(expected)) > 4 }
+        XCTAssertTrue(
+            wrong.isEmpty,
+            "R21: the four bands between the display rect and the picture must each be the inset "
+                + "\(inset) px = \(expected) pt, but "
+                + wrong.map { "\($0.side) measured \($0.width) pt" }.joined(separator: ", "))
     }
 }
 

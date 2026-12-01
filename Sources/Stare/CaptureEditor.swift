@@ -1554,9 +1554,19 @@ final class CaptureEditorCanvas: NSView {
         let pointsPerPixel = space.pixelsPerPoint > 0 ? 1 / space.pixelsPerPoint : 0
         let ground = composedGround
         let base = ground?.surface ?? image
+        // The frame anchors the drawn BITMAP, and the bitmap's (0,0) is the
+        // picture's top-left only when the compose is nothing: the composed
+        // ground starts one layout margin BEFORE the picture on both axes in
+        // the coverage's own coordinates (R21), the same margins the
+        // coverage grows by. Anchoring at the picture's (0,0) anyway slid
+        // the ground sideways by one margin — the inset reached the left and
+        // bottom edges twice and no top or right edge at all.
+        let bitmapOrigin = ground.map { ground in
+            CGPoint(x: CGFloat(-ground.layout.horizontalMargin), y: CGFloat(-ground.layout.topMargin))
+        } ?? .zero
         let frame = CGRect(
-            x: space.display.minX - CGFloat(space.coverage.minX) * pointsPerPixel,
-            y: space.display.minY - CGFloat(space.coverage.minY) * pointsPerPixel,
+            x: space.display.minX - (space.coverage.minX - bitmapOrigin.x) * pointsPerPixel,
+            y: space.display.minY - (space.coverage.minY - bitmapOrigin.y) * pointsPerPixel,
             width: CGFloat(base.width) * pointsPerPixel,
             height: CGFloat(base.height) * pointsPerPixel
         )

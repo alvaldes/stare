@@ -219,6 +219,37 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
 
     /// The same rule on the composed pixels: the canvas carries the inset
     /// on every side, and the image rect sits inset from each edge.
+    // R21 as the owner sees it in the app: the COMPOSED PIXELS, not the
+    // layout's arithmetic. Reported against build 4: "la tecla g funciona pero
+    // el inset solo en los bordes left y bottom". The arithmetic test above
+    // passes even when the drawn capture is offset, so this one finds the
+    // capture's own bounding box inside the bitmap and measures the four bands.
+    func testTheCaptureSitsInsetOnEverySideInTheComposedPixels() throws {
+        var style = CaptureBackdropStyle()
+        style.background = CaptureBackdropBackground(kind: .plainColour, index: 1)
+        style.padding = 10
+        style.inset = 12
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
+        let sample = pixel(sampleImage, x: 0, y: 0)
+
+        var minX = composed.width, minY = composed.height, maxX = -1, maxY = -1
+        for y in 0..<composed.height {
+            for x in 0..<composed.width {
+                let p = pixel(composed, x: x, y: y)
+                guard p.r == sample.r, p.g == sample.g, p.b == sample.b, p.a == sample.a else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+
+        XCTAssertEqual(minX, 22, "the left band is padding + inset")
+        XCTAssertEqual(minY, 22, "the top band is padding + inset (R21: the top, not just the bottom)")
+        XCTAssertEqual(composed.width - 1 - maxX, 22, "the right band is padding + inset")
+        XCTAssertEqual(composed.height - 1 - maxY, 22, "the bottom band is padding + inset")
+    }
+
     func testTheComposedCanvasCarriesTheInsetOnEverySide() throws {
         var style = CaptureBackdropStyle()
         style.background = CaptureBackdropBackground(kind: .plainColour, index: 1)
