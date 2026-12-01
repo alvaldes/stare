@@ -367,17 +367,44 @@ final class CaptureEditorBackdropTests: XCTestCase {
         let inset = CGFloat(state.backdropStyle.inset)
         let expected = inset / pixelsPerPoint
 
+        // R26: ONE band rule per axis — the distance between the display
+        // rect's edge and the picture's own edge, counted at the picture's
+        // start and beyond its end on the same axis. A future edit to the
+        // rule cannot fix one side and forget the other: both ends of each
+        // axis come from this one expression, and the four entries below
+        // read as the same rule spoken four times.
+        func band(
+            displayStart: CGFloat, displayEnd: CGFloat,
+            pictureStart: CGFloat, pictureEnd: CGFloat
+        ) -> (start: Double, end: Double) {
+            (start: Double(pictureStart - displayStart), end: Double(displayEnd - pictureEnd))
+        }
+        let horizontal = band(
+            displayStart: display.minX, displayEnd: display.maxX,
+            pictureStart: CGFloat(minX), pictureEnd: CGFloat(maxX + 1))
+        let vertical = band(
+            displayStart: display.minY, displayEnd: display.maxY,
+            pictureStart: CGFloat(minY), pictureEnd: CGFloat(maxY + 1))
         let bands: [(side: String, width: Double)] = [
-            ("left", Double(CGFloat(minX) - display.minX)),
-            ("top", Double(CGFloat(minY) - display.minY)),
-            ("right", Double(display.maxX - CGFloat(maxX + 1))),
-            ("bottom", Double(display.maxY - CGFloat(maxY + 1))),
+            ("left", horizontal.start),
+            ("top", vertical.start),
+            ("right", horizontal.end),
+            ("bottom", vertical.end),
         ]
-        let wrong = bands.filter { abs($0.width - Double(expected)) > 4 }
+        // R27: the tolerance is what the render genuinely produces, measured
+        // on this fixture: at most 1.75 pt between the R21 fit and the
+        // picture the scan finds (the fit's fractional edge against the
+        // raster's whole pixels), plus 1 pt of edge antialiasing on the
+        // picture's 1 pt boundary — the scan's colour threshold can read the
+        // first blended picture pixel as background. A whole missing margin
+        // cannot hide inside it: the pre-fix defect measured 84–89 pt off on
+        // every side.
+        let tolerance = 2.75
+        let wrong = bands.filter { abs($0.width - Double(expected)) > tolerance }
         XCTAssertTrue(
             wrong.isEmpty,
             "R21: the four bands between the display rect and the picture must each be the inset "
-                + "\(inset) px = \(expected) pt, but "
+                + "\(inset) px = \(expected) pt (tolerated: edge antialiasing on the picture's 1 pt boundary, at most 2.75 pt), but "
                 + wrong.map { "\($0.side) measured \($0.width) pt" }.joined(separator: ", "))
     }
 }
@@ -557,6 +584,40 @@ extension CaptureEditorBackdropTests {
         XCTAssertFalse(
             try XCTUnwrap(content.canvas.state).showsBackgroundPanel,
             "R23: the editor's key route must not swallow typing — the panel stays closed")
+    }
+
+    /// R25: the `G`/`g` branch of `resolvesArmedKey` resolves BEFORE the
+    /// router, so today's correct behaviour hangs by one condition: no tool
+    /// in `Tool.captureEditorTools` claims the key. If that stops being true
+    /// — a future tool named G, or a rebind landing a tool on that key — the
+    /// pre-router branch would silently shadow the router's resolution and
+    /// the tool would become unreachable from the keyboard. This fails the
+    /// day it happens. When it does, revisit the pre-router branch in
+    /// `CaptureEditorCanvas.resolvesArmedKey` (Sources/Stare/CaptureEditor.swift)
+    /// and the background panel's key (R23) before adding the tool.
+    func testNoCaptureEditorToolResolvesThroughTheRouterForG() {
+        for character in [Character("G"), Character("g")] {
+            XCTAssertEqual(
+                ShortcutRouter().resolve(character, allowedTools: Tool.captureEditorTools),
+                ShortcutResolution.none,
+                "R25: no tool in Tool.captureEditorTools may resolve for '\(character)' — the pre-router branch in resolvesArmedKey claims this key for the background panel toggle and would shadow a tool bound to it. Revisit that branch and the panel's key (R23) before letting a tool take G."
+            )
+        }
+    }
+
+    /// The guard above is not vacuous (R25): with a shortcut map a tool
+    /// does claim G through, the same `ShortcutRouter` path resolves the
+    /// tool — so the assertion really rides the route a future G tool would
+    /// travel, not a path that could never say yes.
+    func testARouterThatClaimsGResolvesTheToolTheFutureConflictWouldRide() throws {
+        var map = ToolShortcutMap()
+        XCTAssertNoThrow(
+            try map.assigning("G", to: .arrow).get(),
+            "the premise: a shortcut can be freely assigned to G — the silent conflict the R25 guard exists to surface is still reachable")
+        XCTAssertEqual(
+            ShortcutRouter(shortcuts: map).resolve("G", allowedTools: Tool.captureEditorTools),
+            ShortcutResolution.tool(.arrow),
+            "a tool bound to G resolves through the router — exactly what the shipped map's yes would collide with")
     }
 }
 

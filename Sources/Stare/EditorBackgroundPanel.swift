@@ -3,6 +3,112 @@ import SwiftUI
 import StareCore
 import UniformTypeIdentifiers
 
+// MARK: The panel's dials, named where the tests can pin them
+
+/// The dials of `EditorBackgroundControl`, named where a test can pin the
+/// panel's contents without instantiating its SwiftUI hierarchy — the same
+/// seam `StatusBarMenuSpec` gives the status bar menu, which its tests read
+/// in full and the controller only maps onto AppKit. The view builds every
+/// slider from these, so a dial that appears on the panel is a dial declared
+/// here, and a dial the spec does not carry binds nothing.
+enum EditorBackgroundPanelSpec {
+    /// One dial: the title drawn above it, the per-capture `EditorState`
+    /// field it edits, the slider's range and whether it shows its value.
+    /// The model keeps whole-number dials as `Int` and the shadow as
+    /// `Double`, so the enum carries the right key path per case and bridges
+    /// to the `Double` binding SwiftUI's slider speaks in `binding(into:)` —
+    /// the same bridge the view's old `intBinding` helper performed, folded
+    /// into the one place the field is named.
+    enum Dial: Equatable {
+        case integral(
+            title: String,
+            field: ReferenceWritableKeyPath<EditorState, Int>,
+            limits: ClosedRange<Double>,
+            showsValue: Bool
+        )
+        case fractional(
+            title: String,
+            field: ReferenceWritableKeyPath<EditorState, Double>,
+            limits: ClosedRange<Double>,
+            showsValue: Bool
+        )
+
+        var title: String {
+            switch self {
+            case .integral(let title, _, _, _): return title
+            case .fractional(let title, _, _, _): return title
+            }
+        }
+
+        /// The per-capture field the dial edits, as the tests read it. No
+        /// dial here binds `backdropAutoBalance` — the layout ignores that
+        /// stored value by design (R21), so binding it would let a slider
+        /// edit a number nothing composes.
+        var field: AnyKeyPath {
+            switch self {
+            case .integral(_, let field, _, _): return field
+            case .fractional(_, let field, _, _): return field
+            }
+        }
+
+        var limits: ClosedRange<Double> {
+            switch self {
+            case .integral(_, _, let limits, _): return limits
+            case .fractional(_, _, let limits, _): return limits
+            }
+        }
+
+        var showsValue: Bool {
+            switch self {
+            case .integral(_, _, _, let showsValue): return showsValue
+            case .fractional(_, _, _, let showsValue): return showsValue
+            }
+        }
+
+        /// The binding the slider speaks: whole-number dials round into the
+        /// model's `Int` (the inherited clamping in `EditorState` still
+        /// guards the stored value), the shadow stays as is.
+        func binding(into state: EditorState) -> Binding<Double> {
+            switch self {
+            case .integral(_, let field, _, _):
+                return Binding(
+                    get: { Double(state[keyPath: field]) },
+                    set: { state[keyPath: field] = Int($0.rounded()) }
+                )
+            case .fractional(_, let field, _, _):
+                return Binding(
+                    get: { state[keyPath: field] },
+                    set: { state[keyPath: field] = $0 }
+                )
+            }
+        }
+    }
+
+    /// The four dials in the order the panel draws them. Auto-balance is
+    /// deliberately absent: its stored field still decodes and travels
+    /// through the presets, but the layout ignores it, and the panel draws
+    /// only what composes (test: `BackgroundPanelTests`).
+    static let padding = Dial.integral(
+        title: "Padding", field: \.backdropPadding,
+        limits: 0...Double(CaptureBackdrop.maxPadding), showsValue: true
+    )
+    static let inset = Dial.integral(
+        title: "Inset", field: \.backdropInset,
+        limits: 0...Double(CaptureBackdrop.maxInset), showsValue: false
+    )
+    static let shadow = Dial.fractional(
+        title: "Shadow", field: \.backdropShadowStrength,
+        limits: 0...1, showsValue: false
+    )
+    static let corners = Dial.integral(
+        title: "Corners", field: \.backdropCornerRadius,
+        limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false
+    )
+
+    /// All of them, drawn order.
+    static let dials: [Dial] = [padding, inset, shadow, corners]
+}
+
 /// The capture's background tool (T2/S2, T4/S1-S4): the reference's panel,
 /// in the same order — the presets row with its `+`, the full-width `None`,
 /// the four categories with their sample grids and their `Show less` toggle,
@@ -245,20 +351,29 @@ struct EditorBackgroundControl: View {
 
     private var dials: some View {
         VStack(alignment: .leading, spacing: 10) {
-            labeledDial("Padding", value: intBinding(\.backdropPadding, max: CaptureBackdrop.maxPadding), range: 0...Double(CaptureBackdrop.maxPadding), showsValue: true)
+            labeledDial(EditorBackgroundPanelSpec.padding)
             HStack(alignment: .bottom, spacing: 10) {
-                labeledDial("Inset", value: intBinding(\.backdropInset, max: CaptureBackdrop.maxInset), range: 0...Double(CaptureBackdrop.maxInset), showsValue: false)
+                labeledDial(EditorBackgroundPanelSpec.inset)
                     .frame(width: 92)
                 Spacer(minLength: 0)
             }
             HStack(alignment: .bottom, spacing: 14) {
-                labeledDial("Shadow", value: Binding(
-                    get: { state.backdropShadowStrength },
-                    set: { state.backdropShadowStrength = $0 }
-                ), range: 0...1, showsValue: false)
-                labeledDial("Corners", value: intBinding(\.backdropCornerRadius, max: CaptureBackdrop.maxCornerRadius), range: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false)
+                labeledDial(EditorBackgroundPanelSpec.shadow)
+                labeledDial(EditorBackgroundPanelSpec.corners)
             }
         }
+    }
+
+    /// Draws one of the spec's dials, exactly as the old call sites did
+    /// before the spec carried the definitions: the name, the value at the
+    /// right when the dial carries one, and the slider under both.
+    private func labeledDial(_ dial: EditorBackgroundPanelSpec.Dial) -> some View {
+        labeledDial(
+            dial.title,
+            value: dial.binding(into: state),
+            range: dial.limits,
+            showsValue: dial.showsValue
+        )
     }
 
     /// One dial exactly as the reference draws it: the name, the value at the
@@ -283,18 +398,6 @@ struct EditorBackgroundControl: View {
             Slider(value: value, in: range)
                 .controlSize(.mini)
         }
-    }
-
-    /// An integer dial the model stores as `Int`, driven by the `Double`
-    /// SwiftUI's slider speaks.
-    private func intBinding(
-        _ keyPath: ReferenceWritableKeyPath<EditorState, Int>,
-        max limit: Int
-    ) -> Binding<Double> {
-        Binding(
-            get: { Double(state[keyPath: keyPath]) },
-            set: { state[keyPath: keyPath] = Int($0.rounded()) }
-        )
     }
 
     // MARK: Actions
