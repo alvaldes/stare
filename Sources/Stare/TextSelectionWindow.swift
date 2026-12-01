@@ -43,6 +43,14 @@ final class TextSelectionWindow: NSPanel {
     /// restores the pointer exactly as it was.
     private(set) var isShowingGestureCursor = false
 
+    /// The monitor that answers the gesture's cursor (R17 follow-up). The
+    /// tracking area the surface installs did not deliver on this panel in the
+    /// owner's hands — no `cursorUpdate`, no `mouseMoved`, measured: the
+    /// instrumented log stayed silent while he dragged — so the same mechanism
+    /// the floating pin proved on a never-key panel answers here too: a local
+    /// monitor on this window, which needs no tracking area and no key.
+    private var cursorMonitor: Any?
+
     override func becomeKey() {
         super.becomeKey()
         showGestureCursor()
@@ -63,6 +71,25 @@ final class TextSelectionWindow: NSPanel {
         guard isShowingGestureCursor else { return }
         NSCursor.pop()
         isShowingGestureCursor = false
+    }
+
+    /// The gesture's cursor for every pointer event this window receives, the
+    /// channel the pin uses and the one that needs neither a tracking area nor
+    /// the key.
+    private func installCursorMonitor() {
+        guard cursorMonitor == nil else { return }
+        cursorMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .cursorUpdate, .leftMouseDragged, .leftMouseDown]
+        ) { [weak self] event in
+            guard let self, event.window === self else { return event }
+            self.surfaceView?.assertGestureCursor()
+            return event
+        }
+    }
+
+    private func removeCursorMonitor() {
+        if let cursorMonitor { NSEvent.removeMonitor(cursorMonitor) }
+        cursorMonitor = nil
     }
 
     /// Chooses the display the pointer is on, purely: the first frame that
@@ -93,6 +120,7 @@ final class TextSelectionWindow: NSPanel {
         // does, and moves only arrive on a window that opts in.
         acceptsMouseMovedEvents = true
         contentView = TextSelectionSurfaceView(frame: CGRect(origin: .zero, size: pointerFrame.size))
+        installCursorMonitor()
         surfaceView?.onFinished = { [weak self] start, end, shift in
             self?.finishSelection(from: start, to: end, square: shift)
         }
@@ -154,6 +182,7 @@ final class TextSelectionWindow: NSPanel {
     /// the flow's way when the gesture continues elsewhere.
     func closeWithoutCallbacks() {
         isDismissed = true
+        removeCursorMonitor()
         close()
     }
 
