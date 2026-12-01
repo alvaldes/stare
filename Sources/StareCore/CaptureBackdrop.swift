@@ -27,9 +27,17 @@ public enum CaptureBackdrop {
     /// frame, so it has no reason to outgrow it.
     public static let maxInset = maxPadding
 
-    /// The fixed canvas margin reserved to the shadow when it is on. The
-    /// shadow has no dial of its own: it is cheap and looks one way.
-    static let shadowCanvasMargin = 16
+    /// The canvas margin reserved to the shadow when it is on (R20): derived
+    /// from the shadow it reserves for — the blur plus the larger distance
+    /// the offset shifts it on either axis — so the halo can never clip
+    /// against the canvas edge, whatever the fixed style is tuned to. The
+    /// shadow has no dial of its own: it is cheap and looks one way. Both
+    /// the layout and the legacy path read this one value.
+    static var shadowCanvasMargin: Int {
+        let blur = shadowBlur.rounded(.up)
+        let reach = max(abs(shadowOffset.width), abs(shadowOffset.height)).rounded(.up)
+        return Int(ceil(blur + reach))
+    }
 
     /// The base the backdrop paints behind the image: the shadow's fill
     /// shape colour, and the background the composition flattens a canvas
@@ -170,27 +178,26 @@ public enum CaptureBackdrop {
     ) -> CaptureBackdropLayout {
         let style = style.clamped
         let margin = style.shadowStrength > 0 ? shadowCanvasMargin : 0
-        // Auto-balance is the same inset added above as well: the frame grows
-        // by two insets and the capture stays centred. Without it the inset
-        // goes below only, so the capture sits higher — the reference's dial
-        // and its checkbox, in one rule.
-        let top = style.padding + margin + (style.autoBalance ? style.inset : 0)
-        let bottom = style.padding + margin + style.inset
-        let horizontal = style.padding + margin
+        // R21: the inset is the frame's inner thickness — it applies to all
+        // four sides alike, so the capture is inset from every edge of the
+        // frame equally and nothing reads as "bottom space". The old
+        // auto-balance had nothing left to balance under this rule; the
+        // stored flag still decodes from saved blobs but is ignored here.
+        let side = style.padding + margin + style.inset
         return CaptureBackdropLayout(
             canvas: CGSize(
-                width: imageSize.width + CGFloat(2 * horizontal),
-                height: imageSize.height + CGFloat(top + bottom)
+                width: imageSize.width + CGFloat(2 * side),
+                height: imageSize.height + CGFloat(2 * side)
             ),
             imageRect: CGRect(
-                x: CGFloat(horizontal),
-                y: CGFloat(bottom),
+                x: CGFloat(side),
+                y: CGFloat(side),
                 width: imageSize.width,
                 height: imageSize.height
             ),
-            horizontalMargin: horizontal,
-            topMargin: top,
-            bottomMargin: bottom
+            horizontalMargin: side,
+            topMargin: side,
+            bottomMargin: side
         )
     }
 

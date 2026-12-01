@@ -193,6 +193,68 @@ final class CaptureBackdropTests: XCTestCase {
         XCTAssertEqual(color.alphaComponent, 0, "without the shadow the margin stays clean")
     }
 
+    // MARK: R20 — the shadow reserve derives from the shadow, and its value is pinned
+
+    /// The reserve is derived, not fixed (R20): `ceil(shadowBlur + max(|dx|, |dy|))`.
+    /// The literal pins the value, so a silent drift of blur, offset or formula
+    /// cannot sneak a clipped halo past the suite.
+    func testTheDerivedShadowReserveIsPinnedAtItsLiteralValue() {
+        XCTAssertEqual(
+            CaptureBackdrop.shadowCanvasMargin, 18,
+            "R20: ceil(blur 12 + max(|offset x 0|, |offset y -6|)) = 18 — the derived reserve, pinned literally"
+        )
+    }
+
+    /// A composed canvas reserves at least the halo's own room above the
+    /// image rect — `blur + |offsetY|`, the distance the halo reaches past
+    /// the capture's edge — on both the legacy and the live path, so its
+    /// top edge can never clip against the canvas.
+    func testAShadowedCanvasReservesAtLeastTheHaloRoomAboveTheImageRect() throws {
+        let halo = Int(CaptureBackdrop.shadowBlur)
+            + Int(abs(CaptureBackdrop.shadowOffset.height))
+        XCTAssertEqual(halo, 18, "the halo's own need: blur plus the offset's distance")
+
+        var style = CaptureBackdropStyle()
+        style.padding = 0
+        style.shadowStrength = 1
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
+        XCTAssertGreaterThanOrEqual(
+            layout.topMargin, halo,
+            "R20: the live path reserves the halo's room above the image rect"
+        )
+
+        let composed = try XCTUnwrap(
+            CaptureBackdrop.composed(sampleImage, padding: 0, cornerRadius: 0, shadow: true)
+        )
+        // The image sits at margin from every edge, so the room above its top
+        // edge is canvas height minus margin minus the image — the reserve.
+        let roomAbove = composed.height
+            - CaptureBackdrop.shadowCanvasMargin
+            - sampleImage.height
+        XCTAssertGreaterThanOrEqual(
+            roomAbove, halo,
+            "R20: the legacy path reserves the halo's room above the image rect"
+        )
+    }
+
+    /// With the shadow off nothing is reserved: the canvas is the capture
+    /// plus the dials alone, exactly the size the old fixed 16 stopped
+    /// adding by itself.
+    func testWithTheShadowOffNothingIsReserved() {
+        var style = CaptureBackdropStyle()
+        style.padding = 6
+        style.inset = 0
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
+        XCTAssertEqual(
+            Int(layout.canvas.height), 10 + 2 * 6,
+            "R20: shadow off — the canvas is the capture plus the dials, no shadow reserve"
+        )
+        XCTAssertEqual(
+            Int(layout.canvas.width), 40 + 2 * 6,
+            "and the width says the same"
+        )
+    }
+
     // MARK: Alpha-incapable formats — the margin flattens to the backdrop's base
 
     func testBackdroppedJPEGSaveFlattensTheTransparentMarginOpaque() throws {

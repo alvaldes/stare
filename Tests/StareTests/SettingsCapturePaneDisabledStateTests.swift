@@ -83,6 +83,29 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         )
     }
 
+    // MARK: R22 — the card tells the truth about the clipboard
+
+    /// The backdrop is composed onto the editor's clipboard copy too
+    /// (`CaptureEditorCanvas.copyToPasteboard` takes `composedImage()`),
+    /// so the card may not promise that the clipboard carries the capture
+    /// "as is". The meaning is pinned, not just the string: the caption
+    /// must speak of the clipboard AND deny the old exclusivity claim.
+    func testTheBackdropCardTellsTheTruthAboutTheClipboard() {
+        let caption = BackdropPane.clipboardCaption
+        XCTAssertFalse(
+            caption.lowercased().contains("as is"),
+            "R22: the old wording claimed the clipboard never carries the backdrop — it does (copyToPasteboard composes it) — so the lie must be gone from the caption"
+        )
+        XCTAssertTrue(
+            caption.lowercased().contains("clipboard"),
+            "R22: the caption must talk about the clipboard copy directly, pinning the meaning: folder saves and the clipboard copy alike carry the backdrop"
+        )
+        XCTAssertTrue(
+            caption.lowercased().contains("backdrop"),
+            "R22: and it must name the thing the copy carries — the backdrop"
+        )
+    }
+
     // MARK: - The render the assertions read
 
     /// What the capture pane's controls look like at one destination: the

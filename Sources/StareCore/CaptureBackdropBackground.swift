@@ -243,8 +243,8 @@ public enum CaptureBackdropLibrary {
 }
 
 /// Everything the backdrop tool sets for one capture (T4/S1-S6): the
-/// background it paints, the reference's Padding and Inset dials with its
-/// Auto-balance checkbox, the Corner radius, and the Shadow dial.
+/// background it paints, the reference's Padding and Inset dials, the
+/// Corner radius, and the Shadow dial.
 ///
 /// Every value has an "off" and the off values compose nothing at all, which
 /// is what keeps a preference nobody touched writing today's bytes.
@@ -252,10 +252,15 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     public var background: CaptureBackdropBackground
     /// The margin between the capture and the frame's edge, in pixels.
     public var padding: Int
-    /// Extra room the reference's Inset dial asks for, in pixels. Without
-    /// Auto-balance it goes below the capture, so the capture sits higher in
-    /// the frame; with it the same amount goes above and below.
+    /// The frame's inner thickness (R21), in pixels: the capture is inset
+    /// from the frame's edge by this amount on all four sides, so it is
+    /// space around the capture, never a bottom-only margin. The stored
+    /// `autoBalance` flag still decodes from saved blobs but is ignored by
+    /// the layout under this rule.
     public var inset: Int
+    /// Retired (R21): the stored flag keeps decoding from old blobs so
+    /// nothing saved breaks, but a symmetric inset leaves nothing to
+    /// balance, so the layout ignores it.
     public var autoBalance: Bool
     /// The capture's corner radius, in pixels.
     public var cornerRadius: Int

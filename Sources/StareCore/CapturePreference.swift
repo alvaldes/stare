@@ -228,8 +228,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         didSet { backdropInset = CaptureBackdrop.clampedInset(backdropInset) }
     }
 
-    /// The reference's Auto-balance checkbox, the one companion the Inset
-    /// dial has.
+    /// The retired Auto-balance checkbox (R21): the field a stored blob
+    /// written before a symmetric inset carries. It still decodes and
+    /// round-trips so nothing saved breaks, and the layout ignores it.
     public var backdropAutoBalance: Bool
 
     /// The reference's Shadow dial, `0...1`, clamped on every path.

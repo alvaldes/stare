@@ -340,6 +340,16 @@ enum BackdropPane {
     static let presetsRowTitle = "Presets"
     static let presetsRowDetail =
         "The saved presets the editor's panel lists — one list both surfaces read. Removing one here drops it from the editor's next opening."
+
+    /// The card's closing caption (R22): it tells the truth about the
+    /// clipboard — the editor's copy composes the backdrop too, so the copy
+    /// carries it exactly like a folder save. The old wording claimed the
+    /// clipboard always carried the capture as is; that was false.
+    static let clipboardCaption = """
+    The backdrop is composed before any downscale and its sizes are clamped. \
+    It applies to folder saves, and the editor's clipboard copy carries it \
+    too.
+    """
 }
 
 private struct OverlayPane: View {
@@ -1837,8 +1847,9 @@ struct CapturePane: View {
 
     /// Save backdrop (T11/S18, T4/S1-S6; presets' persistence T1/S1-S4): the
     /// STORED default the editor's background tool seeds from — the
-    /// reference's background, its Padding and Inset dials with the
-    /// Auto-balance checkbox, the corners and the Shadow dial — plus the
+    /// reference's background, its Padding and Inset dials, the corners and
+    /// the Shadow dial (R21: the inset is the frame's inner thickness on all
+    /// four sides; the Auto-balance row is gone) — plus the
     /// wallpaper library both surfaces read, and the presets list (T1): the
     /// ONE stored list the editor's panel saves into and Settings shows to
     /// delete from, so the two surfaces are one list, never two copies that
@@ -1868,16 +1879,9 @@ struct CapturePane: View {
             )
             SettingRow(
                 title: "Inset",
-                detail: "Extra room under the capture, in pixels, so it sits higher in the frame.",
+                detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
                 content: TextField("", value: $model.capture.backdropInset, format: .number)
                     .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Auto-balance",
-                detail: "Gives the same inset to the top and the bottom, so the capture stays centred.",
-                content: Toggle("", isOn: $model.capture.backdropAutoBalance)
-                    .labelsHidden()
                     .disabled(isClipboard)
             )
             SettingRow(
@@ -1938,10 +1942,7 @@ struct CapturePane: View {
                 }
                 .frame(width: 140, alignment: .trailing)
             )
-            Text(
-                "The backdrop is composed before any downscale and its sizes are clamped. It applies to "
-                    + "folder saves only; the clipboard always carries the capture as is."
-            )
+            Text(BackdropPane.clipboardCaption)
             .font(.caption)
             .foregroundStyle(.secondary)
         }

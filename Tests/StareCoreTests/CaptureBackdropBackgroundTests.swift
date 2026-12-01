@@ -7,7 +7,8 @@ import XCTest
 /// the reference's Gradients, Wallpapers, Blurred and Plain colour categories
 /// as a library of pure CoreGraphics samples, and the renderer that fills the
 /// frame with one of them before it draws the capture inside. Also pins the
-/// reference's Inset + Auto-balance pair and its Shadow dial.
+/// Inset dial as the frame's inner thickness on all four sides (R21) and the
+/// Shadow dial.
 ///
 /// The load-bearing rule is the one the old backdrop never had: with a
 /// background picked the frame is the BACKGROUND's, so no margin of it is
@@ -198,30 +199,67 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         )
     }
 
-    // MARK: Inset and Auto-balance, the reference's pair
+    // MARK: Inset — the frame's inner thickness on all four sides (R21)
 
-    func testInsetWithoutAutoBalanceMovesTheCaptureUpAndGrowsOnlyTheBottom() {
+    /// The inset applies to all four sides (R21): it is the inner frame's
+    /// thickness, never a bottom-only space. The horizontal axis receives
+    /// it too, and every margin reads the same.
+    func testInsetIsTheInnerFrameOnAllFourSides() {
         var style = CaptureBackdropStyle()
         style.padding = 10
         style.inset = 12
         let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
-        XCTAssertEqual(Int(layout.canvas.height), 10 + 20 + 12, "the extra room is added once")
-        XCTAssertEqual(layout.verticalMargin, 10, "the smaller margin is the padding")
-        XCTAssertEqual(layout.topMargin, 10, "the top keeps the padding")
-        XCTAssertEqual(layout.bottomMargin, 22, "the capture sits higher: the extra room is below it")
-        XCTAssertEqual(Int(layout.canvas.width), 40 + 20, "the width is untouched")
-        XCTAssertEqual(layout.horizontalMargin, 10, "and the side margins stay even")
+        XCTAssertEqual(layout.topMargin, 22, "the inset applies above as well (R21)")
+        XCTAssertEqual(layout.bottomMargin, 22, "and below")
+        XCTAssertEqual(layout.horizontalMargin, 22, "the horizontal axis receives the inset too (R21)")
+        XCTAssertEqual(layout.verticalMargin, 22, "the two vertical margins are the same")
+        XCTAssertEqual(Int(layout.canvas.height), 10 + 2 * 22, "the frame grows by the inset on both vertical sides")
+        XCTAssertEqual(Int(layout.canvas.width), 40 + 2 * 22, "and by the inset on both horizontal sides")
     }
 
-    func testAutoBalanceGrowsBothSidesAndKeepsTheCaptureCentred() {
+    /// The same rule on the composed pixels: the canvas carries the inset
+    /// on every side, and the image rect sits inset from each edge.
+    func testTheComposedCanvasCarriesTheInsetOnEverySide() throws {
+        var style = CaptureBackdropStyle()
+        style.background = CaptureBackdropBackground(kind: .plainColour, index: 1)
+        style.padding = 10
+        style.inset = 12
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
+        XCTAssertEqual(composed.width, 40 + 2 * 22, "the horizontal sides grew by the inset")
+        XCTAssertEqual(composed.height, 10 + 2 * 22, "and the vertical sides")
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
+        XCTAssertEqual(layerImageRect(composed, layout), CGRect(x: 22, y: 22, width: 40, height: 10),
+            "the capture sits inset from all four edges, not lifted above a bottom space")
+    }
+
+    /// The image rect the layout placed, expressed as a top-left CGRect so
+    /// the compose's own placement can be asserted in one value.
+    private func layerImageRect(_ composed: CGImage, _ layout: CaptureBackdropLayout) -> CGRect {
+        CGRect(
+            x: CGFloat(layout.horizontalMargin),
+            y: CGFloat(composed.height) - CGFloat(layout.bottomMargin) - layout.imageRect.height,
+            width: layout.imageRect.width,
+            height: layout.imageRect.height
+        ).integral
+    }
+
+    /// The stored Auto-balance flag has nothing left to balance (R21): a
+    /// symmetric inset leaves no asymmetry to even out, so the layout must
+    /// ignore it — old blobs that carry it decode and compose identically
+    /// to ones that do not.
+    func testTheLayoutIgnoresTheStoredAutoBalanceFlag() {
         var style = CaptureBackdropStyle()
         style.padding = 10
         style.inset = 12
         style.autoBalance = true
-        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
-        XCTAssertEqual(Int(layout.canvas.height), 10 + 20 + 24, "the same inset is added on both sides")
-        XCTAssertEqual(layout.topMargin, layout.bottomMargin, "so the capture stays centred")
-        XCTAssertEqual(layout.topMargin, 22, "at the inset's margin")
+        var without = CaptureBackdropStyle()
+        without.padding = 10
+        without.inset = 12
+        XCTAssertEqual(
+            CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style),
+            CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: without),
+            "R21: auto-balance is retired — the layout is the same with and without it"
+        )
     }
 
     func testInsetClampsLikePadding() {

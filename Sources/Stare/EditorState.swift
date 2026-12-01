@@ -163,13 +163,16 @@ final class EditorState: ObservableObject {
     /// reference's categories as one value. Per capture like the dials above.
     @Published var backdropBackground: CaptureBackdropBackground = .none
     /// The reference's Inset dial (T4/S4), clamped the way the padding is.
+    /// It is the frame's inner thickness on all four sides (R21).
     @Published var backdropInset: Int = 0 {
         didSet {
             let clamped = CaptureBackdrop.clampedInset(backdropInset)
             if clamped != backdropInset { backdropInset = clamped }
         }
     }
-    /// The reference's Auto-balance checkbox beside the Inset dial.
+    /// The retired Auto-balance checkbox (R21): kept so a stored blob's
+    /// value still travels through the seeding and presets unchanged, while
+    /// the layout ignores it.
     @Published var backdropAutoBalance = false
     /// The reference's Shadow dial, `0...1`; `backdropShadow` stays the
     /// switch, and one is the shadow this backdrop always drew.
@@ -195,6 +198,12 @@ final class EditorState: ObservableObject {
     /// default. A SAVED preset reaches the store through the seam below (T1)
     /// so the list survives the editor closing and the app relaunching.
     @Published var backdropPresets: [CaptureBackdropPreset] = []
+    /// Whether the background panel's popover is open (R23). It lives here,
+    /// not in the chrome's local view state, so there is ONE truth: the
+    /// toolbar pill sets it, the G key toggles it, and the popover binds it.
+    /// Per capture like the backdrop values — the detached editor state owns
+    /// its own and nothing persists.
+    @Published var showsBackgroundPanel = false
     /// The preset-persistence seam (T1): the ONE route a preset added on the
     /// panel reaches the stored preference through. The production capture
     /// editor wires it to the one `PreferencesModel`'s capture mirror

@@ -249,12 +249,6 @@ struct EditorBackgroundControl: View {
             HStack(alignment: .bottom, spacing: 10) {
                 labeledDial("Inset", value: intBinding(\.backdropInset, max: CaptureBackdrop.maxInset), range: 0...Double(CaptureBackdrop.maxInset), showsValue: false)
                     .frame(width: 92)
-                Toggle("Auto-balance", isOn: Binding(
-                    get: { state.backdropAutoBalance },
-                    set: { state.backdropAutoBalance = $0 }
-                ))
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11))
                 Spacer(minLength: 0)
             }
             HStack(alignment: .bottom, spacing: 14) {

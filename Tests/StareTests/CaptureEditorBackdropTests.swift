@@ -131,9 +131,10 @@ final class CaptureEditorBackdropTests: XCTestCase {
             NSImage(data: try Data(contentsOf: written))?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         XCTAssertEqual(pngData(fileImage), pngData(copyPixels), "the file's own composition matches the editor's")
         // The backdrop must really be on: bigger than the capture by the
-        // padding on both axes, plus the fixed shadow margin (16 px a side,
-        // the composition's own constant).
-        XCTAssertEqual(fileImage.width, 100 + 2 * 12 + 32)
+        // padding on both axes, plus the derived shadow reserve (R20) on
+        // each side — ceil(blur 12 + |offset y 6|) = 18 px a side
+        // (2 × 18 = 36), which replaced the old fixed 16 a side (32).
+        XCTAssertEqual(fileImage.width, 100 + 2 * 12 + 36)
     }
 
     /// A JPEG cannot carry the backdrop's transparent margin:
@@ -389,6 +390,76 @@ extension CaptureEditorBackdropTests {
         XCTAssertEqual(composed.height, Int(layout.canvas.height), "the editor's frame is the layout's, inset included")
         XCTAssertEqual(layout.topMargin, layout.bottomMargin, "auto-balance centres the capture")
         XCTAssertEqual(layout.topMargin, 26, "at the padding plus the inset")
+    }
+}
+
+// MARK: - R23: G opens and closes the background panel
+
+extension CaptureEditorBackdropTests {
+    private static func gKey(in window: NSWindow, characters: String) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0))
+    }
+
+    /// `G` toggles the background panel through the editor's own key route
+    /// (R23), the same route the armed-item keys ride: open, then close.
+    func testGOnTheCanvasOpensTheBackgroundPanelAndAgainClosesIt() throws {
+        let content = CaptureEditorContent(image: solid(40, 20), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        XCTAssertFalse(state.showsBackgroundPanel, "the panel starts closed")
+
+        content.canvas.keyDown(with: try Self.gKey(in: NSWindow(), characters: "g"))
+        XCTAssertTrue(state.showsBackgroundPanel, "R23: G opens the background panel")
+
+        content.canvas.keyDown(with: try Self.gKey(in: NSWindow(), characters: "g"))
+        XCTAssertFalse(state.showsBackgroundPanel, "R23: G again closes it — one key, one panel")
+    }
+
+    /// One truth (R23): the toolbar pill and the key move the SAME panel
+    /// state, which is the popover's own binding — the pill is the same path
+    /// it always opened, never a second surface.
+    func testTheToolbarPillTogglesTheSamePanelStateTheKeyDoes() throws {
+        let content = CaptureEditorContent(image: solid(40, 20), capture: .standard, redactionStyle: .blur)
+        let pill = try XCTUnwrap(
+            content.chrome.rootView.chromeToolbar.extraActions.first { $0.help == "Background" },
+            "the editor's toolbar carries the Background pill")
+
+        pill.handler()
+        XCTAssertEqual(
+            try XCTUnwrap(content.canvas.state).showsBackgroundPanel, true,
+            "R23: the pill opens the same panel state the G key toggles")
+        content.canvas.keyDown(with: try Self.gKey(in: NSWindow(), characters: "g"))
+        XCTAssertEqual(
+            try XCTUnwrap(content.canvas.state).showsBackgroundPanel, false,
+            "R23: and the key closes what the pill opened — one state, two ways in")
+    }
+
+    /// A field editor that owns the key keeps it (R23): with a text field
+    /// holding the focus, the press reaches the field and the editor's
+    /// key route must not swallow its typing.
+    func testGWhileATextFieldHasFocusStillReachesTheField() throws {
+        let window = CaptureEditorWindow(
+            image: solid(40, 20), capture: .standard, redactionStyle: .blur,
+            onDeliver: nil) { _ in }
+        defer { window.orderOut(nil); window.close() }
+        window.confineToPrimaryScreen()
+        window.makeKeyAndOrderFront(nil)
+        let content = try XCTUnwrap(window.contentView as? CaptureEditorContent, "the editor window hosts the content")
+        let field = NSTextView(frame: CGRect(x: 10, y: 10, width: 120, height: 22))
+        field.isEditable = true
+        content.addSubview(field)
+        window.makeFirstResponder(field)
+        XCTAssertTrue(window.firstResponder is NSTextView, "the fixture: a text field holds the focus")
+
+        window.sendEvent(try Self.gKey(in: window, characters: "g"))
+
+        XCTAssertEqual(field.string, "g", "R23: the field received the typed key")
+        XCTAssertFalse(
+            try XCTUnwrap(content.canvas.state).showsBackgroundPanel,
+            "R23: the editor's key route must not swallow typing — the panel stays closed")
     }
 }
 

@@ -607,11 +607,12 @@ struct EditorChrome: View {
     var onSaveInPlace: () -> Void = {}
     let onClose: () -> Void
 
-    /// Whether the background control's popover is open (T2/S2). The editor's
-    /// window IS a normal key window — unlike the overlay's screen bar — so a
-    /// real popover is allowed here: it anchors to this pill and keeps the
-    /// bar itself free of a second panel surface.
-    @State private var showsBackgroundControl = false
+    /// Whether the background control's popover is open (T2/S2, R23). The
+    /// truth lives on `EditorState` (`state.showsBackgroundPanel`), so the
+    /// toolbar pill and the G key drive the same panel: the editor's window
+    /// IS a normal key window — unlike the overlay's screen bar — so a real
+    /// popover is allowed here: it anchors to this pill and keeps the bar
+    /// itself free of a second panel surface.
 
     /// The bar the chrome draws (S4). Exposed for the tests, which pin the
     /// editor's own item list — the select tool present, the close button
@@ -637,8 +638,8 @@ struct EditorChrome: View {
                 ToolbarAction(
                     symbolName: "rectangle.on.rectangle",
                     help: "Background",
-                    isSelected: showsBackgroundControl,
-                    handler: { showsBackgroundControl = true }
+                    isSelected: state.showsBackgroundPanel,
+                    handler: { state.showsBackgroundPanel = true }
                 ),
                 // Copy is a plain glyph action. The save control is the ONE
                 // labelled split control (the owner's second report — the two
@@ -668,7 +669,7 @@ struct EditorChrome: View {
     var body: some View {
         chromeToolbar
             .padding(.vertical, 6)
-            .popover(isPresented: $showsBackgroundControl, arrowEdge: .bottom) {
+            .popover(isPresented: $state.showsBackgroundPanel, arrowEdge: .bottom) {
                 EditorBackgroundControl(state: state, capture: capture)
             }
     }
@@ -2915,6 +2916,24 @@ final class CaptureEditorCanvas: NSView {
     /// over its own in-memory map — the shipped standard one.
     func resolvesArmedKey(_ character: Character) -> Bool {
         guard let state else { return false }
+        // R23: `G` opens and closes the background panel, resolved BEFORE the
+        // router: the panel toggle is not a drawing instrument, so it is not
+        // a `Tool` — a tool case would have to declare a cursor, a symbol,
+        // palette groups and persistence for what only opens a popover, and
+        // the router's arms replace the drawn mark, which a toggle must not
+        // do. The editor's own route is the smallest honest wiring: one case
+        // here, and the state it toggles is the same one the toolbar pill
+        // drives and the popover binds.
+        if character == "G" || character == "g" {
+            // A field editor that owns the key keeps it (the canvas's ⌘V
+            // rule): with a text field focused the press belongs to the field,
+            // so the panel stays shut and the letter lands where the human is
+            // typing. Scoped to this branch on purpose — the tool keys' route
+            // below is not ours to narrow here.
+            guard !(window?.firstResponder is NSTextView) else { return false }
+            state.showsBackgroundPanel.toggle()
+            return true
+        }
         switch state.shortcutRouter.resolve(character, allowedTools: Tool.captureEditorTools) {
         case .tool(let tool):
             state.tool = tool
