@@ -137,7 +137,7 @@ final class CaptureCardTests: XCTestCase {
         var closed = false
         let card = view(onClose: { closed = true })
 
-        let pin = button(CaptureCardView.pinButtonIdentifier, in: card)
+        let pin = button(CaptureCardView.keepButtonIdentifier, in: card)
         let close = button(CaptureCardView.closeButtonIdentifier, in: card)
         XCTAssertNotNil(pin, "S1: the card must carry a pin")
         XCTAssertNotNil(close, "S1: the card must carry a close")
@@ -148,13 +148,13 @@ final class CaptureCardTests: XCTestCase {
 
     func testClickingThePinTogglesThePinnedState() {
         let card = view()
-        let pin = button(CaptureCardView.pinButtonIdentifier, in: card)
-        XCTAssertEqual(card.isPinned, false)
+        let pin = button(CaptureCardView.keepButtonIdentifier, in: card)
+        XCTAssertEqual(card.isKeptOpen, false)
 
         pin?.performClick(nil)
-        XCTAssertTrue(card.isPinned, "S1: the pin fixes the card in place")
+        XCTAssertTrue(card.isKeptOpen, "S1: the pin fixes the card in place")
         pin?.performClick(nil)
-        XCTAssertFalse(card.isPinned, "the pin can be released again")
+        XCTAssertFalse(card.isKeptOpen, "the pin can be released again")
     }
 
     func testAClickOnTheCardItselfStillOpensTheEditor() {
@@ -187,19 +187,19 @@ final class CaptureCardTests: XCTestCase {
 
     func testAPinnedCardNeverAutoDismisses() {
         XCTAssertNil(
-            CaptureCardView.autoDismissDelay(isPinned: true, isHovered: false, hasBeenHovered: true),
+            CaptureCardView.autoDismissDelay(isKeptOpen: true, isHovered: false, hasBeenHovered: true),
             "S1: a pinned card stays until it is closed"
         )
         XCTAssertNil(
-            CaptureCardView.autoDismissDelay(isPinned: false, isHovered: true, hasBeenHovered: false),
+            CaptureCardView.autoDismissDelay(isKeptOpen: false, isHovered: true, hasBeenHovered: false),
             "hovering holds the card open"
         )
         XCTAssertEqual(
-            CaptureCardView.autoDismissDelay(isPinned: false, isHovered: false, hasBeenHovered: false),
+            CaptureCardView.autoDismissDelay(isKeptOpen: false, isHovered: false, hasBeenHovered: false),
             CaptureCardView.dismissDelay
         )
         XCTAssertEqual(
-            CaptureCardView.autoDismissDelay(isPinned: false, isHovered: false, hasBeenHovered: true),
+            CaptureCardView.autoDismissDelay(isKeptOpen: false, isHovered: false, hasBeenHovered: true),
             CaptureCardView.hoverDismissDelay
         )
     }
@@ -257,7 +257,7 @@ final class CaptureCardTests: XCTestCase {
         )
         XCTAssertGreaterThan(pinned.frame.origin.y, bottomSlot.y, "the fourth card starts higher up the stack")
 
-        pinned.isPinned = true
+        pinned.isKeptOpen = true
         for card in controller.cards where card !== pinned {
             controller.dismiss(card)
         }
@@ -283,7 +283,7 @@ final class CaptureCardTests: XCTestCase {
 
         controller.show(image(), on: screen)
         let pinned = try XCTUnwrap(controller.cards.first)
-        pinned.isPinned = true
+        pinned.isKeptOpen = true
 
         for _ in 0..<CaptureCardController.maximumUnpinnedCards {
             controller.show(image(), on: screen)
@@ -351,7 +351,7 @@ final class CaptureCardTests: XCTestCase {
     /// away from the render.
     func testThePinnedBorderIsTheSubtlerOne() throws {
         let card = CaptureCardView(image: flat(Self.borderFixture), onOpen: {}, onClose: {})
-        card.isPinned = true
+        card.isKeptOpen = true
         let rep = try renderedPixels(of: card)
         let fixture: (CGFloat, CGFloat, CGFloat) = (0.9, 0.85, 0.8)
         // Subtlety, at the edge: still a border — the fixture does not show

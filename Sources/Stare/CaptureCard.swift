@@ -1,29 +1,30 @@
 import AppKit
 import StareCore
 
-/// A capture, shown as a card in the corner: hover extends its life, the click
-/// on the picture opens the editor, one control per corner carries the copy,
-/// save, pin and discard commands, and the capture can be dragged out as a
-/// file promise (C3/S4). The card is the picture itself — no backdrop plate,
-/// no action row.
+/// A capture, shown as a card in the corner. At rest the card is the picture
+/// and nothing else; with the pointer over it a dark layer brings up the
+/// commands — one labelled primary action in the centre and four corner
+/// controls: close, pin to screen, keep open and the secondary action. The
+/// click on the picture opens the editor, and the capture can be dragged out
+/// as a file promise (C3/S4).
 final class CaptureCard: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
     private let cardView: CaptureCardView
 
-    /// S1: a pinned card stops counting for the stack and ignores its dismiss
-    /// timer, so it stays exactly where the user left it.
-    var isPinned: Bool {
-        get { cardView.isPinned }
-        set { cardView.isPinned = newValue }
+    /// S1, now the lock: a card kept open stops counting for the stack's cap
+    /// and ignores its dismiss timer, so it stays until the user closes it.
+    var isKeptOpen: Bool {
+        get { cardView.isKeptOpen }
+        set { cardView.isKeptOpen = newValue }
     }
 
     init(
         image: CGImage,
         onOpen: @escaping (CGImage) -> Void,
         onDismiss: @escaping () -> Void,
-        onFloatRequested: @escaping (CGImage, NSScreen?) -> Void,
+        onPinToScreen: @escaping (CGImage, NSScreen?) -> Void,
         onCopy: @escaping (CGImage) -> Void,
         onDownload: @escaping (CGImage) -> Void
     ) {
@@ -37,11 +38,9 @@ final class CaptureCard: NSPanel {
             onCopy: { onCopy(image) },
             onDownload: { onDownload(image) }
         )
-        // The pin action flips the card's own pinned state (S1, and R3: the
-        // card's pin is ONLY the pin — pressing it must not also float the
-        // image): the plate's mark and the cap follow the pin instead of being
-        // a second, silent story. The image leaves the card only through the
-        // float button, whose road carries it and the card's own screen.
+        // The lock only flips the card's own state: it never floats the image.
+        // The image leaves the card only through Pin to screen, whose road
+        // carries it and the card's own screen.
         cardView = view
         super.init(
             contentRect: CGRect(origin: .zero, size: size),
@@ -74,58 +73,93 @@ final class CaptureCard: NSPanel {
         setContentSize(size)
 
         // Wired after `super.init`: the closure reads the card's own screen, so
-        // it cannot exist before the panel does. R3: the pin has no outward
-        // road at all — the card's own pinned state is the whole pin press —
-        // so the only wiring the card installs is the float's.
-        // B5/S2: the float hands the picture to the same coordinator — the
-        // screen is read here, before the card goes — and then takes the card
-        // down. The pin's difference is exactly that the card stays.
-        // R13: pinned means the card does not go down until it is unpinned —
-        // it closes on its normal timer or with its ✕. The float keeps its
-        // whole effect on the image (the coordinator's road) but is only the
-        // road OUT for an UNPINNED card: a pinned card survives the press.
-        view.onFloat = { [weak self] in
+        // it cannot exist before the panel does. Pin to screen hands the
+        // picture to the shared coordinator — the screen is read here, before
+        // the card goes — and then takes the card down. R13: a card kept open
+        // does not go down until the user closes it, so it survives the press
+        // while the image still floats.
+        view.onPinToScreen = { [weak self] in
             guard let self else { return }
-            onFloatRequested(image, self.screen)
-            guard !cardView.isPinned else { return }
+            onPinToScreen(image, self.screen)
+            guard !cardView.isKeptOpen else { return }
             onDismiss()
         }
     }
 }
 
-/// The card is the picture itself: six commands in two columns of three —
-/// copy, edit, download down the left, pin, float, close down the right
-/// (B5/S2) — and the whole thing a drag source for dragging into another app
-/// as a file promise. The click on the picture is the annotate entry: it opens
-/// the editor exactly the way the edit control does.
+/// What the card's labelled button and its secondary corner control offer.
+/// One case per thing the user can ask for, so the title, the symbol and the
+/// spoken label of an action can never drift apart between the two places.
+enum CaptureCardAction: Equatable {
+    case save
+    case copy
+    case copyAgain
+    case showInFinder
+
+    /// The words on the labelled button.
+    var title: String {
+        switch self {
+        case .save: return "Save"
+        case .copy: return "Copy"
+        case .copyAgain: return "Copy again"
+        case .showInFinder: return "Show in Finder"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .save: return "square.and.arrow.down"
+        case .copy, .copyAgain: return "doc.on.doc"
+        case .showInFinder: return "folder"
+        }
+    }
+
+    /// The tooltip and the accessibility label.
+    var label: String {
+        switch self {
+        case .save: return "Save the capture to a file"
+        case .copy: return "Copy the capture to the clipboard"
+        case .copyAgain: return "Copy the capture to the clipboard again"
+        case .showInFinder: return "Show the saved capture in Finder"
+        }
+    }
+}
+
+/// The card's surface: the picture, and over it the hover layer that carries
+/// the commands. The whole card is a drag source for dragging into another
+/// app as a file promise, and the click on the picture is the annotate entry.
 final class CaptureCardView: NSView, NSDraggingSource {
     /// S1: the card shrank. It used to cap the thumbnail at 260×170 with an 8 pt
     /// backdrop, which made a small result look like a window; 190×126 keeps the
     /// capture readable and the card a card.
     static let thumbnailMaxSize = CGSize(width: 190, height: 126)
     /// Inset the corner controls keep from the card's edges, in points.
-    static let plateInset: CGFloat = 6
+    static let plateInset: CGFloat = 5
     /// A small capture never makes the card narrower (or shorter) than this:
-    /// the six commands stand in two columns of three (B5/S2), and each still
-    /// has to keep its own click area on the plate — three control squares,
-    /// the two gaps between them and the two insets.
+    /// the corner controls, the labelled button between them and the gaps
+    /// around it still need their room.
     static let minimumContentWidth: CGFloat = 132
     static let minimumContentHeight: CGFloat = 82
-    /// The slot between two stacked commands, so two click areas in one column
-    /// never touch.
+    /// The least air the labelled button and the hint keep from the corner
+    /// controls, so no two click areas ever touch.
     static let controlGap: CGFloat = 2
+    /// What the hover layer says about the two gestures that have no button.
+    static let hintText = "Click to edit · drag to share"
+    /// How long the hover layer takes to come and go.
+    static let hoverFadeDuration: TimeInterval = 0.16
 
-    /// B5/S2: the card's six commands, each with its own identifier — copy,
-    /// edit, download down the left column, pin, float, close down the right.
-    /// The float is the pin's sibling, not a second name for it (R3): the pin
-    /// keeps the card and takes nothing out, the float floats the capture and
-    /// takes the card away — the two buttons are two different actions.
-    static let copyButtonIdentifier = "captureCard.copy"
-    static let editButtonIdentifier = "captureCard.edit"
-    static let downloadButtonIdentifier = "captureCard.download"
-    static let pinButtonIdentifier = "captureCard.pin"
-    static let floatButtonIdentifier = "captureCard.float"
+    /// The card's commands, each with its own identifier. The primary and the
+    /// secondary buttons keep their identifiers whatever action they carry.
     static let closeButtonIdentifier = "captureCard.close"
+    static let pinToScreenButtonIdentifier = "captureCard.pinToScreen"
+    static let keepButtonIdentifier = "captureCard.keep"
+    static let primaryButtonIdentifier = "captureCard.primary"
+    static let secondaryButtonIdentifier = "captureCard.secondary"
+    static let hintIdentifier = "captureCard.hint"
+
+    /// The tooltips the lock speaks in each of its states.
+    static let keepOpenLabel = "Keep the card open"
+    static let letCloseLabel = "Let the card close by itself"
 
     // The borders (C3/S4), where they were drawn: both strokes lived in
     // `draw(_:)` below. The card's un-pinned BLACK border was not a stroke at
@@ -154,37 +188,49 @@ final class CaptureCardView: NSView, NSDraggingSource {
     /// (T13): the card and the history rows promise the same file through the
     /// one writer — the card's own tests still read the promise out of it.
     let dragSource: CaptureFileDragSource
-    private let copyButton: CaptureCardControlButton
-    private let editButton: CaptureCardControlButton
-    private let downloadButton: CaptureCardControlButton
-    private let pinButton: CaptureCardControlButton
-    private let floatButton: CaptureCardControlButton
+    /// What the labelled button and the secondary corner control do.
+    let primaryAction: CaptureCardAction
+    let secondaryAction: CaptureCardAction
+    private let hoverLayer = CaptureCardHoverLayer()
     private let closeButton: CaptureCardControlButton
+    private let pinToScreenButton: CaptureCardControlButton
+    private let keepButton: CaptureCardControlButton
+    private let secondaryButton: CaptureCardControlButton
+    private let primaryButton: CaptureCardPrimaryButton
+    private let hintLabel: NSTextField
     private var dismissTimer: Timer?
     private var hasBeenHovered = false
     private var isHovered = false
 
-    /// S1: pinned means the timer never takes it away and the controller never
-    /// moves it. The pin's symbol and the plate's accent follow the state.
-    var isPinned = false {
+    /// Whether the hover layer is up (or on its way up). Read by the tests,
+    /// since the layer's alpha animates.
+    private(set) var areControlsShown = false
+
+    /// S1, now the lock: kept open means the timer never takes the card away
+    /// and the cap never closes it. The lock's symbol and the border follow.
+    var isKeptOpen = false {
         didSet {
-            guard isPinned != oldValue else { return }
-            pinButton.isPinned = isPinned
+            guard isKeptOpen != oldValue else { return }
+            keepButton.isActive = isKeptOpen
+            keepButton.show(
+                symbol: isKeptOpen ? "lock.fill" : "lock.open",
+                label: isKeptOpen ? Self.letCloseLabel : Self.keepOpenLabel
+            )
             needsDisplay = true
             rescheduleDismiss()
-            Diag.log("card pinned=\(isPinned)")
+            Diag.log("card keptOpen=\(isKeptOpen)")
         }
     }
 
-    /// When the card may take itself away, and for how long: pinned never, hover
-    /// never, and a card the pointer has left gets the shorter grace. A pure
-    /// policy so the timer and its tests read the same rule.
+    /// When the card may take itself away, and for how long: kept open never,
+    /// hover never, and a card the pointer has left gets the shorter grace. A
+    /// pure policy so the timer and its tests read the same rule.
     static func autoDismissDelay(
-        isPinned: Bool,
+        isKeptOpen: Bool,
         isHovered: Bool,
         hasBeenHovered: Bool
     ) -> TimeInterval? {
-        if isPinned || isHovered { return nil }
+        if isKeptOpen || isHovered { return nil }
         return hasBeenHovered ? hoverDismissDelay : dismissDelay
     }
 
@@ -201,7 +247,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
         )
         // The card IS the picture, so nothing is added around the thumbnail
         // any more: the plate is the thumbnail itself, widened only far enough
-        // for the corner controls to keep their click areas (C3/S4).
+        // for the controls to keep their click areas (C3/S4).
         return CGSize(
             width: max(thumbnail.width, minimumContentWidth),
             height: max(thumbnail.height, minimumContentHeight)
@@ -222,59 +268,61 @@ final class CaptureCardView: NSView, NSDraggingSource {
         self.onClose = onClose
         self.onCopy = onCopy
         self.onDownload = onDownload
-        copyButton = CaptureCardControlButton(
-            symbol: "doc.on.doc",
-            accessibilityLabel: "Copy the capture to the clipboard",
-            identifier: Self.copyButtonIdentifier
-        )
-        editButton = CaptureCardControlButton(
-            symbol: "pencil.tip",
-            accessibilityLabel: "Edit the capture in the annotator",
-            identifier: Self.editButtonIdentifier
-        )
-        downloadButton = CaptureCardControlButton(
-            symbol: "square.and.arrow.down",
-            accessibilityLabel: "Download the capture to a file",
-            identifier: Self.downloadButtonIdentifier
-        )
-        pinButton = CaptureCardControlButton(
-            symbol: "pin",
-            accessibilityLabel: "Pin the card open",
-            identifier: Self.pinButtonIdentifier
-        )
-        floatButton = CaptureCardControlButton(
-            symbol: "arrow.up.forward.square",
-            accessibilityLabel: "Float the capture as a pinned image",
-            identifier: Self.floatButtonIdentifier
-        )
+        primaryAction = .save
+        secondaryAction = .copyAgain
         closeButton = CaptureCardControlButton(
             symbol: "xmark",
-            accessibilityLabel: "Discard the capture",
+            accessibilityLabel: "Close the card",
             identifier: Self.closeButtonIdentifier
         )
+        pinToScreenButton = CaptureCardControlButton(
+            symbol: "pin",
+            accessibilityLabel: "Pin the capture to the screen",
+            identifier: Self.pinToScreenButtonIdentifier
+        )
+        keepButton = CaptureCardControlButton(
+            symbol: "lock.open",
+            accessibilityLabel: Self.keepOpenLabel,
+            identifier: Self.keepButtonIdentifier
+        )
+        secondaryButton = CaptureCardControlButton(
+            symbol: secondaryAction.symbol,
+            accessibilityLabel: secondaryAction.label,
+            identifier: Self.secondaryButtonIdentifier
+        )
+        primaryButton = CaptureCardPrimaryButton(
+            action: primaryAction,
+            identifier: Self.primaryButtonIdentifier
+        )
+        hintLabel = NSTextField(labelWithString: Self.hintText)
         super.init(frame: CGRect(origin: .zero, size: Self.preferredSize(for: image)))
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.masksToBounds = true
 
-        // B5/S2: the six commands answer through the card, each routed through
-        // the closure the card was created with — the same path the app's own
-        // delivery answers — so every command still arrives by its existing
-        // road: the pasteboard write, the editor handoff the picture's click
-        // already uses, the capture-file write, the shared pin path, the
-        // float's own path and the one dismiss path.
+        hintLabel.font = .systemFont(ofSize: 9, weight: .medium)
+        hintLabel.textColor = NSColor(white: 1, alpha: 0.72)
+        hintLabel.alignment = .center
+        hintLabel.identifier = NSUserInterfaceItemIdentifier(Self.hintIdentifier)
+        hoverLayer.addSubview(hintLabel)
+
+        // Every command answers through the closure the card was created with —
+        // the same path the app's own delivery answers — so each one still
+        // arrives by its existing road: the pasteboard write, the capture-file
+        // write, the shared pin coordinator and the one dismiss path.
         for (button, action) in [
-            (copyButton, #selector(copyTapped)),
-            (editButton, #selector(editTapped)),
-            (downloadButton, #selector(downloadTapped)),
-            (pinButton, #selector(togglePin)),
-            (floatButton, #selector(floatTapped)),
-            (closeButton, #selector(closeTapped))
-        ] {
+            (closeButton, #selector(closeTapped)),
+            (pinToScreenButton, #selector(pinToScreenTapped)),
+            (keepButton, #selector(toggleKeep)),
+            (secondaryButton, #selector(secondaryTapped)),
+            (primaryButton, #selector(primaryTapped))
+        ] as [(NSButton, Selector)] {
             button.target = self
             button.action = action
-            addSubview(button)
+            hoverLayer.addSubview(button)
         }
+        hoverLayer.alphaValue = 0
+        addSubview(hoverLayer)
 
         // R19: the drag road production takes — a real dragging session. A
         // var set here, not a let, because the tests exchange it for a
@@ -300,58 +348,57 @@ final class CaptureCardView: NSView, NSDraggingSource {
 
     // MARK: - Controls
 
-    /// The controls, after B5/S2: six of them, so the mirrored columns grew a
-    /// third slot each. The left column is what the card does with the picture
-    /// — copy top, edit between, download bottom — and the right column is
-    /// where it goes: pin top, float between, discard bottom. The destructive
-    /// one keeps the right's bottom corner, away from where the hands start,
-    /// and the pin keeps the top-right corner it has always held: a test
-    /// outside this file pins the corner pin's placement and its uncovered
-    /// click area to this corner, so the mapping grew around it.
+    /// The corners hold the four small controls — close top-left, pin to screen
+    /// top-right where the card's pin always sat, the lock bottom-left and the
+    /// secondary action bottom-right — and the labelled primary action sits in
+    /// the centre. The hint runs along the bottom between the two lower
+    /// corners, and steps aside when a narrow card has no room for it.
     override func layout() {
         super.layout()
+        hoverLayer.frame = bounds
         let side = CaptureCardControlButton.side
         let inset = Self.plateInset
         let gap = Self.controlGap
-        let left = inset
         let right = bounds.width - inset - side
-        let top = inset
         let bottom = bounds.height - inset - side
-        // The middle command is centred between its column's two corners, and
-        // never less than one gap from either: on a card built at
-        // `minimumContentHeight` that is exactly the gap, and the clamp is the
-        // guard for anything smaller.
-        let middle = min(
-            max((bounds.height - side) / 2, top + side + gap),
-            bottom - side - gap
+
+        closeButton.frame = CGRect(x: inset, y: inset, width: side, height: side)
+        pinToScreenButton.frame = CGRect(x: right, y: inset, width: side, height: side)
+        keepButton.frame = CGRect(x: inset, y: bottom, width: side, height: side)
+        secondaryButton.frame = CGRect(x: right, y: bottom, width: side, height: side)
+
+        let height = CaptureCardPrimaryButton.height
+        let width = min(primaryButton.preferredWidth, bounds.width - 2 * inset)
+        primaryButton.frame = CGRect(
+            x: ((bounds.width - width) / 2).rounded(),
+            y: ((bounds.height - height) / 2).rounded(),
+            width: width,
+            height: height
         )
 
-        copyButton.frame = CGRect(x: left, y: top, width: side, height: side)
-        editButton.frame = CGRect(x: left, y: middle, width: side, height: side)
-        downloadButton.frame = CGRect(x: left, y: bottom, width: side, height: side)
-        pinButton.frame = CGRect(x: right, y: top, width: side, height: side)
-        floatButton.frame = CGRect(x: right, y: middle, width: side, height: side)
-        closeButton.frame = CGRect(x: right, y: bottom, width: side, height: side)
+        let hint = hintLabel.fittingSize
+        let room = bounds.width - 2 * (inset + side + 2 * gap)
+        hintLabel.isHidden = hint.width > room
+        hintLabel.frame = CGRect(
+            x: ((bounds.width - hint.width) / 2).rounded(),
+            y: (bottom + (side - hint.height) / 2).rounded(),
+            width: hint.width,
+            height: hint.height
+        )
     }
 
-    /// R3: the pin target does nothing beyond the card's own state. The pin
-    /// and the float are two different actions ("when pin is pressed it
-    /// should not also take out float..."), so the pin does not reach the
-    /// coordinator any more — the float's road is the only one that does.
+    /// Pin to screen's own road: the card hands the picture over and the panel
+    /// takes the card away unless it is kept open.
+    var onPinToScreen: (() -> Void)?
 
-    /// B5/S2: the float's own road, beside the pin rather than on it. The card
-    /// hands the picture over and the panel takes the card away, which is the
-    /// whole difference the owner named between pin and float.
-    var onFloat: (() -> Void)?
-
-    @objc private func togglePin() {
-        isPinned.toggle()
+    @objc private func toggleKeep() {
+        isKeptOpen.toggle()
     }
 
-    @objc private func floatTapped() {
+    @objc private func pinToScreenTapped() {
         dismissTimer?.invalidate()
         dismissTimer = nil
-        onFloat?()
+        onPinToScreen?()
     }
 
     @objc private func closeTapped() {
@@ -360,25 +407,28 @@ final class CaptureCardView: NSView, NSDraggingSource {
         onClose()
     }
 
-    /// B5/S2: edit is the click on the picture said out loud — the same
-    /// `onOpen` closure, so the two entries cannot reach two different editors.
-    @objc private func editTapped() {
-        dismissTimer?.invalidate()
-        onOpen()
+    @objc private func primaryTapped() {
+        perform(primaryAction)
     }
 
-    /// The commands (B5/S2): each hands the picture to the path the card was
-    /// created with — the controller's pasteboard write, its file write or the
-    /// shared pin path. The card itself commits nothing: the capture was
-    /// already delivered before the card existed.
-    @objc private func copyTapped() {
-        dismissTimer?.invalidate()
-        onCopy()
+    @objc private func secondaryTapped() {
+        perform(secondaryAction)
     }
 
-    @objc private func downloadTapped() {
+    /// Each action hands the picture to the path the card was created with —
+    /// the controller's pasteboard write or its file write. The card itself
+    /// commits nothing: the capture was already delivered before the card
+    /// existed.
+    private func perform(_ action: CaptureCardAction) {
         dismissTimer?.invalidate()
-        onDownload()
+        switch action {
+        case .save:
+            onDownload()
+        case .copy, .copyAgain:
+            onCopy()
+        case .showInFinder:
+            break
+        }
     }
 
     // MARK: - Hover
@@ -418,26 +468,43 @@ final class CaptureCardView: NSView, NSDraggingSource {
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
         hasBeenHovered = true
+        showControls(true)
         rescheduleDismiss()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
+        showControls(false)
         rescheduleDismiss()
     }
 
+    /// Brings the hover layer up or takes it down, with a short fade unless
+    /// the user asked the system to reduce motion.
+    private func showControls(_ shown: Bool) {
+        areControlsShown = shown
+        let alpha: CGFloat = shown ? 1 : 0
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            hoverLayer.alphaValue = alpha
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.hoverFadeDuration
+            hoverLayer.animator().alphaValue = alpha
+        }
+    }
+
     /// Arms the dismiss timer from `autoDismissDelay`, which owns the policy:
-    /// pinned and hovered cards get no timer at all.
+    /// kept-open and hovered cards get no timer at all.
     private func rescheduleDismiss() {
         dismissTimer?.invalidate()
         dismissTimer = nil
         guard let delay = Self.autoDismissDelay(
-            isPinned: isPinned,
+            isKeptOpen: isKeptOpen,
             isHovered: isHovered,
             hasBeenHovered: hasBeenHovered
         ) else { return }
         dismissTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            guard let self, !self.isHovered, !self.isPinned else { return }
+            guard let self, !self.isHovered, !self.isKeptOpen else { return }
             self.onClose()
         }
     }
@@ -466,12 +533,10 @@ final class CaptureCardView: NSView, NSDraggingSource {
         context.draw(image, in: bounds)
         context.restoreGState()
 
-        // A pinned card says so on the card itself, not only on the pin — and
-        // subtly now (C3/S4): the old 2 pt stroke at alpha 0.95 was described
-        // in the constants above; this is 1 pt at alpha 0.45. The stroke path
-        // is inset half a width so the whole line sits inside the layer's own
-        // rounded clip.
-        if isPinned {
+        // A card kept open says so on the card itself, not only on the lock —
+        // and subtly (C3/S4): 1 pt at alpha 0.45. The stroke path is inset half
+        // a width so the whole line sits inside the layer's own rounded clip.
+        if isKeptOpen {
             let half = Self.pinBorderWidth / 2
             let border = CGPath(
                 roundedRect: bounds.insetBy(dx: half, dy: half),
@@ -559,16 +624,68 @@ final class CaptureCardView: NSView, NSDraggingSource {
     }
 }
 
+/// The dark layer the commands ride on. It answers no click of its own: a
+/// press anywhere but on a button falls through to the card, so the click on
+/// the picture still opens the editor and the drag still leaves from it.
+final class CaptureCardHoverLayer: NSView {
+    private let scrim = CAGradientLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        scrim.colors = [
+            NSColor(srgbRed: 0.03, green: 0.04, blue: 0.05, alpha: 0.55).cgColor,
+            NSColor(srgbRed: 0.03, green: 0.04, blue: 0.05, alpha: 0.25).cgColor,
+            NSColor(srgbRed: 0.03, green: 0.04, blue: 0.05, alpha: 0.6).cgColor
+        ]
+        scrim.locations = [0, 0.4, 1]
+        layer?.addSublayer(scrim)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("CaptureCardHoverLayer is created in code only")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scrim.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// Only the buttons take the pointer: the layer itself and the hint hand
+    /// the press to the card underneath.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        var view = super.hitTest(point)
+        while let current = view, current !== self {
+            if current is NSButton { return current }
+            view = current.superview
+        }
+        return nil
+    }
+}
+
 /// One of the card's corner controls: a template symbol on a dark disc, so it
 /// reads over any capture without a bezel that would make the card a window.
-/// The class default's square is the corner controls' only square now (C3/S4:
-/// the row's smaller buttons are gone with the row).
+/// The lock shows its active state in the accent colour.
 final class CaptureCardControlButton: NSButton {
-    static let side: CGFloat = 22
+    static let side: CGFloat = 20
 
-    var isPinned = false {
-        didSet { image = Self.symbol(isPinned ? "pin.fill" : "pin") }
+    private static let restColor = NSColor(srgbRed: 0.12, green: 0.13, blue: 0.15, alpha: 0.8)
+    private static let hoverColor = NSColor(srgbRed: 0.24, green: 0.25, blue: 0.29, alpha: 0.95)
+    static let activeColor = NSColor(srgbRed: 0.35, green: 0.66, blue: 1, alpha: 1)
+    private static let activeGlyph = NSColor(srgbRed: 0.04, green: 0.07, blue: 0.13, alpha: 1)
+
+    /// The lock's on state: the disc takes the accent and the glyph goes dark.
+    var isActive = false {
+        didSet { refreshAppearance() }
     }
+
+    private var isPointerInside = false
 
     init(
         symbol: String,
@@ -576,17 +693,16 @@ final class CaptureCardControlButton: NSButton {
         identifier: String
     ) {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.side, height: Self.side))
-        image = Self.symbol(symbol)
         imagePosition = .imageOnly
         isBordered = false
         bezelStyle = .shadowlessSquare
-        contentTintColor = .white
-        toolTip = accessibilityLabel
-        setAccessibilityLabel(accessibilityLabel)
         self.identifier = NSUserInterfaceItemIdentifier(identifier)
         wantsLayer = true
         layer?.cornerRadius = Self.side / 2
-        layer?.backgroundColor = NSColor(white: 0, alpha: 0.55).cgColor
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
+        show(symbol: symbol, label: accessibilityLabel)
+        refreshAppearance()
     }
 
     @available(*, unavailable)
@@ -594,10 +710,95 @@ final class CaptureCardControlButton: NSButton {
         fatalError("CaptureCardControlButton is created in code only")
     }
 
+    /// Changes what the control shows and says, keeping its place and target.
+    func show(symbol: String, label: String) {
+        image = Self.symbol(symbol)
+        toolTip = label
+        setAccessibilityLabel(label)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(
+            NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+        )
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isPointerInside = true
+        refreshAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isPointerInside = false
+        refreshAppearance()
+    }
+
+    private func refreshAppearance() {
+        let fill = isActive ? Self.activeColor : (isPointerInside ? Self.hoverColor : Self.restColor)
+        layer?.backgroundColor = fill.cgColor
+        contentTintColor = isActive ? Self.activeGlyph : .white
+    }
+
     private static func symbol(_ name: String) -> NSImage? {
-        let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        let configuration = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration)
+    }
+}
+
+/// The card's labelled button: a light pill in the centre of the hover layer
+/// that names the one thing the capture has not done yet.
+final class CaptureCardPrimaryButton: NSButton {
+    static let height: CGFloat = 24
+    static let horizontalPadding: CGFloat = 10
+    private static let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+    private static let ink = NSColor(srgbRed: 0.07, green: 0.07, blue: 0.08, alpha: 1)
+
+    init(action: CaptureCardAction, identifier: String) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 60, height: Self.height))
+        isBordered = false
+        bezelStyle = .shadowlessSquare
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        contentTintColor = Self.ink
+        (cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
+        self.identifier = NSUserInterfaceItemIdentifier(identifier)
+        wantsLayer = true
+        layer?.cornerRadius = Self.height / 2
+        layer?.backgroundColor = NSColor(white: 1, alpha: 0.92).cgColor
+        show(action)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("CaptureCardPrimaryButton is created in code only")
+    }
+
+    /// Puts an action's symbol, words and spoken label on the pill.
+    func show(_ action: CaptureCardAction) {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+        attributedTitle = NSAttributedString(
+            string: action.title,
+            attributes: [.font: Self.font, .foregroundColor: Self.ink]
+        )
+        toolTip = action.label
+        setAccessibilityLabel(action.label)
+        invalidateIntrinsicContentSize()
+    }
+
+    /// The pill's natural width: its symbol and words plus the padding on
+    /// both sides. The card narrows it when it has less room than this.
+    var preferredWidth: CGFloat {
+        (intrinsicContentSize.width + 2 * Self.horizontalPadding).rounded(.up)
     }
 }
 
@@ -611,7 +812,7 @@ enum CaptureCardLayout {
 
     /// The origin for a card of `cardSize` in the bottom-right corner of
     /// `visibleFrame`, above `stackedHeight` points of cards already stacked
-    /// there. The stack is packed: pinned cards keep their slot in it (they only
+    /// there. The stack is packed: cards kept open keep their slot in it (they only
     /// stop counting for the cap and never dismiss themselves), so a card that
     /// outlives the ones under it drops into the free slot instead of hanging
     /// where the stack had grown to (S1, owner's second pass).
@@ -628,13 +829,13 @@ enum CaptureCardLayout {
 }
 
 /// Keeps capture cards stacked in the corner of the display they came from, and
-/// keeps every pinned one exactly where it is (S1).
+/// keeps every one kept open exactly where it is (S1).
 final class CaptureCardController {
     var onOpen: ((CGImage) -> Void)?
-    /// B5/S2: the float's own path — the same image and the card's screen. R3
-    /// made it the ONLY road to a floating image: the card's pin button does
-    /// not reach this coordinator any more, it keeps the card instead.
-    var onFloat: ((CGImage, NSScreen?) -> Void)?
+    /// Pin to screen's path — the same image and the card's screen. It is the
+    /// ONLY road from a card to a floating image: the lock keeps the card and
+    /// never reaches the pin coordinator.
+    var onPinToScreen: ((CGImage, NSScreen?) -> Void)?
     /// The card's copy and download (C3/S4, B5/S2), routing through the
     /// overlay: the pasteboard write and the file write the capture tail
     /// itself owns. The card never re-commits — these paths never touch the
@@ -643,8 +844,8 @@ final class CaptureCardController {
     var onDownload: ((CGImage) -> Void)?
 
     /// S1: the cap counts the cards that may still go away by themselves. A
-    /// pinned card never counts and is never closed, so pinning one is a way to
-    /// keep a result on screen while more captures arrive.
+    /// card kept open never counts and is never closed, so locking one is a way
+    /// to keep a result on screen while more captures arrive.
     static let maximumUnpinnedCards = 4
 
     private(set) var cards: [CaptureCard] = []
@@ -662,7 +863,7 @@ final class CaptureCardController {
             image: image,
             onOpen: { [weak self] image in self?.onOpen?(image) },
             onDismiss: { [weak self] in self?.dismiss(card) },
-            onFloatRequested: { [weak self] image, screen in self?.onFloat?(image, screen) },
+            onPinToScreen: { [weak self] image, screen in self?.onPinToScreen?(image, screen) },
             onCopy: { [weak self] image in self?.onCopy?(image) },
             onDownload: { [weak self] image in self?.onDownload?(image) }
         )
@@ -685,11 +886,11 @@ final class CaptureCardController {
     /// over, never closed, so the cap can only shrink the part of the stack that
     /// was going to disappear on its own anyway.
     private func evictOverflow() {
-        var unpinned = cards.reduce(0) { $0 + ($1.isPinned ? 0 : 1) }
+        var unpinned = cards.reduce(0) { $0 + ($1.isKeptOpen ? 0 : 1) }
         var index = 0
         while unpinned > Self.maximumUnpinnedCards, index < cards.count {
             let candidate = cards[index]
-            guard !candidate.isPinned else {
+            guard !candidate.isKeptOpen else {
                 index += 1
                 continue
             }

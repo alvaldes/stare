@@ -782,8 +782,8 @@ final class OverlayController {
         history.onReopen = { [weak self] entry in
             self?.openCaptureEditor(entry.image)
         }
-        // R3: the card's pin button has no route out — it pins the card and
-        // nothing else, so the controller does not install a pin road at all.
+        // R3: the card's lock has no route out — it keeps the card and nothing
+        // else, so the controller does not install a road for it at all.
         // The card's copy control (C3/S4): the capture tail's ONE pasteboard
         // write — the same `copy(_:to:)` the delivery, the history pick and
         // the write-failure fallback answer. The card carries no writer of
@@ -795,10 +795,11 @@ final class OverlayController {
         cards.onDownload = { [weak self] image in
             self?.saveFromCard(image)
         }
-        // B5/S2: the card's float takes the same road as the pin — the shared
-        // coordinator, on the card's own screen — and the card closes itself
-        // afterwards. One road to the floating image, two ways in.
-        cards.onFloat = { [weak self] image, screen in
+        // The card's Pin to screen takes the same road as the ⌥⇧I pin — the
+        // shared coordinator, on the card's own screen — and the card closes
+        // itself afterwards unless it is kept open. One road to the floating
+        // image, two ways in.
+        cards.onPinToScreen = { [weak self] image, screen in
             self?.pinImage(image, on: screen)
         }
     }
