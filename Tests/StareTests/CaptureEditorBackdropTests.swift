@@ -391,20 +391,39 @@ final class CaptureEditorBackdropTests: XCTestCase {
             ("right", horizontal.end),
             ("bottom", vertical.end),
         ]
-        // R27: the tolerance is what the render genuinely produces, measured
-        // on this fixture: at most 1.75 pt between the R21 fit and the
-        // picture the scan finds (the fit's fractional edge against the
-        // raster's whole pixels), plus 1 pt of edge antialiasing on the
-        // picture's 1 pt boundary — the scan's colour threshold can read the
-        // first blended picture pixel as background. A whole missing margin
-        // cannot hide inside it: the pre-fix defect measured 84–89 pt off on
-        // every side.
-        let tolerance = 2.75
+        // R3-1 (from the review): the tolerance is derived from the render's
+        // own quantum instead of a number measured once on this machine.
+        // `expected` comes from the same fit the bands are measured against,
+        // so the fit's fractional edge cancels; what remains is the scan's
+        // colour threshold, which can read the picture's blended boundary
+        // pixel as background — one raster pixel, never more. One pixel in
+        // points is therefore the bound, and a display whose scale changes
+        // moves it with the render instead of leaving a stale literal.
+        let onePixel = 1 / pixelsPerPoint
+        let tolerance = onePixel
+
+        // The property R21 is actually about — and the one that survives any
+        // machine: all four sides get the SAME margin. Every band comes from
+        // one mapping, so their differences are real, not rounding: the
+        // pre-fix defect (the inset on two sides only) was a spread of 173 pt
+        // against a one-pixel tolerance.
+        let widths = bands.map(\.width)
+        let spread = (widths.max() ?? 0) - (widths.min() ?? 0)
+        XCTAssertLessThanOrEqual(
+            spread, onePixel,
+            "R21: the four bands must equal each other (tolerated: one raster pixel, \(onePixel) pt), but they are "
+                + bands.map { "\($0.side) \($0.width) pt" }.joined(separator: ", "))
+
+        // And their magnitude is the dial's inset: the absolute check that the
+        // shared margin is the right one, not four sides agreeing on a wrong
+        // value. The pre-fix defect missed by 84–89 pt on every side, some
+        // twenty pixels, so it cannot hide inside one.
         let wrong = bands.filter { abs($0.width - Double(expected)) > tolerance }
         XCTAssertTrue(
             wrong.isEmpty,
             "R21: the four bands between the display rect and the picture must each be the inset "
-                + "\(inset) px = \(expected) pt (tolerated: edge antialiasing on the picture's 1 pt boundary, at most 2.75 pt), but "
+                + "\(inset) px = \(expected) pt (tolerated: one raster pixel, \(tolerance) pt, for the scan's "
+                + "blended boundary), but "
                 + wrong.map { "\($0.side) measured \($0.width) pt" }.joined(separator: ", "))
     }
 }

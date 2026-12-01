@@ -28,24 +28,56 @@ final class BackgroundPanelTests: XCTestCase {
         )
     }
 
-    /// The names alone are not the binding: the seam carries each dial's
-    /// state path, so this pins what every dial edits, not just what it is
-    /// called.
+    /// The names alone are not the binding: this drives each dial's OWN
+    /// binding and reads the state back through its typed key path, so what a
+    /// dial edits is proved by what moves, not by comparing opaque key paths.
+    /// That is what the review asked for (R3-2): a dial whose field changed
+    /// shape, or whose binding writes somewhere else, fails here naming the
+    /// field it was supposed to edit — and every expectation is a typed key
+    /// path, so a shape change is a compile error before it is a green test.
+    /// The fixture is also read in both directions: a dial the panel stops
+    /// drawing fails by its own name instead of being skipped through a
+    /// lookup that silently finds nothing.
     func testEachDialBindsItsOwnPerCaptureField() throws {
-        let expected: [String: AnyKeyPath] = [
-            "Padding": \EditorState.backdropPadding,
-            "Inset": \EditorState.backdropInset,
-            "Shadow": \EditorState.backdropShadowStrength,
-            "Corners": \EditorState.backdropCornerRadius,
-        ]
-        for dial in EditorBackgroundPanelSpec.dials {
-            let wanted = try XCTUnwrap(
-                expected[dial.title],
-                "the fixture above must name the field of every dial the spec carries")
-            XCTAssertEqual(
-                dial.field, wanted,
-                "the \(dial.title) dial must bind the per-capture field the panel has always edited through it")
+        func dial(_ title: String) throws -> EditorBackgroundPanelSpec.Dial {
+            try XCTUnwrap(
+                EditorBackgroundPanelSpec.dials.first { $0.title == title },
+                "R24: the panel must still draw a '\(title)' dial — the fixture below names the field it has to edit")
         }
+        let state = EditorState()
+
+        // Distinct values, set one dial at a time.
+        try dial("Padding").binding(into: state).wrappedValue = 7
+        XCTAssertEqual(
+            state.backdropPadding, 7,
+            "R24: the Padding dial edits EditorState.backdropPadding and nothing else")
+
+        try dial("Inset").binding(into: state).wrappedValue = 9
+        XCTAssertEqual(
+            state.backdropInset, 9,
+            "R24: the Inset dial edits EditorState.backdropInset and nothing else")
+
+        try dial("Corners").binding(into: state).wrappedValue = 11
+        XCTAssertEqual(
+            state.backdropCornerRadius, 11,
+            "R24: the Corners dial edits EditorState.backdropCornerRadius and nothing else")
+
+        try dial("Shadow").binding(into: state).wrappedValue = 0.25
+        XCTAssertEqual(
+            state.backdropShadowStrength, 0.25, accuracy: 0.0001,
+            "R24: the Shadow dial edits EditorState.backdropShadowStrength and nothing else")
+
+        // One dial, one field: after all four moved, each still holds its own
+        // value and the retired flag is untouched — no dial feeds another.
+        XCTAssertEqual(state.backdropPadding, 7, "moving the other dials never rewrote Padding")
+        XCTAssertEqual(state.backdropInset, 9, "moving the other dials never rewrote Inset")
+        XCTAssertEqual(state.backdropCornerRadius, 11, "moving the other dials never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowStrength, 0.25, accuracy: 0.0001,
+            "moving the other dials never rewrote Shadow")
+        XCTAssertFalse(
+            state.backdropAutoBalance,
+            "R24: no dial of the panel touches the retired backdropAutoBalance, not even as a side effect")
     }
 
     // MARK: Auto-balance is gone, and stays gone
