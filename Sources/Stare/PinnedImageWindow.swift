@@ -453,10 +453,14 @@ final class PinnedImageView: NSView {
     /// with the pointer anywhere else reaches the app underneath.
     private func giveTheKeyBack() {
         guard let window, window.isKeyWindow else { return }
+        // Never `resignKey()`: AppKit documents that as the framework's own
+        // call, and the window server may keep the pin key — after which
+        // keystrokes typed at the app underneath land on a panel that ignores
+        // them and are lost (native review R3-001, CRITICAL). Hand the key to
+        // whoever held it; if nobody did, there was no key window before the
+        // pointer arrived either, so staying key regresses nothing.
         if let previousKeyWindow, previousKeyWindow.isVisible {
             previousKeyWindow.makeKey()
-        } else {
-            window.resignKey()
         }
         previousKeyWindow = nil
         Diag.log("pin gave the key back")
