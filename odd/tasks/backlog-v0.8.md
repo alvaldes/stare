@@ -105,3 +105,29 @@ L16. T8 cerrado en `4ec9696`. RED observado (test compilado contra el árbol de 
 L17. Verificación de la tandada: suite completa **1739 tests, 0 fallos** (StareTests 711 + StareCoreTests 1028), exit 0 bajo `Scripts/tests/serial-test.sh`; `swift build -c release` compila. Queda pendiente T9/R14 (la guía duplicada en ⌘⇧4 entre monitores).
 
 L18. T9 cerrado por el parent, con el diagnóstico de un explorer y no a ojo: el recorte de `AreaCaptureGuides.guides(at:bounds:)` se hacía **por eje por separado**, así que un puntero de otro display —fuera de rango en un eje y alineado en el otro— igual pintaba una **regla de ancho completo** a esa altura. La documentación del tipo ya afirmaba lo correcto ("a pointer on another display draws nothing here"); el código no lo cumplía. Arreglo: una sola prueba de contención (`bounds.contains(point)`) antes de dibujar ninguna regla. RED medido quitando el guard: `Guide(line: (0.0, 480.0, 1440.0, 0.0))` contra `[]`, tres fallos de tres; GREEN con el guard: 3/3. Tests nuevos en `Tests/StareCoreTests/AreaCaptureGuidesContainmentTests.swift`, uno por cada lado del caso (al lado, arriba, abajo) más el control de que adentro siguen siendo dos reglas.
+
+## Specs (tercera ronda)
+
+R15. "cuando muevo el pin el % se queda fijo donde estaba y no se va con el pin. ademas no esta centrado con su fondo negro ni en la esquina iquierda el pin." — el porcentaje se mueve CON el pin (nunca queda clavado donde estaba), su número está centrado en su fondo negro, y el conjunto queda correctamente ubicado en la fila de arriba del pin.
+
+R16. "cuando pierde el foco y regreso al pin ya no salen los cursores" — después de que el pin pierde el foco y vuelve, los cursores siguen apareciendo: redimensionar en los bordes, mano abierta adentro, mano cerrada al arrastrar.
+
+R17. "el cursor de la captura de texto no es la cruz como en las otras capturas" — el gesto de reconocer texto (`⌘⇧0`) muestra el mismo cursor de cruz que los otros modos de captura durante todo el gesto.
+
+R18. "arrastrar un imagen desde el history deberia hacer la accion de copiar como en las card cuando capturas" — arrastrar una captura del historial hacia otra app copia la imagen, igual que el arrastre de la card.
+
+R19. "al copiar (arrastrar una imagen de la card de captura hacia otra app) se esta abiendo el editor por defecto pero eso no deberia pasar, deberia hacer solo la accion de copiar." — arrastrar desde la card hacia otra app no abre el editor: sólo copia.
+
+## Tasks (tercera ronda)
+
+| ID | Tarea | Specs | Ruta | Commit |
+| --- | --- | --- | --- | --- |
+| T10 | El porcentaje sigue al pin, centrado y bien ubicado | R15 | worker | — |
+| T11 | Los cursores del pin sobreviven perder y recuperar el foco | R16 | worker | — |
+| T12 | La cruz del gesto de reconocer texto | R17 | worker | — |
+| T13 | Arrastrar del historial copia la imagen | R18 | worker | — |
+| T14 | Arrastrar de la card copia y no abre el editor | R19 | worker | — |
+
+## Log (tercera ronda)
+
+L19. Reporte del owner, textual: "1. cuando muevo el pin el % se queda fijo donde estaba y no se va con el pin. ademas no esta centrado con su fondo negro ni en la esquina iquierda el pin. / 2. funciona pero cuando pierde el foco y regreso al pin ya no salen los cursores / 3. funciona / otros issues: - el cursor de la captura de texto no es la cruz como en las otras capturas / - arrastrar un imagen desde el history deberia hacer la accion de copiar como en las card cuando capturas / - al copiar (arrastrar una imagen de la card de captura hacia otra app) se esta abiendo el editor por defecto pero eso no deberia pasar, deberia hacer solo la accion de copiar."
