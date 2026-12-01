@@ -71,7 +71,7 @@ L12. RED observado: contra el árbol de hoy `swift build --build-tests` falló (
 
 ## Specs (segunda ronda)
 
-R9. "no quiero que salga el % en una esquina afuera sino en la esquina superior derecha como conn la x de cerrar pero en la izquierda y que se mantenga eso de que se meustra solo unos segundos." — el porcentaje del pin vive adentro del pin, en la fila de arriba, a la izquierda del ✕; se va solo a los pocos segundos como ya hace.
+R9. "no quiero que salga el % en una esquina afuera sino en la esquina superior derecha como conn la x de cerrar pero en la izquierda y que se mantenga eso de que se meustra solo unos segundos." — el porcentaje del pin vive adentro del pin, en la fila de arriba, y se va solo a los pocos segundos como ya hace. **Ubicación decidida por el owner (L29): la esquina superior IZQUIERDA del pin**, no a la izquierda del ✕. Hoy está a la izquierda del ✕ (commit `6204d6e`); el cambio pendiente es moverlo a la esquina izquierda, que es una función (`PinnedImageControls.readoutRect`) más su test de fila.
 
 R10. "no se ve bien la x no tiene sufiencete espacio corrigelo y que en el % tambien tenga espacio" — el ✕ y el porcentaje tienen aire suficiente: ni el glifo toca el borde del disco ni el porcentaje queda apretado.
 
@@ -170,3 +170,8 @@ L27. Revisión nativa: **cerrada por decisión del owner** (opción "dejamos la 
 Lección para el próximo lote: revisar por unidad desde el principio — cuesta pocas corridas y encontró en 50 segundos un defecto que ni los tests ni la prueba manual podían ver —, y no abrir lineages nuevas hasta que el paso de validación se pueda enviar.
 
 L28. R17 cerrado del todo, en dos mitades y con el dueño probando cada una. Primera: la cruz sólo aparecía sobre Ghostty porque **una ventana sólo puede ser key si su app está activa**, y macOS honra el cursor propio sólo de la ventana key; el panel del gesto se ordenaba al frente sin activar la app, así que `makeKey()` no hacía nada. Ahora el gesto toma el frente mientras dura (`NSApp.activate`). Segunda: al salir con `Esc` el foco quedaba en Stare, porque **`NSApp.deactivate()` sólo aparta a la app y no pone a nadie al frente**; ahora el flujo recuerda qué app estaba al frente cuando tomó el frente (`NSWorkspace.frontmostApplication`) y la vuelve a activar al cerrarse. Suite 1752/0 en los dos pasos, con gate previo al install. Nota para el futuro: `deactivate()` no es "devolver el foco", es "soltarlo".
+
+L29. Decisiones del owner al cerrar la sesión, textuales:
+
+- "el porcentaje va en la esquina superior izquierda" — mueve lo que hoy está a la izquierda del ✕ (commit `6204d6e`) a la esquina superior **izquierda** del pin. Una función (`PinnedImageControls.readoutRect`) y su test de fila.
+- "la version no importa porque cuando este lista para salir a prod va a salir con v.1.0.0 asi que ahora no importa con la version que tiene es solo para llevar un historial de cambios y yo saber si tengo la ultima version con los ultimos cambios instalados." — o sea: la versión es **historial e identidad de build**, no semver de producto; el release real será 1.0.0. Queda 0.5.0 / build 2 como está, y lo que hay que mantener es que el número **cambie con cada entrega** para que el owner sepa si tiene lo último instalado.
