@@ -1,6 +1,7 @@
 import AppKit
 import StareCore
 import SwiftUI
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import Stare
@@ -1299,6 +1300,121 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
             "walking away disarms: the confirming click has to be an immediate one on the same cell"
         )
         XCTAssertEqual(model.menuItems(for: 2).last?.title, "Delete")
+    }
+
+    // MARK: - A drag off a row copies the capture (T13/R18)
+
+    private func solidDragImage(_ width: Int = 64, _ height: Int = 48) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.3, blue: 0.7, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func historyMouseEvent(
+        _ type: NSEvent.EventType,
+        at location: NSPoint
+    ) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type,
+            location: location,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0
+        )!
+    }
+
+    private func tempFolderForHistoryDrag() -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stare-history-drag-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        temporaryDirectories.append(url)
+        return url
+    }
+
+    /// R18, the owner: "arrastrar un imagen desde el history deberia hacer la
+    /// accion de copiar como en las card cuando capturas". Today the rows do
+    /// not drag at all. The row's drag must carry THE payload the card drags
+    /// out — the one shared file promise — so the test reads the promise the
+    /// way the card's own promise test does: the provider written onto an
+    /// AppKit pasteboard, read back through NSFilePromiseReceiver (what
+    /// Finder, Mail and every file-drag app read first), and the promise
+    /// taken: the bytes must be the capture file path's own PNG encode of the
+    /// row's capture, named in the app's own idiom. No drag session is begun
+    /// here.
+    func testADragOffAHistoryRowPromisesTheCaptureAsAFile() throws {
+        var picked = 0
+        let image = solidDragImage()
+        let dragView = CaptureHistoryDragView(image: image, onPick: { picked += 1 })
+        _ = dragView.dragItem()
+        let provider = try XCTUnwrap(
+            dragView.lastPromiseProvider,
+            "the row's drag item carries a file promise provider"
+        )
+
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("stare-history-drag-test"))
+        pasteboard.releaseGlobally()
+        pasteboard.clearContents()
+        pasteboard.writeObjects([provider])
+
+        let receivers = try XCTUnwrap(
+            pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]
+        )
+        let receiver = try XCTUnwrap(receivers.first, "the row's drag is a promised file, the card's payload")
+        XCTAssertEqual(receiver.fileTypes, [UTType.png.identifier], "the promised file is a PNG")
+        let name = try XCTUnwrap(dragView.lastPromiseSource, "the row's promise rides its shared source")
+            .filePromiseProvider(provider, fileNameForType: UTType.png.identifier)
+        XCTAssertTrue(name.hasPrefix("Stare-"), "the promised file names itself like the app's captures")
+        XCTAssertTrue(name.hasSuffix(".png"))
+
+        let folder = tempFolderForHistoryDrag()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let promised = folder.appendingPathComponent(name)
+        var writeError: Error?
+        try XCTUnwrap(dragView.lastPromiseSource, "the row's promise rides its shared source")
+            .filePromiseProvider(provider, writePromiseTo: promised) { writeError = $0 }
+        XCTAssertNil(writeError, "the promise write must succeed")
+        let expected = try XCTUnwrap(CaptureFile.data(for: image, format: .png))
+        XCTAssertEqual(try Data(contentsOf: promised), expected, "the promised bytes are the row's own capture")
+        XCTAssertEqual(picked, 0, "a drag is a copy, not a pick: building the drag item routes nothing")
+    }
+
+    /// A drag off a row is NOT the click that picks: the drag cancels the
+    /// armed pick, exactly the shape R19 fixed on the card. The drag session
+    /// is the machinery the suite cannot hold onto (the card's measured
+    /// poison); the starter seam is observed instead.
+    func testADragOffARowCopiesItAndNeverPicksIt() {
+        var picked = 0
+        var dragBegan = 0
+        let dragView = CaptureHistoryDragView(image: solidDragImage(), onPick: { picked += 1 })
+        dragView.dragSessionStarter = { _, _ in dragBegan += 1; return nil }
+
+        dragView.mouseDown(with: historyMouseEvent(.leftMouseDown, at: CGPoint(x: 10, y: 10)))
+        dragView.mouseDragged(with: historyMouseEvent(.leftMouseDragged, at: CGPoint(x: 40, y: 40)))
+
+        XCTAssertEqual(dragBegan, 1, "the drag leaves the row with its own file promise")
+        XCTAssertEqual(picked, 0, "a drag-out from the row is the copy action, never the pick")
+    }
+
+    /// The click on a row still picks (the shape the tap gesture owned): a
+    /// press and its release with no drag between routes through the row's
+    /// own click road.
+    func testAClickOnARowStillPicksIt() {
+        var picked = 0
+        let dragView = CaptureHistoryDragView(image: solidDragImage(), onPick: { picked += 1 })
+
+        dragView.mouseDown(with: historyMouseEvent(.leftMouseDown, at: CGPoint(x: 10, y: 10)))
+        dragView.mouseUp(with: historyMouseEvent(.leftMouseUp, at: CGPoint(x: 10, y: 10)))
+
+        XCTAssertEqual(picked, 1, "the click on a row picks it, as the tap gesture did")
     }
 
     // MARK: No file, no promised action

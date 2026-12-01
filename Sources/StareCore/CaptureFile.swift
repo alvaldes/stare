@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// The folder destination's writer (T11/S6; T7/S14 adds save-time
 /// downscaling): the capture goes into the chosen folder, named by
@@ -96,4 +97,71 @@ public enum CaptureFile {
         )
         return target.flatMap { CaptureDownscale.image(image, targetPixelWidth: $0) }
     }
+}
+
+/// The drag-out promise the capture surfaces share (T13/T14): the ONE payload
+/// the capture card drags out — and, since T13, the history rows too — when
+/// a capture is dragged into another app: a promised FILE in PNG, named in
+/// the app's own capture idiom ("Stare-<date>-at-<time>.png"), whose bytes
+/// stay unwritten until the receiver actually takes the promise and then
+/// land byte for byte like a saved capture — the capture file path's own
+/// encoder, `CaptureFile.data(for:format:)`. One promise, one writer, two
+/// drag sources: the card and the rows cannot drift apart.
+public final class CaptureFileDragSource: NSObject, NSFilePromiseProviderDelegate {
+    /// The capture the promise carries — the picture shown, never a rendition
+    /// of it.
+    let image: CGImage
+
+    public init(image: CGImage) {
+        self.image = image
+        super.init()
+    }
+
+    /// The promise one drag item carries: a single PNG file promise.
+    public func promiseProvider() -> NSFilePromiseProvider {
+        NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: self)
+    }
+
+    public func filePromiseProvider(
+        _ filePromiseProvider: NSFilePromiseProvider,
+        fileNameForType fileType: String
+    ) -> String {
+        "Stare-\(Self.promiseDateFormatter.string(from: Date())).png"
+    }
+
+    public func filePromiseProvider(
+        _ filePromiseProvider: NSFilePromiseProvider,
+        writePromiseTo url: URL,
+        completionHandler: @escaping (Error?) -> Void
+    ) {
+        guard let data = CaptureFile.data(for: image, format: .png) else {
+            completionHandler(NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.coderReadCorrupt.rawValue))
+            return
+        }
+        do {
+            try data.write(to: url)
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    /// The promise's write runs off the main thread, serially: an image encode
+    /// has no reason to sit under the pointer.
+    public func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }
+
+    /// The promise file's date stamp, in the app's own naming idiom — the
+    /// same date/at/time shape the default file name template renders and the
+    /// card named its promised file with before the promise was lifted here.
+    public static let promiseDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-at-HH-mm-ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter
+    }()
 }

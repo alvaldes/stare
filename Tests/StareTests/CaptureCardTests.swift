@@ -159,20 +159,27 @@ final class CaptureCardTests: XCTestCase {
 
     func testAClickOnTheCardItselfStillOpensTheEditor() {
         // The controls sit on the plate; they must not eat the click that
-        // opens the editor on the rest of it.
+        // opens the editor on the rest of it. R19: a click is a press and its
+        // release — the release is what delivers the entry, since the drag
+        // begins from the same press.
         var opened = false
         let card = view(onOpen: { opened = true })
-        card.mouseDown(with: NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: CGPoint(x: 20, y: 20),
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: 0,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 1
-        )!)
+        let down = { (type: NSEvent.EventType, point: NSPoint) in
+            NSEvent.mouseEvent(
+                with: type,
+                location: point,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0
+            )!
+        }
+        card.mouseDown(with: down(.leftMouseDown, CGPoint(x: 20, y: 20)))
+        XCTAssertFalse(opened, "the press arms the entry; the release is the annotate click (R19)")
+        card.mouseUp(with: down(.leftMouseUp, CGPoint(x: 20, y: 20)))
         XCTAssertTrue(opened)
     }
 
