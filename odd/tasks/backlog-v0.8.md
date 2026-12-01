@@ -1,7 +1,7 @@
 # Stare v0.8 — lo que salió de probar la app integrada v0.7
 
 Objetivo: registrar textualmente lo que el owner encontró probando el build integrado de v0.7, y separar lo que se arregla ya de lo que necesita una sesión propia.
-Estado: abierto. R1-R3, R5, R6 y R8 son unidades de esta tanda; R4 y R7 esperan su sesión.
+Estado: abierto. R1-R3, R5, R6 y R8-R19 cerradas en `main`; quedan R4 y R7 (T5), que esperan su sesión.
 
 ## Specs
 
@@ -127,6 +127,7 @@ R19. "al copiar (arrastrar una imagen de la card de captura hacia otra app) se e
 | T12 | La cruz del gesto de reconocer texto | R17 | parent | ver L24 |
 | T13 | Arrastrar del historial copia la imagen | R18 | worker | `39c85eb` |
 | T14 | Arrastrar de la card copia y no abre el editor | R19 | worker | `39c85eb` |
+| T15 | El porcentaje en la esquina superior izquierda del pin (decisión de L29) | R9 | parent | `d16a15b` |
 
 ## Log (tercera ronda)
 
@@ -175,3 +176,5 @@ L29. Decisiones del owner al cerrar la sesión, textuales:
 
 - "el porcentaje va en la esquina superior izquierda" — mueve lo que hoy está a la izquierda del ✕ (commit `6204d6e`) a la esquina superior **izquierda** del pin. Una función (`PinnedImageControls.readoutRect`) y su test de fila.
 - "la version no importa porque cuando este lista para salir a prod va a salir con v.1.0.0 asi que ahora no importa con la version que tiene es solo para llevar un historial de cambios y yo saber si tengo la ultima version con los ultimos cambios instalados." — o sea: la versión es **historial e identidad de build**, no semver de producto; el release real será 1.0.0. Queda 0.5.0 / build 2 como está, y lo que hay que mantener es que el número **cambie con cada entrega** para que el owner sepa si tiene lo último instalado.
+
+L30. T15 cerrado en `d16a15b`: R9 quedó aplicada tal como la cerró L29 — el porcentaje pasa a la **esquina superior izquierda** del pin, al mismo inset que la ✕ guarda a la derecha, en su misma fila. Antes (y hasta `6204d6e`, de la segunda ronda) el pill se anclaba al slot inmediatamente a la izquierda del ✕: el pedido original se había leído como "al lado de la ✕" y lo que el owner quería era el rincón opuesto. El cambio es una función, `PinnedImageControls.readoutRect`, más el comentario que el panel hijo repite; el contrato de un solo control (`rects(in:)` sigue siendo la ✕ sola), la lectura a alfa pleno, el seguir al pin en cada movimiento/redimensión y la salida a los pocos segundos quedan intactos. RED observado antes de tocar la geometría: el test de fila midió 212 pt donde el pedido dice 6, y en el ancho mínimo (100 pt, el piso del redimensionado) 12 pt. Ahora la fila lee como dos esquinas espejadas: el pill ocupa de 6 a 62 y la ✕ de 74 a 94 en el pin más angosto, así que el número nunca alcanza el cierre. Suite completa 1752/0 (StareTests 721 + StareCoreTests 1031), exit 0 bajo `Scripts/tests/serial-test.sh`.
