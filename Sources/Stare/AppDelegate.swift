@@ -551,6 +551,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    // MARK: - The quit road (S1, extended by the owner: "si sumalo")
+
+    /// ⌘Q runs the SAME ask every other road out of the editor window runs
+    /// (T3/S1 — Escape, ⌘W, the red button, and now the termination): it
+    /// must never throw unsaved work away silently, and it must never ask
+    /// about work that does not exist. The walk: with no dirty editor
+    /// the termination proceeds NOW (`terminateNow` — quitting Stare never
+    /// prompts about work that does not exist); with dirty editors the
+    /// walk answers `terminateLater` and asks ONE WINDOW AT A TIME through
+    /// `CaptureEditorWindow.resolveUnsavedEdits` — the same ONE sheet, its
+    /// same frozen name, its same A4 re-entry guard, resolving IN PLACE so
+    /// the walk never closes a window to move past it. A window that
+    /// resolved (a Save that really landed, or an explicit Don't Save)
+    /// moves the walk to the next; a Cancel — or a Save whose write never
+    /// landed — resolves the termination away and the app STAYS ALIVE,
+    /// every window, every edit standing. When every dirty window has
+    /// answered, the reply seam says the app may die.
+    ///
+    /// The two seams exist so a test can drive
+    /// `applicationShouldTerminate` directly and read the answer without a
+    /// real quit; production takes both defaults.
+    @MainActor
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The system cannot re-ask while a later reply is pending; the
+        // guard also keeps any candidate re-drive from forking the walk.
+        guard !isTerminationPending else { return .terminateLater }
+        pendingQuitWindows = quitEditorWindows()
+            .filter { $0.editorContent?.hasUnsavedEdits == true }
+        guard !pendingQuitWindows.isEmpty else {
+            return .terminateNow
+        }
+        isTerminationPending = true
+        askNextQuitWindow()
+        return .terminateLater
+    }
+
+    /// The quit walk's window list (the seam): defaulted to the app's OWN
+    /// windows filtered to the editors, so the walk only ever asks about an
+    /// editor Stare owns — a test injects the list it drives the walk
+    /// with.
+    @MainActor
+    var quitEditorWindows: () -> [CaptureEditorWindow] = {
+        NSApp.windows.compactMap { $0 as? CaptureEditorWindow }
+    }
+
+    /// The quit walk's reply seam: `true` — the termination proceeds (the
+    /// system's answer to `.terminateLater`); `false` — the termination is
+    /// answered away and the app stays alive. Defaults to the NSApp reply
+    /// a real quit resolves through; a test aims it at a witness.
+    @MainActor
+    var quitReply: (Bool) -> Void = {
+        NSApp.reply(toApplicationShouldTerminate: $0)
+    }
+
+    /// The walk's own state (the quit road): the dirty windows still owed
+    /// their ask, and whether the system is waiting for the walk's reply.
+    @MainActor private var pendingQuitWindows: [CaptureEditorWindow] = []
+    @MainActor private var isTerminationPending = false
+
+    /// ONE WINDOW AT A TIME: the head of the pending list asks through the
+    /// close seam's `resolveUnsavedEdits`; a resolved answer moves the walk
+    /// to the next; an unresolved one (a Cancel, or a Save whose write
+    /// never landed) stops it and answers the termination away.
+    @MainActor
+    private func askNextQuitWindow() {
+        guard let window = pendingQuitWindows.first else {
+            // Every dirty window resolved: the termination proceeds.
+            pendingQuitWindows = []
+            isTerminationPending = false
+            quitReply(true)
+            return
+        }
+        window.resolveUnsavedEdits { [weak self] resolved in
+            guard let self else { return }
+            MainActor.assumeIsolated {
+                if resolved {
+                    self.pendingQuitWindows.removeFirst()
+                    self.askNextQuitWindow()
+                } else {
+                    self.pendingQuitWindows = []
+                    self.isTerminationPending = false
+                    self.quitReply(false)
+                }
+            }
+        }
+    }
+
     /// S11: at termination whatever is drawn and the boards' pages are stored
     /// one last time, so they come back at the next launch of the same boot.
     /// Cheap and lossless against the in-memory session by contract.

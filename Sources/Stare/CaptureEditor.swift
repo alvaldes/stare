@@ -339,18 +339,55 @@ final class CaptureEditorWindow: NSWindow {
 
     /// The ask-before-losing-the-work gate (T3/S1): with the document
     /// against its last save, the window does NOT close — the standard
-    /// Save / Don't Save / Cancel sheet asks. Save runs the exact route ⌘S
-    /// runs (`CaptureEditorContent.saveInPlace()`), and only a really
-    /// written file lets the window close, so a cancelled Save As panel can
-    /// never tear the edits away. A refusal keeps the window open too: an
-    /// honest failure is not a save.
+    /// Save / Don't Save / Cancel sheet asks. The route is now exactly the
+    /// one seam the quit road runs too (S1 extended on the owner's "si
+    /// sumalo": one rule, one sheet, four roads in — Escape through here,
+    /// ⌘W and the red button through `performClose`, ⌘Q through the
+    /// termination walk): `requestClose` is "resolve through the ONE
+    /// `resolveUnsavedEdits` ask — same prompt, same frozen name, same
+    /// re-entry guard — and close when resolved".
     func requestClose() {
         // A4: one ask at a time. A second ⌘W arriving while the close sheet
         // is already up re-enters here — it must not queue a second prompt;
         // the ask stands, answered by whatever the user does with it.
         guard !isPresentingClosePrompt else { return }
+        resolveUnsavedEdits { [weak self] resolved in
+            if resolved { self?.close() }
+        }
+    }
+
+    /// The gap between the prompts (A4): rises when a prompt is presented
+    /// and falls when its answer is read, which every road — the test
+    /// witness's synchronous one and the real sheet's completion — routes
+    /// through `resolveThroughAnswer(_:savingUnder:for:resolved:)`.
+    private var isPresentingClosePrompt = false
+
+    /// The ONE resolution seam (T3/S1; the quit road by the owner's "si
+    /// sumalo"): resolves this window's unsaved edits WITHOUT closing the
+    /// window. With the document against its last save, the standard
+    /// Save / Don't Save / Cancel sheet asks — the same ONE `closePrompt`,
+    /// frozen under the same A3 rule, guarded by the same
+    /// one-ask-at-a-time flag — and the answer is read ONCE (see
+    /// `documentResolvedByAnswer`): Save runs the exact route ⌘S runs
+    /// (`CaptureEditorContent.saveInPlace()`), and only a really written
+    /// file — or an explicit Don't Save — resolves the window. A Cancel, a
+    /// Save As panel the user never confirmed, or a refusal leave the work
+    /// standing, whatever the caller is: the close road closes on resolved,
+    /// the quit road moves on; A4 makes a second ask impossible either way.
+    /// A clean window resolves with no ask at all — quitting must never ask
+    /// about work that does not exist.
+    func resolveUnsavedEdits(_ resolved: @escaping (Bool) -> Void) {
         guard let content = editorContent, content.hasUnsavedEdits else {
-            close()
+            resolved(true)
+            return
+        }
+        // A4, for the quit road: this window's sheet is ALREADY up — the
+        // quit neither queues a second ask nor overtakes the standing one;
+        // the ask on screen is the window's only road, so the resolution
+        // comes back unresolved and whatever called (the close route's
+        // nothing, the termination walk) leaves the ask standing.
+        guard !isPresentingClosePrompt else {
+            resolved(false)
             return
         }
         let prompt = content.closePrompt()
@@ -361,54 +398,88 @@ final class CaptureEditorWindow: NSWindow {
         let promisedName = content.closePromptFileName()
         isPresentingClosePrompt = true
         if let presentClosePrompt = content.presentClosePrompt {
-            finishClose(presentClosePrompt(prompt), savingUnder: promisedName)
+            resolveThroughAnswer(
+                presentClosePrompt(prompt), savingUnder: promisedName,
+                for: content, resolved: resolved)
             return
         }
-        presentCloseSheet(prompt, savingUnder: promisedName)
+        presentSheet(prompt) { [weak self] answer in
+            guard let self else {
+                resolved(false)
+                return
+            }
+            self.resolveThroughAnswer(
+                answer, savingUnder: promisedName, for: content, resolved: resolved)
+        }
     }
 
-    /// The gap between the prompts (A4): rises when a prompt is presented
-    /// and falls in `finishClose`, which every answer — the test witness's
-    /// synchronous one and the real sheet's completion — routes through.
-    private var isPresentingClosePrompt = false
+    /// The ONE reading of the sheet's answer (T3/S1): what the three
+    /// choices do to the DOCUMENT — resolved (saved and landed, or
+    /// explicitly discarded) or the work still standing — is decided here
+    /// and nowhere else. It also lowers the A4 gap before the road's own
+    /// tail runs, so the ask is closed exactly when its answer is in.
+    private func resolveThroughAnswer(
+        _ answer: EditorClosePrompt.Choice,
+        savingUnder promisedName: String,
+        for content: CaptureEditorContent,
+        resolved: @escaping (Bool) -> Void
+    ) {
+        let resolvedValue = Self.documentResolvedByAnswer(
+            answer, savingUnder: promisedName, for: content)
+        isPresentingClosePrompt = false
+        resolved(resolvedValue)
+    }
 
-    /// The three answers (T3/S1): nothing on Cancel, a plain close on Don't
-    /// Save, and Save through the ⌘S route — which only closes the window
-    /// after the file truly landed.
-    private func finishClose(_ choice: EditorClosePrompt.Choice, savingUnder promisedName: String) {
-        defer { isPresentingClosePrompt = false }
+    /// The answer's meaning, written once for both roads (T3/S1 + quit):
+    /// Cancel keeps the work; Don't Save discards it — the save that would
+    /// have happened never happens; Save is the exact route ⌘S runs, and
+    /// only a landed write (`savedOverFile`, `savedHistoryEntry`,
+    /// `savedToFolder`) resolves — a Save As panel the user never confirmed
+    /// or a refused write does NOT, so an honest failure can never tear the
+    /// edits away. The `nil` content case rides the close road's old
+    /// contract: a window with nothing in it closes even on Save.
+    private static func documentResolvedByAnswer(
+        _ choice: EditorClosePrompt.Choice,
+        savingUnder promisedName: String,
+        for content: CaptureEditorContent?
+    ) -> Bool {
         switch choice {
         case .cancel:
-            break
+            return false
         case .dontSave:
-            close()
+            return true
         case .save:
-            guard let content = editorContent else { close(); return }
+            guard let content else { return true }
             switch content.saveInPlace(promisedName: promisedName) {
             case .savedOverFile, .savedHistoryEntry, .savedToFolder:
-                close()
+                return true
             case .savePanelRequested, .refused:
-                break // nothing landed: the window keeps holding the work
+                return false
             }
         }
     }
 
     /// The production sheet (T3/S1): the standard modal document sheet with
     /// the prompt value's exact copy on it, the first button the default.
-    /// Tests never reach this — they point `presentClosePrompt` at a
-    /// witness instead.
-    private func presentCloseSheet(_ prompt: EditorClosePrompt, savingUnder promisedName: String) {
+    /// The road hands in what an answer MEANS — the close route's close on
+    /// resolved, the quit walk's move on — so both roads keep exactly one
+    /// ask and one reading. Tests never reach this — they point
+    /// `presentClosePrompt` at a witness instead.
+    private func presentSheet(
+        _ prompt: EditorClosePrompt,
+        answer: @escaping (EditorClosePrompt.Choice) -> Void
+    ) {
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.detail
         alert.addButton(withTitle: prompt.buttons[0])
         alert.addButton(withTitle: prompt.buttons[1])
         alert.addButton(withTitle: prompt.buttons[2])
-        alert.beginSheetModal(for: self) { [weak self] response in
+        alert.beginSheetModal(for: self) { response in
             switch response {
-            case .alertSecondButtonReturn: self?.finishClose(.dontSave, savingUnder: promisedName)
-            case .alertThirdButtonReturn: self?.finishClose(.cancel, savingUnder: promisedName)
-            default: self?.finishClose(.save, savingUnder: promisedName)
+            case .alertSecondButtonReturn: answer(.dontSave)
+            case .alertThirdButtonReturn: answer(.cancel)
+            default: answer(.save)
             }
         }
     }

@@ -689,4 +689,178 @@ final class EditorClosePromptTests: XCTestCase {
         XCTAssertFalse(window.isDocumentEdited, "the dot clears")
         XCTAssertEqual(window.title, "Edit Capture", "the title clears")
     }
+
+    // MARK: - A5 (S1 extended by the owner: "si sumalo"): the quit road —
+    // MARK: ⌘Q asks, it does not discard
+
+    // ⌘Q is the FOURTH road out of the window, and it runs the same ask:
+    // the delegate's applicationShouldTerminate never answered for unsaved
+    // work — it threw the whole app's edits away silently. The decided
+    // shape: the walk lists the dirty editors and, ONE WINDOW AT A TIME,
+    // presents the SAME ONE sheet the close roads present, resolved
+    // WITHOUT closing the window (the quit resolves in place so a
+    // cancelled quit never shows a remnant it half-discarded). Cancel — or
+    // a Save whose write never landed — keeps the app alive; a fully
+    // resolved walk lets the termination proceed; a clean window and a
+    // clean app terminate with zero prompts, because quitting must never
+    // ask about work that does not exist.
+
+    /// The delegate the quit tests drive: the delegate TYPE alone, as the
+    /// app would build it at launch — `applicationDidFinishLaunching` never
+    /// runs here (no menu, no hotkeys, no overlay) — with BOTH seams
+    /// pointed at witnesses, so `applicationShouldTerminate(NSApp)` is
+    /// driven directly and its answer reads without a real quit: the
+    /// window list the walk asks, and the reply the walk resolves the
+    /// termination with (true — the app may die; false — it stays alive).
+    private func makeQuitDelegate(
+        windows: [CaptureEditorWindow]
+    ) -> (delegate: AppDelegate, replies: () -> [Bool]) {
+        let delegate = AppDelegate()
+        delegate.quitEditorWindows = { windows }
+        var replies: [Bool] = []
+        delegate.quitReply = { replies.append($0) }
+        return (delegate, { replies })
+    }
+
+    func testAQuitWithADirtyEditorAsksOnceAndCancelKeepsTheAppAlive() throws {
+        let dir = makeTempDir()
+        let url = dir.appendingPathComponent("editor-close-prompt.png")
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: url)
+        let before = try Data(contentsOf: url)
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20), saveTarget: .storedFile(url)) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        content.canvas.seedMarks([mark()])
+        XCTAssertTrue(content.hasUnsavedEdits, "precondition: the quit is about work that exists")
+        let (delegate, replies) = makeQuitDelegate(windows: [window])
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .cancel }
+
+        let answer = delegate.applicationShouldTerminate(NSApp)
+
+        XCTAssertEqual(
+            answer, .terminateLater,
+            "S1+⌘Q: a dirty editor holds the termination open — the app must not die before the answer is in")
+        XCTAssertEqual(prompts.count, 1, "the quit presents the SAME ONE sheet the close roads present")
+        XCTAssertEqual(replies(), [false], "Cancel answers the termination away: the app stays alive")
+        XCTAssertEqual(tail, 0, "the quit resolves IN PLACE — it never tears a window down to ask another")
+        XCTAssertTrue(content.hasUnsavedEdits, "S1+⌘Q: Cancel leaves the marks standing in the editor")
+        XCTAssertEqual(try Data(contentsOf: url), before, "S1+⌘Q: Cancel leaves the file on disk exactly as it was")
+    }
+
+    func testAQuitAnsweredDontSaveTerminatesAndLeavesTheFileUntouched() throws {
+        let dir = makeTempDir()
+        let url = dir.appendingPathComponent("editor-close-prompt.png")
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: url)
+        let before = try Data(contentsOf: url)
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20), saveTarget: .storedFile(url)) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        content.canvas.seedMarks([mark()])
+        let (delegate, replies) = makeQuitDelegate(windows: [window])
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .dontSave }
+
+        let answer = delegate.applicationShouldTerminate(NSApp)
+
+        XCTAssertEqual(answer, .terminateLater, "the answers hold the termination until they are in")
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertEqual(replies(), [true], "an explicitly discarded document is resolved: the termination proceeds")
+        XCTAssertEqual(try Data(contentsOf: url), before, "S1+⌘Q: Don't Save writes nothing")
+        XCTAssertEqual(tail, 0, "the quit never closes the window under the walk")
+    }
+
+    func testAQuitAnsweredSaveTerminatesAfterTheSaveLands() throws {
+        let dir = makeTempDir()
+        let url = dir.appendingPathComponent("editor-close-prompt.png")
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: url)
+        let before = try Data(contentsOf: url)
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20), saveTarget: .storedFile(url)) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        content.canvas.seedMarks([mark()])
+        let (delegate, replies) = makeQuitDelegate(windows: [window])
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .save }
+
+        let answer = delegate.applicationShouldTerminate(NSApp)
+
+        XCTAssertEqual(answer, .terminateLater, "the answers hold the termination until they are in")
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertEqual(replies(), [true], "the save landed: the termination proceeds")
+        XCTAssertNotEqual(
+            try Data(contentsOf: url), before,
+            "S1+⌘Q: the sheet's Save wrote the marks through the exact ⌘S route")
+        XCTAssertFalse(content.hasUnsavedEdits, "what was written is the saved state now")
+        XCTAssertEqual(tail, 0, "the quit never closes the window under the walk")
+    }
+
+    func testAQuitWithACleanEditorTerminatesWithZeroPrompts() throws {
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20)) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        XCTAssertFalse(content.hasUnsavedEdits, "precondition: the window is clean")
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .cancel }
+        let (delegate, replies) = makeQuitDelegate(windows: [window])
+
+        let answer = delegate.applicationShouldTerminate(NSApp)
+
+        XCTAssertEqual(
+            answer, .terminateNow,
+            "S1+⌘Q: quitting must never ask about work that does not exist")
+        XCTAssertEqual(prompts.count, 0, "a clean editor gets no sheet of its own")
+        XCTAssertEqual(replies(), [], "no ask stood, so no reply had to hold the app back")
+    }
+
+    func testAQuitWithNoEditorWindowAtAllTerminatesWithZeroPrompts() throws {
+        let (delegate, replies) = makeQuitDelegate(windows: [])
+
+        let answer = delegate.applicationShouldTerminate(NSApp)
+
+        XCTAssertEqual(answer, .terminateNow, "no editor, no work, no ask — the app just quits")
+        XCTAssertEqual(replies(), [])
+    }
+
+    func testAQuitWithTwoDirtyEditorsAsksBothInOrderBeforeTerminationResolves() throws {
+        let dir = makeTempDir()
+        let first = dir.appendingPathComponent("first.png")
+        let second = dir.appendingPathComponent("second.png")
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: first)
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: second)
+        var tailFirst = 0
+        var tailSecond = 0
+        let firstWindow = makeEditorWindow(
+            image: solid(40, 20), saveTarget: .storedFile(first)) { tailFirst += 1 }
+        defer { firstWindow.close() }
+        let secondWindow = makeEditorWindow(
+            image: solid(40, 20), saveTarget: .storedFile(second)) { tailSecond += 1 }
+        defer { secondWindow.close() }
+        let firstContent = try XCTUnwrap(firstWindow.editorContent)
+        let secondContent = try XCTUnwrap(secondWindow.editorContent)
+        firstContent.canvas.seedMarks([mark()])
+        secondContent.canvas.seedMarks([mark()])
+        let (delegate, replies) = makeQuitDelegate(windows: [firstWindow, secondWindow])
+        var answers: [EditorClosePrompt.Choice] = [.dontSave, .dontSave]
+        var asked: [String] = []
+        firstContent.presentClosePrompt = { prompt in asked.append(prompt.title); return answers.removeFirst() }
+        secondContent.presentClosePrompt = { prompt in asked.append(prompt.title); return answers.removeFirst() }
+
+        let answer = delegate.applicationShouldTerminate(NSApp)
+
+        XCTAssertEqual(answer, .terminateLater, "the walk holds the termination for BOTH windows")
+        XCTAssertEqual(
+            asked,
+            [
+                "Save the changes to \u{201C}first.png\u{201D}?",
+                "Save the changes to \u{201C}second.png\u{201D}?",
+            ],
+            "S1+⌘Q: BOTH dirty windows are asked, one at a time, in the order the walk lists them")
+        XCTAssertEqual(replies(), [true], "the termination resolves only after BOTH answers are in")
+        XCTAssertEqual(tailFirst + tailSecond, 0, "the walk never closes a window to resolve it")
+    }
 }
