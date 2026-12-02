@@ -13,7 +13,7 @@ import SwiftUI
 final class ToolbarOverflowPanel: NSPanel {
     /// The level the bar itself uses: the extras must sit with it, above the
     /// drawing layer, and never under it.
-    static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+    static let panelLevel = SurfaceLevel.palette
 
     private let hosting: NSHostingView<ToolbarOverflowExtrasView>
     private let onPick: (Tool) -> Void

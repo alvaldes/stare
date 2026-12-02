@@ -177,7 +177,7 @@ final class ToolbarPanel: NSPanel {
 
         // Above the drawing layer: the palette must stay clickable while the
         // overlay covers the whole display.
-        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+        level = SurfaceLevel.palette
         // Associated with the Space where drawing started, instead of following
         // the user across Spaces.
         collectionBehavior = [

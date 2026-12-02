@@ -33,15 +33,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let minimumContentSize = CGSize(width: 860, height: 560)
 
     /// The level Settings rests at while a mode is on screen (S7): the app's
-    /// own drawing surfaces live at `.screenSaver` and above — the drawing
-    /// panels at `.screenSaver`, the palette at +1, the capture cards at +2,
-    /// the history sheet and the setup guide at +3 — so a normal-level
-    /// Settings window would open BEHIND everything the user is watching and
-    /// ⌘, would look like a keystroke that did nothing. The same band the
-    /// history sheet and the guide sit on; `makeKeyAndOrderFront` puts it
-    /// first inside that band.
+    /// own surfaces live in ONE band (`SurfaceLevel`) — the board under the
+    /// drawing overlay, the overlay under the pickers, the pickers under the
+    /// palette, the palette under the capture cards, and the sheet on top —
+    /// so a normal-level Settings window would open BEHIND everything the
+    /// user is watching and ⌘, would look like a keystroke that did nothing.
+    /// The same band the history sheet and the guide sit on;
+    /// `makeKeyAndOrderFront` puts it first inside that band. The whole band
+    /// stays under the Dock and the menu bar, so no Stare surface can ever
+    /// take the user's way out away.
     static let overlaySurfaceLevel = NSWindow.Level(
-        rawValue: NSWindow.Level.screenSaver.rawValue + 3
+        rawValue: SurfaceLevel.sheet.rawValue
     )
 
     /// The level an open uses: laid back at `.normal` when nothing of the

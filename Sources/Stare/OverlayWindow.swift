@@ -9,35 +9,20 @@ final class OverlayWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    /// The drawing overlay's level: above every ordinary window, because the
-    /// whole point is to draw over what the user is working with while a
-    /// capture is being set up. It lasts the length of that session and ends
-    /// with Esc.
-    static let drawingLevel: NSWindow.Level = .screenSaver
+    /// The board: the lowest level that still covers ordinary windows (see
+    /// `SurfaceLevel`, which holds the whole band and the rule it obeys — no
+    /// Stare surface reaches the Dock or the menu bar, because those are the
+    /// system's ways out of an app that stopped answering).
+    static let boardLevel = SurfaceLevel.board
 
-    /// The whiteboard's level, and the safety rule it carries: above ordinary
-    /// windows, and deliberately BELOW the Dock (`kCGDockWindowLevel` = 20),
-    /// the menu bar (`.mainMenu` = 24) and a launcher such as Spotlight or
-    /// Raycast (`.popUpMenu` and up).
-    ///
-    /// The owner's report, after a hung test left the board on screen: the menu
-    /// bar, the Dock and every launcher were covered by a window that stopped
-    /// answering, so there was nothing left to click — the machine had to be
-    /// restarted. Those three are the system's own way out of an app that hung,
-    /// so a surface the user works on for a whole session must never cover them.
-    /// `.floating` is the lowest level that still covers the work.
-    static let boardLevel: NSWindow.Level = .floating
+    /// The drawing overlay's level. The menu bar and the Dock painting over a
+    /// capture is the accepted cost of the guarantee: a capture session can
+    /// never take the user's way out away.
+    static let drawingLevel = SurfaceLevel.drawingOverlay
 
-    /// A Stare surface that covers the whole screen for a MOMENT — the display
-    /// and app pickers — takes the same safe level as the board. They are up
-    /// while the user chooses, and one left standing after a bug is exactly the
-    /// trap that forced a restart: above the work, below the Dock, the menu bar
-    /// and a launcher.
-    ///
-    /// The drawing overlay is the ONE surface that stays at
-    /// `drawingLevel`: a capture gesture has to own the whole screen, and it
-    /// ends with Esc. That is a deliberate trade, not an oversight.
-    static let screenCoverLevel: NSWindow.Level = .floating
+    /// The app and display pickers: they can open over the drawing overlay, and
+    /// still sit below the Dock and the menu bar.
+    static let screenCoverLevel = SurfaceLevel.picker
 
     /// `opaqueBoard` builds the whiteboard layer (T6): same proven key and
     /// click configuration, but an opaque window since the board itself covers

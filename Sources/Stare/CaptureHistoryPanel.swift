@@ -15,7 +15,7 @@ import UniformTypeIdentifiers
 final class CaptureHistoryPanel: NSPanel {
     /// Above the whiteboard (`.screenSaver`) and the capture cards
     /// (`.screenSaver + 2`): every Stare surface sits behind the history.
-    static let panelLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
+    static let panelLevel = SurfaceLevel.sheet
 
     /// The sheet's fixed height rule (B3/S1): 0.42 of the screen's VISIBLE
     /// height — inside `visibleFrame`, so the Dock and the notch stay clear.

@@ -101,11 +101,10 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.title = "Stare"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        // The drawing overlay sits at `.screenSaver`, the palette one level
-        // above it and the capture card two (see `OverlayWindow`,
-        // `ToolbarPanel`, `CaptureCard`). Three levels above the overlay keeps
+        // The band is `SurfaceLevel`: the overlay lowest of it, then the
+        // pickers, the palette and the capture cards. The sheet's level keeps
         // the guide readable no matter what the app has armed.
-        window.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
+        window.level = SurfaceLevel.sheet
         window.collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
         window.contentView = hosting
         window.setContentSize(size)

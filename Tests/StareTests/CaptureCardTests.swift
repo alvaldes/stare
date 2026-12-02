@@ -441,7 +441,7 @@ final class CaptureCardTests: XCTestCase {
         XCTAssertTrue(controller.cards.contains { $0 === pinned }, "S1: a pinned card is never evicted")
         XCTAssertEqual(
             pinned.level.rawValue,
-            NSWindow.Level.screenSaver.rawValue + 2,
+            SurfaceLevel.captureCard.rawValue,
             "S1: the card stays above the palettes and the overlay"
         )
     }

@@ -35,14 +35,19 @@ final class WhiteboardSafetyTests: XCTestCase {
         )
     }
 
-    /// The drawing overlay keeps its own level: it is a capture-time surface
-    /// that dims the screen for a moment and ends with Esc, not a place the user
-    /// works for a whole session.
-    func testTheDrawingOverlayKeepsItsScreenSaverLevel() throws {
-        try XCTSkipIf(NSScreen.screens.isEmpty, "no screens: a canvas needs one")
-        _ = NSApplication.shared
-        XCTAssertEqual(OverlayWindow.drawingLevel, NSWindow.Level.screenSaver)
-        XCTAssertLessThan(OverlayWindow.boardLevel.rawValue, OverlayWindow.drawingLevel.rawValue)
+    /// The drawing overlay carries the same ceiling the owner asked for, now
+    /// that the capture session is the last surface that could cover the system's
+    /// exits: over the work it dims, under the Dock and the menu bar. The menu
+    /// bar and the Dock painting over a capture is the accepted cost of never
+    /// being trapped again.
+    func testTheDrawingOverlaySitsBelowTheMenuBarAndTheDock() {
+        let overlay = OverlayWindow.drawingLevel
+
+        XCTAssertGreaterThan(overlay.rawValue, NSWindow.Level.normal.rawValue, "the overlay still covers the work")
+        XCTAssertLessThan(overlay, NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow))), "the Dock stays reachable")
+        XCTAssertLessThan(overlay, .mainMenu, "the menu bar stays reachable")
+        XCTAssertLessThan(overlay, .popUpMenu, "a launcher opens above the overlay")
+        XCTAssertLessThan(OverlayWindow.boardLevel.rawValue, overlay.rawValue, "the board sits under the capture band")
     }
 
     /// The live rule, not just the constant: a real board opening on a real
@@ -69,9 +74,34 @@ final class WhiteboardSafetyTests: XCTestCase {
     func testTheScreenCoveringPickersCarryTheSafeCeiling() {
         for level in [AppPickerWindow.panelLevel, DisplayPickerWindow.panelLevel] {
             XCTAssertGreaterThan(level.rawValue, NSWindow.Level.normal.rawValue, "still over the work")
+            XCTAssertGreaterThan(level.rawValue, OverlayWindow.drawingLevel.rawValue, "a picker can open over the drawing overlay")
             XCTAssertLessThan(level, NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow))), "the Dock stays reachable")
             XCTAssertLessThan(level, .mainMenu, "the menu bar stays reachable")
             XCTAssertLessThan(level, .popUpMenu, "a launcher opens above it")
         }
+    }
+
+    /// The whole band in one assertion: every Stare surface stays under the
+    /// Dock and the menu bar, and the order among them is the one the capture
+    /// surfaces depend on.
+    func testTheWholeBandStaysUnderTheSystemExits() {
+        let dock = SurfaceLevel.ceiling
+        let band: [NSWindow.Level] = [
+            SurfaceLevel.board,
+            SurfaceLevel.drawingOverlay,
+            SurfaceLevel.picker,
+            SurfaceLevel.palette,
+            SurfaceLevel.captureCard,
+            SurfaceLevel.sheet,
+        ]
+        for level in band {
+            XCTAssertLessThan(level, dock, "no Stare surface reaches the Dock: \(level.rawValue)")
+            XCTAssertLessThan(level, .mainMenu, "and none reaches the menu bar")
+        }
+        XCTAssertLessThan(SurfaceLevel.board, SurfaceLevel.drawingOverlay, "the board sits under the capture band")
+        XCTAssertLessThan(SurfaceLevel.drawingOverlay, SurfaceLevel.picker, "a picker opens over the overlay")
+        XCTAssertLessThan(SurfaceLevel.picker, SurfaceLevel.palette, "the palette is over the picker")
+        XCTAssertLessThan(SurfaceLevel.palette, SurfaceLevel.captureCard, "a card covers the palette")
+        XCTAssertLessThan(SurfaceLevel.captureCard, SurfaceLevel.sheet, "the sheet is the top of the band")
     }
 }

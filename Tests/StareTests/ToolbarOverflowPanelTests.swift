@@ -29,7 +29,7 @@ final class ToolbarOverflowPanelTests: XCTestCase {
         XCTAssertTrue(panel.styleMask.contains(.borderless))
         XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
         XCTAssertEqual(panel.level, ToolbarOverflowPanel.panelLevel)
-        XCTAssertEqual(panel.level, NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1))
+        XCTAssertEqual(panel.level, SurfaceLevel.palette)
     }
 
     /// The frame comes from the shared placement rule, so a bar on any edge opens

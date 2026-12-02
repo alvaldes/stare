@@ -327,8 +327,9 @@ final class CaptureHistoryPanelTests: XCTestCase {
     // MARK: Level above every Stare surface
 
     func testThePanelSitsAboveTheBoardTheToolbarAndTheCaptureCards() {
-        // Overlay/board windows: .screenSaver; the toolbar: +1; cards: +2.
-        let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        // The band (SurfaceLevel): the overlay under the palette under the cards
+        // under this sheet — all of them under the Dock and the menu bar.
+        let cardLevel = SurfaceLevel.captureCard
         XCTAssertGreaterThan(CaptureHistoryPanel.panelLevel.rawValue, cardLevel.rawValue)
     }
 

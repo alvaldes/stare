@@ -63,7 +63,7 @@ final class CaptureCard: NSPanel {
 
         // Above the drawing layer and the palettes: a capture card is a result
         // the user asked for, so nothing Stare draws may cover it (S1).
-        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+        level = SurfaceLevel.captureCard
         collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
