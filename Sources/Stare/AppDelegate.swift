@@ -166,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A quit keeps a drop made moments before it; this is where the rest of
+        // that folder goes, on the same rule the drag path applies.
+        CaptureFileDragSource.pruneDragFiles(log: { Diag.log($0) })
         Diag.reset()
         Diag.log("launched path=\(Bundle.main.bundlePath)")
 

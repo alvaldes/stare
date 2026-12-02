@@ -231,6 +231,64 @@ final class CaptureDragPayloadTests: XCTestCase {
         XCTAssertTrue(manager.fileExists(atPath: fresh.path))
     }
 
+    /// A payload with nothing to write says why: every nil from `dragFile` is
+    /// logged, including the capture that carries no bytes at all.
+    func testNoBytesToWriteIsLogged() {
+        var logged: [String] = []
+        let written = CaptureFileDragSource.dragFile(
+            nil,
+            now: Date(),
+            folder: folder,
+            log: { logged.append($0) }
+        )
+
+        XCTAssertNil(written)
+        XCTAssertTrue(
+            logged.contains { $0.contains("no PNG bytes to write") },
+            "the empty payload says why: \(logged)"
+        )
+    }
+
+    /// The quit sweep's boundary: a drop from the last few minutes survives, an
+    /// older one goes with the app.
+    func testTheQuitSweepBoundary() throws {
+        let manager = FileManager.default
+        func make(_ name: String, age: TimeInterval) throws -> URL {
+            let url = folder.appendingPathComponent(name)
+            try Data([1]).write(to: url)
+            try manager.setAttributes(
+                [.modificationDate: Date().addingTimeInterval(-age)],
+                ofItemAtPath: url.path
+            )
+            return url
+        }
+        let four = try make("Stare-probe-four.png", age: 240)
+        let six = try make("Stare-probe-six.png", age: 360)
+        let ten = try make("Stare-probe-ten.png", age: 600)
+
+        CaptureFileDragSource.removeAllDragFiles(folder: folder)
+
+        XCTAssertTrue(manager.fileExists(atPath: four.path), "a drop a form may still submit keeps its file")
+        XCTAssertFalse(manager.fileExists(atPath: six.path), "past the grace, the quit takes it")
+        XCTAssertFalse(manager.fileExists(atPath: ten.path))
+    }
+
+    /// The launch sweep applies the same hour-long rule, so a file a quit kept
+    /// does not outlive the next launch.
+    func testTheLaunchSweepRemovesOnlyOldDragFiles() throws {
+        let manager = FileManager.default
+        let old = folder.appendingPathComponent("Stare-probe-launch-old.png")
+        let recent = folder.appendingPathComponent("Stare-probe-launch-recent.png")
+        try Data([1]).write(to: old)
+        try Data([2]).write(to: recent)
+        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: old.path)
+
+        CaptureFileDragSource.pruneDragFiles(folder: folder)
+
+        XCTAssertFalse(manager.fileExists(atPath: old.path))
+        XCTAssertTrue(manager.fileExists(atPath: recent.path))
+    }
+
     /// What a receiver gets from one item: a file it can open and an image it can
     /// read, both the same capture the `.png` entry carries.
     func testThePayloadReadsBackAsAFileAndAnImage() throws {

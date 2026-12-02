@@ -306,6 +306,13 @@ public final class CaptureFileDragSource {
         }
     }
 
+    /// Sweeps the files no drop can still read, on the same hour-long rule the
+    /// drag path applies. Called when the app launches, so a folder left behind
+    /// by a quit that kept a recent drop is not kept forever.
+    public static func pruneDragFiles(folder: URL = dragFolder, log: (String) -> Void = { _ in }) {
+        pruneDragFolder(manager: .default, now: Date(), folder: folder, log: log)
+    }
+
     /// How long a drag file survives the app quitting: a drop made moments
     /// before the quit can still be submitted (a web form reads its file at
     /// submit), and a second instance quitting must not sweep the first one's
@@ -332,8 +339,16 @@ public final class CaptureFileDragSource {
         }
         let now = Date()
         for entry in entries {
-            let written = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?
-                .contentModificationDate ?? .distantPast
+            let written: Date
+            do {
+                written = try entry.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate ?? .distantPast
+            } catch {
+                // A file whose date cannot be read is not guessed at: it stays,
+                // exactly like the prune's own entry, and says so.
+                log("drag file: \(entry.lastPathComponent) has no readable date and stays: \(error)")
+                continue
+            }
             guard now.timeIntervalSince(written) > olderThan else { continue }
             do {
                 try manager.removeItem(at: entry)
