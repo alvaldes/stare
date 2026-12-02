@@ -50,6 +50,9 @@ class WhiteboardView: OverlayView {
         // what the board holds, never an empty page; later changes flow back
         // through the sink, so the page stays authoritative.
         session = board.currentPage.session
+        // Drags land on the board now: the history's own payload (PNG bytes and
+        // the file), and a file dragged in from Finder.
+        registerForDraggedTypes([.png, .tiff, .fileURL])
     }
 
     @available(*, unavailable)
@@ -400,17 +403,66 @@ class WhiteboardView: OverlayView {
     /// current page's image layer, centred in the visible area and clamped by
     /// the model (`WhiteboardPages.paste`). The new layer takes the selection
     /// so ⌫ can act on it right away — the editor's paste convention.
-    func pasteImage(_ image: CGImage) {
+    @discardableResult
+    func pasteImage(_ image: CGImage) -> Bool {
         let before = board.currentPage.image
         guard let layer = board.paste(image, inView: bounds) else {
             Diag.log("board image paste refused \(image.width)x\(image.height)")
-            return
+            return false
         }
         isBoardImageSelected = true
         imageGesture = nil
         needsDisplay = true
         Diag.log("board image pasted \(image.width)x\(image.height) rect=\(layer.rect) page=\(board.currentIndex + 1)")
         noteBoardImageEdit(before: before)
+        return true
+    }
+
+    /// A capture arriving from OUTSIDE — ⌘V, or a drop from the history panel —
+    /// becomes the current page's image layer, through the one `pasteImage`
+    /// route a history pick already takes, so the placement, the clamps and the
+    /// undo step are not written twice.
+    @discardableResult
+    func pasteFrom(_ pasteboard: NSPasteboard) -> Bool {
+        guard let image = Self.image(from: pasteboard) else { return false }
+        return pasteImage(image)
+    }
+
+    /// The image a pasteboard carries. The explicit PNG or TIFF data comes
+    /// first — that is what Stare's own copies and its history drag write — and
+    /// a file URL is the fallback, because a drag out of Finder carries only
+    /// the file. `NSImage(pasteboard:)` is not used on its own: it also
+    /// resolves a file URL, which is right for a drop and wrong to assume for
+    /// every clipboard.
+    static func image(from pasteboard: NSPasteboard) -> CGImage? {
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            if let data = pasteboard.data(forType: type),
+               let representation = NSBitmapImageRep(data: data),
+               let image = representation.cgImage {
+                return image
+            }
+        }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+           let url = urls.first,
+           let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return image
+        }
+        return nil
+    }
+
+    // MARK: A drop onto the board (the history's drag, Finder's, a card's)
+
+    /// The board takes the same payloads its own surfaces write: the history
+    /// card's PNG bytes and its file URL. A drop lands where the history pick
+    /// lands — on the current page — because that is what "put this capture on
+    /// the board" means everywhere else in the app.
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        Self.image(from: sender.draggingPasteboard) != nil ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        pasteFrom(sender.draggingPasteboard)
     }
 
     /// Whether the current page's image layer takes the keys and gestures.

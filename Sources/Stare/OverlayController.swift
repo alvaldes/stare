@@ -651,6 +651,17 @@ final class OverlayController {
                 }
                 return nil
             }
+            if event.modifierFlags.contains(.command),
+               event.charactersIgnoringModifiers?.lowercased() == "v" {
+                // The owner's report: "no puedo poner ninguna captura en el
+                // board... pegando". ⌘V puts the clipboard's image on the page
+                // through the same `pasteImage` a history pick takes, so the
+                // placement rule is written once.
+                let pasted = (self.isBoardActive ? self.boardCanvasUnderPointer() : self.canvasUnderPointer())?
+                    .boardView?.pasteFrom(NSPasteboard.general) ?? false
+                Diag.log("key monitor saw command-v pasted=\(pasted)")
+                if pasted { return nil }
+            }
             return event
         }
     }

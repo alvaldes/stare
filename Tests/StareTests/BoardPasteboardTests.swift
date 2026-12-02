@@ -1,0 +1,143 @@
+import AppKit
+import StareCore
+import XCTest
+
+@testable import Stare
+
+/// Putting a capture ON the board from outside it: the clipboard (⌘V) and a
+/// drop. The owner's report: "no puedo poner ninguna captura en el board, ni
+/// pegando ni desde el historial (arrastrando)" — the board had no paste road
+/// and was not a drag destination at all.
+@MainActor
+final class BoardPasteboardTests: XCTestCase {
+    private var temporaryDirectories: [URL] = []
+
+    override func tearDown() {
+        for directory in temporaryDirectories {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        temporaryDirectories = []
+        super.tearDown()
+    }
+
+    private func makeImage(width: Int = 12, height: Int = 8) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func temporaryDirectory() -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stare-board-paste-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        temporaryDirectories.append(directory)
+        return directory
+    }
+
+    /// The clipboard's own shape: an image, as PNG data.
+    func testAPasteboardWithPNGDataCarriesItsImage() throws {
+        // The repo's own idiom: the general pasteboard, cleared first. A
+        // unique-named one crashed XCTest's memory checker at scope exit.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage(width: 12, height: 8)).representation(using: .png, properties: [:]))
+        pasteboard.setData(png, forType: .png)
+
+        let image = try XCTUnwrap(WhiteboardView.image(from: pasteboard))
+
+        XCTAssertEqual(image.width, 12)
+        XCTAssertEqual(image.height, 8)
+    }
+
+    /// A Finder drag carries a file and no pixels.
+    func testAPasteboardWithAFileURLCarriesTheFilesImage() throws {
+        let url = temporaryDirectory().appendingPathComponent("dropped.png")
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage(width: 20, height: 10)).representation(using: .png, properties: [:]))
+        try png.write(to: url)
+        // The repo's own idiom: the general pasteboard, cleared first. A
+        // unique-named one crashed XCTest's memory checker at scope exit.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+
+        let image = try XCTUnwrap(WhiteboardView.image(from: pasteboard))
+
+        XCTAssertEqual(image.width, 20)
+        XCTAssertEqual(image.height, 10)
+    }
+
+    /// A clipboard with nothing to paste pastes nothing.
+    func testAPasteboardWithNoImageCarriesNothing() {
+        // The repo's own idiom: the general pasteboard, cleared first. A
+        // unique-named one crashed XCTest's memory checker at scope exit.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("just text", forType: .string)
+
+        XCTAssertNil(WhiteboardView.image(from: pasteboard))
+    }
+
+    /// The drop and ⌘V roads end where a history pick ends: the current page's
+    /// image layer.
+    func testPastingFromAPasteboardPutsTheImageOnThePage() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no display: the window-backed board paths cannot run")
+        let board = WhiteboardPages()
+        let view = WhiteboardView(
+            frame: CGRect(x: 0, y: 0, width: 320, height: 240),
+            state: EditorState(),
+            board: board,
+            onEscape: {}
+        )
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.contentView = view
+        window.showForTest()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertNil(board.currentPage.image, "precondition: a fresh page has no image layer")
+
+        // The repo's own idiom: the general pasteboard, cleared first. A
+        // unique-named one crashed XCTest's memory checker at scope exit.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage(width: 12, height: 8)).representation(using: .png, properties: [:]))
+        pasteboard.setData(png, forType: .png)
+
+        XCTAssertTrue(view.pasteFrom(pasteboard), "the paste landed")
+        XCTAssertNotNil(board.currentPage.image, "the page holds the capture as its image layer")
+    }
+
+    /// Nothing to paste, nothing changes: no layer, and the board does not
+    /// claim the paste.
+    func testAnEmptyPasteboardLeavesThePageAlone() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no display: the window-backed board paths cannot run")
+        let board = WhiteboardPages()
+        let view = WhiteboardView(
+            frame: CGRect(x: 0, y: 0, width: 320, height: 240),
+            state: EditorState(),
+            board: board,
+            onEscape: {}
+        )
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.contentView = view
+        window.showForTest()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        // The repo's own idiom: the general pasteboard, cleared first. A
+        // unique-named one crashed XCTest's memory checker at scope exit.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+
+        XCTAssertFalse(view.pasteFrom(pasteboard))
+        XCTAssertNil(board.currentPage.image)
+    }
+}
