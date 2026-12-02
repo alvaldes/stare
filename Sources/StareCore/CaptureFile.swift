@@ -141,16 +141,20 @@ public final class CaptureFileDragSource {
     /// - Parameter folder: where the drag's file is written. Production takes
     ///   the shared scratch folder; a test points it at a folder of its own, so
     ///   a run never depends on what another run left behind.
+    /// - Parameter encoding: the app's own PNG encoder. Production takes
+    ///   `CaptureFile.data(for:format:)`; a test swaps it for one that returns
+    ///   nothing, which is the only way to reach the TIFF fallback on purpose.
     /// - Parameter log: told why a payload is short of its file, so a drag that
     ///   degrades is diagnosable instead of silent.
     public func pasteboardItem(
         now: Date = Date(),
         calendar: Calendar = .current,
         folder: URL = dragFolder,
+        encoding: (CGImage) -> Data? = { CaptureFile.data(for: $0, format: .png) },
         log: (String) -> Void = { _ in }
     ) -> NSPasteboardItem {
         let item = NSPasteboardItem()
-        let png = CaptureFile.data(for: image, format: .png)
+        let png = encoding(image)
         if let png {
             item.setData(png, forType: .png)
         } else if let tiff = Self.tiffData(for: image) {
@@ -218,7 +222,10 @@ public final class CaptureFileDragSource {
         folder: URL = dragFolder,
         log: (String) -> Void = { _ in }
     ) -> URL? {
-        guard let data else { return nil }
+        guard let data else {
+            log("drag file: the capture has no PNG bytes to write")
+            return nil
+        }
         let manager = FileManager.default
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -282,9 +289,15 @@ public final class CaptureFileDragSource {
             return
         }
         for entry in entries {
-            let written = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?
-                .contentModificationDate
-            guard let written, now.timeIntervalSince(written) > dragFileLifetime else { continue }
+            let written: Date
+            do {
+                written = try entry.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate ?? .distantPast
+            } catch {
+                log("drag file: \(entry.lastPathComponent) has no readable date and stays: \(error)")
+                continue
+            }
+            guard now.timeIntervalSince(written) > dragFileLifetime else { continue }
             do {
                 try manager.removeItem(at: entry)
             } catch {
@@ -293,10 +306,20 @@ public final class CaptureFileDragSource {
         }
     }
 
-    /// Removes every drag file, whatever its age. Called when the app quits: a
-    /// capture then has no drop left to land in, and the scratch folder must not
-    /// keep somebody's screen on disk.
-    public static func removeAllDragFiles(folder: URL = dragFolder, log: (String) -> Void = { _ in }) {
+    /// How long a drag file survives the app quitting: a drop made moments
+    /// before the quit can still be submitted (a web form reads its file at
+    /// submit), and a second instance quitting must not sweep the first one's
+    /// pending drag. Older files go with the app.
+    public static let quitGrace: TimeInterval = 5 * 60
+
+    /// Removes the drag files older than `olderThan` — the app quitting is when
+    /// a capture stops being droppable, so this bounds what a quit leaves on
+    /// disk without taking a file a receiver is still holding.
+    public static func removeAllDragFiles(
+        olderThan: TimeInterval = quitGrace,
+        folder: URL = dragFolder,
+        log: (String) -> Void = { _ in }
+    ) {
         let manager = FileManager.default
         let entries: [URL]
         do {
@@ -307,7 +330,11 @@ public final class CaptureFileDragSource {
             log("drag file: the scratch folder could not be read at quit: \(error)")
             return
         }
+        let now = Date()
         for entry in entries {
+            let written = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            guard now.timeIntervalSince(written) > olderThan else { continue }
             do {
                 try manager.removeItem(at: entry)
             } catch {

@@ -414,9 +414,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Cheap and lossless against the in-memory session by contract.
     func applicationWillTerminate(_ notification: Notification) {
         overlay.saveSession()
-        // A dragged capture only lives on disk while a drop can take it: with
-        // the app gone nothing can, so the scratch folder goes with it.
-        CaptureFileDragSource.removeAllDragFiles(log: { Diag.log($0) })
+        // A dragged capture only lives on disk while a drop can take it, so the
+        // quit sweeps what no drop can still be holding: files older than the
+        // grace go, a drop made moments ago stays readable for the receiver.
+        CaptureFileDragSource.removeAllDragFiles(
+            olderThan: CaptureFileDragSource.quitGrace,
+            log: { Diag.log($0) }
+        )
     }
 
     /// Marks the guide as seen, once. Idempotent, so reopening it from Settings

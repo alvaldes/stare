@@ -134,6 +134,85 @@ final class CaptureDragPayloadTests: XCTestCase {
         )
     }
 
+    /// The last name in the tail is still a candidate: ninety-eight taken, the
+    /// drag writes the ninety-ninth instead of giving up a name early.
+    func testNinetyEightTakenPicksTheLastCandidate() throws {
+        let now = at(8, 0, 0)
+        let name = CaptureFileDragSource.dragFileName(at: now)
+        let stem = (name as NSString).deletingPathExtension
+        for attempt in 1...98 {
+            let candidate = attempt == 1 ? name : "\(stem)-\(attempt).png"
+            try Data([UInt8(attempt % 251)]).write(to: folder.appendingPathComponent(candidate))
+        }
+
+        let url = try XCTUnwrap(CaptureFileDragSource.dragFile(Data([9]), now: now, folder: folder))
+
+        XCTAssertEqual(url.lastPathComponent, "\(stem)-99.png", "the last free name is used")
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), Data([1]))
+    }
+
+    /// A write the file system refuses is reported through the injected log
+    /// instead of vanishing into a nil.
+    func testARefusedWriteIsLogged() throws {
+        let readOnly = folder.appendingPathComponent("read-only", isDirectory: true)
+        try FileManager.default.createDirectory(at: readOnly, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly.path) }
+
+        var logged: [String] = []
+        let written = CaptureFileDragSource.dragFile(
+            Data([1]),
+            now: Date(),
+            folder: readOnly,
+            log: { logged.append($0) }
+        )
+
+        XCTAssertNil(written, "a write the folder refuses leaves no file")
+        XCTAssertTrue(
+            logged.contains { $0.contains("could not be written") },
+            "the refusal is logged: \(logged)"
+        )
+    }
+
+    /// A PNG encoder that returns nothing still leaves a drop an image receiver
+    /// takes: the item carries TIFF, and says why it has no file.
+    func testAPNGEncodeFailureStillCarriesTIFF() throws {
+        var logged: [String] = []
+        let payload = CaptureFileDragSource(image: image(40, 30)).pasteboardItem(
+            now: Date(),
+            folder: folder,
+            encoding: { _ in nil },
+            log: { logged.append($0) }
+        )
+
+        XCTAssertNotNil(payload.data(forType: .tiff), "the fallback carries the capture as TIFF")
+        XCTAssertNil(payload.data(forType: .png))
+        XCTAssertNil(payload.string(forType: .fileURL), "no PNG means no file: the file is a PNG")
+        XCTAssertTrue(
+            logged.contains { $0.contains("PNG encode failed") },
+            "the fallback says why it happened: \(logged)"
+        )
+    }
+
+    /// Quitting keeps a drop made moments ago readable for its receiver and
+    /// sweeps only what no drop can still be holding.
+    func testTheQuitSweepKeepsADropYoungerThanTheGrace() throws {
+        let manager = FileManager.default
+        let young = folder.appendingPathComponent("Stare-probe-young.png")
+        let old = folder.appendingPathComponent("Stare-probe-quit-old.png")
+        try Data([1]).write(to: young)
+        try Data([2]).write(to: old)
+        try manager.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-2 * CaptureFileDragSource.quitGrace)],
+            ofItemAtPath: old.path
+        )
+
+        CaptureFileDragSource.removeAllDragFiles(folder: folder)
+
+        XCTAssertTrue(manager.fileExists(atPath: young.path), "a drop from a moment ago survives the quit")
+        XCTAssertFalse(manager.fileExists(atPath: old.path), "a file no drop is holding goes with the app")
+    }
+
     /// The scratch folder keeps what a drop may still read and drops only what
     /// is older than the lifetime.
     func testOnlyFilesOlderThanTheLifetimeArePruned() throws {

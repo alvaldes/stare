@@ -1366,6 +1366,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), expected, "the row's dragged file is its own capture")
         XCTAssertEqual(url.pathExtension, "png")
         XCTAssertTrue(url.lastPathComponent.hasPrefix("Stare-"))
+        DragPayloadTestSupport.removeFile(of: payload)
     }
 
     /// A drag off a row is NOT the click that picks: the drag cancels the

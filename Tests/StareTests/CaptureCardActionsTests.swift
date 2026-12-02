@@ -595,6 +595,7 @@ final class CaptureCardActionsTests: XCTestCase {
             dragged.lastPathComponent.hasPrefix("Stare-"),
             "the dragged file names itself like the app's captures"
         )
+        DragPayloadTestSupport.removeFile(of: payload)
     }
 
 
