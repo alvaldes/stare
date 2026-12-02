@@ -477,6 +477,20 @@ struct ToolbarView: View {
     /// as every surface outside the organiser needs.
     var organiser: ToolbarOrganiserHooks? = nil
 
+    /// S9/S6: the shape tools' style menus. When on, the Rectangle, Ellipse
+    /// and Arrow cells each carry a small chevron INSIDE their own cell's
+    /// bottom-right corner — the cell stays 28×26, so the bar never gets
+    /// wider — and a click on the chevron or a right click on the cell opens
+    /// the style menu, the way the Save split's chevron and the spotlight's
+    /// context menu already work. “Outline”/“Filled” (the ONE shared
+    /// `state.shapesFilled` the key `9` toggles) and “Open head”/“Filled
+    /// head” (`state.arrowHeadStyle`); picking an option also arms that tool.
+    /// The default is OFF — the drawing overlay's and the whiteboard's bar is
+    /// byte-for-byte what it always was (S9): no chevron, no menu, no icon
+    /// change. The capture editor's chrome is the one surface that opts in
+    /// (`EditorChrome.chromeToolbar`).
+    var shapeStyleMenus: Bool = false
+
     /// How the `⁞` shows what it hides (T6): the real bar asks the controller
     /// for the extras panel, which opens beside the bar; the Settings preview
     /// expands inside the pill instead, because a preview has no second window
@@ -878,6 +892,12 @@ struct ToolbarView: View {
             if tool == .spotlight {
                 SpotlightToolButton(state: state, marked: marked, pick: pick)
                     .frame(width: 28, height: 26)
+            } else if shapeStyleMenus, Self.styleMenuTitles(for: tool) != nil {
+                // S9/S6: the opted-in bar draws the shape tools' style cells —
+                // the chevron and the menu live inside the same 28×26
+                // footprint every tool cell keeps, so the row never widens.
+                ShapeStyleToolButton(state: state, tool: tool, marked: marked, pick: pick)
+                    .frame(width: 28, height: 26)
             } else {
                 Button { if let pick { pick() } else { state.select(tool) } } label: {
                     Image(systemName: tool.symbolName)
@@ -894,6 +914,51 @@ struct ToolbarView: View {
             }
         }
     }
+
+    // MARK: - The shape tools' style cells (S9/S6)
+
+    /// The icon variant the bar draws for a shape tool under the style menus
+    /// (S6): nothing persists here — the answer is read off the live armed
+    /// state, so both shape icons draw filled when the ONE shared fill is on
+    /// and the arrow icon shows the chosen head. `nil` on every other tool:
+    /// those keep today's `tool.symbolName`. `Tool.symbolName` itself lives in
+    /// StareCore and stays untouched — the style variants are mapped here,
+    /// inside ToolbarView, so the default bar never consults them (S9).
+    static func styleGlyph(
+        for tool: Tool, shapesFilled: Bool, arrowHeadStyle: ArrowHeadStyle
+    ) -> StyleGlyph? {
+        switch tool {
+        case .rectangle: .symbol(shapesFilled ? "rectangle.fill" : "rectangle")
+        case .ellipse: .symbol(shapesFilled ? "circle.fill" : "circle")
+        case .arrow: .arrow(filledHead: arrowHeadStyle == .filled)
+        default: nil
+        }
+    }
+
+    /// The icon variant the style cells draw (S6). A `symbol` case is an SF
+    /// Symbol variant of the tool's shipped symbol; the arrow draws its own
+    /// shaft and head because the symbol set has no filled-head variant of
+    /// the shipped `arrow.up.right`.
+    enum StyleGlyph: Equatable {
+        case symbol(String)
+        case arrow(filledHead: Bool)
+    }
+
+    /// The exact titles a shape tool's style menu offers (S6), as data so
+    /// the tests pin the words verbatim. `nil` on every other tool: no style
+    /// menu exists there, and the default bar never draws one (S9).
+    static func styleMenuTitles(for tool: Tool) -> [String]? {
+        switch tool {
+        case .rectangle, .ellipse: [Self.outlineTitle, Self.filledTitle]
+        case .arrow: [Self.openHeadTitle, Self.filledHeadTitle]
+        default: nil
+        }
+    }
+
+    static let outlineTitle = "Outline"
+    static let filledTitle = "Filled"
+    static let openHeadTitle = "Open head"
+    static let filledHeadTitle = "Filled head"
 
     /// The `⁞` (S1/S6): three dots along the bar's axis while nothing hidden
     /// is active, and the active tool's own symbol when that tool lives behind
@@ -1324,6 +1389,291 @@ final class SpotlightToolButtonView: NSView {
     /// The label host refuses every event, so the presses and the right-click
     /// land here — the menu on the button itself.
     private final class LabelHost: NSHostingView<SpotlightToolButtonLabel> {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+// MARK: - The shape tools' style cells (S9/S6)
+
+/// The opted-in shape tool cell (S6): an AppKit-backed press surface exactly
+/// on the spotlight's precedent — a plain click arms the tool like every
+/// other tool's button, and TWO routes open the style menu: a click on the
+/// small chevron inside the cell's bottom-right corner, or a right click
+/// anywhere on the cell. The cell keeps the tool cell's own 28×26 footprint,
+/// so the bar never gets wider for it.
+private struct ShapeStyleToolButton: NSViewRepresentable {
+    @ObservedObject var state: EditorState
+    var tool: Tool
+    var marked: Bool
+    /// The extra route some slots add (the overflow closes itself after a
+    /// pick); nil on the palette's own body.
+    var pick: (() -> Void)?
+
+    func makeNSView(context: Context) -> ShapeStyleToolButtonView {
+        ShapeStyleToolButtonView(state: state, tool: tool, marked: marked, pick: pick)
+    }
+
+    func updateNSView(_ view: ShapeStyleToolButtonView, context: Context) {
+        view.refresh(state: state, tool: tool, marked: marked, pick: pick)
+    }
+}
+
+/// The label the shape cell draws: the style variant the state names on the
+/// very cell every tool button is — the marked/unmarked plate — plus the
+/// little chevron tucked into the bottom-right corner. The chevron is the
+/// cell's own affordance, never a second control beside it.
+private struct ShapeStyleToolButtonLabel: View {
+    let marked: Bool
+    let glyph: ToolbarView.StyleGlyph
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            glyphView
+            Image(systemName: "chevron.down")
+                .font(.system(size: 5.5, weight: .semibold))
+                .foregroundStyle(Color(marked ? .white : .secondaryLabelColor))
+                .padding(.bottom, 2)
+                .padding(.trailing, 2.5)
+        }
+        .frame(width: 28, height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(marked ? Color.accentColor.opacity(0.55) : Color.clear)
+        )
+    }
+
+    @ViewBuilder private var glyphView: some View {
+        switch glyph {
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color(marked ? .white : .secondaryLabelColor))
+                .frame(width: 28, height: 26)
+        case .arrow(let filledHead):
+            ToolbarArrowGlyph(filledHead: filledHead, marked: marked)
+                .frame(width: 28, height: 26)
+        }
+    }
+}
+
+/// The arrow's own glyph (S6): the shipped `arrow.up.right` for the open
+/// head, and for the filled head the same shaft with the solid triangle
+/// spanning the two barbs the mark's renderer inks (`Stroke.arrowHead ==
+/// .filled`). The symbol set offers no filled-head variant of a plain arrow,
+/// so the icon draws its own — in the cell's own colour right path, over a
+/// top-left-origin 18×18 box like every SwiftUI path.
+private struct ToolbarArrowGlyph: View {
+    let filledHead: Bool
+    let marked: Bool
+
+    /// The cell colour the label resolves the plate from.
+    private var color: Color { Color(marked ? .white : .secondaryLabelColor) }
+
+    /// The shaft, draw from the bottom-left to just under the tip.
+    private var shaft: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 3, y: 15.5))
+            path.addLine(to: CGPoint(x: 15, y: 3.5))
+        }
+    }
+
+    /// The head: two barbs from the tip — one straight down, one straight
+    /// left — drawn as the barb pair when open, as the solid triangle
+    /// spanning them when filled (S6: the icon shows the chosen head).
+    private var barbs: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 16.5, y: 1.5))
+            path.addLine(to: CGPoint(x: 16.5, y: 8.5))
+            path.move(to: CGPoint(x: 16.5, y: 1.5))
+            path.addLine(to: CGPoint(x: 9.5, y: 1.5))
+        }
+    }
+
+    /// The same triangle the barbs span, as one filled face.
+    private var filledHeadPath: Path {
+        Path { path in
+            path.move(to: CGPoint(x: 16.5, y: 1.5))
+            path.addLine(to: CGPoint(x: 9.5, y: 1.5))
+            path.addLine(to: CGPoint(x: 16.5, y: 8.5))
+            path.closeSubpath()
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            shaft.stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            if filledHead {
+                filledHeadPath.fill(color)
+            } else {
+                barbs.stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .frame(width: 18, height: 18)
+        .offset(x: 5, y: 4)
+    }
+}
+
+/// The press surface: 28×26 like every tool cell, hosting the SwiftUI label
+/// with hit-testing off (the label never swallows a click; this view owns
+/// the presses and the context menu). The chevron's own hotspot is the
+/// bottom-right corner of the cell.
+final class ShapeStyleToolButtonView: NSView {
+    private var state: EditorState
+    private(set) var tool: Tool
+    private var marked: Bool
+    private var pick: (() -> Void)?
+    private var host: LabelHost?
+    private var rendered: (marked: Bool, glyph: ToolbarView.StyleGlyph)?
+
+    /// The hotspot a plain click opens the style menu from: the cell's own
+    /// bottom-right corner, where the chevron draws (the view is unflipped,
+    /// so the visual bottom edge is y = 0 here).
+    static let chevronHotspot = CGRect(x: 15, y: 0, width: 13, height: 10)
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("ShapeStyleToolButtonView is created in code only")
+    }
+
+    init(state: EditorState, tool: Tool, marked: Bool, pick: (() -> Void)?) {
+        self.state = state
+        self.tool = tool
+        self.marked = marked
+        self.pick = pick
+        super.init(frame: CGRect(x: 0, y: 0, width: 28, height: 26))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(accessibilityText)
+        refreshLabel(marked: marked)
+    }
+
+    override var intrinsicContentSize: NSSize {
+        // The chevron lives INSIDE the cell (S6): the neighbours' own
+        // footprint, never a wider one — the bar must not get wider.
+        NSSize(width: 28, height: 26)
+    }
+
+    func refresh(state: EditorState, tool: Tool, marked: Bool, pick: (() -> Void)?) {
+        self.state = state
+        self.tool = tool
+        self.pick = pick
+        refreshLabel(marked: marked)
+    }
+
+    private func refreshLabel(marked: Bool) {
+        let glyph = ToolbarView.styleGlyph(
+            for: tool, shapesFilled: state.shapesFilled, arrowHeadStyle: state.arrowHeadStyle)
+            ?? .symbol(tool.symbolName)
+        if let current = rendered, current == (marked, glyph) { return }
+        rendered = (marked, glyph)
+        let host = self.host ?? LabelHost(
+            rootView: ShapeStyleToolButtonLabel(marked: marked, glyph: glyph))
+        host.frame = bounds
+        host.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin, .width, .height]
+        host.rootView = ShapeStyleToolButtonLabel(marked: marked, glyph: glyph)
+        if self.host == nil {
+            self.host = host
+            addSubview(host)
+        }
+        // S9's shape discipline still applies to the opted-in surface's own
+        // voice: the tooltip names the tool and its key, as the plain cells
+        // always did.
+        toolTip = "\(tool.displayName) (\(state.toolShortcuts[tool]))"
+        setAccessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        "\(tool.displayName) (\(state.toolShortcuts[tool])) · chevron or right-click shows the styles"
+    }
+
+    override func layout() {
+        super.layout()
+        subviews.first?.frame = bounds
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if Self.chevronHotspot.contains(point) {
+            // The chevron's own click: the style menu, built fresh per
+            // invocation so the checkmark is the armed truth at the moment
+            // the user opens it — the spotlight's rule.
+            shapeStyleMenu().popUp(
+                positioning: nil,
+                at: NSPoint(x: bounds.maxX - 12, y: bounds.minY),
+                in: self)
+            return
+        }
+        // The rest of the cell is the plain tool click, exactly as every
+        // tool's button arms.
+        state.select(tool)
+        pick?()
+    }
+
+    /// S6: the right-click route, the standard mechanism every
+    /// context-menu-bearing control on the bar already answers to — the same
+    /// menu the chevron's click opens.
+    override func menu(for event: NSEvent?) -> NSMenu? {
+        shapeStyleMenu()
+    }
+
+    /// The style menu: exactly `ToolbarView.styleMenuTitles(for:)`'s items,
+    /// the armed one checked, each item arming its choice on the state.
+    func shapeStyleMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let titles = ToolbarView.styleMenuTitles(for: tool) ?? []
+        let armed: Int
+        switch tool {
+        case .rectangle, .ellipse: armed = state.shapesFilled ? 1 : 0
+        case .arrow: armed = state.arrowHeadStyle == .filled ? 1 : 0
+        default: armed = 0
+        }
+        for (index, title) in titles.enumerated() {
+            let item = NSMenuItem(
+                title: title, action: #selector(chooseMenuItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = index
+            item.state = index == armed ? NSControl.StateValue.on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// The menu's route: one item, one choice — the title names the state
+    /// change, and picking also arms the tool (S6), the same arm a plain
+    /// click on the cell performs.
+    @objc private func chooseMenuItem(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int,
+            let title = ToolbarView.styleMenuTitles(for: tool).flatMap({ titles -> String? in
+                titles.indices.contains(index) ? titles[index] : nil
+            })
+        else { return }
+        apply(title)
+        redrawFromState()
+    }
+
+    private func apply(_ title: String) {
+        switch tool {
+        case .rectangle, .ellipse:
+            state.shapesFilled = title == ToolbarView.filledTitle
+        case .arrow:
+            state.arrowHeadStyle = title == ToolbarView.filledHeadTitle ? .filled : .open
+        default: break
+        }
+        state.select(tool)
+    }
+
+    /// The pick changed the state the label reads: SwiftUI's own
+    /// reconciliation (`updateNSView`) redraws from the live state; the menu
+    /// route is not always inside one, so this nudges the same label
+    /// directly — the same cache check keeps it a no-op when unchanged.
+    private func redrawFromState() {
+        refreshLabel(marked: marked)
+    }
+
+    /// The label host refuses every event, so the presses and the right-click
+    /// land here — the menu on the button itself.
+    private final class LabelHost: NSHostingView<ShapeStyleToolButtonLabel> {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }

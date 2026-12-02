@@ -964,7 +964,12 @@ struct EditorChrome: View {
             // The editor draws over a static captured image: tools that need a
             // live session are not offered here (advisory B). The select tool
             // belongs (S4) — it mints no mark over a still image.
-            toolGroups: Tool.captureEditorGroups
+            toolGroups: Tool.captureEditorGroups,
+            // S9/S6: the capture editor opts into the shape tools' style menus
+            // (Rectangle/Ellipse fill, Arrow head) — the ONE surface that does;
+            // the drawing overlay's and the whiteboard's bars keep the shipped
+            // chevron-free cells by the default.
+            shapeStyleMenus: true
         )
     }
 
@@ -2796,8 +2801,14 @@ final class CaptureEditorCanvas: NSView {
         // S2/S3: the spotlight's armed shape rides the state the way
         // `arrowHeadStyle` does, so an editor-drawn spotlight is the shape the
         // user cycled to.
+        // S6: the shape and arrow styles are armed state like the spotlight's
+        // shape — the same `shapesFilled` the key `9` toggles and the same
+        // `arrowHeadStyle` `0` cycles pass into the minted mark, exactly as
+        // the overlay's own minting site stamps them.
         let stroke = session.begin(
             at: point, tool: state.tool, ink: state.ink,
+            fill: state.shapesFilled,
+            arrowHead: state.arrowHeadStyle,
             redactionStyle: state.redactionStyle,
             spotlightShape: state.spotlightShape)
         spaces[stroke.id] = drawingSpace
@@ -3524,6 +3535,21 @@ final class CaptureEditorCanvas: NSView {
             state.ink = ink
             return true
         case .none:
+            // S6: the style keys the router leaves free, after it — a rebound
+            // tool entry keeps winning over a plain digit, exactly the
+            // overlay's rule. `9` toggles whether the next shape is filled;
+            // `0` cycles the next arrow's head. Style of the coming mark,
+            // never persisted, armed from anywhere the way the ink digits are.
+            if character == "9" {
+                state.shapesFilled.toggle()
+                Diag.log("editor shapes filled \(state.shapesFilled)")
+                return true
+            }
+            if character == "0" {
+                state.arrowHeadStyle = state.arrowHeadStyle.next
+                Diag.log("editor arrow head \(state.arrowHeadStyle.rawValue)")
+                return true
+            }
             return false
         }
     }

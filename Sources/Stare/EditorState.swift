@@ -90,15 +90,19 @@ final class EditorState: ObservableObject {
     }
     /// S15 slice A: whether the next rectangle or ellipse is drawn filled, and
     /// the head the next arrow carries — the style keys of the drawing
-    /// session (`9` toggles the fill, `0` cycles the head, overlay only).
+    /// session (`9` toggles the fill, `0` cycles the head).
     /// Deliberately NOT wired into the preferences mirror plumbing: nothing
-    /// persists them, nothing in Settings references them, and surfaces that
-    /// have not adopted the keys keep the outline/open default — the capture
-    /// editor draws its shapes through its own `session.begin` calls and
-    /// stays outline-only for now (gap on record, a later unit adopts it).
+    /// persists them, nothing in Settings references them. The capture editor
+    /// now adopts the same armed state (S6): its bar opts into the style
+    /// menus (`ToolbarView.shapeStyleMenus`), its canvas routes `9`/`0`
+    /// exactly as the overlay does, and its `session.begin` call stamps the
+    /// armed fill and head into the minted mark. A detached state (the
+    /// capture editor, the selftest harness) keeps the outline/open default
+    /// in memory only.
     @Published var shapesFilled: Bool = false
     /// S15 slice A: the arrowhead style the next arrow is drawn with (see
     /// `shapesFilled` for why this stays out of the persistence plumbing).
+    /// The capture editor adopts it too, armed state like the fill (S6).
     @Published var arrowHeadStyle: ArrowHeadStyle = .open
     /// S2/S3 with S4's revision: the shape the next spotlight draws. One tool
     /// — the spotlight keeps its one button — and the shape is picked from a
