@@ -427,6 +427,15 @@ struct ToolbarSlotDropDelegate: DropDelegate {
 }
 
 struct ToolbarView: View {
+    /// S5: the ONE tooltip the tool cells build — the tool's name plus the
+    /// user's key, read off the live map the router resolves against, so a
+    /// rebound Arrow reads "Arrow (W)" and the shipped map keeps the
+    /// familiar "Arrow (A)". Static so a test can pin the wording without
+    /// building the chrome.
+    static func toolTooltip(for tool: Tool, shortcuts: ToolShortcutMap) -> String {
+        "\(tool.displayName) (\(shortcuts[tool]))"
+    }
+
     @ObservedObject var state: EditorState
     let onUndo: () -> Void
     let onRedo: () -> Void
@@ -910,7 +919,7 @@ struct ToolbarView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help(Text(verbatim: "\(tool.displayName) (\(state.toolShortcuts[tool]))"))
+                .help(Text(verbatim: ToolbarView.toolTooltip(for: tool, shortcuts: state.toolShortcuts)))
             }
         }
     }
@@ -1346,7 +1355,7 @@ final class SpotlightToolButtonView: NSView {
     }
 
     private func accessText(prefix: String) -> String {
-        "\(Tool.spotlight.displayName) (\(state.toolShortcuts[.spotlight])) · \(prefix)"
+        "\(ToolbarView.toolTooltip(for: .spotlight, shortcuts: state.toolShortcuts)) · \(prefix)"
     }
 
     private var accessibilityText: String {
@@ -1578,12 +1587,12 @@ final class ShapeStyleToolButtonView: NSView {
         // S9's shape discipline still applies to the opted-in surface's own
         // voice: the tooltip names the tool and its key, as the plain cells
         // always did.
-        toolTip = "\(tool.displayName) (\(state.toolShortcuts[tool]))"
+        toolTip = ToolbarView.toolTooltip(for: tool, shortcuts: state.toolShortcuts)
         setAccessibilityLabel(accessibilityText)
     }
 
     private var accessibilityText: String {
-        "\(tool.displayName) (\(state.toolShortcuts[tool])) · chevron or right-click shows the styles"
+        "\(ToolbarView.toolTooltip(for: tool, shortcuts: state.toolShortcuts)) · chevron or right-click shows the styles"
     }
 
     override func layout() {

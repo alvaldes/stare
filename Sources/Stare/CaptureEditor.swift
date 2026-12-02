@@ -160,7 +160,8 @@ final class CaptureEditorController {
         image: CGImage, capture: CapturePreference = .standard, redactionStyle: RedactionStyle = .blur,
         app: String? = nil, displayName: String? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
-        persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil
+        persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
+        toolShortcuts: ToolShortcutMap = .standard
     ) {
         let window = CaptureEditorWindow(
             image: image,
@@ -172,6 +173,7 @@ final class CaptureEditorController {
             saveTarget: saveTarget,
             rewriteHistoryEntry: rewriteHistoryEntry,
             persistPresets: persistPresets,
+            toolShortcuts: toolShortcuts,
         ) { [weak self] closing in
             self?.editorWindowDidClose(closing)
         }
@@ -209,13 +211,20 @@ final class CaptureEditorWindow: NSWindow {
         saveTarget: CaptureEditorSaveTarget = .capture,
         rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
         persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
+        // S5: the tool-shortcut map the editor resolves its keys against —
+        // the overlay hands its own live map in, so the editor routes the
+        // keys the user edited in Settings while never seeing the
+        // preferences model itself. Detached callers keep the shipped
+        // `.standard` map, exactly the T8/S6 contract.
+        toolShortcuts: ToolShortcutMap = .standard,
         onClose: @escaping (CaptureEditorWindow) -> Void
     ) {
         let content = CaptureEditorContent(
             image: image, capture: capture, redactionStyle: redactionStyle,
             app: app, displayName: displayName,
             saveTarget: saveTarget, rewriteHistoryEntry: rewriteHistoryEntry,
-            persistBackdropPresets: persistPresets)
+            persistBackdropPresets: persistPresets,
+            toolShortcuts: toolShortcuts)
         content.onDeliver = onDeliver
         super.init(
             contentRect: CGRect(origin: .zero, size: content.preferredSize),
@@ -521,7 +530,8 @@ final class CaptureEditorContent: NSView {
         app: String? = nil, displayName: String? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
         rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
-        persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)? = nil
+        persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
+        toolShortcuts: ToolShortcutMap = .standard
     ) {
         self.capture = capture
         self.persistBackdropPresets = persistBackdropPresets
@@ -532,6 +542,12 @@ final class CaptureEditorContent: NSView {
         // closure, not the model, so the state's mirror plumbing never
         // persists a tool or an ink pick.
         let seeded = EditorState()
+        // S5: the tool keys resolve against the map the user edited in
+        // Settings — the overlay hands its own live map over at the
+        // handoff. Seeding here, before the chrome builds, means the bar's
+        // tooltips read the same map the canvas routes against. The state
+        // stays detached: seeding is in-memory only, no pick persists.
+        seeded.toolShortcuts = toolShortcuts
         seeded.seedBackdrop(from: capture)
         seeded.backdropPersist = persistBackdropPresets
         state = seeded
@@ -3504,28 +3520,17 @@ final class CaptureEditorCanvas: NSView {
     /// take the keyboard. Only tools the editor offers resolve here: V and T
     /// must not arm a cursor or a text field this surface cannot serve, and
     /// a ⌘-carrying press is never a tool key (⌘V is paste, ⌘Z undo). The
-    /// state is detached from the app's preferences (T8/S6), so it routes
-    /// over its own in-memory map — the shipped standard one.
+    /// state is detached from the app's preferences (T8/S6), and since S5
+    /// it routes over the map the overlay handed in — the user's edited
+    /// map, not the shipped standard one.
     func resolvesArmedKey(_ character: Character) -> Bool {
         guard let state else { return false }
-        // R23: `G` opens and closes the background panel, resolved BEFORE the
-        // router: the panel toggle is not a drawing instrument, so it is not
-        // a `Tool` — a tool case would have to declare a cursor, a symbol,
-        // palette groups and persistence for what only opens a popover, and
-        // the router's arms replace the drawn mark, which a toggle must not
-        // do. The editor's own route is the smallest honest wiring: one case
-        // here, and the state it toggles is the same one the toolbar pill
-        // drives and the popover binds.
-        if character == "G" || character == "g" {
-            // A field editor that owns the key keeps it (the canvas's ⌘V
-            // rule): with a text field focused the press belongs to the field,
-            // so the panel stays shut and the letter lands where the human is
-            // typing. Scoped to this branch on purpose — the tool keys' route
-            // below is not ours to narrow here.
-            guard !(window?.firstResponder is NSTextView) else { return false }
-            state.showsBackgroundPanel.toggle()
-            return true
-        }
+        // S5: the router answers FIRST, against the map the user edited —
+        // never the shipped standard one (T8/S6 kept the state's own map;
+        // this keyed it with the overlay's live map). The overlay's rule: a
+        // rebound tool entry keeps winning over a plain digit, and now over
+        // the editor's own keys too. `G` (the background panel) and the
+        // style digits (`9`/`0`) only run when the router declined the key.
         switch state.shortcutRouter.resolve(character, allowedTools: Tool.captureEditorTools) {
         case .tool(let tool):
             state.tool = tool
@@ -3535,23 +3540,44 @@ final class CaptureEditorCanvas: NSView {
             state.ink = ink
             return true
         case .none:
-            // S6: the style keys the router leaves free, after it — a rebound
-            // tool entry keeps winning over a plain digit, exactly the
-            // overlay's rule. `9` toggles whether the next shape is filled;
-            // `0` cycles the next arrow's head. Style of the coming mark,
-            // never persisted, armed from anywhere the way the ink digits are.
-            if character == "9" {
-                state.shapesFilled.toggle()
-                Diag.log("editor shapes filled \(state.shapesFilled)")
-                return true
-            }
-            if character == "0" {
-                state.arrowHeadStyle = state.arrowHeadStyle.next
-                Diag.log("editor arrow head \(state.arrowHeadStyle.rawValue)")
-                return true
-            }
-            return false
+            break
         }
+        // R23: `G` opens and closes the background panel, resolved only
+        // after the router declined: a tool rebound onto the key keeps
+        // winning, exactly the overlay's rule. The panel toggle is not a
+        // drawing instrument, so it is not a `Tool` — a tool case would
+        // have to declare a cursor, a symbol, palette groups and
+        // persistence for what only opens a popover, and the router's arms
+        // replace the drawn mark, which a toggle must not do. The editor's
+        // own route is the smallest honest wiring: one case here, and the
+        // state it toggles is the same one the toolbar pill drives and the
+        // popover binds.
+        if character == "G" || character == "g" {
+            // A field editor that owns the key keeps it (the canvas's ⌘V
+            // rule): with a text field focused the press belongs to the field,
+            // so the panel stays shut and the letter lands where the human is
+            // typing. Scoped to this branch on purpose — the tool keys' route
+            // above is not ours to narrow here.
+            guard !(window?.firstResponder is NSTextView) else { return false }
+            state.showsBackgroundPanel.toggle()
+            return true
+        }
+        // S6: the style keys the router leaves free — the same order the
+        // overlay keeps (its keyDown: router first, then `9`/`0`). `9`
+        // toggles whether the next shape is filled; `0` cycles the next
+        // arrow's head. Style of the coming mark, never persisted, armed
+        // from anywhere the way the ink digits are.
+        if character == "9" {
+            state.shapesFilled.toggle()
+            Diag.log("editor shapes filled \(state.shapesFilled)")
+            return true
+        }
+        if character == "0" {
+            state.arrowHeadStyle = state.arrowHeadStyle.next
+            Diag.log("editor arrow head \(state.arrowHeadStyle.rawValue)")
+            return true
+        }
+        return false
     }
 
     /// The window-facing key route (S4): one character, no ⌘ modifier, and
