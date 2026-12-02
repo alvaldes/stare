@@ -1,6 +1,6 @@
 # Stare — pulido del editor de capturas (E9–E11): accesibilidad, costo del fondo y layout de la ventana
 
-Objetivo: implementar el diseño del mockup https://claude.ai/artifact/H34NpBj6MBuCSi1odgwSXQ (v3). **Estado: diseño aprobado (2026-12-01), listo para implementar. Registrado en `odd/backlog.md`.** Va **después** de `odd/tasks/editor-redesign.md` (E1–E8): S1 etiqueta controles que ese doc agrega (chevrons de estilo E6, control de zoom E7, Pin to screen E8).
+Objetivo: implementar el diseño del mockup https://claude.ai/artifact/H34NpBj6MBuCSi1odgwSXQ (v3). **Estado: en implementación desde 2026-12-02** en el worktree `../stare-worktrees/editor-polish`, rama `design/editor-polish` desde `main` (`18a6b1a`). Va **después** de `odd/tasks/editor-redesign.md` (E1–E8), ya integrado en `main`: S1 etiqueta controles que ese doc agrega (chevrons de estilo E6, control de zoom E7, Pin to screen E8).
 Rama sugerida: `design/editor-polish` en un worktree `../stare-worktrees/editor-polish` desde `main` con E1–E8 ya integrado. Estrategia de entrega: `ask-on-risk`. Runner: `swift build` + `swift test` en el worktree; `swift build -c release` al cerrar.
 
 ## Specs
@@ -37,7 +37,7 @@ S6. Nada más cambia: todo lo de `odd/tasks/editor-redesign.md`, el aspecto visu
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | pendiente | — |
+| T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | hecho | `8652373` |
 | T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | pendiente | — |
 | T3 | Reduce Motion en zoom, pan y paneles | S3, S6 | inline | pendiente | — |
 | T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | pendiente | — |
@@ -55,3 +55,16 @@ L2. D3 cerrada (2026-12-01): "2" → las marcas también son accesibles, no solo
 L3. D4 cerrada (2026-12-01): "1." → preview a tamaño de pantalla mientras se arrastra, condicionada a medir primero. S4 escrito.
 
 L4. "aprobado el canvas sigue" (2026-12-01). Diseño aprobado; entrada en `odd/backlog.md`. Siguiente paso del implementador: terminar `editor-redesign.md`, después crear la rama/worktree y arrancar por T1.
+
+L5. Arranque, decisión del owner (2026-12-02), textual: "en lo que el otro agente hace sus cosas con el modelo de excalidrow nosotros podemos empezar a trabajar en otra cosa del backlog en un worktree separado" — y de las tres entradas abiertas del backlog eligió **Editor polish E9–E11**. Hecho: worktree `../stare-worktrees/editor-polish`, rama `design/editor-polish` desde `main` (`18a6b1a`), implementación inline por tarea, empezando por T1. El worktree `board-z-order` (el orden de apilado, el modelo Excalidraw) es de otro agente: esta sesión no lo toca. Nota operativa medida: `Scripts/tests/serial-test.sh` toma el lock `/tmp/stare-swift-test.lock`, así que las suites de los dos worktrees se serializan — el `swift build` no.
+
+L6. T1 cerrado en `8652373`. RED observado: `swift build --build-tests` falló (exit 1) con `cannot find 'EditorAccessibility' in scope` en las nueve aserciones del test nuevo — la forma honesta de RED cuando el pedido es una superficie que no existe (el precedente de `backlog-v0.8.md` L12/L15). GREEN: `EditorAccessibilityLabelsTests`, 9 tests, 0 fallos. Suite completa **1952 tests, 0 fallos** (StareTests 897 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`; los nueve `failed` del log son ruido de sandbox de macOS (`sandbox_extension_consume`), no tests. Arreglo: una sola pieza de verdad para las dos cadenas — `Sources/Stare/EditorAccessibility.swift`, el idioma de `EditorBackgroundPanelSpec` y `StatusBarMenuSpec` — cableada en la barra, en el panel de fondo y en las acciones del editor. Detalle por control:
+
+- Herramientas: nombre legible (`Arrow`) y la tecla en el hint con el mapa del usuario (`Key W.` si la rebindeó), más "Has a style menu: Open head." cuando esa barra dibuja el chevron; el estado seleccionado va por trait, no por texto.
+- Colores: `Red colour` + `Key 1.`.
+- Acciones: `Background`/`Key G. Opens the background panel.`, `Copy`/`Command C. Copies the edited image.`, `Pin to screen`, `Save`; `Undo Arrow`/`Redo Clear All` con el nombre del paso (editor-redesign S3), `Clear all marks` y `Done`.
+- Las dos células AppKit que imprimían la tecla en el NOMBRE se partieron: el spotlight leía `Spotlight (D) · right-click shows the shape: Shadow` y el chevron `Arrow (A) · chevron or right-click shows the styles` como etiquetas; ahora son `Spotlight` y `Rectangle style`, con la clave y la cláusula en `setAccessibilityHelp`.
+- Panel de fondo: `Gradient 3 of 20` — singular del tipo y su lugar del total de la categoría (`fills.count`, no un número fijo ni el `rawValue`) — y `Show less` con el chevron como imagen, sin caret en el texto.
+- S6: los tooltips no se movieron (`toolTooltip`, `historyHelp` y los `help` de cada acción quedan palabra por palabra) y la barra flotante del overlay, que comparte `ToolbarView`, conserva su comportamiento — sólo se beneficia de las etiquetas.
+- A propósito sin cablear: el control de zoom. No es SwiftUI — se dibuja en `CaptureEditorCanvas` (`zoomControlRects`) y esa vista no tiene ningún andamiaje `NSAccessibility` —, así que sus tres cadenas (`Zoom out`, `Zoom in`, `Zoom, Fit`/`Zoom, 250%` con la acción de volver a fit) quedan escritas y fijadas en el spec y se cablean en **T2**, donde nace el árbol del canvas con los frames que respetan zoom y pan. Construir dos veces ese mecanismo sería el defecto.
+- Deuda que esta unidad no cierra: el crop, los botones de página, el gripper y el `⁞` no están en S1; quedan con nombre derivado del `help` y sin hint (el `⁞` es el único que ya tenía `.accessibilityLabel`).
