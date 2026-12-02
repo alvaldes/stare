@@ -586,7 +586,7 @@ final class CaptureEditorContent: NSView {
     /// the very surface the chrome's `.popover` binding hung from — with the
     /// pace S3 decided for it. Held here, the owner that also drives the
     /// ONE state field, so the pop and the field can never disagree.
-    private(set) var backgroundPopover: NSPopover?
+    private(set) var backgroundPopover: BackgroundPanelPopover?
 
     /// The wiring the pop rides (R23): the ONE field opens and closes it,
     /// whichever way in — the pill, the G key, the presenter after a
@@ -734,7 +734,13 @@ final class CaptureEditorContent: NSView {
         let controller = NSHostingController(
             rootView: EditorBackgroundControl(state: state, capture: canvas.image))
         controller.sizingOptions = [.intrinsicContentSize]
-        let popover = NSPopover()
+        let popover = BackgroundPanelPopover { [weak self] in
+            // A programmatic close() is a dismissal REQUEST: AppKit never
+            // consults `popoverShouldClose` for it, so the request lands in
+            // the ONE field here, before the close animation starts.
+            guard let self, self.state.showsBackgroundPanel else { return }
+            self.state.showsBackgroundPanel = false
+        }
         popover.contentViewController = controller
         popover.contentSize = controller.view.fittingSize
         popover.behavior = .transient
@@ -799,7 +805,6 @@ final class CaptureEditorContent: NSView {
         chrome = NSHostingView(
             rootView: EditorChrome(
                 state: state,
-                capture: image,
                 onUndo: {},
                 onRedo: {},
                 onClear: {},
@@ -842,7 +847,6 @@ final class CaptureEditorContent: NSView {
         canvas.onCopyDocument = { [weak self] in self?.copyDocument() }
         chrome.rootView = EditorChrome(
             state: state,
-            capture: canvas.image,
             onUndo: { [weak self] in self?.canvas.undo() },
             onRedo: { [weak self] in self?.canvas.redo() },
             onClear: { [weak self] in self?.canvas.clearMarks() },
@@ -1178,10 +1182,6 @@ final class CaptureEditorContent: NSView {
 /// gripper; the editor window's own traffic light and Escape close it.
 struct EditorChrome: View {
     @ObservedObject var state: EditorState
-    /// The capture being edited, handed to the background tool so its Blurred
-    /// category shows this picture rather than a stand-in. A default, so the
-    /// selftest's render check keeps its call shape.
-    var capture: CGImage? = nil
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onClear: () -> Void
@@ -4577,19 +4577,62 @@ final class CaptureEditorCanvas: NSView {
     }
 }
 
-/// The pop's half of the ONE state (R23, T3/S3): a dismissal — the
-/// transient pop's outside click, the closed state's own close, the window
-/// taking it down with it — reports back into the same field, so the pill's
-/// marking, the G toggle and the pop never disagree, and nothing proposes a
-/// second opening for a panel that is already down.
+/// The ONE the panel rides, with the request hook: a programmatic
+/// `close()` is a dismissal REQUEST — AppKit consults
+/// `NSPopoverDelegate.popoverShouldClose` only when a USER asks the popover
+/// away (the outside click, Escape), never for one — so the request
+/// reports into the ONE field before the close starts, the same instant
+/// the chrome's `.popover` binding answered a dismissal request. The write
+/// is guarded by the field itself: a state-driven close arrives with the
+/// field already down, so the request is quiet and never re-enters the
+/// present/close path.
+final class BackgroundPanelPopover: NSPopover {
+    /// Fired first inside `close()`, before the dismissal starts.
+    private let onRequestClose: () -> Void
+
+    init(onRequestClose: @escaping () -> Void) {
+        self.onRequestClose = onRequestClose
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("BackgroundPanelPopover is created in code only")
+    }
+
+    override func close() {
+        onRequestClose()
+        super.close()
+    }
+}
+
+/// The pop's half of the ONE state (R23, T3/S3): the dismissal lands in the
+/// same field at the moment it is REQUESTED — `popoverShouldClose` runs
+/// BEFORE the close starts for the pop's user-driven dismissals (the
+/// transient outside click, Escape) — so a G press during the settle reads
+/// the field down and toggles the panel open again, exactly what the
+/// chrome's SwiftUI `.popover` binding answered when a dismissal was
+/// requested. A programmatic `close()` reaches the same request through the
+/// `BackgroundPanelPopover` above: this SDK never consults this method for
+/// one. `popoverDidClose` only tears the pop down; it no longer writes the
+/// field.
 extension CaptureEditorContent: NSPopoverDelegate {
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard popover === backgroundPopover else { return true }
+        // The identity is the recursion stop: the state-driven close
+        // detaches the popover BEFORE calling `close()`, so this write
+        // never fires on our own present/close path. Detaching first also
+        // lets the subscription's move settle quietly — the pop's
+        // disappearance has already been requested here.
+        backgroundPopover = nil
+        state.showsBackgroundPanel = false
+        return true
+    }
+
     func popoverDidClose(_ notification: Notification) {
         guard let popover = notification.object as? NSPopover,
             popover === backgroundPopover else { return }
         backgroundPopover = nil
-        if state.showsBackgroundPanel {
-            state.showsBackgroundPanel = false
-        }
     }
 }
 

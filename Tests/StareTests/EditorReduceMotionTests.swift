@@ -181,6 +181,79 @@ final class EditorReduceMotionTests: XCTestCase {
         XCTAssertNil(content.backgroundPopover, "the presenter forgets the closed popover")
     }
 
+    /// The production consult on the REAL route: with no fixed truth — what
+    /// production hands in — the panel's pop reads the live OS setting at
+    /// the moment of presentation, and `animates` answers the inverse of
+    /// it on the presented popover itself, not only on the probe's value.
+    func testWithoutAFixedTruthThePresentedPopCarriesTheLiveOSSetting() throws {
+        let (window, content) = try liveEditor()
+        defer { window.orderOut(nil) }
+        XCTAssertNil(content.fixedReduceMotion, "production leaves the fixed truth unset")
+        let live = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        XCTAssertEqual(
+            content.reduceMotion.isOn, live,
+            "the consult reads the live NSWorkspace flag, never a hardwired default")
+        content.state.showsBackgroundPanel = true
+        let popover = try XCTUnwrap(content.backgroundPopover)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(popover.isShown)
+        XCTAssertEqual(
+            popover.animates, !live,
+            "the presented pop rides the live pace, not a hardwired one")
+    }
+
+    /// The presented pop anchors where the chrome's `.popover` binding used
+    /// to hang — the chrome's own bounds — and carries the panel's own
+    /// height from the first point, read from the panel's own fitting size.
+    func testThePresentedPopAnchorsAtTheChromeAndCarriesThePanelsOwnHeight() throws {
+        let (window, content) = try liveEditor()
+        defer { window.orderOut(nil) }
+        content.fixedReduceMotion = .fixed(true)
+        content.state.showsBackgroundPanel = true
+        let popover = try XCTUnwrap(content.backgroundPopover)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(popover.isShown)
+        XCTAssertEqual(
+            popover.positioningRect, content.chrome.bounds,
+            "the pop anchors over the chrome — the pill the chrome's binding used to host from")
+        let panel = EditorBackgroundControl(state: content.state, capture: content.canvas.image)
+        let controller = NSHostingController(rootView: panel)
+        controller.sizingOptions = [.intrinsicContentSize]
+        XCTAssertEqual(
+            popover.contentSize.height, controller.view.fittingSize.height, accuracy: 1,
+            "the pop's height is the panel's own folded height, ready at once")
+    }
+
+    /// The bug the late field write had: with the animated close still in
+    /// flight, a G press read a still-true field, wrote it false, and the
+    /// intended OPEN was swallowed. The field must flip when the close is
+    /// REQUESTED, so G during the close settles the panel open.
+    func testAGToggleDuringTheAnimatedCloseStillOpensThePanel() throws {
+        let (window, content) = try liveEditor()
+        defer { window.orderOut(nil) }
+        content.fixedReduceMotion = .fixed(false)
+        content.state.showsBackgroundPanel = true
+        let popover = try XCTUnwrap(content.backgroundPopover)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(popover.isShown)
+        popover.close()
+        // What an outside click does: a G press while the animated close is
+        // still settling — the field reads still-shown, so the toggle means
+        // OPEN.
+        content.state.showsBackgroundPanel.toggle()
+        // Bounded pump past the old close's animation: the reopened pop must
+        // show. Same bounded-wait shape the panel tests above use.
+        for _ in 0..<20 where !(content.backgroundPopover?.isShown ?? false) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(
+            content.state.showsBackgroundPanel,
+            "G during the animated close reopens the panel — the close already moved the field down when it was requested")
+        let reopened = try XCTUnwrap(
+            content.backgroundPopover, "the toggle's open must not be swallowed")
+        XCTAssertTrue(reopened.isShown, "the panel is back up")
+    }
+
     /// A windowless editor (the render checks, the detached fixtures) keeps
     /// the state honest with no pop to ride: the presentation stands down
     /// instead of presenting from nowhere.
