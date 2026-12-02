@@ -31,6 +31,18 @@ private enum HistoryEntry {
     case boardImage(
         displayID: CGDirectDisplayID, page: Int?, before: [BoardImage], after: [BoardImage]
     )
+    /// A board stacking-order arrange (T3/S1, T4/S5): one of the four actions
+    /// moved the page's layers — only `layerOrder` changed, so the entry
+    /// carries the WHOLE order of the page (marks and image layers, bottom
+    /// first) BEFORE and AFTER, and undo/redo puts either side back as one.
+    /// The page works exactly like the other page-carrying entries. It rides
+    /// the same global stream the marks and the image entries use (S5: no
+    /// second system of undo) — a sibling of `boardImage`, not a part of it,
+    /// because a reorder leaves the image stack untouched and that entry's
+    /// equal-stack guard would refuse it.
+    case boardOrder(
+        displayID: CGDirectDisplayID, page: Int?, before: [BoardLayer], after: [BoardLayer]
+    )
 
     /// The entry's kind, for the diagnostics: which step was skipped and why the
     /// undo loop could not apply it.
@@ -40,6 +52,7 @@ private enum HistoryEntry {
         case .clear: return "clear"
         case .batchMove: return "batchMove"
         case .boardImage: return "boardImage"
+        case .boardOrder: return "boardOrder"
         }
     }
 
@@ -50,6 +63,7 @@ private enum HistoryEntry {
         case let .clear(displayID, _): return displayID
         case let .batchMove(displayID, _): return displayID
         case let .boardImage(displayID, _, _, _): return displayID
+        case let .boardOrder(displayID, _, _, _): return displayID
         }
     }
 
@@ -83,6 +97,13 @@ private enum HistoryEntry {
             guard let page else { return self }
             guard let moved = mapping(page) else { return nil }
             return .boardImage(displayID: id, page: moved, before: before, after: after)
+        case let .boardOrder(id, page, before, after):
+            guard id == displayID else { return self }
+            guard let page else { return self }
+            // Same staleness case as the clear above: the arrange's page was
+            // deleted, the entry leaves.
+            guard let moved = mapping(page) else { return nil }
+            return .boardOrder(displayID: id, page: moved, before: before, after: after)
         }
     }
 
@@ -104,6 +125,11 @@ private enum HistoryEntry {
         // board's boot archive never held it and a hard clear cannot have wiped
         // it: the entry survives with its placement intact.
         case .boardImage: return false
+        // The same holds for the stacking order: session state under the
+        // images, no journal trail to wipe. An order entry whose page was
+        // hard-cleared still restores honestly — the marks it names are gone,
+        // and the model's reconciling order drops them as it reads.
+        case .boardOrder: return false
         }
     }
 
@@ -906,10 +932,11 @@ final class OverlayController {
     var historyNamedPages: [Int?] {
         historyOrder.map { entry -> Int? in
             switch entry {
-            case .mark: return nil
+        case .mark: return nil
             case .clear(_, let page): return page
             case .batchMove(_, let page): return page
             case .boardImage(_, let page, _, _): return page
+            case .boardOrder(_, let page, _, _): return page
             }
         }
     }
@@ -2606,6 +2633,18 @@ final class OverlayController {
                 )
                 redoOrder.removeAll()
             }
+            // Board only: the page's stacking order (T3/S1). ONE arrange
+            // action is ONE step of the same stream the marks and the image
+            // edits use (S5), and an arrange that changed nothing is no step.
+            // The whole order rides on both sides, so a popped entry restores
+            // it exactly (the view's restore is the model's public seam).
+            boardView.onBoardOrderChanged = { [weak self] before, after, page in
+                guard let self, before != after else { return }
+                historyOrder.append(
+                    .boardOrder(displayID: displayID, page: page, before: before, after: after)
+                )
+                redoOrder.removeAll()
+            }
         }
         view.onClearMarks = { [weak self, weak view] in
             guard let self, let view else { return }
@@ -3209,6 +3248,9 @@ final class DisplayCanvas {
         case let .boardImage(_, page, before, _):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
             return boardView.restorePageImages(before, onPage: page)
+        case let .boardOrder(_, page, before, _):
+            guard let page, let boardView = whiteboardView(forPage: page) else { return false }
+            return boardView.restoreLayerOrder(before, onPage: page)
         }
     }
 
@@ -3224,6 +3266,9 @@ final class DisplayCanvas {
         case let .boardImage(_, page, _, after):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
             return boardView.restorePageImages(after, onPage: page)
+        case let .boardOrder(_, page, _, after):
+            guard let page, let boardView = whiteboardView(forPage: page) else { return false }
+            return boardView.restoreLayerOrder(after, onPage: page)
         }
     }
 

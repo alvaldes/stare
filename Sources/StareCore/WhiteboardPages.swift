@@ -851,6 +851,20 @@ public final class WhiteboardPages {
         pages[currentIndex].setLayerOrder(updated)
         return true
     }
+
+    /// Puts a page's stacking order back EXACTLY as it was (the undo seam,
+    /// S5): the whole order — marks and image layers, bottom first — at the
+    /// page the undo entry names, never one move of it. Mirrors
+    /// `restorePageImages(_:at:)` on the image side: an index the pages do not
+    /// hold, and an order that changes nothing, are both refused so a stale
+    /// entry reports itself spent. Returns whether the order changed.
+    @discardableResult
+    public func restoreLayerOrder(_ order: [BoardLayer], at index: Int) -> Bool {
+        guard pages.indices.contains(index) else { return false }
+        guard pages[index].zOrder != order else { return false }
+        pages[index].setLayerOrder(order)
+        return true
+    }
 }
 
 /// The persisted form of one board page (T10/S11): the page's marks (see

@@ -686,6 +686,128 @@ class WhiteboardView: OverlayView {
         noteBoardImageEdit(before: before)
     }
 
+    // MARK: - Arrange: one stacking order, moved by four actions (T3/S1, S4)
+
+    /// The board's context menu (L9): EXACTLY the four order actions, in the
+    /// order the spec names them, with their keys — the board had no context
+    /// menu before this and gains no other item, and nothing enters the menu
+    /// bar. Each item answers enabled from the selection and the order of the
+    /// moment, so the menu always appears and never lies (S4): no selection,
+    /// or a move the layer's end of the order cannot make, disable it.
+    func arrangeMenu() -> NSMenu {
+        func item(title: String, key: String, modifiers: NSEvent.ModifierFlags,
+                  order: BoardLayerOrder, action: Selector) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            item.isEnabled = canArrange(order)
+            return item
+        }
+        let menu = NSMenu(title: "Arrange")
+        menu.autoenablesItems = false
+        menu.addItem(item(
+            title: "Bring Forward", key: "]", modifiers: .command,
+            order: .bringForward, action: #selector(bringSelectedLayerForward(_:))
+        ))
+        menu.addItem(item(
+            title: "Send Backward", key: "[", modifiers: .command,
+            order: .sendBackward, action: #selector(sendSelectedLayerBackward(_:))
+        ))
+        menu.addItem(item(
+            title: "Bring to Front", key: "]", modifiers: [.command, .option],
+            order: .bringToFront, action: #selector(bringSelectedLayerToFront(_:))
+        ))
+        menu.addItem(item(
+            title: "Send to Back", key: "[", modifiers: [.command, .option],
+            order: .sendToBack, action: #selector(sendSelectedLayerToBack(_:))
+        ))
+        return menu
+    }
+
+    /// The right-click menu: the arrange menu, built fresh at every click so
+    /// the enabled answers match the selection of THAT moment (L9).
+    override func menu(for event: NSEvent) -> NSMenu? {
+        arrangeMenu()
+    }
+
+    @objc private func bringSelectedLayerForward(_ sender: Any) { arrange(.bringForward) }
+    @objc private func sendSelectedLayerBackward(_ sender: Any) { arrange(.sendBackward) }
+    @objc private func bringSelectedLayerToFront(_ sender: Any) { arrange(.bringToFront) }
+    @objc private func sendSelectedLayerToBack(_ sender: Any) { arrange(.sendToBack) }
+
+    /// Whether `action` could move the selected layer right now (S4): the same
+    /// refusals `reorder` runs — the order's own ends, and a pile of one.
+    func canArrange(_ action: BoardLayerOrder) -> Bool {
+        guard let layer = selectedArrangeLayer else { return false }
+        let order = board.zOrder
+        guard let index = order.firstIndex(of: layer) else { return false }
+        switch action {
+        case .bringForward, .bringToFront: return index < order.count - 1
+        case .sendBackward, .sendToBack: return index > 0
+        }
+    }
+
+    /// The layer the four actions act on (S4): whatever the board already
+    /// selects — the selected image layer, or the TOPMOST mark of the mark
+    /// selection. ONE layer is arranged at a time; a stale image selection
+    /// (an index the page's stack no longer holds) is no selection, the way
+    /// ⌫ treats it. nil with nothing selected.
+    var selectedArrangeLayer: BoardLayer? {
+        if isBoardImageSelected, let index = selectedImageIndex,
+           let layer = board.layer(forImageAt: index) {
+            return layer
+        }
+        let selected = Set(selectedMarkIDs)
+        guard !selected.isEmpty else { return nil }
+        for layer in board.zOrder.reversed() {
+            if case let .mark(id) = layer, selected.contains(id) { return .mark(id) }
+        }
+        return nil
+    }
+
+    /// ONE order action (S1): moves the selected layer the way the user
+    /// asked, and journals ONE step of the global undo stream (S5). A move
+    /// that changes nothing — no selection, an end of the order — is no step.
+    func arrange(_ action: BoardLayerOrder) {
+        guard let selected = selectedArrangeLayer else { return }
+        let before = board.zOrder
+        guard board.reorder(selected, action) else { return }
+        needsDisplay = true
+        noteBoardOrderEdit(before: before)
+        let name: String = switch action {
+        case .bringForward: "bring forward"
+        case .sendBackward: "send backward"
+        case .bringToFront: "bring to front"
+        case .sendToBack: "send to back"
+        }
+        Diag.log("board arrange \(name) page=\(board.currentIndex + 1) order=\(board.zOrder.count)")
+    }
+
+    /// The arrange surface's undo seam (T4/S5): the page's stacking order
+    /// before and after ONE action, with the page it happened on. Fired at
+    /// the end of the action — never per key repeat, exactly like the image
+    /// edits' lane. A reorder touches only `layerOrder`, so the before/after
+    /// IMAGE pair journals none of it (its guard refuses equal stacks); the
+    /// order travels in its own entry on the same stream the controller keeps.
+    var onBoardOrderChanged: (([BoardLayer], [BoardLayer], Int) -> Void)?
+
+    private func noteBoardOrderEdit(before: [BoardLayer]) {
+        onBoardOrderChanged?(before, board.zOrder, board.currentIndex)
+    }
+
+    /// Puts a page's stacking order back for the undo stream (the whole
+    /// order, never one move) — the pair of `restorePageImages`. Refreshes
+    /// the paint; the selection survives exactly as it was: a reorder left
+    /// both the stack the image selection indexes into and the mark ids that
+    /// are in it unchanged.
+    @discardableResult
+    func restoreLayerOrder(_ order: [BoardLayer], onPage page: Int) -> Bool {
+        guard board.restoreLayerOrder(order, at: page) else { return false }
+        needsDisplay = true
+        Diag.log("board order restored page=\(page + 1) entries=\(order.count)")
+        return true
+    }
+
     // MARK: - Zooming (T5/S5)
 
     /// One zoom step from the keyboard: the same anchored zoom the pinch
@@ -1221,6 +1343,20 @@ class WhiteboardView: OverlayView {
                 return
             case "b", "B": // ⌘B
                 togglePageBackground()
+                return
+            case "]": // ⌘] — Bring Forward; ⌥⌘] — Bring to Front (S1)
+                if modifiers.contains(.option) {
+                    arrange(.bringToFront)
+                } else {
+                    arrange(.bringForward)
+                }
+                return
+            case "[": // ⌘[ — Send Backward; ⌥⌘[ — Send to Back (S1)
+                if modifiers.contains(.option) {
+                    arrange(.sendToBack)
+                } else {
+                    arrange(.sendBackward)
+                }
                 return
             default:
                 break

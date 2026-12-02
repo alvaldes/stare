@@ -56,11 +56,11 @@ S7 (cierre). `swift test` completo verde y `swift build -c release` compila.
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
 | T1 | Modelo: un orden para marcas e imágenes (`BoardPage.layerOrder`/`zOrder`), APIs de reordenar | S2, S4, S6 | inline | hecho | `46aef71` (código), `f7d5378` (doc) |
-| T2 | Vista: dibujo y hit-test en ese orden | S2, S3, S6 | inline | pendiente | — |
+| T2 | Vista: dibujo y hit-test en ese orden | S2, S3, S6 | inline | hecho | `ffefb80` |
 | T2b | Captura, Copy y el blur "beneath" respetan el orden igual que la vista | S2, S6 | inline | pendiente | — |
-| T3 | Las cuatro acciones y sus cuatro teclas | S1, S4 | inline | pendiente | — |
-| T4 | Undo: cada acción un paso del stream existente | S5 | inline | pendiente | — |
-| T5 | Tests: orden, estabilidad ante selección, extremos, undo, y que nada más cambió | S1–S7 | inline | pendiente | — |
+| T3 | Las cuatro acciones en un menú de contexto, más sus cuatro teclas | S1, S4 | inline | hecho | ver T4 |
+| T4 | Undo: cada acción un paso del stream existente | S5 | inline | hecho | mismo commit que T3 |
+| T5 | Tests: orden, estabilidad ante selección, extremos, undo, y que nada más cambió | S1–S7 | inline | en curso | 34 tests propios hasta T4 |
 
 Riesgo: T1 cambia `BoardPage`/`DrawingSession` en StareCore, que consumen la vista, el undo,
 el archivo de arranque y los tests — ítem 3 de alto riesgo (contrato que otros consumen) →
@@ -75,11 +75,10 @@ la de abajo queda abajo y no hay forma de levantarla.
 L2. Reconciliación (2026-12-02): `odd/tasks/board-multi-image.md` figuraba T1–T4 "pendiente"
 pero estaba mergeado en `d70d79f`. Este doc toma el hilo desde ahí.
 
-L3. Pendiente de confirmación del dueño antes de T3: hoy el board **no tiene** menú de
-contexto (no hay `NSMenu` ni `rightMouseDown` en `WhiteboardView.swift`). El backlog dice
-"the board's context menu", que habría que crear. Las opciones son (a) crear ese menú de
-contexto con las cuatro acciones, (b) dejar las cuatro sólo en teclas y en el menú de la
-barra de menús, o (c) las dos cosas.
+L3. ~~Pendiente de confirmación del dueño antes de T3~~ **Cerrada el 2026-12-02**: el
+board no tiene menú de contexto hoy (no hay `NSMenu` ni `rightMouseDown` en
+`WhiteboardView.swift`), así que se crea con las cuatro acciones y nada más. Las teclas
+viven en el board, no en la barra de menús. Decisión del dueño sobre las tres opciones.
 
 L4. T1, decisiones de implementación (2026-12-02). El dueño eligió este frente sobre el
 pulido del editor y Settings IA v2. Worktree `../stare-worktrees/board-z-order`, rama
@@ -124,3 +123,29 @@ marcas (`boardContentBeneath` → `BoardImage.composited` → `MarkCompositor.co
 que en cuanto el orden pueda intercalar, lo guardado y lo copiado discreparían de lo que el
 board muestra. S2 lo pide: la captura tiene que seguir el mismo orden que la vista, y el
 blur de una marca tiene que difundir sólo lo que está debajo de ella en ese orden.
+
+L9. Decisión del dueño (2026-12-02): las cuatro acciones se ven en un **menú de contexto** en
+el board (click derecho), con sus cuatro teclas. No se agrega nada a la barra de menús. T3 se
+implementa junto con T4 como una sola unidad: una acción de orden que no se puede deshacer es
+un defecto, no una tarea aparte. Los ítems quedan deshabilitados cuando no hay selección o
+cuando el movimiento no existe (S4), así que el menú siempre aparece y nunca miente.
+
+L10. T3+T4 cerrados juntos (2026-12-02), como decidió L9. El board gana su primer menú de
+contexto: exactamente las cuatro acciones, con sus cuatro teclas, deshabilitadas cuando no
+hay selección o el movimiento no existe. Las teclas viven en el bloque Command de
+`WhiteboardView.keyDown` (el `⌥` separa ⌘]↔⌥⌘]; ⌘0, ⌘B, ⌘±, ⌘⌫ y las flechas siguen
+igual). Se arregla **una** capa por acción: la seleccionada, o la de arriba de la selección
+múltiple — el spec no pide arreglar un grupo junto y no se inventó.
+
+El undo: una acción de orden no toca el stack de imágenes ni las marcas, así que no cabía en
+la entrada `.boardImage` (su guardia de stack igual la rechazaba). Viaja como entrada
+hermana `.boardOrder` con `[BoardLayer]` antes/después, por `onBoardOrderChanged`, y se
+restaura con `WhiteboardPages.restoreLayerOrder(_:at:)` — misma forma que
+`restorePageImages`: índice ajeno y restauración sin cambio se rechazan. La entrada participa
+de lo que el stream ya hace: remapeo al borrar/mover página, supervivencia al hard clear y
+fork del redo.
+
+16 tests nuevos en `BoardZOrderArrangeTests` (menú y matriz de deshabilitados, las cuatro
+teclas por marca y por imagen, la de arriba de una selección múltiple, ida y vuelta con ⌘Z/⇧⌘Z
+para una marca y una imagen, y que ⌘0/⌘B con selección sigan contestando igual). Suite
+completa: 1055 verdes.
