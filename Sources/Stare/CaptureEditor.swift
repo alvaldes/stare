@@ -422,7 +422,7 @@ final class CaptureEditorContent: NSView {
     /// the store seeded.
     private let persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)?
     /// The Save As launcher's seam (S3): production leaves nil, which runs
-    /// the ONE panel `savePanel(preference:onSaved:)` drives with today's
+    /// the ONE panel `savePanel(preference:onSave:)` drives with today's
     /// exact delivery; a test points this at a witness so a Save As (and the
     /// no-overwrite fallback) never opens a real panel.
     var presentSaveAsPanel: ((CapturePreference) -> Void)?
@@ -612,10 +612,13 @@ final class CaptureEditorContent: NSView {
 
     /// S3/S4: Copy. The bar's button and the Edit menu's ⌘C run THIS one
     /// route, so the clipboard and the delivery can never disagree about what
-    /// the user just copied.
+    /// the user just copied. When the copy landed the same pill `Save` uses
+    /// (T4/S4) says exactly what happened; a compose that produced nothing
+    /// stays silent — there is nothing the copy did.
     func copyDocument() {
-        canvas.copyToPasteboard()
+        guard canvas.copyToPasteboard() else { return }
         deliverComposed()
+        canvas.showTransientHint("Copied to the clipboard")
     }
 
     // MARK: - The in-place Save (editor-save-in-place)
@@ -728,6 +731,69 @@ final class CaptureEditorContent: NSView {
         return url
     }
 
+    /// S4's exact copy, built in ONE place from the URL the Save As panel
+    /// handed over: success names folder AND file ("Saved to <folder>/<file>"),
+    /// failure names the folder and the underlying error's own description
+    /// ("Couldn't save to <folder>: <cause>") — never a made-up string.
+    static func saveAsHintMessage(_ url: URL, cause: String? = nil) -> String {
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        return cause.map { "Couldn't save to \(folder): \($0)" }
+            ?? "Saved to \(folder)/\(url.lastPathComponent)"
+    }
+
+    /// The Save As panel's format (S4): the file the panel names owns it —
+    /// PNG stays PNG, a .jpg/.jpeg stays JPEG — falling back to the live
+    /// preference's format for an extension the writer does not name.
+    private func saveAsFormat(for url: URL) -> CaptureFormat {
+        switch url.pathExtension.lowercased() {
+        case "png": return .png
+        case "jpg", "jpeg": return .jpeg
+        default: return capture.format
+        }
+    }
+
+    /// Save As's ONE write (T4/S4): compose the pixels, encode them, write
+    /// them, and say what happened — in the ONE pill, 2.4 s, with the
+    /// failure tone when the location refuses. The silent `try?` the panel
+    /// used to carry is gone: THIS is the only write Save As has, and a
+    /// failed write is reported with the cause, never swallowed.
+    @discardableResult
+    func saveAs(to url: URL) -> Bool {
+        let format = saveAsFormat(for: url)
+        guard let composed = canvas.composedImageForSave(format: format),
+            let data = CaptureFile.data(for: composed, format: format)
+        else {
+            canvas.showTransientHint("Couldn't save the image", tone: .failure)
+            Diag.log("editor save-as could not compose or encode \(url.lastPathComponent)")
+            return false
+        }
+        do {
+            try data.write(to: url)
+        } catch {
+            // The cause is the underlying error's own description (S4):
+            // "the disk is full" lives IN the error, never in this switch.
+            Diag.log("editor save-as failed: \(error)")
+            canvas.showTransientHint(
+                Self.saveAsHintMessage(url, cause: error.localizedDescription), tone: .failure)
+            return false
+        }
+        canvas.showTransientHint(Self.saveAsHintMessage(url))
+        Diag.log("editor save-as saved \(url.lastPathComponent) \(composed.width)x\(composed.height)")
+        return true
+    }
+
+    /// The completion both the real panel and the tests drive (T4/S4): the
+    /// write decides everything downstream — a landed Save As delivers its
+    /// copy (L7) and re-stamps the saved state (T3/S1); a failed one runs
+    /// NEITHER, so a write that did not land can never be dressed as one.
+    @discardableResult
+    func completeSaveAs(to url: URL) -> Bool {
+        guard saveAs(to: url) else { return false }
+        deliverComposed()
+        noteSaved()
+        return true
+    }
+
     /// The ONE Save As route: the save panel the chrome's existing save
     /// already drives, with its exact-unchanged delivery (a copy, a new
     /// capture, L7). Nothing to
@@ -741,11 +807,11 @@ final class CaptureEditorContent: NSView {
             return
         }
         // Delivery waits for the write: a cancelled save panel produced
-        // nothing, so it records nothing. T3/S1: a completed Save As is a
-        // successful save — the new state becomes the saved baseline.
-        canvas.savePanel(preference: capture) { [weak self] in
-            self?.deliverComposed()
-            self?.noteSaved()
+        // nothing, so it records nothing, and a failed write delivers
+        // nothing either (T4/S4) — the panel's completion is ONE call into
+        // `completeSaveAs(to:)`, the same function the tests drive.
+        canvas.savePanel(preference: capture) { [weak self] url in
+            self?.completeSaveAs(to: url) ?? false
         }
     }
 
@@ -2046,8 +2112,15 @@ final class CaptureEditorCanvas: NSView {
     /// time; a show replaces the last, and the expiry is scheduled so the
     /// pill leaves by itself. A hint may carry an "Undo" link (S2) whose
     /// rect is decided by the ONE layout used for drawing and hit testing.
-    private var transientHint: (message: String, until: Date, showsUndoLink: Bool, linkRect: CGRect?)?
+    private var transientHint: (message: String, until: Date, showsUndoLink: Bool, tone: HintTone, linkRect: CGRect?)?
     private var transientHintExpiry: DispatchWorkItem?
+
+    /// The pill's tone (T4/S4): the ONE feedback pill gets a voice — a
+    /// landed save, capture-history rewrite, clear or copy reads neutral
+    /// (the pill's own dark material); a save that FAILED reads red, so
+    /// “Couldn't save…” is seen as the bad news it is. One surface, two
+    /// tones — never a second feedback mechanism.
+    enum HintTone { case neutral, failure }
 
     /// The pill's link word (S2).
     private static let transientHintActionTitle = "Undo"
@@ -2091,12 +2164,16 @@ final class CaptureEditorCanvas: NSView {
 
     /// Puts `message` up for `seconds`, replacing whatever was shown. With
     /// `undoLink` the pill carries an "Undo" link that runs the canvas's own
-    /// undo until the pill expires (S2).
-    func showTransientHint(_ message: String, seconds: TimeInterval = 2.4, undoLink: Bool = false) {
+    /// undo until the pill expires (S2); the tone (T4/S4) decides the
+    /// material — neutral by default, `.failure` for a save that failed.
+    func showTransientHint(
+        _ message: String, seconds: TimeInterval = 2.4, undoLink: Bool = false,
+        tone: HintTone = .neutral
+    ) {
         transientHintExpiry?.cancel()
         lastTransientHintSeconds = seconds
         let layout = transientHintLayout(message: message, showsUndoLink: undoLink)
-        transientHint = (message, Date().addingTimeInterval(seconds), undoLink, layout.link)
+        transientHint = (message, Date().addingTimeInterval(seconds), undoLink, tone, layout.link)
         let expiry = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.transientHint = nil
@@ -2127,6 +2204,13 @@ final class CaptureEditorCanvas: NSView {
         return hint.linkRect
     }
 
+    /// The live hint's tone, or nil when nothing is up (T4/S4) — the seam
+    /// the tests pin the failure pill's red through, without reading pixels.
+    var transientHintTone: HintTone? {
+        guard let hint = transientHint, Date() < hint.until else { return nil }
+        return hint.tone
+    }
+
     /// The pill: centred at the bottom edge of the canvas, the dark rounded
     /// pill the crop hint draws — same material, same text style, no
     /// placement rule beside it.
@@ -2144,7 +2228,14 @@ final class CaptureEditorCanvas: NSView {
         let layout = transientHintLayout(message: hint.message, showsUndoLink: hint.showsUndoLink)
         let padding = CGSize(width: 14, height: 8)
         let pill = layout.pill
-        context.setFillColor(CGColor(gray: 0, alpha: 0.74))
+        // T4/S4: the tone is the material. Neutral keeps the crop hint's
+        // own dark pill; failure reads red — the same pill, one surface.
+        switch hint.tone {
+        case .neutral:
+            context.setFillColor(CGColor(gray: 0, alpha: 0.74))
+        case .failure:
+            context.setFillColor(CGColor(srgbRed: 0.82, green: 0.15, blue: 0.12, alpha: 0.88))
+        }
         context.addPath(
             CGPath(
                 roundedRect: pill,
@@ -3713,8 +3804,8 @@ final class CaptureEditorCanvas: NSView {
         needsDisplay = true
     }
 
-    func copyToPasteboard() {
-        guard let composed = composedImage() else { return }
+    func copyToPasteboard() -> Bool {
+        guard let composed = composedImage() else { return false }
         let representation = NSBitmapImageRep(cgImage: composed)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -3726,6 +3817,7 @@ final class CaptureEditorCanvas: NSView {
             pasteboard.setData(tiff, forType: .tiff)
         }
         Diag.log("editor copied \(composed.width)x\(composed.height)")
+        return true
     }
 
     /// The name the save panel's field defaults from — ONE call, used by
@@ -3749,11 +3841,16 @@ final class CaptureEditorCanvas: NSView {
     /// and preview render from, so the panel's field and the written file
     /// can never disagree. The chosen format sets the panel's type and
     /// extension, instead of the hardcoded "Stare.png" (T11/S6).
-    func savePanel(preference: CapturePreference, onSaved: (() -> Void)? = nil) {
-        // T2/S2: the save encodes the SAME composed pixels the copy path
-        // takes, with the one format step `CaptureFile.write` performs
-        // (the JPEG flatten — see `composedImageForSave`).
-        guard let composed = composedImageForSave(format: preference.format) else { return }
+    ///
+    /// T4/S4: the panel owns NO write any more — the ONE write Save As has
+    /// is `CaptureEditorContent.saveAs(to:)`, driven here through the
+    /// required `onSave` (a URL in, a Bool out), so a write that did not
+    /// land can never complete silently again: the `try?` is gone and a
+    /// failing report is `saveAs`'s failure pill, not the panel's silence.
+    func savePanel(preference: CapturePreference, onSave: @escaping (URL) -> Bool) {
+        // The same viability gate the panel always had: no composed pixels
+        // means no panel to confirm.
+        guard composedImageForSave(format: preference.format) != nil else { return }
         let panel = NSSavePanel()
         let isPNG = preference.format == .png
         panel.allowedContentTypes = [isPNG ? UTType.png : UTType.jpeg]
@@ -3762,13 +3859,8 @@ final class CaptureEditorCanvas: NSView {
             app: fileNameContext.app, displayName: fileNameContext.displayName
         )
         panel.begin { response in
-            guard response == .OK, let url = panel.url,
-                let data = CaptureFile.data(for: composed, format: preference.format) else {
-                return
-            }
-            try? data.write(to: url)
-            Diag.log("editor saved \(url.lastPathComponent)")
-            onSaved?()
+            guard response == .OK, let url = panel.url else { return }
+            _ = onSave(url)
         }
     }
 }
