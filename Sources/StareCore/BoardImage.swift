@@ -3,19 +3,21 @@ import Foundation
 
 /// One image layer on a whiteboard page (T2b/S2). The board's capture history
 /// (`⌥⇧I`) can paste a capture onto the open page instead of only copying it,
-/// and the page carries it as ONE layer that pans and zooms with the page
-/// like the marks do: the rect is stored in **page space** (top-left origin,
-/// the same conventions the overlay uses), so `viewRect(for:)` through
-/// `BoardTransform` decides where the board shows it at any pan or zoom.
+/// and pages carry captures as layers in a STACK that pans and zooms with
+/// the page like the marks do: several per page, in paste order, the newest
+/// on top (see `WhiteboardPages.paste`). A layer's rect is stored in **page
+/// space** (top-left origin, the same conventions the overlay uses), so
+/// `viewRect(for:)` through `BoardTransform` decides where the board shows
+/// it at any pan or zoom.
 ///
-/// Everything the board shows includes the layer: it draws above the page
-/// colour and beneath the marks, and it is composited into the base the
-/// capture and a blur mark's beneath-image both start from
-/// (`composited(over:transform:scale:)`), at exactly the pixels the board
-/// shows. The layer is a session value like the pages themselves — the boot
-/// archive never stores it.
-///
-/// One image per page: pasting again replaces the page's layer.
+/// Everything the board shows includes the whole stack: the layers draw
+/// above the page colour and beneath the marks, in paste order, and they are
+/// composited into the base the capture and a blur mark's beneath-image both
+/// start from, at exactly the pixels the board shows. The stack is a
+/// session value like the pages themselves — the boot archive never stores
+/// it. Pasting again appends a new layer on top instead of taking another
+/// away (see `composited(_:over:transform:scale:)` for how the whole stack
+/// composites).
 public struct BoardImage: Equatable, Sendable {
 
     /// The layer's identity. Contents never identify a layer: a replacement
@@ -170,6 +172,27 @@ public struct BoardImage: Equatable, Sendable {
         context.draw(image, in: flippedScaledView)
         context.restoreGState()
         return context.makeImage()
+    }
+
+    /// Composites a page's WHOLE image stack over `base`, in paste order: the
+    /// earliest layer first, the newest last — the same order the board's
+    /// view paints them, so the topmost layer covers exactly where it covers
+    /// on screen. An empty stack returns `base` unchanged; the first failure
+    /// (a nil base or a failed context) fails the whole composition. This is
+    /// what the board capture's page composition and a blur mark's
+    /// beneath-image both run their page's stack through; a single layer is
+    /// just `[layer]`.
+    public static func composited(
+        _ images: [BoardImage], over base: CGImage, transform: BoardTransform, scale: CGFloat
+    ) -> CGImage? {
+        guard base.width > 0, base.height > 0 else { return nil }
+        var current = base
+        for layer in images {
+            guard let next = layer.composited(over: current, transform: transform, scale: scale)
+            else { return nil }
+            current = next
+        }
+        return current
     }
 }
 

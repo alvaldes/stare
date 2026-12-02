@@ -223,19 +223,19 @@ final class BoardImageLayerTests: XCTestCase {
         defer { window.orderOut(nil) }
 
         view.pasteImage(solid(100, 80, 1, 0, 0))
-        let pasted = try XCTUnwrap(board.currentPage.image)
+        let pasted = try XCTUnwrap(board.currentPage.images.last)
         XCTAssertEqual(pasted.viewRect(for: board.viewTransform), CGRect(x: 400, y: 260, width: 100, height: 80))
 
         // A plain drag with the select tool (V) from inside the layer: it
         // follows the pointer in page space, with no modifier to remember.
         drag(view, window: window, from: CGPoint(x: 450, y: 300), to: CGPoint(x: 480, y: 330), option: false)
-        let moved = try XCTUnwrap(board.currentPage.image)
+        let moved = try XCTUnwrap(board.currentPage.images.last)
         XCTAssertEqual(moved.rect, CGRect(x: 430, y: 290, width: 100, height: 80), "the same size, moved by the drag")
         XCTAssertEqual(moved.image.width, 100, "a move never resamples the image")
 
         // ⌫ with the layer still selected deletes it.
         backspace(view)
-        XCTAssertNil(board.currentPage.image, "⌫ deletes the selected layer")
+        XCTAssertTrue(board.currentPage.images.isEmpty, "⌫ deletes the selected layer")
     }
 
     func testTheSelectToolResizesTheImageFromACorner() throws {
@@ -243,12 +243,12 @@ final class BoardImageLayerTests: XCTestCase {
         defer { window.orderOut(nil) }
 
         view.pasteImage(solid(100, 80, 0, 0, 1))
-        _ = try XCTUnwrap(board.currentPage.image)
+        _ = try XCTUnwrap(board.currentPage.images.last)
 
         // A drag from the top-left corner (within the editor's grip reach)
         // resizes with the opposite corner pinned — on the plain select tool.
         drag(view, window: window, from: CGPoint(x: 400, y: 260), to: CGPoint(x: 380, y: 240), option: false)
-        let resized = try XCTUnwrap(board.currentPage.image)
+        let resized = try XCTUnwrap(board.currentPage.images.last)
         XCTAssertEqual(resized.rect, CGRect(x: 380, y: 240, width: 120, height: 100))
         XCTAssertEqual(resized.image.width, 100, "a resize keeps the same image")
     }
@@ -258,7 +258,7 @@ final class BoardImageLayerTests: XCTestCase {
         defer { window.orderOut(nil) }
 
         view.pasteImage(solid(100, 80, 1, 0, 0))
-        try XCTUnwrap(board.currentPage.image)
+        try XCTUnwrap(board.currentPage.images.last)
 
         // A plain click-drag with the pen draws a mark, exactly as before T2b.
         drag(view, window: window, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 140, y: 140), option: false)
@@ -266,9 +266,9 @@ final class BoardImageLayerTests: XCTestCase {
 
         // Changing pages and coming back keeps the layer.
         view.selectNextPage()
-        XCTAssertNil(board.currentPage.image)
+        XCTAssertTrue(board.currentPage.images.isEmpty)
         view.selectPreviousPage()
-        XCTAssertNotNil(board.currentPage.image, "the layer survives a round trip over the pages")
+        XCTAssertFalse(board.currentPage.images.isEmpty, "the layer survives a round trip over the pages")
         XCTAssertEqual(board.currentPage.session.strokes.count, 1, "so do the marks")
     }
 
@@ -282,13 +282,13 @@ final class BoardImageLayerTests: XCTestCase {
         let (view, board, window) = try makeBoardView(tool: .select)
         defer { window.orderOut(nil) }
         view.pasteImage(solid(100, 80, 1, 0, 0))
-        let pasted = try XCTUnwrap(board.currentPage.image)
+        let pasted = try XCTUnwrap(board.currentPage.images.last)
         XCTAssertEqual(pasted.viewRect(for: board.viewTransform), CGRect(x: 400, y: 260, width: 100, height: 80))
 
         // Zoom in, so a view point is half a page point.
         view.zoomPageIn()
         XCTAssertEqual(board.viewTransform.zoom, 1.25, accuracy: 0.001)
-        let before = board.viewTransform.rect(fromPage: try XCTUnwrap(board.currentPage.image).rect)
+        let before = board.viewTransform.rect(fromPage: try XCTUnwrap(board.currentPage.images.last).rect)
 
         // Down, then three dragged events of the same travel — the shape of a
         // real drag, which fires many events.
@@ -300,13 +300,13 @@ final class BoardImageLayerTests: XCTestCase {
         }
         view.mouseUp(with: buttonEvent(.leftMouseUp, at: end, option: false, window: window)!)
 
-        let after = board.viewTransform.rect(fromPage: try XCTUnwrap(board.currentPage.image).rect)
+        let after = board.viewTransform.rect(fromPage: try XCTUnwrap(board.currentPage.images.last).rect)
         XCTAssertEqual(after.origin.x - before.origin.x, 40, accuracy: 0.5,
             "the layer travels exactly what the pointer travelled on screen")
         XCTAssertEqual(after.origin.y - before.origin.y, 25, accuracy: 0.5)
         XCTAssertEqual(after.width, before.width, accuracy: 0.5)
         XCTAssertEqual(after.height, before.height, accuracy: 0.5)
-        let moved = try XCTUnwrap(board.currentPage.image)
+        let moved = try XCTUnwrap(board.currentPage.images.last)
         XCTAssertEqual(moved.image.width, 100, "a move never resamples the image")
         XCTAssertEqual(moved.image.height, 80)
     }
@@ -317,7 +317,7 @@ final class BoardImageLayerTests: XCTestCase {
         let (view, board, window) = try makeBoardView(tool: .select)
         defer { window.orderOut(nil) }
         view.pasteImage(solid(100, 80, 1, 0, 0))
-        XCTAssertEqual(try XCTUnwrap(board.currentPage.image).rect, CGRect(x: 400, y: 260, width: 100, height: 80))
+        XCTAssertEqual(try XCTUnwrap(board.currentPage.images.last).rect, CGRect(x: 400, y: 260, width: 100, height: 80))
 
         let start = CGPoint(x: 400, y: 260)
         let end = CGPoint(x: 380, y: 100)
@@ -325,7 +325,7 @@ final class BoardImageLayerTests: XCTestCase {
         view.mouseDragged(with: shiftEvent(.leftMouseDragged, at: end, window: window)!)
         view.mouseUp(with: shiftEvent(.leftMouseUp, at: end, window: window)!)
 
-        let resized = try XCTUnwrap(board.currentPage.image).rect
+        let resized = try XCTUnwrap(board.currentPage.images.last).rect
         XCTAssertEqual(resized.width / resized.height, 100.0 / 80.0, accuracy: 0.01,
             "the shape is held, so the image is never distorted by a Shift resize")
         XCTAssertEqual(resized.maxX, 500, accuracy: 0.5, "the opposite corner stays put")
@@ -340,7 +340,7 @@ final class BoardImageLayerTests: XCTestCase {
 
         // Red on top, blue underneath, in the image's own sense.
         view.pasteImage(bands(100, 80, top: (1, 0, 0), bottom: (0, 0, 1)))
-        let rect = try XCTUnwrap(board.currentPage.image).viewRect(for: board.viewTransform)
+        let rect = try XCTUnwrap(board.currentPage.images.last).viewRect(for: board.viewTransform)
         XCTAssertEqual(rect, CGRect(x: 400, y: 260, width: 100, height: 80), "the frame was never the defect")
 
         view.displayIfNeeded()
@@ -361,10 +361,10 @@ final class BoardImageLayerTests: XCTestCase {
         defer { window.orderOut(nil) }
 
         view.pasteImage(solid(100, 80, 1, 0, 0))
-        XCTAssertNotNil(board.currentPage.image)
+        XCTAssertFalse(board.currentPage.images.isEmpty)
 
         escape(view)
-        XCTAssertNil(board.currentPage.image, "esc promises 'clear page': the image layer goes with it")
+        XCTAssertTrue(board.currentPage.images.isEmpty, "esc promises 'clear page': the image layers go with it")
     }
 
     func testEscapeWithAMarkSelectedOnlyDropsTheSelectionAndKeepsTheImage() throws {
@@ -380,10 +380,36 @@ final class BoardImageLayerTests: XCTestCase {
         escape(view)
         XCTAssertTrue(view.selectedMarkIDs.isEmpty, "esc gives the selection up first")
         XCTAssertEqual(board.currentPage.session.strokes.count, 1, "and clearing waits for the next press")
-        XCTAssertNotNil(board.currentPage.image, "a stray click never costs the page's image either")
+        XCTAssertFalse(board.currentPage.images.isEmpty, "a stray click never costs the page's image either")
 
-        // The next press is the clear, and it takes the image too.
+        // The next press is the clear, and it takes the layers too.
         escape(view)
-        XCTAssertNil(board.currentPage.image)
+        XCTAssertTrue(board.currentPage.images.isEmpty)
+    }
+
+    /// The owner's report: "si e pega pero al pegar otra se borra la anterior".
+    /// Two pastes leave two layers, the newest takes the focus, and the press and
+    /// ⌫ act on the layer the pointer is actually over.
+    func testTwoPastesKeepBothLayersAndBackspaceDeletesOnlyTheNewest() throws {
+        let (view, board, window) = try makeBoardView(tool: .select)
+        defer { window.orderOut(nil) }
+
+        view.pasteImage(solid(100, 80, 1, 0, 0))
+        view.pasteImage(solid(60, 40, 0, 0, 1))
+
+        XCTAssertEqual(board.currentPage.images.count, 2, "the second paste appends instead of replacing")
+        XCTAssertEqual(view.selectedImageIndex, 1, "the newest layer is the one the focus is on")
+
+        // Both pastes centre, so the smaller one sits over the bigger: a press in
+        // the middle has to take the TOPMOST layer, not the older one.
+        let middle = CGPoint(x: 450, y: 300)
+        view.mouseDown(with: buttonEvent(.leftMouseDown, at: middle, option: false, window: window)!)
+        view.mouseUp(with: buttonEvent(.leftMouseUp, at: middle, option: false, window: window)!)
+        XCTAssertEqual(view.selectedImageIndex, 1, "the press takes the layer on top")
+
+        backspace(view)
+
+        XCTAssertEqual(board.currentPage.images.count, 1, "⌫ removes only the selected layer")
+        XCTAssertEqual(board.currentPage.images.first?.image.width, 100, "the newest went and the older stayed")
     }
 }

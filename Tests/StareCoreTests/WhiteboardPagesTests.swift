@@ -805,7 +805,7 @@ final class WhiteboardPagesTests: XCTestCase {
         XCTAssertEqual(decoded, page)
     }
 
-    // MARK: - T2b/S2: the page image layer
+    // MARK: - T2b: the page image stack
 
     private func solidImage(_ width: Int, _ height: Int, _ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> CGImage {
         let context = CGContext(
@@ -822,44 +822,62 @@ final class WhiteboardPagesTests: XCTestCase {
         return context.makeImage()!
     }
 
-    /// One image per page: a paste sets it, a second paste replaces it, and
-    /// every page keeps its own — coming back to a page finds its layer again.
-    func testPasteReplacesThePagesImageAndEveryPageKeepsItsOwn() {
+    // Several images per page (T2b/S2 onward): a paste APPENDS a layer — the
+    // newest sits on top and the earlier ones stay. Every page keeps its own
+    // stack — coming back to a page finds its layers again.
+    func testPasteAppendsEveryLayerAndEveryPageKeepsItsOwn() throws {
         let board = WhiteboardPages()
-        let first = solidImage(100, 80, 1, 0, 0)
-        let layer1 = board.paste(first, inView: CGRect(x: 0, y: 0, width: 800, height: 600))
-        XCTAssertNotNil(layer1)
-        XCTAssertEqual(board.currentPage.image, layer1)
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let first = try XCTUnwrap(
+            board.paste(solidImage(100, 80, 1, 0, 0), inView: view),
+            "a healthy image pastes"
+        )
+        XCTAssertEqual(board.currentPage.images, [first])
 
-        let second = solidImage(100, 80, 0, 1, 0)
-        let layer2 = board.paste(second, inView: CGRect(x: 0, y: 0, width: 800, height: 600))
-        XCTAssertNotEqual(layer2?.id, layer1?.id, "the replacement is a new layer, not a mutation of the old one")
-        XCTAssertEqual(board.currentPage.image, layer2, "a new paste replaces the page's image")
+        let second = try XCTUnwrap(
+            board.paste(solidImage(100, 80, 0, 1, 0), inView: view),
+            "the owner's exact bug: a second paste is a second layer, not a replacement"
+        )
+        XCTAssertNotEqual(second.id, first.id, "the new paste is a new layer, not a mutation of the old one")
+        XCTAssertEqual(
+            board.currentPage.images.map(\.id), [first.id, second.id],
+            "two pastes leave BOTH layers, in paste order"
+        )
+        XCTAssertEqual(board.topImage, second, "the newest layer is the topmost one")
 
         board.selectNext()
-        XCTAssertNil(board.currentPage.image, "the layer is per page: a new one starts without it")
-        let layer3 = board.paste(second, inView: CGRect(x: 0, y: 0, width: 800, height: 600))
-        XCTAssertNotNil(layer3)
+        XCTAssertTrue(board.currentPage.images.isEmpty, "the stack is per page: a new one starts empty")
+        let third = try XCTUnwrap(
+            board.paste(solidImage(100, 80, 0, 1, 0), inView: view),
+            "a page without layers keeps behaving as before: a paste lands"
+        )
         board.selectPrevious()
-        XCTAssertEqual(board.currentPage.image, layer2, "coming back to a page must not lose its layer")
+        XCTAssertEqual(
+            board.currentPage.images.map(\.id), [first.id, second.id],
+            "coming back to a page must not lose its layers"
+        )
         board.selectNext()
-        XCTAssertEqual(board.currentPage.image, layer3)
+        XCTAssertEqual(board.currentPage.images.map(\.id), [third.id])
     }
 
-    func testTheImageLayerTravelsWithItsPageThroughReorderAndDelete() {
+    func testTheImageStackTravelsWithItsPageThroughReorderAndDelete() throws {
         let board = WhiteboardPages()
-        let layer1 = board.paste(solidImage(100, 80, 1, 0, 0), inView: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let layer1 = try XCTUnwrap(board.paste(solidImage(100, 80, 1, 0, 0), inView: view))
         board.selectNext()
-        let layer2 = board.paste(solidImage(100, 80, 0, 1, 0), inView: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let layer2 = try XCTUnwrap(board.paste(solidImage(100, 80, 0, 1, 0), inView: view))
 
         board.selectPrevious()
         XCTAssertTrue(board.moveCurrentPageRight(), "page 1 swaps with page 2")
         XCTAssertEqual(board.currentIndex, 1)
-        XCTAssertEqual(board.currentPage.image, layer1, "the layer travels with its page")
-        XCTAssertEqual(board.pages[0].image, layer2)
+        XCTAssertEqual(
+            board.currentPage.images, [layer1],
+            "the page's stack travels with it through the reorder"
+        )
+        XCTAssertEqual(board.pages[0].images, [layer2])
 
         XCTAssertTrue(board.deleteCurrentPage())
-        XCTAssertEqual(board.pages[0].image, layer2, "deleting a page leaves the other pages' layers alone")
+        XCTAssertEqual(board.pages[0].images, [layer2], "deleting a page leaves the other pages' stacks alone")
     }
 
     func testMovePageImageClampsIntoTheVisibleRect() {
@@ -869,10 +887,33 @@ final class WhiteboardPagesTests: XCTestCase {
 
         // Dragging far past the right edge keeps a grabbable strip in reach.
         XCTAssertTrue(board.movePageImage(by: CGSize(width: 500, height: 0), clampedTo: visible))
-        let rect = board.currentPage.image!.rect
+        let rect = board.currentPage.images.last!.rect
         XCTAssertEqual(rect.minX, visible.maxX - CanvasComposition.minimumGrabSide, accuracy: 0.01)
         XCTAssertEqual(rect.minY, 260, accuracy: 0.01, "the other axis is untouched")
         XCTAssertEqual(rect.width, 100, accuracy: 0.01, "a move never resizes")
+    }
+
+    // A per-layer move: the named layer's placement moves under the same
+    // clamps in page space, and NO other layer moves with it.
+    func testMovePageImageOnLayerTouchesOnlyThatLayer() throws {
+        let board = WhiteboardPages()
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let first = try XCTUnwrap(board.paste(solidImage(300, 200, 1, 0, 0), inView: view))
+        let second = try XCTUnwrap(board.paste(solidImage(50, 40, 0, 1, 0), inView: view))
+
+        XCTAssertTrue(board.movePageImage(onLayer: 0, by: CGSize(width: 40, height: 25), clampedTo: view))
+        XCTAssertEqual(
+            board.currentPage.images[0].rect,
+            first.rect.applying(CGAffineTransform(translationX: 40, y: 25)),
+            "the named layer moved by the delta"
+        )
+        XCTAssertEqual(board.currentPage.images[1], second, "the other layer did not move")
+
+        XCTAssertFalse(
+            board.movePageImage(onLayer: 5, by: CGSize(width: 1, height: 1), clampedTo: view),
+            "no such layer, nothing moves"
+        )
+        XCTAssertFalse(board.movePageImage(onLayer: -1, by: CGSize(width: 1, height: 1), clampedTo: view))
     }
 
     func testPlacePageImageClampsTheResizeIntoTheVisibleRect() {
@@ -883,10 +924,30 @@ final class WhiteboardPagesTests: XCTestCase {
         // A corner drag that would put the layer off the page lands it
         // clamped back inside.
         XCTAssertTrue(board.placePageImage(at: CGRect(x: 900, y: 0, width: 100, height: 80), clampedTo: visible))
-        XCTAssertEqual(board.currentPage.image!.rect, CanvasComposition.clampedPlacement(
+        XCTAssertEqual(board.currentPage.images.last!.rect, CanvasComposition.clampedPlacement(
             CGRect(x: 900, y: 0, width: 100, height: 80), in: visible
         ))
-        XCTAssertEqual(board.currentPage.image!.rect.minX, visible.maxX - CanvasComposition.minimumGrabSide, accuracy: 0.01)
+        XCTAssertEqual(board.currentPage.images.last!.rect.minX, visible.maxX - CanvasComposition.minimumGrabSide, accuracy: 0.01)
+    }
+
+    // A per-layer place: the named layer's placement is replaced outright,
+    // clamped, and no other layer moves.
+    func testPlacePageImageOnLayerClampsOnlyThatLayer() throws {
+        let board = WhiteboardPages()
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let first = try XCTUnwrap(board.paste(solidImage(300, 200, 1, 0, 0), inView: view))
+        let second = try XCTUnwrap(board.paste(solidImage(50, 40, 0, 1, 0), inView: view))
+
+        XCTAssertTrue(board.placePageImage(
+            onLayer: 0, at: CGRect(x: 900, y: 0, width: 100, height: 80), clampedTo: view
+        ))
+        XCTAssertEqual(
+            board.currentPage.images[0].rect,
+            CanvasComposition.clampedPlacement(CGRect(x: 900, y: 0, width: 100, height: 80), in: view),
+            "the named layer lands clamped, the same clamp a paste and a drag use"
+        )
+        XCTAssertEqual(board.currentPage.images[1], second, "the other layer did not move")
+        XCTAssertFalse(board.placePageImage(onLayer: 9, at: CGRect(x: 0, y: 0, width: 1, height: 1), clampedTo: view))
     }
 
     func testMoveAndPlaceAndRemoveRefuseWhenThePageHasNoImage() {
@@ -895,27 +956,115 @@ final class WhiteboardPagesTests: XCTestCase {
         XCTAssertFalse(board.movePageImage(by: CGSize(width: 10, height: 10), clampedTo: visible))
         XCTAssertFalse(board.placePageImage(at: CGRect(x: 0, y: 0, width: 10, height: 10), clampedTo: visible))
         XCTAssertFalse(board.removePageImage())
+        XCTAssertFalse(board.removeAllPageImages())
 
         _ = board.paste(solidImage(10, 10, 1, 0, 0), inView: visible)
         XCTAssertTrue(board.removePageImage())
-        XCTAssertNil(board.currentPage.image)
+        XCTAssertTrue(board.currentPage.images.isEmpty)
         XCTAssertFalse(board.removePageImage(), "a second ⌫ has nothing left to remove")
+        XCTAssertFalse(board.removeAllPageImages(), "an empty stack is nothing to clear")
     }
 
-    /// Rule 6: the image layer lives as long as the session, like the pages —
-    /// it is never written to the boot archive.
-    func testPersistedBoardExcludesTheImageLayer() {
+    // Escape's clear-tail route: one call empties the page's whole stack.
+    func testRemoveAllPageImagesClearsTheWholeStack() throws {
+        let board = WhiteboardPages()
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        _ = try XCTUnwrap(board.paste(solidImage(100, 80, 1, 0, 0), inView: view))
+        _ = try XCTUnwrap(board.paste(solidImage(50, 40, 0, 1, 0), inView: view))
+
+        XCTAssertTrue(board.removeAllPageImages())
+        XCTAssertTrue(board.currentPage.images.isEmpty, "esc promises 'clear page': every layer goes")
+        XCTAssertFalse(board.removeAllPageImages())
+    }
+
+    // ⌫ on a chosen layer removes ONLY that layer.
+    func testRemovePageImageOnLayerRemovesOnlyTheNamedLayer() throws {
+        let board = WhiteboardPages()
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        _ = try XCTUnwrap(board.paste(solidImage(100, 80, 1, 0, 0), inView: view))
+        let second = try XCTUnwrap(board.paste(solidImage(50, 40, 0, 1, 0), inView: view))
+
+        XCTAssertTrue(board.removePageImage(onLayer: 0), "the named layer leaves")
+        XCTAssertEqual(
+            board.currentPage.images, [second],
+            "only that one layer left: the other paste stays"
+        )
+        XCTAssertFalse(board.removePageImage(onLayer: 1), "no such layer any more")
+        XCTAssertFalse(board.removePageImage(onLayer: -1))
+
+        board.selectNext()
+        XCTAssertFalse(board.removePageImage(onLayer: 0), "a page without layers has nothing to remove")
+    }
+
+    // The undo seam restores the page's WHOLE stack, not one layer: whatever
+    // the step's `before` held comes back exactly, and an equal stack is
+    // no step at all.
+    func testRestorePageImagesPutsTheWholeStackBack() throws {
+        let board = WhiteboardPages()
+        let view = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let first = try XCTUnwrap(board.paste(solidImage(100, 80, 1, 0, 0), inView: view))
+        let second = try XCTUnwrap(board.paste(solidImage(50, 40, 0, 1, 0), inView: view))
+        XCTAssertTrue(board.removeAllPageImages())
+
+        XCTAssertFalse(board.restorePageImages([first, second], at: 9), "no such page")
+        XCTAssertTrue(board.restorePageImages([first, second], at: 0), "the stack comes back whole")
+        XCTAssertEqual(board.currentPage.images.map(\.id), [first.id, second.id])
+        XCTAssertFalse(
+            board.restorePageImages([first, second], at: 0),
+            "an equal stack is a no-op step, the way the single-layer restore was"
+        )
+    }
+
+    /// A pixel in BOTTOM-LEFT coordinates — the bitmap context's own space —
+    /// read from a composited image.
+    private func pixel(
+        _ image: CGImage, x: Int, y: Int
+    ) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        let representation = NSBitmapImageRep(cgImage: image)
+        let colour = representation.colorAt(x: x, y: image.height - 1 - y)!.usingColorSpace(.deviceRGB)!
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        colour.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return (red, green, blue)
+    }
+
+    // The board capture composites EVERY layer of the page, in paste order:
+    // the newest is drawn on top, and an earlier layer still shows wherever
+    // the newest does not cover it. The same primitive the capture's page
+    // composition and the blur mark's beneath-image both run.
+    // Rects here are page space with the identity transform, so the view rect
+    // is the rect itself; the context is bottom-left, hence the row reads.
+    func testCompositingAStackDrawsEveryLayerInPasteOrder() throws {
+        let base = try XCTUnwrap(BoardBackground.white.captureBase(width: 32, height: 32))
+        let bottom = BoardImage(image: solidImage(12, 12, 1, 0, 0), rect: CGRect(x: 2, y: 14, width: 12, height: 12))
+        let top = BoardImage(image: solidImage(10, 10, 0, 0, 1), rect: CGRect(x: 12, y: 6, width: 10, height: 10))
+        let withStack = try XCTUnwrap(BoardImage.composited([bottom, top], over: base, transform: .identity, scale: 1))
+        // The bottom layer's red over a pixel NO other layer covers: view
+        // space (4, 20); the bitmap row is 32 − 20 = 12.
+        XCTAssertGreaterThan(pixel(withStack, x: 4, y: 12).red, 0.9,
+            "an earlier paste still shows in the capture where the newest does not cover it")
+        // The overlap region — view x ∈ [12, 14), y ∈ [6, 16) — shows ONLY
+        // the newest layer's blue; view (13, 7) reads at bitmap row 32 − 7 = 25.
+        XCTAssertGreaterThan(pixel(withStack, x: 13, y: 25).blue, 0.9, "the newest layer is on top in the capture")
+        XCTAssertLessThan(pixel(withStack, x: 13, y: 25).red, 0.2, "the earlier layer does not bleed through it")
+        // A pixel NEITHER layer covers stays page colour.
+        XCTAssertGreaterThan(pixel(withStack, x: 1, y: 3).green, 0.9)
+    }
+
+    // Rule 6: the image layers live as long as the session, like the pages —
+    // they are never written to the boot archive.
+    func testPersistedBoardExcludesTheImageLayers() {
         let board = WhiteboardPages()
         board.adopt(drawnSession())
         board.pan(by: CGSize(width: 12, height: 34))
         _ = board.paste(solidImage(100, 80, 1, 0, 0), inView: CGRect(x: 0, y: 0, width: 800, height: 600))
+        _ = board.paste(solidImage(50, 40, 0, 1, 0), inView: CGRect(x: 0, y: 0, width: 800, height: 600))
 
         let restored = WhiteboardPages(restoring: board.persistedBoard(), fallbackBackground: .white)
         XCTAssertEqual(restored.pages.count, board.count, "the pages come back as always")
         XCTAssertEqual(restored.currentPage.offset, board.currentPage.offset, "the pan comes back as always")
         XCTAssertFalse(restored.currentPage.session.isEmpty, "the marks come back as always")
         for page in restored.pages {
-            XCTAssertNil(page.image, "the image layer is a session value: the archive never stores it")
+            XCTAssertTrue(page.images.isEmpty, "the image stack is a session value: the archive never stores it")
         }
     }
 }

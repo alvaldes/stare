@@ -104,7 +104,7 @@ final class BoardPasteboardTests: XCTestCase {
         window.contentView = view
         window.showForTest()
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertNil(board.currentPage.image, "precondition: a fresh page has no image layer")
+        XCTAssertTrue(board.currentPage.images.isEmpty, "precondition: a fresh page has no image layers")
 
         // The repo's own idiom: the general pasteboard, cleared first. A
         // unique-named one crashed XCTest's memory checker at scope exit.
@@ -114,7 +114,7 @@ final class BoardPasteboardTests: XCTestCase {
         pasteboard.setData(png, forType: .png)
 
         XCTAssertTrue(view.pasteFrom(pasteboard), "the paste landed")
-        XCTAssertNotNil(board.currentPage.image, "the page holds the capture as its image layer")
+        XCTAssertEqual(board.currentPage.images.count, 1, "the page holds the capture as a layer of its stack")
     }
 
     /// Nothing to paste, nothing changes: no layer, and the board does not
@@ -142,7 +142,7 @@ final class BoardPasteboardTests: XCTestCase {
         pasteboard.clearContents()
 
         XCTAssertFalse(view.pasteFrom(pasteboard))
-        XCTAssertNil(board.currentPage.image)
+        XCTAssertTrue(board.currentPage.images.isEmpty)
     }
 
     /// The drag's feedback promises only what the drop can deliver: pixels on

@@ -440,13 +440,16 @@ public struct BoardPage: Equatable, Sendable {
     /// Screen zoom of this page's canvas (T5/S5): `view = (page − offset) × zoom`.
     /// A view that never zooms keeps 1, where the mapping is the old rule.
     public var zoom: CGFloat
-    /// The page's ONE image layer (T2b/S2): a capture pasted from the history
-    /// (`⌥⇧I` with the board open). It draws above the page colour and beneath
-    /// the marks, in page space through `BoardImage`, so it pans and zooms
-    /// with the page, and every capture and blur includes it. One image per
-    /// page: pasting again replaces it. A session value like the pages
-    /// themselves — never written to the boot archive (see `persisted`).
-    public var image: BoardImage?
+    /// The page's image layers, in paste order (T2b, several per page):
+    /// pasting a capture APPENDS a layer, so a page carries as many as it was
+    /// given — the LAST entry is the topmost, and the one a fresh edits lane
+    /// and the selection act on. Layers draw above the page colour and
+    /// beneath the marks, in page space through `BoardImage`, so they pan and
+    /// zoom with the page, and every capture and blur includes them. A
+    /// session value like the pages themselves — kept in paste order so the
+    /// undo seam restores the whole stack, and never written to the boot
+    /// archive (see `persisted`).
+    public var images: [BoardImage]
 
     /// The page's full view mapping, in one place: everything that maps between
     /// page space and view space reads this.
@@ -459,13 +462,13 @@ public struct BoardPage: Equatable, Sendable {
         background: BoardBackground = .white,
         offset: CGSize = .zero,
         zoom: CGFloat = 1,
-        image: BoardImage? = nil
+        images: [BoardImage] = []
     ) {
         self.session = session
         self.background = background
         self.offset = offset
         self.zoom = zoom
-        self.image = image
+        self.images = images
     }
 }
 
@@ -612,63 +615,124 @@ public final class WhiteboardPages {
         pages[currentIndex].zoom = 1
     }
 
-    // MARK: - The page image layer (T2b/S2)
+    // MARK: - The page image stack (T2b/S2)
 
-    /// Pastes `image` as the current page's image layer: centred in the
-    /// visible view area at the image's own pixel size, clamped into that
-    /// area by the editor's own clamp (`BoardImage.pasted`), stored in page
-    /// space so it pans and zooms with the page. One image per page: any
-    /// layer the page already carried is replaced. Returns the new layer, or
-    /// nil for a degenerate image.
+    /// The current page's TOPMOST image layer — the one the selection and a
+    /// fresh edit refer to by default — or nil when the page carries none.
+    public var topImage: BoardImage? { pages[currentIndex].images.last }
+
+    /// Pastes `image` as a NEW layer on the current page's stack: appended
+    /// ON TOP of the stack, centred in the visible view area at the image's
+    /// own pixel size, clamped into that area by the editor's own clamp
+    /// (`BoardImage.pasted`), stored in page space so it pans and zooms with
+    /// the page. Pasting never takes another layer away. Returns the new
+    /// topmost layer, or nil for a degenerate image.
     @discardableResult
     public func paste(_ image: CGImage, inView visibleViewRect: CGRect) -> BoardImage? {
         guard image.width > 0, image.height > 0 else { return nil }
         let layer = BoardImage.pasted(image, inView: visibleViewRect, transform: pages[currentIndex].transform)
-        pages[currentIndex].image = layer
+        pages[currentIndex].images.append(layer)
         return layer
     }
 
-    /// Moves the current page's image layer by `delta` page points, clamped
-    /// into `visible` — the page-space rect the gesture clamps against (the
-    /// visible area, captured when the drag began). Returns whether it moved.
+    /// Moves the current page's TOPMOST image layer by `delta` page points,
+    /// clamped into `visible` — the page-space rect the gesture clamps against
+    /// (the visible area, captured when the drag began). Returns whether it
+    /// moved. Mutators refer to the topmost layer exactly where a selection —
+    /// which pastes reset to the newest layer — does.
     @discardableResult
     public func movePageImage(by delta: CGSize, clampedTo visible: CGRect) -> Bool {
-        guard let layer = pages[currentIndex].image else { return false }
-        let destination = layer.rect.applying(CGAffineTransform(translationX: delta.width, y: delta.height))
-        return placePageImage(at: destination, clampedTo: visible)
+        movePageImage(onLayer: pages[currentIndex].images.count - 1, by: delta, clampedTo: visible)
     }
 
-    /// Replaces the current page image layer's placement outright — a corner
-    /// resize drag's live application, or a move's destination — clamped into
-    /// `visible` by the same clamp a paste uses. Returns whether the page had
-    /// an image to place and the placement changed anything.
+    /// Moves the image layer at `index` of the current page's stack by `delta`
+    /// page points, clamped into `visible` the same way the topmost form is.
+    /// An index the stack does not hold is refused. Returns whether the layer
+    /// exists and it moved.
+    @discardableResult
+    public func movePageImage(onLayer index: Int, by delta: CGSize, clampedTo visible: CGRect) -> Bool {
+        guard imageLayer(at: index) != nil else { return false }
+        let destination = imageLayer(at: index)!.rect.applying(
+            CGAffineTransform(translationX: delta.width, y: delta.height)
+        )
+        return editPageImage(onLayer: index, to: destination, clampedTo: visible)
+    }
+
+    /// Replaces the current page's TOPMOST image layer's placement outright —
+    /// a corner resize drag's live application, or a move's destination —
+    /// clamped into `visible` by the same clamp a paste uses. Returns whether
+    /// the page had a layer to place and the placement changed anything.
     @discardableResult
     public func placePageImage(at rect: CGRect, clampedTo visible: CGRect) -> Bool {
-        guard let layer = pages[currentIndex].image else { return false }
+        placePageImage(onLayer: pages[currentIndex].images.count - 1, at: rect, clampedTo: visible)
+    }
+
+    /// Replaces the image layer at `index` of the current page's stack outright,
+    /// clamped into `visible` the same way — a drag on that layer's grips or
+    /// interior. An index the stack does not hold is refused. Returns whether
+    /// the layer exists and the placement changed anything.
+    @discardableResult
+    public func placePageImage(onLayer index: Int, at rect: CGRect, clampedTo visible: CGRect) -> Bool {
+        editPageImage(onLayer: index, to: rect, clampedTo: visible)
+    }
+
+    /// The image layer of the current page's stack at `index`, or nil past the
+    /// stack's reach — every per-layer read guards through this.
+    private func imageLayer(at index: Int) -> BoardImage? {
+        guard index >= 0, index < pages[currentIndex].images.count else { return nil }
+        return pages[currentIndex].images[index]
+    }
+
+    /// Applies one placement to the layer at `index` — clamped into `visible`
+    /// by the same clamp a paste uses — so a move and a resize share ONE edit
+    /// path per layer. Returns whether the layer exists and the placement
+    /// changed anything.
+    @discardableResult
+    private func editPageImage(onLayer index: Int, to rect: CGRect, clampedTo visible: CGRect) -> Bool {
+        guard let layer = imageLayer(at: index) else { return false }
         var updated = layer
         updated.rect = CanvasComposition.clampedPlacement(rect, in: visible)
         guard updated != layer else { return false }
-        pages[currentIndex].image = updated
+        pages[currentIndex].images[index] = updated
         return true
     }
 
-    /// Puts a page's image layer back exactly as it was (L8 undo): `nil` removes
-    /// it, a layer restores it. Returns whether anything changed, so a popped
-    /// entry that no longer applies reports itself as spent.
+    /// Puts a page's image stack back EXACTLY as it was (the undo seam): the
+    /// whole stack the page carries — paste order included — never a single
+    /// layer. An empty stack clears the page. Returns whether anything
+    /// changed, so a popped entry that no longer applies reports itself as
+    /// spent.
     @discardableResult
-    public func restorePageImage(_ image: BoardImage?, at index: Int) -> Bool {
+    public func restorePageImages(_ images: [BoardImage], at index: Int) -> Bool {
         guard pages.indices.contains(index) else { return false }
-        guard pages[index].image != image else { return false }
-        pages[index].image = image
+        guard pages[index].images != images else { return false }
+        pages[index].images = images
         return true
     }
 
-    /// ⌫ — removes the current page's image layer. Returns whether there was
-    /// one to remove.
+    /// ⌫ — removes the current page's TOPMOST image layer. Returns whether
+    /// there was one to remove.
     @discardableResult
     public func removePageImage() -> Bool {
-        guard pages[currentIndex].image != nil else { return false }
-        pages[currentIndex].image = nil
+        removePageImage(onLayer: pages[currentIndex].images.count - 1)
+    }
+
+    /// ⌫ on a chosen layer: removes the image layer at `index` of the current
+    /// page's stack and NONE other — the earlier pastes stay. An index the
+    /// stack does not hold is refused. Returns whether a layer was removed.
+    @discardableResult
+    public func removePageImage(onLayer index: Int) -> Bool {
+        guard imageLayer(at: index) != nil else { return false }
+        pages[currentIndex].images.remove(at: index)
+        return true
+    }
+
+    /// Escape's clear tail (S7): removes EVERY image layer of the current
+    /// page, whatever the stack held. Returns whether the page held any.
+    @discardableResult
+    public func removeAllPageImages() -> Bool {
+        guard !pages[currentIndex].images.isEmpty else { return false }
+        pages[currentIndex].images.removeAll()
         return true
     }
 }
