@@ -38,7 +38,7 @@ S6. Nada más cambia: todo lo de `odd/tasks/editor-redesign.md`, el aspecto visu
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
 | T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | hecho | `8652373`, `44048c6` |
-| T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | pendiente | — |
+| T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | hecho | `9f136e1` |
 | T3 | Reduce Motion en zoom, pan y paneles | S3, S6 | inline | pendiente | — |
 | T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | pendiente | — |
 | T5 | Popover anclado al botón y tamaño mínimo de ventana | S5, S6 | inline | pendiente | — |
@@ -80,3 +80,14 @@ L7. T1 volvió del **verificador independiente** (ítem 3: `ToolbarView` lo comp
 Suite completa **1954 tests, 0 fallos** (StareTests 899 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`. Tests nuevos del zoom: `testTheDrawnZoomRegionsAnswerWithTheirNames` y `testTheZoomRegionsPressThroughTheCanvasOwnRoute`.
 
 Lo que queda sin verificar, dicho y no tapado: el verificador no pudo determinar si el nombre de la acción partida de Save (`.accessibilityLabel` en el representable, mientras sus hijos AppKit ya se llaman "Save (menu: Save As…)" y "More save actions") se superpone o se duplica ante VoiceOver — eso sólo lo cierra una lectura con VoiceOver de verdad. Y la célula de estilo puede llevar UN solo nombre: se eligió "Rectangle style" con la clave y la cláusula en el hint, en vez del nombre pelado de la herramienta.
+
+L8. T2 cerrado en `9f136e1`. RED observado: `swift build --build-tests` falló (exit 1) con las superficies ausentes — `type 'EditorAccessibility' has no member 'markLabel'` (y lo mismo para `pastedImageLabel`, `captureLabel`, `selectActionName`, `deleteActionName`) y `value of type 'CaptureEditorCanvas' has no member 'contentAccessibilityFrames'`. GREEN: `EditorMarksAccessibilityTests`, 8 tests, 0 fallos. Suite completa **1962 tests, 0 fallos** (StareTests 907 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`.
+
+Lo que publica el árbol: los elementos del contenido van ANTES de las regiones del zoom, y salen de la MISMA traveía de `accessibilityChildren()`. Marcas en orden de dibujo, con la etiqueta `"<tipo>, <tinta>[, filled], N of M"` (las numeradas hablan `Numbered step 1`), su frame en pantalla mapeado por el mismo `displaySpace` que lee el pase de dibujo (zoom y pan viajan adentro) y las acciones **Select** y **Delete**. Capas pegadas en orden z, como `Pasted image, N of M`. La lista se calcula del estado vivo en cada travesía: dibujar, borrar, deshacer y rehacer son respuestas de la próxima pregunta, nunca de una caché. El canvas vacío se anuncia como `Capture, <ancho>×<alto>` y baja a contenedor en cuanto tiene contenido, para que VoiceOver no hable dos veces. La subclase de elemento se hizo crecer, no se bifurcó: `CanvasAccessibilityButton` sigue siendo la única superficie de prensa y ahora también contesta `accessibilityCustomActions`.
+
+Decisiones de la unidad que conviene revisar:
+- **`N of M` cuenta por tipo**: las marcas se cuentan entre marcas y las capas entre capas (los dos ejemplos de S2 encajan; la alternativa sería una lista combinada). El total de capas sigue el orden z, o sea el de pegado.
+- **El gate del anuncio vacío cuenta a la capa como contenido**: con marcas O capas la urna baja a contenedor. Leído literal, "sin marcas" podría querer decir que el anuncio sigue con capas solas; se eligió el árbol coherente, y es una línea si el dueño prefiere lo otro.
+- **La tensión de S2, escrita y no tapada**: S2 pide Delete como "un paso de undo, exactamente como borrarla a mano", pero en esta app el borrado a mano de una marca no asienta ningún paso (`session.remove(id:)`, "removal is not undoable here"), así que la acción es idéntica a la ruta de la mano y HOY NO ES DESHACIBLE. Hacerla deshacible es un cambio de la ruta a mano —decisión del dueño—, no algo que la acción de accesibilidad pueda inventar por su cuenta. En las capas sí lo es, porque ahí el ⌫ ya asienta un paso del único journal (y está testeado).
+
+Límites honestos de lo que este arnés observa: no se publica ninguna notificación `NSAccessibility` de cambio de layout al dibujar o elegir, así que la latencia de refresco en vivo de VoiceOver no es observable headless (la lista se calcula fresca en cada travesía, que es lo que los tests fijan); y el `SelectionPreview` de un arrastre no mueve el frame de su elemento hasta que el mouseUp lo confirma.
