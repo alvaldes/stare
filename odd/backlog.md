@@ -6,6 +6,33 @@ sees, why it happens, and where it lives. Add at the top; newest first.
 Everything from the owner's 2026-11-25 list is shipped except the one item nobody
 could specify, plus the follow-ups that need something only he can hand over.
 
+## Board images vanish when Stare quits, marks do not
+
+- **What the user sees**: draw on the board, insert a capture, then quit Stare
+  completely and open it again: the marks come back, the images are gone.
+- **Why**: this is how it was built, not a regression. The drawing session is
+  written to the boot archive (`BoardPage.session`) and restored on activation,
+  while the image layers are explicitly kept out of it — `BoardPage` documents the
+  stack as "a session value like the pages themselves — never written to the boot
+  archive", and `persisted` leaves it out (the multi-image spec kept that rule).
+  So marks persist by contract and images do not.
+- **The decision this needs**: what a persisted layer actually stores. Three
+  shapes, cheapest first:
+  1. the capture's identity (history entry id / file name) plus its rect, restored
+     from the history store on load — no pixels in the archive, the archive stays
+     small, and a capture deleted from the history simply comes back missing;
+  2. the layer's rect plus the encoded PNG inside the archive — self-contained,
+     but the archive grows by the captures' bytes and a board with ten captures
+     is tens of megabytes read and written on every board open and close;
+  3. keep it session-only and say so in the UI (nothing to build, but the user
+     loses the work).
+  Option 1 is the one that matches how the rest of the app already treats a
+  capture: the history owns the pixels, the board owns the placement.
+- **Where**: `Sources/StareCore/WhiteboardPages.swift` (`persisted`, `adopt`), the
+  boot archive path in `Sources/Stare/OverlayController.swift` (`saveSession` /
+  `restoreDrawingSessions`), `Sources/Stare/WhiteboardView.swift` (what a restore
+  hands the page), and the history store for option 1.
+- **Reported**: 2026-12-02.
 ## The board's stacking order — focus has never decided it
 
 - **What the user sees**: with two images stacked on a board page, the one that ended up
