@@ -6,6 +6,43 @@ sees, why it happens, and where it lives. Add at the top; newest first.
 Everything from the owner's 2026-11-25 list is shipped except the one item nobody
 could specify, plus the follow-ups that need something only he can hand over.
 
+## Capture history panel redesign — approved, ready to implement
+
+- **What the user sees**: the ⌥⇧I history panel has no hover state, repeats the full
+  date on every cell, covers the thumbnail with the delete confirmation, deletes the
+  whole history with one click on Clear, calls the floating pin "Float" while the card
+  says "Pin to screen", never shows its keys, and decodes every capture at full
+  resolution on each render.
+- **What was decided**: the owner approved the design on 2026-12-01. It covers
+  H1–H8 from the audit, plus two date styles: grouped by day (the default) and
+  relative time. A switch in the panel header and a row in Settings share one
+  persisted value and stay in sync both ways.
+- **Where each piece of information lives**:
+  - The spec, the single source of truth: `odd/tasks/history-panel-redesign.md`.
+    Specs S1–S10 quote the owner verbatim. Tasks T1–T5 give the route, the risk and
+    the code anchors. The Log records why each decision was made. Read it up to
+    `## Log` before writing code.
+  - The approved visual design: https://claude.ai/artifact/DkdyYgDUxgEhDrXeJHhgP4
+    (v2). It has the audit table, the live panel with the header switch and the
+    synced Settings row, and the still frames of each cell state (rest, hover,
+    selected, armed delete, no image).
+  - The recovery copy: Engram, project `stare`, topic `odd/history-panel-redesign/tasks`.
+  - The code: `Sources/Stare/CaptureHistoryPanel.swift` (content ~L849, cell
+    ~L1123, model menu/arming ~L595–750), `Sources/StareCore/AppPreferences.swift`
+    (`HistoryPreference` ~L384), `Sources/Stare/SettingsHistoryPane.swift`
+    (`HistoryPreviewsCard` ~L173), `Sources/Stare/OverlayController.swift`
+    (`deliverHistoryPick` L909). The tests are in
+    `Tests/StareTests/CaptureHistoryPanelTests.swift`.
+- **How to start**: create branch `design/history-panel` in the worktree
+  `../stare-worktrees/history-panel` from `main`, then begin with T1. T2 makes
+  Clear take two clicks. It touches an irreversible delete, so it gets an
+  independent verifier.
+- **Base**: branch from `main` at or after `abc666e` (the change that switched the
+  drag payload from a file promise to a pasteboard item in
+  `CaptureHistoryDragView`). The code anchors above were checked against that
+  commit.
+- **Reported**: 2026-12-01.
+
 ## The references, as local files — so the work can be measured instead of guessed
 
 - **What the owner sees**: four items were built from his words plus the app's own
