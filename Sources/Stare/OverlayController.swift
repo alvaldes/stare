@@ -653,7 +653,10 @@ final class OverlayController {
             }
             // Command and nothing else (the provider's R3-002): ⇧⌘V and the
             // rest of that family are other gestures and must not be taken.
-            if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+            // Command, without Option or Control (the provider's R3-modifier-strip:
+            // Shift-Command-V is a paste gesture by muscle memory and stays a
+            // paste; Option and Control make it somebody else's command).
+            if event.modifierFlags.intersection([.command, .option, .control]) == .command,
                event.charactersIgnoringModifiers?.lowercased() == "v" {
                 // The owner's report: "no puedo poner ninguna captura en el
                 // board... pegando". ⌘V puts the clipboard's image on the page

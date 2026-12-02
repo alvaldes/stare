@@ -144,4 +144,33 @@ final class BoardPasteboardTests: XCTestCase {
         XCTAssertFalse(view.pasteFrom(pasteboard))
         XCTAssertNil(board.currentPage.image)
     }
+
+    /// The drag's feedback promises only what the drop can deliver: pixels on
+    /// the pasteboard, or a file that IS an image. A text file is refused
+    /// before the user commits to the drop.
+    func testTheDragGateAcceptsImagesAndRefusesOtherFiles() throws {
+        let png = NSPasteboard.general
+        png.clearContents()
+        let data = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage()).representation(using: .png, properties: [:]))
+        png.setData(data, forType: .png)
+        XCTAssertTrue(WhiteboardView.acceptsDrag(png), "pixels on the pasteboard are an image")
+
+        let imageFile = NSPasteboard.general
+        imageFile.clearContents()
+        let url = temporaryDirectory().appendingPathComponent("shot.png")
+        try data.write(to: url)
+        imageFile.writeObjects([url as NSURL])
+        XCTAssertTrue(WhiteboardView.acceptsDrag(imageFile), "a PNG file is an image")
+
+        let textFile = NSPasteboard.general
+        textFile.clearContents()
+        let note = temporaryDirectory().appendingPathComponent("notes.txt")
+        try "hola".write(to: note, atomically: true, encoding: .utf8)
+        textFile.writeObjects([note as NSURL])
+        XCTAssertFalse(WhiteboardView.acceptsDrag(textFile), "a text file is not")
+
+        let empty = NSPasteboard.general
+        empty.clearContents()
+        XCTAssertFalse(WhiteboardView.acceptsDrag(empty), "an empty pasteboard carries nothing to drop")
+    }
 }

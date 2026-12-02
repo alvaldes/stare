@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import StareCore
 
 /// The opaque whiteboard layer (T6/S3): pages with their own marks, background
@@ -458,14 +459,24 @@ class WhiteboardView: OverlayView {
     /// lands — on the current page — because that is what "put this capture on
     /// the board" means everywhere else in the app.
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        // A TYPE check, not a decode (the provider's R1-2 and R3-003): the
-        // question here is only whether this drag could land, and decoding a
-        // dropped file on the main thread while the pointer is still moving
-        // buys a hitch in the drag feedback for an answer a type lookup gives.
-        let pasteboard = sender.draggingPasteboard
-        let carriesAnImage = pasteboard.availableType(from: [.png, .tiff]) != nil
-            || pasteboard.availableType(from: [.fileURL]) != nil
-        return carriesAnImage ? .copy : []
+        Self.acceptsDrag(sender.draggingPasteboard) ? .copy : []
+    }
+
+    /// Whether a drag's payload could land, decided WITHOUT decoding it (the
+    /// provider's R1-2 and R3-003: decoding on the main thread while the
+    /// pointer still moves buys a hitch for an answer a type lookup gives).
+    /// Pixels on the pasteboard are an image by definition; a file URL is only
+    /// a promise, so it counts only when the file IS an image — otherwise the
+    /// board would advertise a drop it then refuses (R1-001,
+    /// R3-fileurl-copy-feedback). The extension answers that without reading
+    /// the file.
+    static func acceptsDrag(_ pasteboard: NSPasteboard) -> Bool {
+        if pasteboard.availableType(from: [.png, .tiff]) != nil { return true }
+        guard let urlString = pasteboard.string(forType: .fileURL),
+              let url = URL(string: urlString),
+              let type = UTType(filenameExtension: url.pathExtension)
+        else { return false }
+        return type.conforms(to: .image)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
