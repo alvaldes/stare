@@ -720,9 +720,16 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// was emptied (true) or the click only armed it (false).
     @discardableResult
     func armOrConfirmClear() -> Bool {
-        guard !entries.isEmpty else { return false }
+        guard !store.entries.isEmpty else { return false }
         guard armedForClear else {
             armedForDelete = nil
+            // Arming is the moment the count has to be true. A capture can
+            // arrive while the sheet stands open — a global hotkey does not
+            // wait for the panel — so the list is reconciled with the store
+            // BEFORE the button names what it would remove: a click that
+            // deletes more than the label said is the same accident as a
+            // click that deletes without asking.
+            syncEntriesWithStore()
             armedForClear = true
             Diag.log("history clear armed entries=\(entries.count)")
             return false
@@ -734,12 +741,26 @@ final class CaptureHistoryPanelModel: ObservableObject {
         return true
     }
 
+    /// Re-reads the list from the store without the re-read's disarm (S5):
+    /// `refresh()` drops an armed confirmation, and arming runs this instead.
+    /// The revision still bumps, so the grid rebuilds and the grid, the label
+    /// and the store all name the same set of captures.
+    private func syncEntriesWithStore() {
+        let stored = store.entries
+        guard stored != entries else { return }
+        entries = stored
+        selectedIndex = entries.isEmpty ? nil : 0
+        revision &+= 1
+        Diag.log("history reconciled entries=\(entries.count)")
+    }
+
     /// S5: the header's label — what the click would do, with the count an
-    /// armed Clear is about to lose. The singular reads "1 capture" (the
+    /// armed Clear is about to lose. Read from the store, because that is what
+    /// the confirming click empties. The singular reads "1 capture" (the
     /// plural of one is not a plural).
     var clearButtonTitle: String {
         guard armedForClear else { return "Clear" }
-        let count = entries.count
+        let count = store.entries.count
         return "Clear \(count) \(count == 1 ? "capture" : "captures")"
     }
 
@@ -965,6 +986,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// it as \"an action happened\", which is what closes the sheet (S1).
     @discardableResult
     private func performDelete(at index: Int, entry: PersistedCaptureEntry) -> Bool {
+        // S5: a click on a cell disarms the header's armed Clear — one
+        // confirmation at a time, on the thing the user is looking at. Both
+        // roads into a cell's Delete run this, so the menu's first Delete
+        // click cannot leave a Clear armed behind it.
+        armedForClear = false
         if armedForDelete == entry.id {
             armedForDelete = nil
             store.remove(entry)

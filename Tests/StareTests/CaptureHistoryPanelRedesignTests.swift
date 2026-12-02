@@ -550,6 +550,38 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         XCTAssertEqual(PreferencesModel(store: store).history.dateStyle, .relative)
     }
 
+    /// S5 (found by the independent verifier): the menu's first Delete click is
+    /// a click on a cell like any other, so it disarms the header's armed Clear
+    /// instead of leaving two confirmations waiting at once.
+    func testTheMenusFirstDeleteClickDisarmsTheArmedClearToo() {
+        let store = makeStore(entries: 2)
+        let model = makeModel(store)
+        model.armOrConfirmClear()
+        XCTAssertTrue(model.armedForClear)
+
+        model.perform(.delete, at: 1)
+
+        XCTAssertFalse(model.armedForClear, "a click on a cell disarms Clear")
+        XCTAssertEqual(store.entries.count, 2, "the menu's first Delete only arms")
+    }
+
+    /// S5 (found by the independent verifier): the armed label names what the
+    /// confirming click WOULD remove — a capture that arrives while the button
+    /// is armed (a global hotkey does not wait for the sheet) is counted, not
+    /// deleted behind a label that never mentioned it.
+    func testTheArmedLabelCountsACaptureThatArrivesWhileArmed() {
+        let store = makeStore(entries: 2)
+        let model = makeModel(store)
+        model.armOrConfirmClear()
+        XCTAssertEqual(model.clearButtonTitle, "Clear 2 captures")
+
+        _ = store.add(makeImage(width: 99))
+
+        XCTAssertEqual(model.clearButtonTitle, "Clear 3 captures", "the label names what would go")
+        XCTAssertTrue(model.armOrConfirmClear())
+        XCTAssertEqual(store.entries.count, 0)
+    }
+
     // MARK: T1 — the cell's own states (S2, S4)
 
     /// S2: the armed delete reads over the selection and the selection over the
