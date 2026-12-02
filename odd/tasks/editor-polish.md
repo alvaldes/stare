@@ -37,7 +37,7 @@ S6. Nada más cambia: todo lo de `odd/tasks/editor-redesign.md`, el aspecto visu
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | hecho | `8652373` |
+| T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | hecho | `8652373`, `44048c6` |
 | T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | pendiente | — |
 | T3 | Reduce Motion en zoom, pan y paneles | S3, S6 | inline | pendiente | — |
 | T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | pendiente | — |
@@ -68,3 +68,15 @@ L6. T1 cerrado en `8652373`. RED observado: `swift build --build-tests` falló (
 - S6: los tooltips no se movieron (`toolTooltip`, `historyHelp` y los `help` de cada acción quedan palabra por palabra) y la barra flotante del overlay, que comparte `ToolbarView`, conserva su comportamiento — sólo se beneficia de las etiquetas.
 - A propósito sin cablear: el control de zoom. No es SwiftUI — se dibuja en `CaptureEditorCanvas` (`zoomControlRects`) y esa vista no tiene ningún andamiaje `NSAccessibility` —, así que sus tres cadenas (`Zoom out`, `Zoom in`, `Zoom, Fit`/`Zoom, 250%` con la acción de volver a fit) quedan escritas y fijadas en el spec y se cablean en **T2**, donde nace el árbol del canvas con los frames que respetan zoom y pan. Construir dos veces ese mecanismo sería el defecto.
 - Deuda que esta unidad no cierra: el crop, los botones de página, el gripper y el `⁞` no están en S1; quedan con nombre derivado del `help` y sin hint (el `⁞` es el único que ya tenía `.accessibilityLabel`).
+
+L7. T1 volvió del **verificador independiente** (ítem 3: `ToolbarView` lo comparte la barra del overlay) con tres requisitos de S1 sin cumplir y dos deltas de S6. Arreglados en `44048c6`, antes del cierre:
+
+- **El zoom no era un diferimiento defendible.** El verificador confirmó el hecho — el control se dibuja (`zoomControlRects`, `drawZoomControl`, hit-test en `mouseDown`) y esa vista no tenía ningún andamiaje `NSAccessibility` — pero rechazó la conclusión: S1 nombra el control y ninguna tarea lo recogía, así que el requisito quedaba sin dueño. Ahora `CaptureEditorCanvas.accessibilityChildren()` publica las tres regiones —`Zoom out`, la lectura `Zoom, Fit`/`Zoom, 250%`, `Zoom in`— construidas desde la MISMA `zoomControlRects` que leen el dibujo y la prensa, con el mismo gate del crop (armado, no hay control ni elementos), frame en coordenadas de pantalla y `accessibilityPerformPress` llamando a `zoomOut`/`resetViewport`/`zoomIn`: la ruta de ⌘+/⌘−/⌘0, nunca un segundo estado. RED: la sonda del verificador sobre el árbol previo no encontraba ningún elemento.
+- **La cláusula del menú de estilo era texto muerto**: `styleHint` llamaba a `toolHint` con el default `hasStyleMenu: false` y el único `true` de `toolAccessibilityHint` era inalcanzable, porque Rectangle/Ellipse/Arrow entran por la rama de la célula de estilo. Como el chevron vive DENTRO de la célula de la herramienta, ese hint es el único hogar de la cláusula: ahora la incluye, con test.
+- **El `?? help` metía la tecla en el NOMBRE** de células que nadie renombró (los botones de página del overlay y del board pasaban a leerse "Previous page (⌘←)"). Label y hint se adjuntan sólo cuando el llamador los nombra (`.explicitAccessibility`), así una célula sin renombrar conserva exactamente la accesibilidad que tenía (S6) y ningún hint vacío se anuncia.
+- **Deltas de S6**: el tooltip del swatch pasó de `gradient 3` a `Gradient 3 of 20` — es la cadena que S1 mandaba corregir, se queda —; y el estado **plegado** había ganado un `chevron.down` que la línea base no dibujaba: el chevron ahora sale sólo desplegado, y plegado quedan las palabras solas como antes.
+- **Duplicación**: `clearHelp: "Clear all marks"` en `CaptureEditor` pasó a `EditorAccessibility.clearLabel` — mismos bytes, un solo lugar.
+
+Suite completa **1954 tests, 0 fallos** (StareTests 899 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`. Tests nuevos del zoom: `testTheDrawnZoomRegionsAnswerWithTheirNames` y `testTheZoomRegionsPressThroughTheCanvasOwnRoute`.
+
+Lo que queda sin verificar, dicho y no tapado: el verificador no pudo determinar si el nombre de la acción partida de Save (`.accessibilityLabel` en el representable, mientras sus hijos AppKit ya se llaman "Save (menu: Save As…)" y "More save actions") se superpone o se duplica ante VoiceOver — eso sólo lo cierra una lectura con VoiceOver de verdad. Y la célula de estilo puede llevar UN solo nombre: se eligió "Rectangle style" con la clave y la cláusula en el hint, en vez del nombre pelado de la herramienta.
