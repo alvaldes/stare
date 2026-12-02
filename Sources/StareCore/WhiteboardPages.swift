@@ -425,6 +425,29 @@ public enum BoardBackground: String, CaseIterable, Codable, Equatable, Sendable 
     }
 }
 
+/// One entry of a page's stacking order (S2): marks and image layers kept in
+/// ONE list, bottom first — the way Excalidraw keeps every element in a single
+/// ordered list instead of one pile per kind. Identified by the mark's or the
+/// layer's own id, so an undo, a delete or a redo can never leave a dangling
+/// entry behind.
+public enum BoardLayer: Hashable, Sendable {
+    case mark(UUID)
+    case image(UUID)
+}
+
+/// The four explicit order actions (S1): the only things that move a layer, and
+/// the reason selecting one never does (S3).
+public enum BoardLayerOrder: Sendable {
+    /// ⌘] — one step up.
+    case bringForward
+    /// ⌘[ — one step down.
+    case sendBackward
+    /// ⌥⌘] — above everything.
+    case bringToFront
+    /// ⌥⌘[ — beneath everything.
+    case sendToBack
+}
+
 /// One whiteboard page: its own marks (own `DrawingSession`, so undo, redo and
 /// the numbered sequence restart per page), its own background colour and its
 /// own pan offset over the endless canvas.
@@ -451,6 +474,47 @@ public struct BoardPage: Equatable, Sendable {
     /// archive (see `persisted`).
     public var images: [BoardImage]
 
+    /// The stacking order as the user set it (S2): marks and image layers in
+    /// one list, bottom first. Never written by anything but the four actions,
+    /// so selecting, dragging or pasting cannot reorder the page behind the
+    /// user's back (S3). Entries whose layer is gone are dropped and new layers
+    /// are slotted in when `zOrder` reads it — the stored form may therefore be
+    /// stale, and that is deliberate: nothing has to maintain it.
+    public private(set) var layerOrder: [BoardLayer]
+
+    /// The page's draw order, bottom first: the set order with the layers it no
+    /// longer has dropped and the layers it gained since slotted in where the
+    /// page already put their kind. A page nobody has reordered draws exactly
+    /// what it drew before the order became explicit — the images beneath one
+    /// another in paste order, and every mark above them in draw order.
+    public var zOrder: [BoardLayer] {
+        let markIDs = session.strokes.map(\.id)
+        let imageIDs = images.map(\.id)
+        let marks = Set(markIDs)
+        let layers = Set(imageIDs)
+        var kept = layerOrder.filter { layer in
+            switch layer {
+            case let .mark(id): return marks.contains(id)
+            case let .image(id): return layers.contains(id)
+            }
+        }
+        // A layer pasted since the order was last read goes above the other
+        // images and beneath the marks that were already there — where paste
+        // has always put it. Above the last image the order carries, or at the
+        // bottom when it carries none.
+        let missingImages = imageIDs.filter { !kept.contains(.image($0)) }
+        if !missingImages.isEmpty {
+            let lastImage = kept.lastIndex { layer in
+                if case .image = layer { return true }
+                return false
+            }
+            kept.insert(contentsOf: missingImages.map(BoardLayer.image), at: lastImage.map { $0 + 1 } ?? 0)
+        }
+        // A mark drawn since then is the newest thing on the page: on top.
+        kept.append(contentsOf: markIDs.filter { !kept.contains(.mark($0)) }.map(BoardLayer.mark))
+        return kept
+    }
+
     /// The page's full view mapping, in one place: everything that maps between
     /// page space and view space reads this.
     public var transform: BoardTransform {
@@ -462,13 +526,22 @@ public struct BoardPage: Equatable, Sendable {
         background: BoardBackground = .white,
         offset: CGSize = .zero,
         zoom: CGFloat = 1,
-        images: [BoardImage] = []
+        images: [BoardImage] = [],
+        layerOrder: [BoardLayer] = []
     ) {
         self.session = session
         self.background = background
         self.offset = offset
         self.zoom = zoom
         self.images = images
+        self.layerOrder = layerOrder
+    }
+
+    /// Replaces the page's stacking order outright — how the four actions land
+    /// (S1). The caller passes the ORIGINAL order it computed the move from
+    /// (`zOrder`), so a stale stored form is normalized in the same step.
+    mutating func setLayerOrder(_ order: [BoardLayer]) {
+        layerOrder = order
     }
 }
 
@@ -733,6 +806,49 @@ public final class WhiteboardPages {
     public func removeAllPageImages() -> Bool {
         guard !pages[currentIndex].images.isEmpty else { return false }
         pages[currentIndex].images.removeAll()
+        return true
+    }
+
+    // MARK: - The page's stacking order (S1–S4)
+
+    /// The current page's draw order, bottom first: marks and image layers in
+    /// ONE list (S2). Read it to paint, to hit-test and to name what a selection
+    /// is; the four actions below are the only writers.
+    public var zOrder: [BoardLayer] { pages[currentIndex].zOrder }
+
+    /// The layer a pasted image sits at — the bridge between the view's
+    /// per-layer indices and the order's ids.
+    public func layer(forImageAt index: Int) -> BoardLayer? {
+        imageLayer(at: index).map { .image($0.id) }
+    }
+
+    /// Applies one of the four order actions (S1) to `layer`. A layer the page
+    /// does not carry, and a move the layer's end of the order cannot make, are
+    /// both refused without touching anything (S4). Returns whether the order
+    /// actually changed.
+    @discardableResult
+    public func reorder(_ layer: BoardLayer, _ action: BoardLayerOrder) -> Bool {
+        let order = pages[currentIndex].zOrder
+        guard let index = order.firstIndex(of: layer) else { return false }
+        var updated = order
+        switch action {
+        case .bringForward:
+            guard index < order.count - 1 else { return false }
+            updated.swapAt(index, index + 1)
+        case .sendBackward:
+            guard index > 0 else { return false }
+            updated.swapAt(index, index - 1)
+        case .bringToFront:
+            guard index < order.count - 1 else { return false }
+            updated.remove(at: index)
+            updated.append(layer)
+        case .sendToBack:
+            guard index > 0 else { return false }
+            updated.remove(at: index)
+            updated.insert(layer, at: 0)
+        }
+        guard updated != order else { return false }
+        pages[currentIndex].setLayerOrder(updated)
         return true
     }
 }
