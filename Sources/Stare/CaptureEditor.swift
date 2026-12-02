@@ -1165,6 +1165,8 @@ struct EditorChrome: View {
                 ToolbarAction(
                     symbolName: "rectangle.on.rectangle",
                     help: "Background",
+                    accessibilityLabel: EditorAccessibility.backgroundLabel,
+                    accessibilityHint: EditorAccessibility.backgroundHint,
                     isSelected: state.showsBackgroundPanel,
                     handler: { state.showsBackgroundPanel = true }
                 ),
@@ -1179,10 +1181,20 @@ struct EditorChrome: View {
                 // chevron menu carries "Save As…" under its own visible
                 // label, so nothing reading "save" sits beside another
                 // thing reading "save" again.
-                ToolbarAction(symbolName: "doc.on.doc", help: "Copy", handler: onCopy),
-                ToolbarAction(symbolName: "pin", help: "Pin to screen", handler: onPin),
+                ToolbarAction(
+                    symbolName: "doc.on.doc",
+                    help: "Copy",
+                    accessibilityLabel: EditorAccessibility.copyLabel,
+                    accessibilityHint: EditorAccessibility.copyHint,
+                    handler: onCopy),
+                ToolbarAction(
+                    symbolName: "pin",
+                    help: "Pin to screen",
+                    accessibilityLabel: EditorAccessibility.pinToScreenLabel,
+                    handler: onPin),
                 ToolbarAction(
                     help: saveHelp,
+                    accessibilityLabel: EditorAccessibility.saveLabel,
                     handler: onSaveInPlace,
                     label: "Save",
                     menuItems: [ToolbarAction.MenuItem(title: "Save As…", handler: onSave)]

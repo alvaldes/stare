@@ -221,16 +221,25 @@ struct EditorBackgroundControl: View {
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
                 if !fills.isEmpty {
-                    Button(folded ? "Show more" : "Show less ^") {
+                    // S1: the words say less or more; the caret is an IMAGE, so
+                    // the reading is "Show less" and never "Show less caret".
+                    Button {
                         if folded {
                             collapsed.remove(kind)
                         } else {
                             collapsed.insert(kind)
                         }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(EditorAccessibility.foldLabel(folded: folded))
+                            Image(systemName: folded ? "chevron.down" : "chevron.up")
+                                .imageScale(.small)
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+                    .accessibilityLabel(Text(verbatim: EditorAccessibility.foldLabel(folded: folded)))
                 }
             }
             if kind == .wallpaper {
@@ -244,7 +253,7 @@ struct EditorBackgroundControl: View {
                     spacing: 5
                 ) {
                     ForEach(Array(shown.enumerated()), id: \.offset) { index, fill in
-                        sampleButton(fill, index: index, kind: kind)
+                        sampleButton(fill, index: index, kind: kind, total: fills.count)
                     }
                 }
             }
@@ -270,9 +279,11 @@ struct EditorBackgroundControl: View {
     private func sampleButton(
         _ fill: CaptureBackdropLibrary.Fill,
         index: Int,
-        kind: CaptureBackdropBackground.Kind
+        kind: CaptureBackdropBackground.Kind,
+        total: Int
     ) -> some View {
         let selected = state.backdropBackground.kind == kind && state.backdropBackground.index == index
+        let label = EditorAccessibility.swatchLabel(kind: kind, index: index, total: total)
         return Button {
             state.backdropBackground = CaptureBackdropBackground(kind: kind, index: index)
         } label: {
@@ -287,7 +298,10 @@ struct EditorBackgroundControl: View {
                 )
         }
         .buttonStyle(.plain)
-        .help("\(kind.rawValue) \(index + 1)")
+        // S1: "Gradient 3 of 20" — the kind's singular and its place of the
+        // category's OWN total, instead of "gradient 3" off the raw case name.
+        .help(Text(verbatim: label))
+        .accessibilityLabel(Text(verbatim: label))
     }
 
     /// Wallpapers are the person's own pictures (T4/S2): a thumbnail each,

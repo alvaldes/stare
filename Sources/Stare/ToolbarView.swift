@@ -68,6 +68,13 @@ struct ToolbarAction: Identifiable {
     /// the click arm in words instead.
     let symbolName: String
     let help: String
+    /// S1 (E9): the control's accessible name and hint. The surface that
+    /// builds the action knows its own words ("Background", "Key G. Opens the
+    /// background panel."); the bar draws them and never invents them. nil
+    /// falls back to the tooltip, which is the shipped `help` for every action
+    /// that carries no key.
+    var accessibilityLabel: String? = nil
+    var accessibilityHint: String? = nil
     var isSelected: Bool = false
     let handler: () -> Void
     /// The click arm's own words (editor-save-in-place, the control
@@ -90,6 +97,8 @@ struct ToolbarAction: Identifiable {
     init(
         symbolName: String = "",
         help: String,
+        accessibilityLabel: String? = nil,
+        accessibilityHint: String? = nil,
         isSelected: Bool = false,
         handler: @escaping () -> Void,
         label: String? = nil,
@@ -97,6 +106,8 @@ struct ToolbarAction: Identifiable {
     ) {
         self.symbolName = symbolName
         self.help = help
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
         self.isSelected = isSelected
         self.handler = handler
         self.label = label
@@ -731,10 +742,14 @@ struct ToolbarView: View {
                                 width: ToolbarSplitActionView.cellSize.width,
                                 height: ToolbarSplitActionView.cellSize.height)
                             .help(Text(verbatim: action.help))
+                            .accessibilityLabel(Text(verbatim: action.accessibilityLabel ?? action.label ?? action.help))
+                            .accessibilityHint(Text(verbatim: action.accessibilityHint ?? ""))
                     } else {
                         iconButton(
                             action.symbolName,
                             help: action.help,
+                            accessibilityLabel: action.accessibilityLabel,
+                            accessibilityHint: action.accessibilityHint,
                             isMarked: action.isSelected,
                             action: action.handler
                         )
@@ -773,12 +788,18 @@ struct ToolbarView: View {
                     iconButton(
                         "arrow.uturn.backward",
                         help: historyHelp(kind: .undo),
+                        accessibilityLabel: EditorAccessibility.undoLabel(
+                            step: state.historyAvailability.undoTarget),
+                        accessibilityHint: EditorAccessibility.undoHint,
                         isEnabled: state.historyAvailability.canUndo,
                         action: onUndo)
                 case .redo:
                     iconButton(
                         "arrow.uturn.forward",
                         help: historyHelp(kind: .redo),
+                        accessibilityLabel: EditorAccessibility.redoLabel(
+                            step: state.historyAvailability.redoTarget),
+                        accessibilityHint: EditorAccessibility.redoHint,
                         isEnabled: state.historyAvailability.canRedo,
                         action: onRedo)
                 case .clear:
@@ -788,9 +809,14 @@ struct ToolbarView: View {
                     // the shipped string and an always-enabled button (S9).
                     iconButton(
                         "trash", help: clearHelp,
+                        accessibilityLabel: EditorAccessibility.clearLabel,
                         isEnabled: state.historyAvailability.canClear, action: onClear)
                 case .close:
-                    iconButton("xmark", help: "Done (esc)", action: onDone)
+                    iconButton(
+                        "xmark", help: "Done (esc)",
+                        accessibilityLabel: EditorAccessibility.doneLabel,
+                        accessibilityHint: EditorAccessibility.doneHint,
+                        action: onDone)
                 case .gripper:
                     ToolbarGripper()
                         .background(ToolbarGripperDots())
@@ -920,8 +946,22 @@ struct ToolbarView: View {
                 }
                 .buttonStyle(.plain)
                 .help(Text(verbatim: ToolbarView.toolTooltip(for: tool, shortcuts: state.toolShortcuts)))
+                // S1: the cell's NAME is the tool, and the key rides the hint —
+                // the tooltip above keeps the wording the shipped bar had.
+                .accessibilityLabel(Text(verbatim: EditorAccessibility.toolLabel(tool)))
+                .accessibilityHint(Text(verbatim: toolAccessibilityHint(for: tool)))
+                .accessibilityAddTraits(marked ? [.isSelected] : [])
             }
         }
+    }
+
+    /// S1: the hint a tool cell carries — the user's key, plus where the style
+    /// menu opens when this bar draws the tool's chevron.
+    func toolAccessibilityHint(for tool: Tool) -> String {
+        EditorAccessibility.toolHint(
+            for: tool,
+            shortcuts: state.toolShortcuts,
+            hasStyleMenu: shapeStyleMenus && Self.styleMenuTitles(for: tool) != nil)
     }
 
     // MARK: - The shape tools' style cells (S9/S6)
@@ -1043,6 +1083,9 @@ struct ToolbarView: View {
         }
         .buttonStyle(.plain)
         .help(Text(verbatim: "\(ink.displayName) (\(ink.number))"))
+        // S1: "Red colour", and the number is the key — so it rides the hint.
+        .accessibilityLabel(Text(verbatim: EditorAccessibility.inkLabel(ink)))
+        .accessibilityHint(Text(verbatim: EditorAccessibility.inkHint(ink)))
     }
 
     /// The selected ring's width for a dot (S11/L30): 2 pt on the 15 pt dot it
@@ -1059,6 +1102,8 @@ struct ToolbarView: View {
     private func iconButton(
         _ symbol: String,
         help: String,
+        accessibilityLabel: String? = nil,
+        accessibilityHint: String? = nil,
         isMarked: Bool = false,
         isEnabled: Bool = true,
         action: @escaping () -> Void
@@ -1082,6 +1127,10 @@ struct ToolbarView: View {
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.3)
         .help(help)
+        // S1: the name the control answers to, and the key in the hint — the
+        // tooltip above keeps its shipped wording.
+        .accessibilityLabel(Text(verbatim: accessibilityLabel ?? help))
+        .accessibilityHint(Text(verbatim: accessibilityHint ?? ""))
     }
 
     /// S3: which history command a tooltip is being written for.
@@ -1347,6 +1396,7 @@ final class SpotlightToolButtonView: NSView {
         }
         toolTip = accessText(prefix: "right-click shows the shape: \(shape.displayName)")
         setAccessibilityLabel(accessibilityText)
+        setAccessibilityHelp(accessibilityHintText)
     }
 
     override func layout() {
@@ -1358,8 +1408,17 @@ final class SpotlightToolButtonView: NSView {
         "\(ToolbarView.toolTooltip(for: .spotlight, shortcuts: state.toolShortcuts)) · \(prefix)"
     }
 
+    /// S1: the NAME is the tool. The old text read "Spotlight (D) · right-click
+    /// shows the shape: Shadow" as the control's name — key and clause and all.
     private var accessibilityText: String {
-        accessText(prefix: "right-click shows the shape: \(state.spotlightShape.displayName)")
+        EditorAccessibility.toolLabel(.spotlight)
+    }
+
+    private var accessibilityHintText: String {
+        EditorAccessibility.spotlightHint(
+            for: .spotlight,
+            shortcuts: state.toolShortcuts,
+            shape: state.spotlightShape.displayName)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1589,10 +1648,17 @@ final class ShapeStyleToolButtonView: NSView {
         // always did.
         toolTip = ToolbarView.toolTooltip(for: tool, shortcuts: state.toolShortcuts)
         setAccessibilityLabel(accessibilityText)
+        setAccessibilityHelp(accessibilityHintText)
     }
 
+    /// S1: "Rectangle style" — the key and the chevron's own clause move to the
+    /// hint, so the cell's name is what the cell is.
     private var accessibilityText: String {
-        "\(ToolbarView.toolTooltip(for: tool, shortcuts: state.toolShortcuts)) · chevron or right-click shows the styles"
+        EditorAccessibility.styleLabel(for: tool)
+    }
+
+    private var accessibilityHintText: String {
+        EditorAccessibility.styleHint(for: tool, shortcuts: state.toolShortcuts)
     }
 
     override func layout() {
