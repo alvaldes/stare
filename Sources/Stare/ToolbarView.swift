@@ -441,6 +441,11 @@ struct ToolbarView: View {
     /// and the editor bar never show it). Disabled while one page remains,
     /// since the board can never go empty.
     var onDeletePage: (() -> Void)? = nil
+    /// The clear button's tooltip (S2): the capture editor passes "Clear all
+    /// marks" — its Escape closes the window, so no key belongs there — while
+    /// the default keeps the shipped "Clear all (esc)", true where Escape
+    /// really does clear the marks (the drawing overlay, S9).
+    var clearHelp: String = "Clear all (esc)"
     /// Whether the bar draws the window chrome's tail (S4): the close button
     /// and the gripper. The overlay's bar and the whiteboard keep both — the
     /// floating bar needs the grab handle and its Done button — while the
@@ -754,7 +759,13 @@ struct ToolbarView: View {
                         isEnabled: state.historyAvailability.canRedo,
                         action: onRedo)
                 case .clear:
-                    iconButton("trash", help: "Clear all (esc)", action: onClear)
+                    // S2: the editor's clear disables itself while there are
+                    // no marks to remove, and its tooltip lost the (esc) — in
+                    // the editor Escape closes the window. The default keeps
+                    // the shipped string and an always-enabled button (S9).
+                    iconButton(
+                        "trash", help: clearHelp,
+                        isEnabled: state.historyAvailability.canClear, action: onClear)
                 case .close:
                     iconButton("xmark", help: "Done (esc)", action: onDone)
                 case .gripper:

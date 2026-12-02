@@ -30,6 +30,11 @@ struct EditorHistoryAvailability: Equatable, Sendable {
     var canRedo = true
     /// The name of the step ⇧⌘Z would reapply, on the same terms.
     var redoTarget: String?
+    /// Whether the surface has marks a Clear could remove (S2): the editor
+    /// disables its clear button while the session holds no marks. Default
+    /// true keeps the surfaces that never publish — the drawing overlay, the
+    /// whiteboard — exactly today's always-enabled clear (S9).
+    var canClear = true
 }
 
 /// Editor state shared by the overlay views and the floating toolbar: the

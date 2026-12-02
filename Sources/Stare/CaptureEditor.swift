@@ -697,6 +697,7 @@ struct EditorChrome: View {
                     menuItems: [ToolbarAction.MenuItem(title: "Save As…", handler: onSave)]
                 ),
             ],
+            clearHelp: "Clear all marks",
             showsWindowChrome: false,
             // The editor draws over a static captured image: tools that need a
             // live session are not offered here (advisory B). The select tool
@@ -1074,11 +1075,12 @@ struct EditorCropRecord: Equatable {
 
     /// The journal's own step names (S3): a payload step is the change it is,
     /// and a mark step is named by whoever journals it — the tool that minted
-    /// the mark, or "Clear All" for the clear that removes all of them.
+    /// the mark, or "Clear All" for the clear that removes all of them (S2).
     private enum StepTitle {
         static let crop = "Crop"
         static let canvas = "Layer"
         static let mark = "Mark"
+        static let clearAll = "Clear All"
     }
 
     /// The name of the step the next undo reverses (S3), or nil when there is
@@ -1774,14 +1776,59 @@ final class CaptureEditorCanvas: NSView {
     /// hint's vocabulary: dark rounded pill, white text) — how a save says
     /// “it happened”, and honestly says when it didn't. One message at a
     /// time; a show replaces the last, and the expiry is scheduled so the
-    /// pill leaves by itself.
-    private var transientHint: (message: String, until: Date)?
+    /// pill leaves by itself. A hint may carry an "Undo" link (S2) whose
+    /// rect is decided by the ONE layout used for drawing and hit testing.
+    private var transientHint: (message: String, until: Date, showsUndoLink: Bool, linkRect: CGRect?)?
     private var transientHintExpiry: DispatchWorkItem?
 
-    /// Puts `message` up for `seconds`, replacing whatever was shown.
-    func showTransientHint(_ message: String, seconds: TimeInterval = 2.4) {
+    /// The pill's link word (S2).
+    private static let transientHintActionTitle = "Undo"
+
+    /// The pill's geometry: the dark rounded pill and, when the hint carries
+    /// one, the "Undo" link's rect beside the message — one place, so the
+    /// drawing and the mouse hit test can never disagree about where the
+    /// link lives.
+    private func transientHintLayout(message: String, showsUndoLink: Bool) -> (pill: CGRect, link: CGRect?) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium)
+        ]
+        let textSize = (message as NSString).size(withAttributes: attributes)
+        let padding = CGSize(width: 14, height: 8)
+        let pillHeight = textSize.height + padding.height * 2
+        var contentWidth = textSize.width
+        var linkRect: CGRect? = nil
+        if showsUndoLink {
+            let gap: CGFloat = 12
+            let linkSize = (Self.transientHintActionTitle as NSString).size(withAttributes: attributes)
+            contentWidth += gap + linkSize.width
+            // The link's clickable rect: the label with a small margin so a
+            // human click does not need pixel aim.
+            linkRect = CGRect(
+                x: padding.width + textSize.width + gap - 3,
+                y: padding.height - 3,
+                width: linkSize.width + 6,
+                height: linkSize.height + 6)
+        }
+        let pillWidth = contentWidth + padding.width * 2
+        let pill = CGRect(
+            x: bounds.midX - pillWidth / 2,
+            y: bounds.maxY - pillHeight - 12,
+            width: pillWidth,
+            height: pillHeight
+        )
+        linkRect?.origin.x += pill.minX
+        linkRect?.origin.y += pill.minY
+        return (pill, linkRect)
+    }
+
+    /// Puts `message` up for `seconds`, replacing whatever was shown. With
+    /// `undoLink` the pill carries an "Undo" link that runs the canvas's own
+    /// undo until the pill expires (S2).
+    func showTransientHint(_ message: String, seconds: TimeInterval = 2.4, undoLink: Bool = false) {
         transientHintExpiry?.cancel()
-        transientHint = (message, Date().addingTimeInterval(seconds))
+        lastTransientHintSeconds = seconds
+        let layout = transientHintLayout(message: message, showsUndoLink: undoLink)
+        transientHint = (message, Date().addingTimeInterval(seconds), undoLink, layout.link)
         let expiry = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.transientHint = nil
@@ -1793,11 +1840,23 @@ final class CaptureEditorCanvas: NSView {
         needsDisplay = true
     }
 
-    /// The transient hint's message while it is up, or nil — the seam the
+    /// How long the most recent hint was given (S2): the seam the tests pin
+    /// the clear pill's 4 s through, without waiting on a clock.
+    private(set) var lastTransientHintSeconds: TimeInterval?
+
+    /// The live hint's message while it is up, or nil — the seam the
     /// tests pin the button's honesty through.
     var transientHintMessage: String? {
         guard let hint = transientHint, Date() < hint.until else { return nil }
         return hint.message
+    }
+
+    /// The live hint's Undo link rect in view coordinates, or nil (S2): no
+    /// live hint carrying a link means there is no link — the region dies
+    /// with the hint.
+    var transientHintLinkRect: CGRect? {
+        guard let hint = transientHint, hint.showsUndoLink, Date() < hint.until else { return nil }
+        return hint.linkRect
     }
 
     /// The pill: centred at the bottom edge of the canvas, the dark rounded
@@ -1808,21 +1867,15 @@ final class CaptureEditorCanvas: NSView {
             transientHint = nil
             return
         }
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
         let text = hint.message as NSString
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .font: font,
             .foregroundColor: NSColor.white,
         ]
-        let textSize = text.size(withAttributes: attributes)
+        let layout = transientHintLayout(message: hint.message, showsUndoLink: hint.showsUndoLink)
         let padding = CGSize(width: 14, height: 8)
-        let pillWidth = textSize.width + padding.width * 2
-        let pillHeight = textSize.height + padding.height * 2
-        let pill = CGRect(
-            x: bounds.midX - pillWidth / 2,
-            y: bounds.maxY - pillHeight - 12,
-            width: pillWidth,
-            height: pillHeight
-        )
+        let pill = layout.pill
         context.setFillColor(CGColor(gray: 0, alpha: 0.74))
         context.addPath(
             CGPath(
@@ -1837,6 +1890,20 @@ final class CaptureEditorCanvas: NSView {
             at: CGPoint(x: pill.minX + padding.width, y: pill.minY + padding.height),
             withAttributes: attributes
         )
+        // S2: the clear pill's Undo link — underlined, and dead once the
+        // hint expires because the hit test only answers a live hint.
+        if let link = layout.link, hint.showsUndoLink {
+            transientHint?.linkRect = link
+            let linkAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ]
+            (Self.transientHintActionTitle as NSString).draw(
+                at: CGPoint(x: link.minX + 3, y: link.minY + 3),
+                withAttributes: linkAttributes
+            )
+        }
     }
 
     /// The mark selection's chrome (S3): the overlay's `drawSelectedMarkChrome`
@@ -2290,6 +2357,15 @@ final class CaptureEditorCanvas: NSView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
+
+        // S2: the clear pill's Undo link — while the hint is live the link
+        // takes the click before any drawing gesture; once the hint has
+        // expired the region is dead and the canvas draws where it stands.
+        if let hint = transientHint, hint.showsUndoLink, Date() < hint.until,
+            let link = hint.linkRect, link.contains(point) {
+            undo()
+            return
+        }
 
         if isCropping {
             let space = displaySpace(armed: true)
@@ -3167,7 +3243,11 @@ final class CaptureEditorCanvas: NSView {
             canUndo: record.canUndo,
             undoTarget: record.undoTitle,
             canRedo: record.canRedo,
-            redoTarget: record.redoTitle
+            redoTarget: record.redoTitle,
+            // S2: the clear button offers itself only while there are marks
+            // to remove; default true keeps the surfaces that never publish
+            // exactly today's always-enabled clear (S9).
+            canClear: !session.strokes.isEmpty
         )
         // Only publish a real change: the bar re-renders on every write, and
         // a journal that did not move must not cost a redraw.
@@ -3204,11 +3284,32 @@ final class CaptureEditorCanvas: NSView {
         pasteFromClipboard()
     }
 
+    /// S2: Clear all removes every mark as ONE undoable step. The drawing
+    /// session journals the whole batch at once (`clearForUndo()`), and the
+    /// shared journal records that step under "Clear All", so the bar and the
+    /// Edit menu read "Undo Clear All" / "Redo Clear All" and one ⌘Z brings
+    /// every mark back. The old route (`session.clear()` plus
+    /// `clearMarkHistory()`) destroyed the history instead — an accidental
+    /// Clear threw the session's work away. The pill says what the batch was
+    /// ("Cleared N marks", or the singular) and carries the Undo link, held
+    /// 4 s because there is something to click.
+    /// The shared journal's name for the clear step (S2/S3) — `EditorCropRecord`
+    /// keeps its titles private, so the canvas hands this one in.
+    private static let clearStepName = "Clear All"
+
+    /// How long the clear pill stays (S2): longer than the save pill's 2.4 s
+    /// because it carries an Undo link there is something to click.
+    static let clearPillSeconds: TimeInterval = 4
+
     func clearMarks() {
-        session.clear()
-        // The mark history died with the clear; the crop steps keep their
-        // place in the shared journal (S7).
-        record.clearMarkHistory()
+        let count = session.strokes.count
+        guard session.clearForUndo() else { return }
+        record.noteMark(named: Self.clearStepName)
+        publishHistoryAvailability()
+        showTransientHint(
+            "Cleared \(count) mark\(count == 1 ? "" : "s")",
+            seconds: Self.clearPillSeconds,
+            undoLink: true)
         needsDisplay = true
     }
 
