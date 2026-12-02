@@ -2119,6 +2119,11 @@ final class CaptureEditorCanvas: NSView {
             drawMarkSelectionChrome(space: space, in: context)
         }
 
+        // T7/S7: the zoom control — always-visible chrome in the bottom-right
+        // corner, a second door to the viewport the canvas already owns, never
+        // a second state (and nothing of the pill's expiry).
+        drawZoomControl(in: context)
+
         // The transient hint (editor-save-in-place S4): what a chrome action
         // just did — a save — in the pill the crop hint and the overlay's
         // hints draw, gone after its seconds.
@@ -2284,6 +2289,97 @@ final class CaptureEditorCanvas: NSView {
                 withAttributes: linkAttributes
             )
         }
+    }
+
+    // MARK: - The zoom control (T7/S7)
+
+    /// The control's symbols (S7, the owner's own glyphs).
+    private static let zoomOutTitle = "−"
+    private static let zoomInTitle = "+"
+
+    /// The readout (S7): "Fit" at the fit and the percentage relative to the
+    /// FITTED size otherwise ("250%"), never above the range's 8×. ONE place
+    /// for the rule — the drawing reads this same value, never a string built
+    /// twice.
+    static func zoomReadout(for viewport: EditorViewport) -> String {
+        guard viewport.zoom > EditorViewport.minZoom else { return "Fit" }
+        return "\(Int((viewport.zoom * 100).rounded()))%"
+    }
+
+    /// The live readout, the seam the tests judge the S7 rule through.
+    var zoomControlReadout: String { Self.zoomReadout(for: viewportState) }
+
+    /// Whether one step in / out changes the viewport: the + and − symbols
+    /// draw dimmed at the clamps (1×, 8×), so the control never invites a
+    /// dead click. The same clamp `EditorViewport.zoomed(to:)` applies —
+    /// the target's zoom is anchor-independent, so the check needs no
+    /// gesture anchor.
+    private func clampedStepTarget(_ step: CGFloat) -> CGFloat {
+        min(max(viewport.zoom * step, EditorViewport.minZoom), EditorViewport.maxZoom)
+    }
+    private var canZoomIn: Bool { clampedStepTarget(EditorViewport.zoomStep) != viewport.zoom }
+    private var canZoomOut: Bool { clampedStepTarget(1 / EditorViewport.zoomStep) != viewport.zoom }
+
+    /// The control's three regions in view coordinates (the flipped view's:
+    /// `maxY` is the visual bottom) — the ONE geometry the drawing and the
+    /// mouse hit test share, so they can never disagree about where a click
+    /// lands. The vocabulary is the pill's: the crop hint's dark capsule,
+    /// the same 13 pt medium text, in the bottom-right corner with the
+    /// pill's own 12 pt margin. The readout's slot is the widest the range
+    /// ("800%" against "Fit") can name, so the bar never pulses as the
+    /// percentage changes.
+    var zoomControlRects: (bar: CGRect, minus: CGRect, label: CGRect, plus: CGRect) {
+        let font: NSFont = .systemFont(ofSize: 13, weight: .medium)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let labelWidth = ceil(max(
+            ("Fit" as NSString).size(withAttributes: attributes).width,
+            ("800%" as NSString).size(withAttributes: attributes).width))
+        let segment: CGFloat = 28
+        let height: CGFloat = 28
+        let margin: CGFloat = 12
+        let bar = CGRect(
+            x: bounds.maxX - margin - (segment + labelWidth + segment),
+            y: bounds.maxY - margin - height,
+            width: segment + labelWidth + segment,
+            height: height)
+        return (
+            bar,
+            CGRect(x: bar.minX, y: bar.minY, width: segment, height: height),
+            CGRect(x: bar.minX + segment, y: bar.minY, width: labelWidth, height: height),
+            CGRect(x: bar.maxX - segment, y: bar.minY, width: segment, height: height)
+        )
+    }
+
+    /// The control drawn into the canvas's own pass (T7/S7): one dark
+    /// capsule, "−" dimmed at the floor, the readout, "+" dimmed at the
+    /// ceiling. Always visible — it borrows nothing from the pill's expiry.
+    private func drawZoomControl(in context: CGContext) {
+        let rects = zoomControlRects
+        context.addPath(
+            CGPath(
+                roundedRect: rects.bar,
+                cornerWidth: rects.bar.height / 2,
+                cornerHeight: rects.bar.height / 2,
+                transform: nil
+            )
+        )
+        context.setFillColor(CGColor(gray: 0, alpha: 0.74))
+        context.fillPath()
+
+        func drawSymbol(_ symbol: String, in rect: CGRect, dimmed: Bool) {
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                .foregroundColor: NSColor.white.withAlphaComponent(dimmed ? 0.35 : 1),
+            ]
+            let size = (symbol as NSString).size(withAttributes: attributes)
+            (symbol as NSString).draw(
+                at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                withAttributes: attributes
+            )
+        }
+        drawSymbol(Self.zoomOutTitle, in: rects.minus, dimmed: !canZoomOut)
+        drawSymbol(zoomControlReadout, in: rects.label, dimmed: false)
+        drawSymbol(Self.zoomInTitle, in: rects.plus, dimmed: !canZoomIn)
     }
 
     /// The mark selection's chrome (S3): the overlay's `drawSelectedMarkChrome`
@@ -2744,6 +2840,25 @@ final class CaptureEditorCanvas: NSView {
         if let hint = transientHint, hint.showsUndoLink, Date() < hint.until,
             let link = hint.linkRect, link.contains(point) {
             undo()
+            return
+        }
+
+        // T7/S7: the zoom control's three regions take a click BEFORE any
+        // drawing or crop gesture — a click on the control never leaves a
+        // mark. Each region routes to the canvas's own zoom function (the
+        // ⌘+/⌘−/⌘0 path), so the control is a second door to the same
+        // state, never a second state.
+        let zoomControl = zoomControlRects
+        if zoomControl.minus.contains(point) {
+            zoomOut()
+            return
+        }
+        if zoomControl.plus.contains(point) {
+            zoomIn()
+            return
+        }
+        if zoomControl.label.contains(point) {
+            resetViewport()
             return
         }
 
