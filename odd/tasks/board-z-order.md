@@ -55,8 +55,9 @@ S7 (cierre). `swift test` completo verde y `swift build -c release` compila.
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Modelo: un orden para marcas e imágenes (`BoardPage`/`DrawingSession`), APIs de reordenar | S2, S4, S6 | inline | pendiente | — |
+| T1 | Modelo: un orden para marcas e imágenes (`BoardPage.layerOrder`/`zOrder`), APIs de reordenar | S2, S4, S6 | inline | hecho | `46aef71` (código), `f7d5378` (doc) |
 | T2 | Vista: dibujo y hit-test en ese orden | S2, S3, S6 | inline | pendiente | — |
+| T2b | Captura, Copy y el blur "beneath" respetan el orden igual que la vista | S2, S6 | inline | pendiente | — |
 | T3 | Las cuatro acciones y sus cuatro teclas | S1, S4 | inline | pendiente | — |
 | T4 | Undo: cada acción un paso del stream existente | S5 | inline | pendiente | — |
 | T5 | Tests: orden, estabilidad ante selección, extremos, undo, y que nada más cambió | S1–S7 | inline | pendiente | — |
@@ -99,3 +100,27 @@ member `reorder`" / "`zOrder`" (job-1). Tests en `Tests/StareTests/BoardZOrderTe
 11 casos: orden por defecto, las cuatro acciones, los dos extremos, una sola capa, capa
 ajena, que mover/redimensionar no reordena, borrar, el seam del undo, el clear y el cambio
 de página.
+
+L5. T1 cerrado (2026-12-02). Suite completa en el worktree: **1055 tests, 0 failures**; los 14
+de `BoardZOrderTests` verdes después de un RED real (build fallando con "no member
+`reorder`/`zOrder`"). Commits `f7d5378` (docs) y `46aef71` (modelo + tests), en ese orden.
+
+L6. El verificador independiente de T1 **no fue admitido** en este lanzamiento (la
+declaración de riesgo no quedó en el formato que el admisor reconoce) y la regla es no
+reintentar: la verificación de T1 quedó hecha en línea —suite completa, más un repaso de
+escrituras (`layerOrder` sólo se escribe en `setLayerOrder`, que sólo llama `reorder`) y de
+las comparaciones de `BoardPage` en el repo (ninguna depende del orden). **T1 sigue debiendo
+su verificador independiente**; queda anotado para el cierre de la feature.
+
+L7. T2 (2026-12-02). El plan: `OverlayView.draw` gana un gancho `drawLayers(in:dirty:)` cuyo
+cuerpo por defecto es el `drawMarks` de hoy —el overlay no cambia de comportamiento— y
+`WhiteboardView` lo sobrescribe para caminar `zOrder` pintando imágenes y marcas en ese
+orden; las marcas transitorias (laser) siguen yendo primero, debajo. El hit-test deja de
+recorrer `images.reversed()` y recorre `zOrder` al revés. `drawPageImage` se parte en un
+pintado por capa para poder intercalarlo.
+
+L8. T2b nace de T2 (2026-12-02): hoy la captura compone las imágenes **debajo de todas** las
+marcas (`boardContentBeneath` → `BoardImage.composited` → `MarkCompositor.composite`), así
+que en cuanto el orden pueda intercalar, lo guardado y lo copiado discreparían de lo que el
+board muestra. S2 lo pide: la captura tiene que seguir el mismo orden que la vista, y el
+blur de una marca tiene que difundir sólo lo que está debajo de ella en ese orden.
