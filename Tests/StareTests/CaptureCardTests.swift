@@ -34,14 +34,14 @@ final class CaptureCardTests: XCTestCase {
 
     /// A solid flat capture in the given colour, for the border renders whose
     /// pixels are sampled.
-    private func flat(_ fill: CGColor) -> CGImage {
+    private func flat(_ fill: CGColor, width: Int = 190, height: Int = 126) -> CGImage {
         let context = CGContext(
-            data: nil, width: 200, height: 120, bitsPerComponent: 8,
-            bytesPerRow: 200 * 4, space: CGColorSpaceCreateDeviceRGB(),
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
         context.setFillColor(fill)
-        context.fill(CGRect(x: 0, y: 0, width: 200, height: 120))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()!
     }
 
@@ -62,15 +62,54 @@ final class CaptureCardTests: XCTestCase {
 
     // MARK: - The smaller plate
 
-    func testThePlateIsSmallerThanTheOneItHadAndKeepsTheImageWhole() {
-        let size = CaptureCardView.preferredSize(for: image())
-        XCTAssertLessThan(size.width, oldPlate.width, "S1: the card must be smaller than the old plate")
-        XCTAssertLessThan(size.height, oldPlate.height, "S1: the card must be smaller than the old plate")
-        // C3/S4: the card IS the picture — the dark plate (the black border)
-        // and the action row's strip are gone — so the card's own size holds
-        // the capture's aspect: no crop, no letterbox, no stretch.
-        let aspect = size.width / size.height
-        XCTAssertEqual(aspect, 1512.0 / 982.0, accuracy: 0.02)
+    /// "las card deben tener un tamaño uniforme" — every capture, wide, tall,
+    /// tiny or ordinary, gets the same card, still smaller than the old plate.
+    func testEveryCardHasTheSameSize() {
+        let captures = [image(), image(width: 3000, height: 100), image(width: 100, height: 3000), image(width: 40, height: 20)]
+        for capture in captures {
+            let size = CaptureCardView.preferredSize(for: capture)
+            XCTAssertEqual(size, CGSize(width: 190, height: 126), "a \(capture.width)×\(capture.height) capture")
+            XCTAssertLessThan(size.width, oldPlate.width, "S1: the card must be smaller than the old plate")
+            XCTAssertLessThan(size.height, oldPlate.height)
+        }
+    }
+
+    /// "se rompe la imagen porque hace strech" — the capture is drawn whole,
+    /// with its own proportions, centred; a small one is never enlarged.
+    func testTheCaptureIsFittedIntoTheCardNeverStretched() {
+        let card = CGRect(x: 0, y: 0, width: 190, height: 126)
+        let wide = CaptureCardView.imageRect(imageSize: CGSize(width: 3000, height: 100), in: card)
+        XCTAssertEqual(wide.width, 190, accuracy: 0.01)
+        XCTAssertEqual(wide.height, 190.0 / 30, accuracy: 0.01, "the wide capture keeps its 30:1 shape")
+        XCTAssertEqual(wide.midY, 63, accuracy: 0.01, "centred down the card")
+
+        let tall = CaptureCardView.imageRect(imageSize: CGSize(width: 100, height: 3000), in: card)
+        XCTAssertEqual(tall.height, 126, accuracy: 0.01)
+        XCTAssertEqual(tall.width, 126.0 / 30, accuracy: 0.01, "the tall capture keeps its 1:30 shape")
+        XCTAssertEqual(tall.midX, 95, accuracy: 0.01, "centred across the card")
+
+        let tiny = CaptureCardView.imageRect(imageSize: CGSize(width: 40, height: 20), in: card)
+        XCTAssertEqual(tiny.size, CGSize(width: 40, height: 20), "a capture smaller than the card is not enlarged")
+        XCTAssertEqual(tiny.midX, 95, accuracy: 0.01)
+        XCTAssertEqual(tiny.midY, 63, accuracy: 0.01)
+
+        let same = CaptureCardView.imageRect(imageSize: CGSize(width: 1900, height: 1260), in: card)
+        XCTAssertEqual(same, card, "a capture of the card's own shape fills it")
+    }
+
+    /// The room the fitted capture leaves is filled with the capture itself,
+    /// softened and darkened — never transparent, never a stretched copy on top.
+    func testTheRoomAroundAWideCaptureIsFilledNotTransparent() throws {
+        let wide = flat(CGColor(srgbRed: 0.9, green: 0.2, blue: 0.2, alpha: 1), width: 600, height: 20)
+        let card = CaptureCardView(image: wide, onOpen: {}, onClose: {})
+        let rep = try renderedPixels(of: card)
+        let scale = CGFloat(rep.pixelsWide) / rep.size.width
+        let corner = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: Int(12 * scale))?.usingColorSpace(.deviceRGB))
+        XCTAssertGreaterThan(corner.alphaComponent, 0.99, "the band above the capture is painted")
+        XCTAssertLessThan(corner.redComponent, 0.85, "and darker than the capture itself")
+        XCTAssertGreaterThan(corner.redComponent, corner.greenComponent, "with the capture's own colour")
+        let middle = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.deviceRGB))
+        XCTAssertEqual(middle.redComponent, 0.9, accuracy: 0.03, "the capture itself is drawn untouched in the middle")
     }
 
     // MARK: - The borders (C3/S4)

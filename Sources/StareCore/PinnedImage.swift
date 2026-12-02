@@ -52,8 +52,8 @@ public enum PinnedImageGeometry {
     /// The corner the capture card occupies, mirrored from the app target
     /// (this core file cannot import it): `CaptureCardController.position`
     /// insets the card by this much from the screen's edges, and
-    /// `CaptureCardView.thumbnailMaxSize` (260 × 170) plus the plate's 16pt
-    /// padding bounds the card's widest, tallest footprint. A pin offset by
+    /// `CaptureCardView.cardSize` (190 × 126, the same for every card) bounds
+    /// the card's widest, tallest footprint. A pin offset by
     /// the slot never covers the card, no matter how many cards are stacked.
     public static let cardCornerInset: CGFloat = 20
     public static let cardSlotWidth: CGFloat = 260 + 16

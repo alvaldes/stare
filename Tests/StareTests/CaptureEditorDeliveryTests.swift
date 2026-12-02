@@ -408,7 +408,7 @@ final class AfterCapturePreferenceCaptureEditorDeliveryTests: XCTestCase {
         defer { card.close() }
 
         let secondary = try XCTUnwrap(button(CaptureCardView.secondaryButtonIdentifier, in: card.view))
-        XCTAssertEqual(secondary.toolTip, "Show the saved capture in Finder")
+        XCTAssertEqual(secondary.accessibilityLabel(), "Show the saved capture in Finder")
         secondary.performClick(nil)
 
         let written = try XCTUnwrap(try files(in: folder).first)

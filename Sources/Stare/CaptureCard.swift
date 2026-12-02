@@ -158,17 +158,14 @@ struct CaptureCardDelivery: Equatable {
 /// the commands. The whole card is a drag source for dragging into another
 /// app as a file promise, and the click on the picture is the annotate entry.
 final class CaptureCardView: NSView, NSDraggingSource {
-    /// S1: the card shrank. It used to cap the thumbnail at 260×170 with an 8 pt
-    /// backdrop, which made a small result look like a window; 190×126 keeps the
-    /// capture readable and the card a card.
-    static let thumbnailMaxSize = CGSize(width: 190, height: 126)
+    /// S1: the card shrank from the old 260×170 plate. S7 ("las card deben
+    /// tener un tamaño uniforme"): every card is exactly this size, whatever
+    /// the capture's shape — the capture is fitted inside it, never stretched.
+    static let cardSize = CGSize(width: 190, height: 126)
     /// Inset the corner controls keep from the card's edges, in points.
     static let plateInset: CGFloat = 5
-    /// A small capture never makes the card narrower (or shorter) than this:
-    /// the corner controls, the labelled button between them and the gaps
-    /// around it still need their room.
-    static let minimumContentWidth: CGFloat = 132
-    static let minimumContentHeight: CGFloat = 82
+    /// How much the softened backdrop behind a fitted capture is darkened.
+    static let backdropDimming: CGFloat = 0.35
     /// The least air the labelled button and the hint keep from the corner
     /// controls, so no two click areas ever touch.
     static let controlGap: CGFloat = 2
@@ -189,6 +186,9 @@ final class CaptureCardView: NSView, NSDraggingSource {
     /// The tooltips the lock speaks in each of its states.
     static let keepOpenLabel = "Keep the card open"
     static let letCloseLabel = "Let the card close by itself"
+    /// The lock's short names, said in the hint line (S6).
+    static let keepOpenName = "Keep open"
+    static let letCloseName = "Let it close"
 
     // The borders (C3/S4): the card's old BLACK border was the dark plate
     // `draw(_:)` filled behind an inset thumbnail, and it is gone with the
@@ -197,6 +197,8 @@ final class CaptureCardView: NSView, NSDraggingSource {
     // card kept open shows it full.
 
     private let image: CGImage
+    /// The softened copy drawn behind a capture that does not fill the card.
+    private let backdrop: CGImage?
     /// The picture the card shows, read by the tests (S3): the promised file,
     /// the pasteboard write and the saved file all carry THESE pixels, not a
     /// rendition of them.
@@ -245,6 +247,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
             keepButton.isActive = isKeptOpen
             keepButton.show(
                 symbol: isKeptOpen ? "lock.fill" : "lock.open",
+                name: isKeptOpen ? Self.letCloseName : Self.keepOpenName,
                 label: isKeptOpen ? Self.letCloseLabel : Self.keepOpenLabel
             )
             countdown.setKeptOpen(isKeptOpen, at: clock())
@@ -253,24 +256,57 @@ final class CaptureCardView: NSView, NSDraggingSource {
         }
     }
 
+    /// S7: one size for every card, so a stack of captures lines up and a
+    /// very wide or very tall capture no longer bends the card around it.
     static func preferredSize(for image: CGImage) -> CGSize {
-        let imageSize = CGSize(width: image.width, height: image.height)
-        let scale = min(
-            thumbnailMaxSize.width / imageSize.width,
-            thumbnailMaxSize.height / imageSize.height,
-            1
+        cardSize
+    }
+
+    /// Where the capture is drawn inside the card (S7): whole, with its own
+    /// proportions, centred — scaled down to fit, never up, so a capture
+    /// smaller than the card keeps its pixels as they are.
+    static func imageRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
+        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height, 1)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        // A capture of the card's own shape fills it exactly, without a hairline
+        // of backdrop left by rounding.
+        if abs(size.width - bounds.width) < 0.01, abs(size.height - bounds.height) < 0.01 {
+            return bounds
+        }
+        return CGRect(
+            x: bounds.midX - size.width / 2,
+            y: bounds.midY - size.height / 2,
+            width: size.width,
+            height: size.height
         )
-        let thumbnail = CGSize(
-            width: (imageSize.width * scale).rounded(),
-            height: (imageSize.height * scale).rounded()
-        )
-        // The card IS the picture, so nothing is added around the thumbnail
-        // any more: the plate is the thumbnail itself, widened only far enough
-        // for the controls to keep their click areas (C3/S4).
-        return CGSize(
-            width: max(thumbnail.width, minimumContentWidth),
-            height: max(thumbnail.height, minimumContentHeight)
-        )
+    }
+
+    /// The rect that covers the whole card with the capture's proportions —
+    /// where the softened backdrop is drawn.
+    static func coverRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
+        let scale = max(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                      width: size.width, height: size.height)
+    }
+
+    /// A tiny copy of the capture: drawn up to the card's size with smooth
+    /// interpolation it reads as a soft blur of the same picture.
+    private static func softenedCopy(of image: CGImage) -> CGImage? {
+        let longest: CGFloat = 16
+        let scale = longest / CGFloat(max(image.width, image.height))
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
     }
 
     init(
@@ -287,6 +323,10 @@ final class CaptureCardView: NSView, NSDraggingSource {
         self.clock = clock
         countdown = CaptureCardCountdown(startedAt: clock())
         self.image = image
+        backdrop = Self.imageRect(
+            imageSize: CGSize(width: image.width, height: image.height),
+            in: CGRect(origin: .zero, size: Self.cardSize)
+        ).size == Self.cardSize ? nil : Self.softenedCopy(of: image)
         self.dragSource = dragSource
         self.onOpen = onOpen
         self.onClose = onClose
@@ -298,21 +338,25 @@ final class CaptureCardView: NSView, NSDraggingSource {
         secondaryAction = delivery.secondaryAction
         closeButton = CaptureCardControlButton(
             symbol: "xmark",
+            name: "Close",
             accessibilityLabel: "Close the card",
             identifier: Self.closeButtonIdentifier
         )
         pinToScreenButton = CaptureCardControlButton(
             symbol: "pin",
+            name: "Pin to screen",
             accessibilityLabel: "Pin the capture to the screen",
             identifier: Self.pinToScreenButtonIdentifier
         )
         keepButton = CaptureCardControlButton(
             symbol: "lock.open",
+            name: Self.keepOpenName,
             accessibilityLabel: Self.keepOpenLabel,
             identifier: Self.keepButtonIdentifier
         )
         secondaryButton = CaptureCardControlButton(
             symbol: secondaryAction.symbol,
+            name: secondaryAction.title,
             accessibilityLabel: secondaryAction.label,
             identifier: Self.secondaryButtonIdentifier
         )
@@ -346,6 +390,13 @@ final class CaptureCardView: NSView, NSDraggingSource {
             button.target = self
             button.action = action
             hoverLayer.addSubview(button)
+        }
+        // S6: each corner control names itself in the hint line while the
+        // pointer is on it, since the system tooltip opens under the card.
+        for control in [closeButton, pinToScreenButton, keepButton, secondaryButton] {
+            control.onPointerInside = { [weak self, weak control] inside in
+                self?.sayInHint(inside ? control?.name : nil)
+            }
         }
         hoverLayer.alphaValue = 0
         addSubview(hoverLayer)
@@ -420,6 +471,12 @@ final class CaptureCardView: NSView, NSDraggingSource {
     /// Pin to screen's own road: the card hands the picture over and the panel
     /// takes the card away unless it is kept open.
     var onPinToScreen: (() -> Void)?
+
+    /// Puts a control's name in the hint line, or the hint itself back.
+    private func sayInHint(_ name: String?) {
+        hintLabel.stringValue = name ?? Self.hintText
+        needsLayout = true
+    }
 
     @objc private func toggleKeep() {
         isKeptOpen.toggle()
@@ -567,7 +624,22 @@ final class CaptureCardView: NSView, NSDraggingSource {
         context.translateBy(x: 0, y: bounds.midY)
         context.scaleBy(x: 1, y: -1)
         context.translateBy(x: 0, y: -bounds.midY)
-        context.draw(image, in: bounds)
+        let imageSize = CGSize(width: image.width, height: image.height)
+        let fitted = Self.imageRect(imageSize: imageSize, in: bounds)
+        // S7: where the fitted capture leaves room, the capture itself fills
+        // it — softened and darkened — so the card is never transparent and
+        // the picture is never stretched to reach the edges.
+        if fitted != bounds {
+            if let backdrop {
+                context.interpolationQuality = .high
+                context.draw(backdrop, in: Self.coverRect(imageSize: imageSize, in: bounds))
+            }
+            context.setFillColor(CGColor(gray: 0, alpha: Self.backdropDimming))
+            context.fill(bounds)
+            context.interpolationQuality = .default
+        }
+        let drawn = CGRect(x: fitted.minX, y: bounds.height - fitted.maxY, width: fitted.width, height: fitted.height)
+        context.draw(image, in: drawn)
         context.restoreGState()
     }
 
@@ -630,9 +702,10 @@ final class CaptureCardView: NSView, NSDraggingSource {
     func dragItem() -> NSDraggingItem {
         let provider = dragSource.promiseProvider()
         lastPromiseProvider = provider
-        let visual = NSImage(cgImage: image, size: bounds.size)
+        let frame = Self.imageRect(imageSize: CGSize(width: image.width, height: image.height), in: bounds)
+        let visual = NSImage(cgImage: image, size: frame.size)
         let item = NSDraggingItem(pasteboardWriter: provider)
-        item.setDraggingFrame(bounds, contents: visual)
+        item.setDraggingFrame(frame, contents: visual)
         return item
     }
 
@@ -707,8 +780,16 @@ final class CaptureCardControlButton: NSButton {
 
     private var isPointerInside = false
 
+    /// The short name the card says in its hint line while the pointer is on
+    /// this control (S6) — the system tooltip would open under the card.
+    private(set) var name: String = ""
+
+    /// Told when the pointer arrives on the control and leaves it.
+    var onPointerInside: ((Bool) -> Void)?
+
     init(
         symbol: String,
+        name: String,
         accessibilityLabel: String,
         identifier: String
     ) {
@@ -721,7 +802,7 @@ final class CaptureCardControlButton: NSButton {
         layer?.cornerRadius = Self.side / 2
         layer?.borderWidth = 0.5
         layer?.borderColor = NSColor(white: 1, alpha: 0.2).cgColor
-        show(symbol: symbol, label: accessibilityLabel)
+        show(symbol: symbol, name: name, label: accessibilityLabel)
         refreshAppearance()
     }
 
@@ -731,9 +812,10 @@ final class CaptureCardControlButton: NSButton {
     }
 
     /// Changes what the control shows and says, keeping its place and target.
-    func show(symbol: String, label: String) {
+    func show(symbol: String, name: String, label: String) {
         image = Self.symbol(symbol)
-        toolTip = label
+        self.name = name
+        toolTip = nil
         setAccessibilityLabel(label)
     }
 
@@ -753,11 +835,13 @@ final class CaptureCardControlButton: NSButton {
     override func mouseEntered(with event: NSEvent) {
         isPointerInside = true
         refreshAppearance()
+        onPointerInside?(true)
     }
 
     override func mouseExited(with event: NSEvent) {
         isPointerInside = false
         refreshAppearance()
+        onPointerInside?(false)
     }
 
     private func refreshAppearance() {
@@ -810,7 +894,7 @@ final class CaptureCardPrimaryButton: NSButton {
             string: action.title,
             attributes: [.font: Self.font, .foregroundColor: Self.ink]
         )
-        toolTip = action.label
+        toolTip = nil
         setAccessibilityLabel(action.label)
         invalidateIntrinsicContentSize()
     }

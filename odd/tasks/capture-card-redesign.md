@@ -15,6 +15,10 @@ S4. Timer en el borde: el borde de la card dibuja el tiempo que queda; se vacía
 
 S5. Nada más cambia: el stack, el tope de 4 cards sin candado, el drag-out, el editor, el pin flotante y las escrituras de clipboard/archivo siguen por los mismos caminos. Suite verde y `swift build -c release` compila.
 
+S6. "hay tooltips al hacer hover sobre los botones pero salen por debajo de la card y no se ve" — el nombre de cada control tiene que verse: se muestra dentro de la card, en la línea del hint, mientras el puntero está sobre el control (el tooltip del sistema queda debajo de la card por su nivel de ventana).
+
+S7. "las card deben tener un tamaño uniforme y esto se ve mucho en capturas que son muy anchas o largas y se rompe la imagen porque hace strech" — todas las cards miden lo mismo (190×126) y la captura se dibuja entera, con su proporción, centrada; el espacio que sobra lo llena la misma captura desenfocada y oscurecida. Una captura más chica que la card no se agranda.
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
@@ -22,6 +26,8 @@ S5. Nada más cambia: el stack, el tope de 4 cards sin candado, el drag-out, el 
 | T1 | Capa de hover, nuevos botones/íconos/etiquetas, sin Edit, hint | S1, S2, S5 | inline | hecho (StareTests + StareCoreTests verdes) | `c74ed57` |
 | T2 | Acción principal y secundaria según la entrega, Show in Finder | S3, S5 | inline | hecho (732 + 1035 verdes; RED: compilación sin `savedFile`/`onShowInFinder`) | ver git log |
 | T3 | Timer en el borde con la nueva regla (sigue, mínimo 1.5 s) | S4, S5 | inline | hecho (738 + 1035 verdes, release compila; RED: compilación sin `CaptureCardCountdown`) | ver git log |
+
+| T4 | Nombre del control dentro de la card; tamaño uniforme sin stretch | S6, S7 | inline | hecho (741 + 1035 verdes; RED: compilación sin `imageRect`) | ver git log |
 
 Ruta: inline en las tres; las tres tocan `Sources/Stare/CaptureCard.swift`, así que no hay unidades con superficies disjuntas para escritores en paralelo.
 
@@ -38,3 +44,5 @@ L4. "me parece bien pero mejor eliminar el btn de play/pause y cambiarlo por el 
 L5. "si diseño cerrado y listo para arrancar con implementacion" (2026-12-01). Hallazgo: `deliver()` ya copia al clipboard o escribe el archivo, y `applyCapturePreferences` puede hacer ambas cosas; la card no recibía qué pasó ni la URL del archivo.
 
 L6. Implementación (2026-12-01). T1 `c74ed57`, T2 `37aee52`, T3 en el commit que cierra la rama. Decisiones tomadas al implementar, a confirmar con el owner al probarla: soltar el candado devuelve los 5 s completos (antes el pin reiniciaba el timer); los controles de esquina miden 20 pt (antes 22, el mockup 18); el hint usa 9 pt y se oculta en cards angostas; con guardado y copiado a la vez el principal es Show in Finder (supuesto de S3). Fuera de alcance: la demo de la card en `landing/` sigue mostrando el diseño viejo.
+
+L7. Prueba del owner (2026-12-01): "todo probando y funcionado pero con algunos detalles: - hay tooltips al hacer hover sobre los botones pero salen por debajo de la card y no se ve - las card deben tener un tamaño uniforme y esto se ve mucho en capturas que son muy anchas o largas y se rompe la imagen porque hace strech". Causa del stretch: `draw(_:)` pintaba la imagen en `bounds`, y `preferredSize` ensanchaba la card al mínimo de 132×82 sin conservar la proporción.

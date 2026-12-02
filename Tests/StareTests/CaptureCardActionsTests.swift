@@ -125,11 +125,13 @@ final class CaptureCardActionsTests: XCTestCase {
                 self.button(item.identifier, in: card),
                 "the card must carry \(item.identifier)"
             )
-            XCTAssertEqual(button.toolTip, item.label, "\(item.identifier)'s tooltip is the card's own voice")
+            // The system tooltip opens below the card's window level, where
+            // nobody sees it (S6): the name is said inside the card instead.
+            XCTAssertNil(button.toolTip, "\(item.identifier) carries no tooltip that would hide under the card")
             XCTAssertEqual(
                 button.accessibilityLabel(),
                 item.label,
-                "\(item.identifier)'s accessibility label says the same as its tooltip"
+                "\(item.identifier)'s accessibility label is the card's own voice"
             )
         }
         let close = try XCTUnwrap(button(CaptureCardView.closeButtonIdentifier, in: card))
@@ -168,9 +170,9 @@ final class CaptureCardActionsTests: XCTestCase {
         }
     }
 
-    /// The smallest card the app builds still fits every control apart — a
-    /// short panorama capture must not squeeze two buttons into one another —
-    /// and the hint steps aside where it has no room between the lower corners.
+    /// A short panorama capture gets the same card as any other (S7), so every
+    /// control keeps its place apart from the others and the hint keeps its
+    /// room between the lower corners.
     func testAShortCaptureStillFitsAllFiveCommandsWithoutOverlap() throws {
         let card = view(image: solid(120, 20))
         card.layoutSubtreeIfNeeded()
@@ -190,7 +192,8 @@ final class CaptureCardActionsTests: XCTestCase {
             }
         }
         let hint = try XCTUnwrap(textField(CaptureCardView.hintIdentifier, in: card))
-        XCTAssertTrue(hint.isHidden, "the hint has no room between the corners of the smallest card")
+        XCTAssertEqual(card.bounds.size, CaptureCardView.cardSize, "the panorama gets the uniform card")
+        XCTAssertFalse(hint.isHidden, "the uniform card always has room for the hint")
     }
 
     /// The hover layer: nothing shows at rest, the pointer brings the commands
@@ -225,6 +228,36 @@ final class CaptureCardActionsTests: XCTestCase {
         XCTAssertTrue(card.hitTest(overHint) === card, "the hint is words, not a target")
         let overPrimary = CGPoint(x: primary.frame.midX, y: primary.frame.midY)
         XCTAssertTrue(card.hitTest(overPrimary) === primary, "a button still takes its own click")
+    }
+
+    /// "hay tooltips al hacer hover sobre los botones pero salen por debajo de
+    /// la card y no se ve" — the pointer over a corner control names it in the
+    /// card's own hint line, and leaving the control brings the hint back.
+    func testThePointerOverAControlNamesItInsideTheCard() throws {
+        let card = view()
+        card.layoutSubtreeIfNeeded()
+        let hint = try XCTUnwrap(textField(CaptureCardView.hintIdentifier, in: card))
+        let names: [(String, String)] = [
+            (CaptureCardView.closeButtonIdentifier, "Close"),
+            (CaptureCardView.pinToScreenButtonIdentifier, "Pin to screen"),
+            (CaptureCardView.keepButtonIdentifier, "Keep open"),
+            (CaptureCardView.secondaryButtonIdentifier, "Copy again"),
+        ]
+        for (identifier, name) in names {
+            let control = try XCTUnwrap(button(identifier, in: card))
+            control.mouseEntered(with: enterExitEvent(.mouseEntered))
+            card.layoutSubtreeIfNeeded()
+            XCTAssertEqual(hint.stringValue, name, "the card names \(identifier)")
+            XCTAssertFalse(hint.isHidden, "and the name is visible")
+            control.mouseExited(with: enterExitEvent(.mouseExited))
+            card.layoutSubtreeIfNeeded()
+            XCTAssertEqual(hint.stringValue, CaptureCardView.hintText, "leaving the control brings the hint back")
+        }
+
+        let keep = try XCTUnwrap(button(CaptureCardView.keepButtonIdentifier, in: card))
+        keep.performClick(nil)
+        keep.mouseEntered(with: enterExitEvent(.mouseEntered))
+        XCTAssertEqual(hint.stringValue, "Let it close", "the lock names what a press would do now")
     }
 
     private func enterExitEvent(_ type: NSEvent.EventType) -> NSEvent {
