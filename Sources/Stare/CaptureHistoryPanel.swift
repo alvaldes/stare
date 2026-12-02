@@ -76,6 +76,7 @@ final class CaptureHistoryPanel: NSPanel {
     init(
         store: CaptureHistoryStore,
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
+        pickTarget: @escaping () -> CaptureHistoryPickTarget = { .clipboard },
         onPick: @escaping (CGImage) -> Void = CaptureHistoryPanel.copyToPasteboard,
         onEdit: ((CGImage) -> Void)? = nil,
         onFloat: ((CGImage) -> Void)? = nil,
@@ -85,6 +86,7 @@ final class CaptureHistoryPanel: NSPanel {
         model = CaptureHistoryPanelModel(
             store: store,
             thumbnailSize: thumbnailSize,
+            pickTarget: pickTarget,
             onPick: onPick,
             onClose: {},
             onEdit: onEdit,
@@ -367,6 +369,9 @@ final class CaptureHistoryPanel: NSPanel {
         }
         switch event.keyCode {
         case 53: // Esc
+            // S7: with something armed, Esc backs out of the confirmation
+            // first; only a second Esc closes the sheet.
+            if model.disarmConfirmation() { return true }
             hide()
             return true
         case 123: // ←: one entry newer
@@ -516,9 +521,18 @@ final class CaptureHistoryPanelModel: ObservableObject {
     @Published private(set) var thumbnailSize: Double
     private let thumbnailSizeProvider: () -> Double
 
+    /// Where a click goes right now (S1, S7): the footer names it. Read through
+    /// the owner's closure because only the overlay knows whether the board is
+    /// the pick's destination.
+    private let pickTargetProvider: () -> CaptureHistoryPickTarget
+
+    /// S1/S7: what the footer says the click and the Return key do.
+    var pickTarget: CaptureHistoryPickTarget { pickTargetProvider() }
+
     init(
         store: CaptureHistoryStore,
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
+        pickTarget: @escaping () -> CaptureHistoryPickTarget = { .clipboard },
         onPick: @escaping (CGImage) -> Void,
         onClose: @escaping () -> Void,
         onEdit: ((CGImage) -> Void)? = nil,
@@ -529,6 +543,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         self.store = store
         self.thumbnailSizeProvider = thumbnailSize
         self.thumbnailSize = thumbnailSize()
+        self.pickTargetProvider = pickTarget
         self.onPick = onPick
         self.onClose = onClose
         self.onEdit = onEdit
@@ -548,6 +563,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         entries = store.entries
         selectedIndex = entries.isEmpty ? nil : 0
         armedForDelete = nil
+        armedForClear = false
         revision &+= 1
         Diag.log("history refresh entries=\(entries.count) selected=\(selectedIndex.map(String.init) ?? "nil" ) revision=\(revision)")
     }
@@ -569,6 +585,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
     func select(at index: Int) {
         guard entries.indices.contains(index) else { return }
         armedForDelete = nil
+        armedForClear = false
         selectedIndex = index
     }
 
@@ -606,8 +623,10 @@ final class CaptureHistoryPanelModel: ObservableObject {
         }
         let next = min(max(current + delta, 0), entries.count - 1)
         // Walking the grid disarms a pending Delete confirmation: the
-        // confirming click has to be an immediate one on the same cell.
+        // confirming click has to be an immediate one on the same cell. The
+        // header's armed Clear goes with it (S5: an arrow disarms).
         armedForDelete = nil
+        armedForClear = false
         selectedIndex = next
         Diag.log("history move delta=\(delta) from=\(current) to=\(next) entries=\(entries.count)")
     }
@@ -618,6 +637,9 @@ final class CaptureHistoryPanelModel: ObservableObject {
         guard entries.indices.contains(index),
               let image = store.image(for: entries[index])
         else { return }
+        // S5: a pick is a walk away from whatever was armed.
+        armedForDelete = nil
+        armedForClear = false
         onPick(image)
         onClose()
     }
@@ -630,9 +652,53 @@ final class CaptureHistoryPanelModel: ObservableObject {
 
     /// The Clear button (S2a): empties the store — deleting the stored
     /// captures — and the model with it.
-    func clearHistory() {
+    ///
+    /// S5 gives it the two steps the Delete already had, because this is the
+    /// ONE control on the sheet that removes everything at once, files
+    /// included: the first click ARMS — the button turns red and names how
+    /// many captures it would remove — and the second empties the store. One
+    /// click cannot lose the history by accident. Returns whether the store
+    /// was emptied (true) or the click only armed it (false).
+    @discardableResult
+    func armOrConfirmClear() -> Bool {
+        guard !entries.isEmpty else { return false }
+        guard armedForClear else {
+            armedForDelete = nil
+            armedForClear = true
+            Diag.log("history clear armed entries=\(entries.count)")
+            return false
+        }
+        armedForClear = false
         store.clear()
         refresh()
+        Diag.log("history cleared")
+        return true
+    }
+
+    /// S5: the header's label — what the click would do, with the count an
+    /// armed Clear is about to lose. The singular reads "1 capture" (the
+    /// plural of one is not a plural).
+    var clearButtonTitle: String {
+        guard armedForClear else { return "Clear" }
+        let count = entries.count
+        return "Clear \(count) \(count == 1 ? "capture" : "captures")"
+    }
+
+    /// Whether anything on the sheet is waiting for its confirming click (S5,
+    /// S7): the cell's Delete or the header's Clear.
+    var hasArmedConfirmation: Bool { armedForDelete != nil || armedForClear }
+
+    /// Esc's first job (S7): drop the armed confirmation instead of closing
+    /// the sheet — a user who armed a destructive click has to be able to
+    /// back out of it without losing the panel. Returns whether something was
+    /// armed and is now disarmed.
+    @discardableResult
+    func disarmConfirmation() -> Bool {
+        guard hasArmedConfirmation else { return false }
+        armedForDelete = nil
+        armedForClear = false
+        Diag.log("history confirmation disarmed")
+        return true
     }
 
     /// The thumbnail for one grid cell, read through the store at render
@@ -658,6 +724,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     }
 
     // MARK: The right-click context menu (S2)
+
+    /// True when the header's Clear is armed for its confirming click (S5).
+    /// One value for the whole gesture: any walk away — an arrow, a selection,
+    /// a pick, a re-read — puts it back.
+    @Published private(set) var armedForClear = false
 
     /// One entry ID armed for a two-click Delete, nil when nothing is armed.
     /// The first Delete arms — the cell then shows the confirm line and the
@@ -685,7 +756,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         var title: String {
             switch self {
             case .edit: return "Edit"
-            case .float: return "Float"
+            case .float: return "Pin to screen"
             case .copyImage: return "Copy Image"
             case .copyFilePath: return "Copy File Path"
             case .revealInFinder: return "Reveal in Finder"
@@ -822,6 +893,25 @@ final class CaptureHistoryPanelModel: ObservableObject {
         return false
     }
 
+    /// The cell's own delete control (S2): the × in the thumbnail's corner runs
+    /// the SAME two-click arming the context menu's Delete runs — one
+    /// `armedForDelete` for both roads, so the cell and the menu can never
+    /// disagree about what is armed. Unlike a menu action (round four S1: an
+    /// acted action closes the sheet like a pick), the sheet STAYS OPEN: the
+    /// × is the grid's own control, and closing the panel over a deletion the
+    /// user may want to repeat hides the result of their click. Returns whether
+    /// the entry was removed (true) or the click only armed it (false).
+    @discardableResult
+    func armOrConfirmCellDelete(at index: Int) -> Bool {
+        guard entries.indices.contains(index) else { return false }
+        // S5: a click on a cell disarms the header's armed Clear — one
+        // confirmation at a time, on the thing the user is looking at.
+        armedForClear = false
+        let removed = performDelete(at: index, entry: entries[index])
+        Diag.log("history cell delete index=\(index) removed=\(removed)")
+        return removed
+    }
+
     /// The shipped Save a Copy… (S2): a save panel names the destination and
     /// the PNG is written there. Nothing is added to the histories — the copy
     /// is a copy, not a new capture. A cancelled panel changes nothing.
@@ -870,8 +960,11 @@ struct CaptureHistoryPanelContent: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Clear") { model.clearHistory() }
+                // S5: two steps, and the armed label says what would go.
+                Button(model.clearButtonTitle) { model.armOrConfirmClear() }
+                    .foregroundStyle(model.armedForClear ? Color.red : Color.accentColor)
                     .disabled(model.isEmpty)
+                    .help(model.armedForClear ? "Click again to delete every capture" : "Clear all captures")
             }
             .padding([.top, .horizontal], 16)
 
@@ -938,6 +1031,21 @@ struct CaptureHistoryPanelContent: View {
                         }
                     }
                 }
+            }
+            // S1/S7: the sheet says what a click does and which keys work. The
+            // hints read the pick's real destination, so the footer can never
+            // describe a behaviour the panel does not have.
+            if !model.isEmpty {
+                HStack(spacing: 12) {
+                    Text(model.pickTarget.clickHint)
+                    Spacer(minLength: 8)
+                    Text(model.pickTarget.keysHint)
+                        .monospacedDigit()
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1012,6 +1120,37 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     /// Whether this press is still armed as the click that picks.
     private var isPickPending = false
 
+    // MARK: The cell's delete control (S2)
+
+    /// The small × on the thumbnail's top-right corner. It lives HERE, in the
+    /// drag layer, because this view is the one that owns the pointer: AppKit
+    /// hands a press to the deepest view under it, so a SwiftUI control in the
+    /// cell underneath would never see the click — the card's hover layer
+    /// solves its own corner controls the same way.
+    private let deleteButton = CaptureHistoryDeleteButton()
+    /// The cell's hover, reported to the SwiftUI content: the plate, the scale
+    /// and the metadata line all change on it, and this view is the one that
+    /// knows the pointer is there.
+    var onHoverChange: ((Bool) -> Void)?
+    /// The × was clicked: the cell's owner runs the same two-click arming the
+    /// context menu's Delete runs.
+    var onDelete: (() -> Void)?
+    /// Whether the entry is armed for the two-click delete. On, the × stays
+    /// visible and reads as the confirmation the metadata line names.
+    var isArmedForDelete = false {
+        didSet {
+            guard isArmedForDelete != oldValue else { return }
+            refreshDeleteButton()
+        }
+    }
+    private var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            onHoverChange?(isHovering)
+            refreshDeleteButton()
+        }
+    }
+
     /// The road the row's drag takes — a real dragging session in production,
     /// a witness in the tests (a live session begun in xctest claims the
     /// general pasteboard and stalls every later read of it: the measured
@@ -1031,11 +1170,59 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
             guard let self else { return nil }
             return self.beginDraggingSession(with: [item], event: event, source: self)
         }
+        addSubview(deleteButton)
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteControlClicked)
+        deleteButton.isHidden = true
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("CaptureHistoryDragView is created in code only")
+    }
+
+    /// The × keeps the thumbnail's top-right corner whatever the column width
+    /// the grid handed out; the cell's own 6 pt padding puts it inside the
+    /// picture.
+    override func layout() {
+        super.layout()
+        let side = CaptureHistoryDeleteButton.side
+        deleteButton.frame = NSRect(
+            x: bounds.maxX - side - 6,
+            y: bounds.maxY - side - 6,
+            width: side,
+            height: side
+        )
+    }
+
+    /// `activeAlways` and `inVisibleRect`: the pointer can arrive while the
+    /// panel is not key (it is a non-activating panel), and the area must
+    /// follow the frame the grid gives the cell.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+    }
+
+    @objc private func deleteControlClicked() {
+        onDelete?()
+    }
+
+    /// S2: the × appears on hover and STAYS once the entry is armed — the
+    /// second click has to be possible after the pointer drifted away.
+    private func refreshDeleteButton() {
+        deleteButton.isHidden = !(isHovering || isArmedForDelete)
+        deleteButton.isArmed = isArmedForDelete
     }
 
     /// Keeps the row's drag on the entry's current pixels (the re-read after
@@ -1095,23 +1282,148 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     }
 }
 
+/// The card's corner-control idiom, one size smaller (S2): a template symbol
+/// on a dark disc, so the × reads over any capture. The armed state takes the
+/// red the armed cell already wears, so the control and the cell say the same
+/// thing.
+final class CaptureHistoryDeleteButton: NSButton {
+    static let side: CGFloat = 18
+
+    private static let restColor = NSColor(srgbRed: 0.10, green: 0.11, blue: 0.13, alpha: 0.72)
+    private static let armedColor = NSColor(srgbRed: 0.86, green: 0.26, blue: 0.26, alpha: 0.95)
+
+    /// Whether the cell is armed for the two-click delete. On, the disc turns
+    /// red: the second click is the one that removes the capture.
+    var isArmed = false {
+        didSet { refreshDisc() }
+    }
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        imageScaling = .scaleProportionallyDown
+        wantsLayer = true
+        layer?.cornerRadius = Self.side / 2
+        contentTintColor = .white
+        image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Delete this capture")
+        toolTip = "Delete this capture"
+        setAccessibilityLabel("Delete this capture")
+        refreshDisc()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("CaptureHistoryDeleteButton is created in code only")
+    }
+
+    private func refreshDisc() {
+        layer?.backgroundColor = (isArmed ? Self.armedColor : Self.restColor).cgColor
+        toolTip = isArmed ? "Click again to delete" : "Delete this capture"
+    }
+}
+
+/// What a click on a cell does (S1, S7). Only the overlay knows whether the
+/// whiteboard is the pick's destination, so the panel asks instead of guessing
+/// — the footer then names the behaviour the pick actually has, and the Return
+/// key uses the same verb as the click.
+enum CaptureHistoryPickTarget: Equatable {
+    case clipboard
+    case board
+
+    /// S1: what the click does, in the sheet's own words.
+    var clickHint: String {
+        switch self {
+        case .clipboard: return "Click to copy · drag to share · right-click for more"
+        case .board: return "Click to paste on the board"
+        }
+    }
+
+    /// S7: the key line, with the same verb the click uses.
+    var keysHint: String {
+        switch self {
+        case .clipboard: return "←→↑↓ move · ↩ copy · esc close"
+        case .board: return "←→↑↓ move · ↩ paste · esc close"
+        }
+    }
+}
+
+/// One cell's visual state as a value (S2, S4), so what the cell draws and
+/// what a test asserts are one rule instead of two opinions.
+///
+/// The precedence is the design's: the armed delete reads over the selection,
+/// and the selection over the hover — a cell is never two states at once.
+/// (The plate's colours stay in the view; what is testable is which state a
+/// cell is in and what that state shows, not a literal colour value.)
+enum CaptureHistoryCellState: Equatable {
+    case idle
+    case hover
+    case selected
+    case armed
+
+    /// S4: what an armed cell's metadata line says instead of the date. The
+    /// capsule that used to cover the thumbnail is gone — the picture stays
+    /// whole, and the confirmation lives in the line under it.
+    static let confirmDeleteMessage = "Click Delete again to confirm"
+
+    static func resolve(isSelected: Bool, isHovering: Bool, isArmed: Bool) -> CaptureHistoryCellState {
+        if isArmed { return .armed }
+        if isSelected { return .selected }
+        if isHovering { return .hover }
+        return .idle
+    }
+
+    /// S3: the pixel size shows on hover and stays on the selected cell; the
+    /// resting cell keeps the quiet line S9 leaves alone. An armed cell
+    /// replaces the whole line with the confirmation, so it shows none.
+    var showsPixelSize: Bool {
+        switch self {
+        case .hover, .selected: return true
+        case .idle, .armed: return false
+        }
+    }
+
+    /// S4: the confirmation that replaces the metadata line.
+    var confirmDeleteText: String? {
+        self == .armed ? Self.confirmDeleteMessage : nil
+    }
+
+    /// S2's 1.02 hover scale, kept as a motion gesture: Reduce Motion draws
+    /// the cell flat instead of animating a hover.
+    func thumbnailScale(reduceMotion: Bool) -> CGFloat {
+        self == .hover && !reduceMotion ? 1.02 : 1
+    }
+}
+
 /// The row's drag layer: the AppKit drag view laid over a cell whose entry
 /// has readable pixels, so the drag payload and the click live above the
 /// SwiftUI content that draws the row. Invisible — the row draws itself;
-/// this view only answers the pointer.
+/// this view only answers the pointer, plus the one control that has to own a
+/// press of its own: the delete × (S2).
 struct CaptureHistoryDragLayer: NSViewRepresentable {
     typealias NSViewType = CaptureHistoryDragView
 
     let image: CGImage
+    let isArmedForDelete: Bool
+    let onHoverChange: (Bool) -> Void
+    let onDelete: () -> Void
     let onPick: () -> Void
 
     func makeNSView(context: Context) -> CaptureHistoryDragView {
-        CaptureHistoryDragView(image: image, onPick: onPick)
+        let view = CaptureHistoryDragView(image: image, onPick: onPick)
+        view.isArmedForDelete = isArmedForDelete
+        view.onHoverChange = onHoverChange
+        view.onDelete = onDelete
+        return view
     }
 
     func updateNSView(_ view: CaptureHistoryDragView, context: Context) {
         view.setImage(image)
         view.onPick = onPick
+        view.onHoverChange = onHoverChange
+        view.onDelete = onDelete
+        view.isArmedForDelete = isArmedForDelete
     }
 }
 
@@ -1133,6 +1445,25 @@ struct CaptureHistoryCell: View {
     /// The shared cell box (B2/S1): the model's own value, so the cell and the
     /// grid's column arithmetic cannot disagree about the width.
     private var box: CGSize { model.thumbnailBox }
+
+    /// The pointer, reported by the drag layer — the view that actually owns
+    /// the press (see `CaptureHistoryDragView`). A cell without readable pixels
+    /// has no drag layer, so it keeps the resting chrome; its context menu
+    /// still offers Delete.
+    @State private var isHovering = false
+
+    /// SwiftUI's own Reduce Motion read (S2): the hover SCALE is motion, the
+    /// rest of the hover is not.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The one state the cell draws (S2, S4).
+    private var state: CaptureHistoryCellState {
+        CaptureHistoryCellState.resolve(
+            isSelected: isSelected,
+            isHovering: isHovering,
+            isArmed: model.isArmedForDelete(entry)
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1160,19 +1491,20 @@ struct CaptureHistoryCell: View {
             }
             .frame(width: box.width, height: box.height)
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(metadata)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            // S2: the picture expands to 1.02 under the pointer, and stays
+            // flat when the user asked for less motion.
+            .scaleEffect(state.thumbnailScale(reduceMotion: reduceMotion))
+            .animation(.easeOut(duration: 0.12), value: state)
+            metadataLine
         }
         .padding(6)
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+                .fill(plate)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2)
+                .strokeBorder(plateBorder, lineWidth: 2)
         )
         // T13/R18: the drag-off lives above the row when its entry has
         // readable pixels — the card's own PNG payload (the shared
@@ -1182,7 +1514,19 @@ struct CaptureHistoryCell: View {
         // gesture keeps only the rows without pixels (an unreadable entry
         // still picks, it just has nothing to drag), where it remains the
         // only click road.
-        .overlay { if let image = model.image(for: entry) { CaptureHistoryDragLayer(image: image, onPick: { model.pick(at: index) }) } }
+        .overlay {
+            if let image = model.image(for: entry) {
+                CaptureHistoryDragLayer(
+                    image: image,
+                    isArmedForDelete: model.isArmedForDelete(entry),
+                    onHoverChange: { isHovering = $0 },
+                    // S2: the × runs the SAME two-click arming the menu's
+                    // Delete runs, and the sheet stays open over it.
+                    onDelete: { model.armOrConfirmCellDelete(at: index) },
+                    onPick: { model.pick(at: index) }
+                )
+            }
+        }
         .onTapGesture { if model.image(for: entry) == nil { model.pick(at: index) } }
         // The right-click menu (S2): built from the model's item list — the
         // ONE shape the tests pin. It works on the clicked cell's own entry,
@@ -1195,25 +1539,61 @@ struct CaptureHistoryCell: View {
                 .disabled(!item.isEnabled)
             }
         }
-        // The armed Delete says so, or the second click would look identical
-        // to the first with nothing on screen explaining it.
-        .overlay(alignment: .top) {
-            if model.isArmedForDelete(entry) {
-                Text("Click Delete again to confirm")
-                    .font(.caption2)
+    }
+
+    /// S4: the armed cell replaces its whole metadata line with the
+    /// confirmation — the capsule that used to cover the picture is gone, and
+    /// the image stays whole.
+    private var metadataLine: some View {
+        HStack(spacing: 6) {
+            if let confirmation = state.confirmDeleteText {
+                Text(confirmation)
                     .foregroundStyle(.red)
-                    .padding(.vertical, 2)
-                    .padding(.horizontal, 6)
-                    .background(Color.red.opacity(0.12), in: Capsule())
-                    .offset(y: -4)
-                    .transition(.opacity)
+                    .lineLimit(1)
+            } else {
+                Text(dateLabel)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if state.showsPixelSize {
+                    Spacer(minLength: 4)
+                    Text(pixelSize)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
+        }
+        .font(.caption2)
+        .frame(width: box.width, alignment: .leading)
+    }
+
+    /// The cell's date read (S3 gives it two styles in T4).
+    private var dateLabel: String {
+        entry.date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// The capture's pixel size, shown only on hover or on the selected cell.
+    private var pixelSize: String {
+        "\(entry.pixelWidth)×\(entry.pixelHeight)"
+    }
+
+    /// The plate under the cell (S2, S4): a soft wash on hover, the accent on
+    /// the selection, red on an armed delete.
+    private var plate: Color {
+        switch state {
+        case .armed: return Color.red.opacity(0.14)
+        case .selected: return Color.accentColor.opacity(0.18)
+        case .hover: return Color.primary.opacity(0.06)
+        case .idle: return .clear
         }
     }
 
-    /// The one metadata line: when the capture was taken and its pixel size.
-    private var metadata: String {
-        let size = "\(entry.pixelWidth)×\(entry.pixelHeight)"
-        return entry.date.formatted(date: .abbreviated, time: .shortened) + " · " + size
+    /// S4: the armed cell's 2 pt border, in the same red the plate wears.
+    private var plateBorder: Color {
+        switch state {
+        case .armed: return .red
+        case .selected: return .accentColor
+        case .hover, .idle: return .clear
+        }
     }
 }

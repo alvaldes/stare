@@ -343,6 +343,9 @@ final class OverlayController {
         thumbnailSize: { [weak self] in
             self?.preferences?.history.thumbnailSize ?? HistoryPreference.defaultThumbnailSize
         },
+        // S1/S7: what the sheet's footer says a click does — the same decision
+        // the pick runs, so the hint cannot drift from the delivery.
+        pickTarget: { [weak self] in self?.historyPickTarget ?? .clipboard },
         onPick: { [weak self] image in self?.deliverHistoryPick(image) },
         // The context menu's Edit (S2) goes through the ONE editor handoff
         // the capture card and the session history share — a history re-open
@@ -913,6 +916,17 @@ final class OverlayController {
             boardView?.pasteImage(image)
         case .clipboard:
             copy(image, to: pasteboard)
+        }
+    }
+
+    /// What a history pick would do right now (S1, S7): the SAME decision
+    /// `deliverHistoryPick` runs, exposed so the sheet's footer names it instead
+    /// of describing behaviour the panel does not have.
+    var historyPickTarget: CaptureHistoryPickTarget {
+        let boardView = isBoardActive ? boardCanvasUnderPointer()?.boardView : nil
+        switch HistoryPickDestination.destination(isBoardActive: isBoardActive, hasBoardView: boardView != nil) {
+        case .whiteboardPage: return .board
+        case .clipboard: return .clipboard
         }
     }
 
