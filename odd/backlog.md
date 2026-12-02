@@ -6,6 +6,32 @@ sees, why it happens, and where it lives. Add at the top; newest first.
 Everything from the owner's 2026-11-25 list is shipped except the one item nobody
 could specify, plus the follow-ups that need something only he can hand over.
 
+## Settings IA v2 (11 panes to 8) — approved, not started
+
+- **What the user sees**: Settings has 11 panes grouped the way the code is split, not
+  the way people work. Drawing is spread over Overlay, Tools and Bar. The window opens on
+  General, the second item of the last group. The Pointer and Whiteboard headers print
+  ⌥⇧M and ⌥⇧W as fixed text, so they are wrong after a rebind. ⇧⌘0 is listed nowhere.
+  Capture's Destination picker overlaps the copy-after and save-after toggles, and the
+  Backdrop card's flat 44-item picker is buried inside Capture.
+- **What was decided**: the owner approved the canvas on 2026-12-01. The sidebar becomes
+  General · Capture, Backdrop · Drawing, Toolbar, Pointer Highlight, Whiteboard ·
+  Shortcuts, and General is where it opens. The keycap is the recorder, and each
+  feature pane shows its live shortcut. The owner also chose to migrate the capture
+  model: Destination becomes Copy + Save + one remembered folder. CapturePreference
+  goes from v2 to v3, and today's delivery behaviour is preserved for all 8
+  combinations of the old settings.
+- **Where each piece of information lives**:
+  - The spec: `odd/tasks/settings-ia-v2.md`, with specs S1–S12, tasks T1–T7, the
+    blast radius and the slicing plan.
+  - The approved visual design: https://claude.ai/artifact/MihgJvDveGR2cd6NuSHkRW, a
+    map plus 6 interactive panes.
+  - The recovery copy: Engram, project `stare`, topic `odd/settings-ia-v2/tasks`.
+- **How to start**: create branch `feat/settings-ia-v2` from `main` and begin with T1,
+  the model migration. T1 is Risk 1, so it goes in its own commit and gets an
+  independent verifier. The change is about 2000 lines, so ask for the chain strategy
+  before the first commit past ~400 lines.
+
 ## Capture editor polish (E9–E11) — approved, implement after E1–E8
 
 - **What the user sees**: VoiceOver reads the editor's buttons as SF Symbol names
