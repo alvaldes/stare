@@ -57,7 +57,7 @@ final class BoardCaptureRoutingTests: XCTestCase {
         let (controller, view) = try openBoard()
         view.pasteImage(solid(40, 20))
         let pastedID = try XCTUnwrap(
-            view.board.currentPage.image?.id,
+            view.board.currentPage.images.last?.id,
             "the page starts with the content the user put there"
         )
         let pageIndex = view.board.currentIndex
@@ -70,7 +70,7 @@ final class BoardCaptureRoutingTests: XCTestCase {
         )
         XCTAssertEqual(view.board.currentIndex, pageIndex, "still on the page the user was looking at")
         XCTAssertEqual(
-            view.board.currentPage.image?.id, pastedID,
+            view.board.currentPage.images.last?.id, pastedID,
             "and that page still carries what it had"
         )
     }
@@ -366,15 +366,15 @@ final class BoardCaptureRoutingTests: XCTestCase {
             DisplayCanvas.displayID(of: screen).flatMap { $0 == boardID ? nil : $0 }
         }.first)
         let page = view.board.currentIndex, pages = view.board.count
-        XCTAssertNil(view.board.currentPage.image)
+        XCTAssertTrue(view.board.currentPage.images.isEmpty)
         controller.activate()
         XCTAssertTrue(controller.isBoardActive, "S1: entering the capture must not close the board")
         controller.capture(displayID: otherID, area: nil)
         let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline, view.board.currentPage.image == nil {
+        while Date() < deadline, view.board.currentPage.images.isEmpty {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
-        XCTAssertNotNil(view.board.currentPage.image, "S1: the capture is on the page, as insertable content")
+        XCTAssertFalse(view.board.currentPage.images.isEmpty, "S1: the capture is on the page, as insertable content")
         XCTAssertEqual(view.board.currentIndex, page, "S2: still the page the user was looking at")
         XCTAssertEqual(view.board.count, pages, "S2: the board was not replaced")
         XCTAssertTrue(controller.isBoardActive, "S1: the board is still open after the capture")

@@ -4,9 +4,9 @@ import XCTest
 @testable import Stare
 import StareCore
 
-/// L8: the board's image layer is on the SAME undo stream as the marks. Each
-/// edit reports itself once with the placement before and after, and the model
-/// restores either side, which is what makes undo and redo work on it.
+/// L8: the board's image stack is on the SAME undo stream as the marks. Each
+/// edit reports itself once with the page's whole stack before and after, and
+/// the model restores either side, which is what makes undo and redo work.
 @MainActor
 final class BoardImageUndoTests: XCTestCase {
     private let size = CGSize(width: 900, height: 600)
@@ -64,22 +64,22 @@ final class BoardImageUndoTests: XCTestCase {
     func testAPasteReportsTheEmptyPageItReplaced() throws {
         let (view, _, window) = try makeBoardView()
         defer { window.orderOut(nil) }
-        var edits: [(BoardImage?, BoardImage?)] = []
+        var edits: [([BoardImage], [BoardImage])] = []
         view.onBoardImageEdited = { before, after, _ in edits.append((before, after)) }
 
         view.pasteImage(solid(100, 80))
 
         XCTAssertEqual(edits.count, 1, "one paste, one step")
-        XCTAssertNil(edits.first?.0, "the page carried nothing before it")
-        XCTAssertNotNil(edits.first?.1)
+        XCTAssertNil(edits.first?.0.last, "the page carried nothing before it")
+        XCTAssertNotNil(edits.first?.1.last)
     }
 
     func testADragReportsOneEditFromWhereTheLayerStarted() throws {
         let (view, board, window) = try makeBoardView()
         defer { window.orderOut(nil) }
         view.pasteImage(solid(100, 80))
-        let pasted = try XCTUnwrap(board.currentPage.image)
-        var edits: [(BoardImage?, BoardImage?)] = []
+        let pasted = try XCTUnwrap(board.currentPage.images.last)
+        var edits: [([BoardImage], [BoardImage])] = []
         view.onBoardImageEdited = { before, after, _ in edits.append((before, after)) }
 
         // Several dragged events, one gesture: the stream gets one step.
@@ -90,8 +90,8 @@ final class BoardImageUndoTests: XCTestCase {
         view.mouseUp(with: buttonEvent(.leftMouseUp, at: CGPoint(x: 480, y: 300), window: window)!)
 
         XCTAssertEqual(edits.count, 1, "a drag is one step, not one per event")
-        XCTAssertEqual(edits.first?.0?.rect, pasted.rect, "it starts from where the layer was")
-        let moved = try XCTUnwrap(edits.first?.1?.rect.origin.x)
+        XCTAssertEqual(edits.first?.0.last?.rect, pasted.rect, "it starts from where the layer was")
+        let moved = try XCTUnwrap(edits.first?.1.last?.rect.origin.x)
         XCTAssertEqual(moved, pasted.rect.origin.x + 30, accuracy: 0.5)
     }
 
@@ -99,8 +99,8 @@ final class BoardImageUndoTests: XCTestCase {
         let (view, board, window) = try makeBoardView()
         defer { window.orderOut(nil) }
         view.pasteImage(solid(100, 80))
-        let pasted = try XCTUnwrap(board.currentPage.image)
-        var edits: [(BoardImage?, BoardImage?)] = []
+        let pasted = try XCTUnwrap(board.currentPage.images.last)
+        var edits: [([BoardImage], [BoardImage])] = []
         view.onBoardImageEdited = { before, after, page in edits.append((before, after)) }
 
         let escape = NSEvent.keyEvent(
@@ -111,14 +111,13 @@ final class BoardImageUndoTests: XCTestCase {
         )!
         view.keyDown(with: escape)
 
-        XCTAssertNil(board.currentPage.image, "esc removed the layer")
+        XCTAssertTrue(board.currentPage.images.isEmpty, "esc removed the layer")
         XCTAssertEqual(edits.count, 1, "and reported the removal")
-        XCTAssertEqual(edits.first?.0?.id, pasted.id, "with the layer it took away")
+        XCTAssertEqual(edits.first?.0.last?.id, pasted.id, "with the exact stack it took away")
 
-        // Undo: the model puts that exact layer back, and the board can show it.
-        XCTAssertTrue(view.restorePageImage(edits[0].0, onPage: 0))
-        XCTAssertEqual(board.currentPage.image?.id, pasted.id)
-        XCTAssertEqual(board.currentPage.image?.rect, pasted.rect)
+        // Undo: the model puts that exact stack back, and the board can show it.
+        XCTAssertTrue(view.restorePageImages(edits[0].0, onPage: 0))
+        XCTAssertEqual(board.currentPage.images, [pasted])
     }
 
     /// The whole path: the controller's own undo and redo, which is what ⌘Z and
@@ -137,15 +136,15 @@ final class BoardImageUndoTests: XCTestCase {
         defer { controller.toggleBoard() }
 
         view.pasteImage(solid(40, 20))
-        let pasted = try XCTUnwrap(view.board.currentPage.image)
+        let pasted = try XCTUnwrap(view.board.currentPage.images.last)
         XCTAssertEqual(controller.historyEntryCount, 1, "the paste is one step on the stream")
 
         controller.undo()
-        XCTAssertNil(view.board.currentPage.image, "⌘Z takes the paste back off the page")
+        XCTAssertTrue(view.board.currentPage.images.isEmpty, "⌘Z takes the paste back off the page")
 
         controller.redo()
-        XCTAssertEqual(view.board.currentPage.image?.id, pasted.id, "⇧⌘Z puts that same layer back")
-        XCTAssertEqual(view.board.currentPage.image?.rect, pasted.rect)
+        XCTAssertEqual(view.board.currentPage.images.last?.id, pasted.id, "⇧⌘Z puts that same layer back")
+        XCTAssertEqual(view.board.currentPage.images.last?.rect, pasted.rect)
     }
 
     /// The owner's report: after closing and reopening the board, ⌘Z and ⇧⌘Z
@@ -183,11 +182,11 @@ final class BoardImageUndoTests: XCTestCase {
         // with more than one screen has a canvas per display — and the board
         // KEEPS its pages across a close, so the first paste is still there.
         // The question is only about the layer this paste created.
-        let pastedID = try XCTUnwrap(secondView.board.currentPage.image?.id)
+        let pastedID = try XCTUnwrap(secondView.board.currentPage.images.last?.id)
         func carries(_ id: UUID) -> Bool {
             controller.selfTestViews
                 .compactMap { $0 as? WhiteboardView }
-                .contains { $0.board.currentPage.image?.id == id }
+                .contains { $0.board.currentPage.images.contains { $0.id == id } }
         }
         XCTAssertTrue(carries(pastedID))
         controller.undo()
@@ -217,7 +216,7 @@ final class BoardImageUndoTests: XCTestCase {
         _ = view
 
         reopened.pasteImage(solid(40, 20))
-        XCTAssertNotNil(reopened.board.currentPage.image)
+        XCTAssertFalse(reopened.board.currentPage.images.isEmpty)
 
         func commandZ(shift: Bool) -> NSEvent {
             NSEvent.keyEvent(
@@ -229,14 +228,14 @@ final class BoardImageUndoTests: XCTestCase {
             )!
         }
         reopened.keyDown(with: commandZ(shift: false))
-        XCTAssertNil(reopened.board.currentPage.image, "⌘Z on the view takes the paste off")
+        XCTAssertTrue(reopened.board.currentPage.images.isEmpty, "⌘Z on the view takes the paste off")
         reopened.keyDown(with: commandZ(shift: true))
-        XCTAssertNotNil(reopened.board.currentPage.image, "⇧⌘Z puts it back")
+        XCTAssertFalse(reopened.board.currentPage.images.isEmpty, "⇧⌘Z puts it back")
     }
 
     func testRestoringAPageThatNoLongerExistsReportsNothing() throws {
         let (view, _, window) = try makeBoardView()
         defer { window.orderOut(nil) }
-        XCTAssertFalse(view.restorePageImage(nil, onPage: 7), "no such page, nothing to restore")
+        XCTAssertFalse(view.restorePageImages([], onPage: 7), "no such page, nothing to restore")
     }
 }

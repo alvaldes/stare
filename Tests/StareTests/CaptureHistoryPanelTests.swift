@@ -465,7 +465,10 @@ final class CaptureHistoryPanelTests: XCTestCase {
 
         controller.deliverHistoryPick(makeImage(width: 30, height: 20))
 
-        XCTAssertNotNil(view.board.currentPage.image, "the pick pastes the capture as the page's image layer")
+        XCTAssertFalse(
+            view.board.currentPage.images.isEmpty,
+            "the pick pastes the capture as a layer of the page's image stack"
+        )
         XCTAssertFalse(
             NSPasteboard.general.types?.contains(.png) ?? false,
             "the board paste never also writes the clipboard"
