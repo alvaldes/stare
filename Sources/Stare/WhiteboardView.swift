@@ -484,7 +484,9 @@ class WhiteboardView: OverlayView {
     }
 
     /// Whether the current page's image layer takes the keys and gestures.
-    private var isBoardImageSelected = false
+    /// Readable by the tests (`private(set)`) so the focus rule can be pinned:
+    /// the border belongs to what the next gesture acts on.
+    private(set) var isBoardImageSelected = false
 
     /// Told after the current page's image layer changed (L8), with the
     /// placement before and after: nil→layer is a paste, layer→layer a move or
@@ -976,6 +978,14 @@ class WhiteboardView: OverlayView {
         // and it needs no modifier to remember (B4, the owner's second pass).
         if state.tool == .select, !event.modifierFlags.contains(.command) {
             if grabBoardImage(at: convert(event.locationInWindow, from: nil)) { return }
+        }
+        // A press that did not take the image layer moves the focus away from
+        // it (the owner: "la imagen nunca pierde el borde azul de edicion
+        // aunque no este el foco en esa marca"). The border marks what the next
+        // gesture acts on, so drawing or selecting a mark drops it.
+        if isBoardImageSelected {
+            isBoardImageSelected = false
+            needsDisplay = true
         }
         super.mouseDown(with: event)
     }

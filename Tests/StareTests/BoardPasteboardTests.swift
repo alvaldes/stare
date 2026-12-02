@@ -173,4 +173,52 @@ final class BoardPasteboardTests: XCTestCase {
         empty.clearContents()
         XCTAssertFalse(WhiteboardView.acceptsDrag(empty), "an empty pasteboard carries nothing to drop")
     }
+
+    /// The owner's report: "la imagen nunca pierde el borde azul de edicion
+    /// aunque no este el foco en esa marca". The border marks what the next
+    /// gesture acts on, so a press that does not take the layer drops it — and
+    /// the press that does take it keeps it.
+    func testAPressAwayFromTheImageDropsItsSelectionBorder() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no display: the window-backed board paths cannot run")
+        let board = WhiteboardPages()
+        let state = EditorState()
+        state.tool = .pen
+        let view = WhiteboardView(
+            frame: CGRect(x: 0, y: 0, width: 320, height: 240),
+            state: state,
+            board: board,
+            onEscape: {}
+        )
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.contentView = view
+        window.showForTest()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage(width: 12, height: 8)).representation(using: .png, properties: [:]))
+        pasteboard.setData(png, forType: .png)
+        XCTAssertTrue(view.pasteFrom(pasteboard))
+        XCTAssertTrue(view.isBoardImageSelected, "a fresh paste takes the focus")
+
+        // A press near the corner: with the image centred in a 320x240 view it
+        // cannot be there, so the press belongs to the page, not to the layer.
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 4, y: 236),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+        view.mouseDown(with: event)
+
+        XCTAssertFalse(view.isBoardImageSelected, "the press moved the focus off the image")
+    }
 }
