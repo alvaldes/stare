@@ -498,20 +498,46 @@ public struct BoardPage: Equatable, Sendable {
             case let .image(id): return layers.contains(id)
             }
         }
+        // Membership by id, never by array, so a stack handed in twice can
+        // never produce the same entry twice.
+        var seenImages = Set<UUID>()
+        var seenMarks = Set<UUID>()
+        for layer in kept {
+            switch layer {
+            case let .mark(id): seenMarks.insert(id)
+            case let .image(id): seenImages.insert(id)
+            }
+        }
         // A layer pasted since the order was last read goes above the other
-        // images and beneath the marks that were already there — where paste
-        // has always put it. Above the last image the order carries, or at the
-        // bottom when it carries none.
-        let missingImages = imageIDs.filter { !kept.contains(.image($0)) }
+        // images and BENEATH every mark — an earlier capture raised above the
+        // marks does not move the next paste up with it (S6). One entry per id,
+        // even when the stack a caller hands in repeats one.
+        var missingImages: [UUID] = []
+        for id in imageIDs where !seenImages.contains(id) {
+            seenImages.insert(id)
+            missingImages.append(id)
+        }
         if !missingImages.isEmpty {
-            let lastImage = kept.lastIndex { layer in
+            let firstMark = kept.firstIndex { layer in
+                if case .mark = layer { return true }
+                return false
+            } ?? kept.count
+            let lastImageBelow = kept[..<firstMark].lastIndex { layer in
                 if case .image = layer { return true }
                 return false
             }
-            kept.insert(contentsOf: missingImages.map(BoardLayer.image), at: lastImage.map { $0 + 1 } ?? 0)
+            kept.insert(
+                contentsOf: missingImages.map(BoardLayer.image),
+                at: lastImageBelow.map { $0 + 1 } ?? firstMark
+            )
         }
         // A mark drawn since then is the newest thing on the page: on top.
-        kept.append(contentsOf: markIDs.filter { !kept.contains(.mark($0)) }.map(BoardLayer.mark))
+        var missingMarks: [UUID] = []
+        for id in markIDs where !seenMarks.contains(id) {
+            seenMarks.insert(id)
+            missingMarks.append(id)
+        }
+        kept.append(contentsOf: missingMarks.map(BoardLayer.mark))
         return kept
     }
 

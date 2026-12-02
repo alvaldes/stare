@@ -167,3 +167,31 @@ equivalencia con el camino viejo para una página nunca reordenada (cuatro punto
 umbrales de color son relaciones —el rojo de la captura domina, el pixel cambia al subirla—
 no constantes de la paleta: las dos primeras versiones fallaban por adivinar los valores del
 ink y del retinte de color, no por el orden.
+
+L12. Verificador independiente de T1 (2026-12-02), pagado después de la decisión del dueño.
+Verdicto: (a) reconciled on read **cumple** —600 operaciones aleatorias sin duplicados ni
+capas perdidas—; (b) las cuatro acciones y todos los rechazos **cumplen** (tras seis
+rechazos, `layerOrder` y `zOrder` quedan idénticos); (c) **cumple**: los únicos escritores son
+`init`, `setLayerOrder` y `reorder`; (d) **cumple salvo un camino de pegado** (abajo).
+
+Hallazgos y qué se hizo:
+1. **Bloqueaba S6.** Un pegado nuevo caía arriba de una marca si antes se había levantado una
+   imagen por encima de las marcas (`lastImage` se anclaba a la última imagen del orden, no a
+   la última debajo de las marcas). Arreglado: la inserción se ancla a la última imagen que
+   está debajo de la primera marca, y si no hay lugar el pegado va al fondo. Con una captura
+   levantada, el pegado siguiente queda debajo de todo — que es lo que S6 pide, y ahora tiene
+   test (`testPasteLandsBeneathTheMarksAfterAnImageWasRaised`).
+2. **Duplicado posible** por la costura pública: `restorePageImages([l, l])` producía dos
+   entradas. Arreglado: la membresía es por id, un id entra una vez (`missingImages`/
+   `missingMarks` se construyen recorriendo los arrays y marcando lo ya visto).
+3. **Advisory, sin arreglar:** si una marca está deshecha y se reordena mientras no está, al
+   rehacerla vuelve arriba y no a su ranura. Queda pinneado por
+   `testAReorderWhileAMarkIsUndoneLosesItsSlot` como comportamiento de hoy.
+4. **Advisory, sin arreglar:** leer `zOrder` es O(marcas×imágenes) por los dos `Set` y la
+   búsqueda. Medido: 0.015 ms con 10 marcas, 0.2 ms con 100, 1.6 ms con 500. Hoy se lee una vez
+   por pintado; queda anotado para cuando haya tableros grandes.
+5. Nota de contrato: `BoardPage` es `Equatable`, así que `layerOrder` ahora participa. Hoy
+   nada compara páginas completas, y el archivo de arranque no cambia.
+
+Los 11 probes del verificador quedaron en `BoardZOrderModelProbeTests` como cobertura.
+`swift build -c release` compila. Suite completa: ver L13.
