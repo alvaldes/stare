@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// The save-time backdrop (T11/S18): optional padding, rounded corners and a
 /// shadow around a capture, composed purely out of CGImage in and CGImage out
@@ -12,6 +13,8 @@ import Foundation
 /// the original ones, unresampled — the downscale (`CaptureDownscale`) is the
 /// only thing that may resample, and it runs after this composes.
 public enum CaptureBackdrop {
+    /// S4's measurement instrument: one interval per backdrop composition.
+    static let composeInterval = OSSignposter(subsystem: "com.alvaldes.stare", category: "backdrop")
 
     /// The largest padding a preference may ask for, in pixels. Beyond this
     /// the canvas grows enormous for no look anyone chose deliberately.
@@ -50,6 +53,21 @@ public enum CaptureBackdrop {
     /// not a shadow editor.
     static let shadowBlur: CGFloat = 12
     static let shadowOffset = CGSize(width: 0, height: -6)
+
+    /// The shadow parameters a PREVIEW context needs: read the context's own
+    /// transform so a bent (composed) context — the one a preview's halo
+    /// rides — scales this halo's blur and offset by the same ratios the
+    /// path rides, instead of the SDK's device-pixel blur that does not.
+    private static func scaledShadowOffset(
+        deviceOffset: CGSize, blur: CGFloat, context: CGContext
+    ) -> (offset: CGSize, blur: CGFloat) {
+        let matrix = context.ctm
+        guard matrix.a != 1 || matrix.d != 1 else { return (offset: deviceOffset, blur: blur) }
+        return (
+            offset: CGSize(width: deviceOffset.width * matrix.a, height: deviceOffset.height * matrix.d),
+            blur: blur * ((matrix.a + matrix.d) / 2)
+        )
+    }
     static let shadowAlpha: CGFloat = 0.4
 
     /// The stored padding clamped into `0...maxPadding` — below zero
@@ -206,19 +224,52 @@ public enum CaptureBackdrop {
     /// radius and shadow. Nil when the style asks for nothing at all, which
     /// keeps a preference left alone writing today's bytes.
     ///
+    /// The scale clamped into 0...1 (S4): a preview under one is the editor's
+    /// live ground, one is full resolution. Values outside the range degrade
+    /// to the nearest honest end — a preview never upsamples past the full
+    /// composition, and nonsense comes back as full resolution rather than
+    /// crashing the compose.
+    static func clampedScale(_ scale: CGFloat) -> CGFloat {
+        let value = scale.isFinite ? scale : 1
+        return max(0, min(1, value))
+    }
+
+    /// The capture composed into a style: the background the style paints,
+    /// then the capture inside it with the style's padding, inset, corner
+    /// radius and shadow. Nil when the style asks for nothing at all, which
+    /// keeps a preference left alone writing today's bytes.
+    ///
     /// The wallpaper image is resolved by the caller — StareCore never opens
     /// a file — and a wallpaper that could not be read paints nothing, so the
     /// frame keeps the honest transparent margin instead of a wrong picture.
     public static func composed(
         _ image: CGImage,
         style: CaptureBackdropStyle,
-        wallpaper: CGImage? = nil
+        wallpaper: CGImage? = nil,
+        scale: CGFloat = 1
     ) -> CGImage? {
+        // S4: one interval around the whole backdrop composition — the
+        // composition `draw` rebuilds on every slider step, because the
+        // editor's cache is indexed by the exact style. Instruments reads
+        // this under `os_signpost` (subsystem com.alvaldes.stare, category
+        // backdrop) with the sizes the interval invested.
+        let interval = composeInterval.beginInterval("compose")
+        defer { composeInterval.endInterval("compose", interval) }
+        composeInterval.emitEvent("composeStart")
         let style = style.clamped
         guard style.isActive, image.width > 0, image.height > 0 else { return nil }
         let layout = layout(for: CGSize(width: image.width, height: image.height), style: style)
-        let width = Int(layout.canvas.width)
-        let height = Int(layout.canvas.height)
+        // S4: a `scale` under one bends the whole composition into a smaller
+        // canvas — the live ground while the editor's dials are tuned. One
+        // scaleBy carries the fill, the wallpaper's resample, the shadow's
+        // own layer and the capture's draw together, so the preview is the
+        // SAME look at fewer pixels. The default one never touches the
+        // transform: the context is the full canvas and the composition is
+        // exactly what it always made, byte for byte, the 1:1 blit intact.
+        let factor = clampedScale(scale)
+        let width = max(1, Int((layout.canvas.width * factor).rounded(.up)))
+        let height = max(1, Int((layout.canvas.height * factor).rounded(.up)))
+        let full = CGSize(width: Int(layout.canvas.width), height: Int(layout.canvas.height))
         guard width > 0, height > 0 else { return nil }
         guard let context = CGContext(
             data: nil,
@@ -229,7 +280,16 @@ public enum CaptureBackdrop {
             space: CGColorSpace(name: CGColorSpace.sRGB) ?? image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+        // The composition still runs in the full canvas's coordinates; a
+        // preview only bends the context to the smaller bitmap. The bend is
+        // the exact bitmap dims over the full ones, so the composition fills
+        // the bitmap edge to edge with no unpainted strip.
+        let bent = width != Int(full.width) || height != Int(full.height)
+        if bent {
+            context.saveGState()
+            context.scaleBy(x: CGFloat(width) / layout.canvas.width, y: CGFloat(height) / layout.canvas.height)
+        }
+        let canvas = CGRect(x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height)
         let painted = paint(style.background, in: canvas, capture: image, wallpaper: wallpaper, context: context)
         let honestRadius = CGFloat(max(0, min(style.cornerRadius, image.width / 2, image.height / 2)))
         let path = CGPath(
@@ -244,12 +304,17 @@ public enum CaptureBackdrop {
                 over: canvas,
                 overBackground: painted,
                 strength: style.shadowStrength,
-                context: context
+                context: context,
+                pixelWidth: bent ? width : nil,
+                pixelHeight: bent ? height : nil
             )
         }
         context.addPath(path)
         context.clip()
         context.draw(image, in: layout.imageRect)
+        if bent {
+            context.restoreGState()
+        }
         return context.makeImage()
     }
 
@@ -348,31 +413,70 @@ public enum CaptureBackdrop {
         over canvas: CGRect,
         overBackground: Bool,
         strength: Double,
-        context: CGContext
+        context: CGContext,
+        pixelWidth: Int? = nil,
+        pixelHeight: Int? = nil
     ) {
+        // S4: a preview composes the halo into its own layer at the same
+        // scaled size the composition draws to — a full-resolution scratch
+        // canvas per preview step would spend the saving the preview exists
+        // to make, and the bend below keeps the layer's halo the same look
+        // the scaled composition draws everywhere else. The defaults are the
+        // composition's own canvas, which is exactly what the full-resolution
+        // path always did.
+        let layerWidth = pixelWidth ?? Int(canvas.width)
+        let layerHeight = pixelHeight ?? Int(canvas.height)
         let alpha = CGFloat(shadowAlpha) * CGFloat(strength)
         let colour = CGColor(red: 0, green: 0, blue: 0, alpha: alpha)
         guard overBackground else {
             context.saveGState()
-            context.setShadow(offset: shadowOffset, blur: shadowBlur, color: colour)
+            context.setShadow(
+                offset: scaledShadowOffset(
+                    deviceOffset: shadowOffset, blur: shadowBlur, context: context).offset,
+                blur: scaledShadowOffset(
+                    deviceOffset: shadowOffset, blur: shadowBlur, context: context).blur,
+                color: colour)
             context.addPath(path)
             context.setFillColor(baseColour)
             context.fillPath()
             context.restoreGState()
             return
         }
-        let width = Int(canvas.width)
-        let height = Int(canvas.height)
-        guard width > 0, height > 0, let scratch = CGContext(
+        guard layerWidth > 0, layerHeight > 0, let scratch = CGContext(
             data: nil,
-            width: width,
-            height: height,
+            width: layerWidth,
+            height: layerHeight,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return }
-        scratch.setShadow(offset: shadowOffset, blur: shadowBlur, color: colour)
+        // The scratch layer is sized in PREVIEW pixels while the halo path
+        // speaks FULL-canvas coordinates — and `composed` bent its own
+        // context by the exact bitmap-over-full ratios for everything else
+        // (the fill, the capture, even the halo draw-back below). The scratch
+        // bends by the same ratios here, so path keeps the same look in the
+        // same place at the smaller size; at one the ratios are identity and
+        // the layer is exactly what it always drew.
+        let factorX = CGFloat(layerWidth) / canvas.width
+        let factorY = CGFloat(layerHeight) / canvas.height
+        if factorX != 1 || factorY != 1 {
+            scratch.scaleBy(x: factorX, y: factorY)
+        }
+        // This SDK renders a shadow's blur and offset in DEVICE pixels: they
+        // do NOT scale with the context's transform (measured: blur 12 units
+        // under a 0.5 transform spilled a halo twice the width a reduced
+        // full composition shows, and a −6-unit offset sat 6 device px out;
+        // and both render at their numeric value regardless of the CTM). So
+        // the bend above only carries the path — the blur and the offset
+        // have to be scaled numerically by the same ratio, or the preview's
+        // halo is the shape the reduction shows with double the reach. At
+        // one the factor is identity and the shadow is typed at its usual
+        // full-resolution constants.
+        scratch.setShadow(
+            offset: CGSize(width: shadowOffset.width * factorX, height: shadowOffset.height * factorY),
+            blur: shadowBlur * ((factorX + factorY) / 2),
+            color: colour)
         scratch.addPath(path)
         scratch.setFillColor(baseColour)
         scratch.fillPath()

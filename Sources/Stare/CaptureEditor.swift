@@ -716,6 +716,14 @@ final class CaptureEditorContent: NSView {
                 let anchor = chrome.window as? NSWindow else { return }
             presentBackgroundPop(over: anchor)
         } else {
+            // The one close route every dismissal rides (a user close, the
+            // G toggle, a state-driven close all leave this field down): the
+            // drag flag must not outlive the panel it belongs to — the flag's
+            // own writer is the slider gesture, and a pop torn down mid-drag
+            // can rob SwiftUI of its `onEditingChanged(false)`.
+            if state.isTuningBackdrop {
+                state.isTuningBackdrop = false
+            }
             guard let popover = backgroundPopover else { return }
             backgroundPopover = nil
             popover.close()
@@ -1915,6 +1923,10 @@ final class CaptureEditorCanvas: NSView {
     /// the defect the owner reported ("cambio las propiedades del bg en el
     /// editor pero no hace nada", L4).
     private var backdropObservations: [AnyCancellable] = []
+    private var tuningObservation: AnyCancellable?
+    /// The scale captured when the drag began; nil = full resolution, the
+    /// value before the first slider touch and after its release alike.
+    private var tuningScale: CGFloat?
     var state: EditorState? {
         didSet {
             observeSelection()
@@ -2037,6 +2049,10 @@ final class CaptureEditorCanvas: NSView {
             // observer grid.
             publisher.sink { [weak self] _ in
                 guard let self else { return }
+                // A knob change changes the style — the DRAG signal comes
+                // from the panel's Sliders themselves (`isTuningBackdrop`).
+                // A deliberate change with no drag composes full resolution
+                // straight away; a drag's step composes the preview, S4.
                 self.needsDisplay = true
                 // The hop lets the assignment land (willSet fires first), and
                 // it is also a gap: a close processed inside it read a stale
@@ -2057,41 +2073,134 @@ final class CaptureEditorCanvas: NSView {
             observe(state.$backdropAutoBalance),
             observe(state.$backdropShadowStrength),
         ]
+        // S4: the drag's own signal. The flag is the ONLY writer-owner — the
+        // panel's Buttons never touch it — and both of its edges matter to
+        // the canvas: begin captures the compose scale ONCE (the canvas's
+        // pixel size, so a zoom mid-drag does not churn the cache shape);
+        // release drops it, and this edge's `needsDisplay` is the S4 settle —
+        // the next live compose runs at full resolution ONCE.
+        tuningObservation = state.$isTuningBackdrop.sink { [weak self] tuning in
+            guard let self else { return }
+            self.tuningScale = tuning
+                ? (self.groundPreviewScaleMeasurement?() ?? self.measuredGroundPreviewScale())
+                : nil
+            self.needsDisplay = true
+        }
     }
 
     // MARK: - The composed ground (T5/S5)
 
-    /// The capture composed into its backdrop — the exact pixels the copy,
-    /// save and history paths take — or nil when the per-capture background
-    /// composes nothing. Memoized on the image and the whole style, so the
-    /// composition is rebuilt only when a dial moves or the picture changes.
-    /// The wallpaper is read once per change, never per draw.
-    private var composedGround: (surface: CGImage, layout: CaptureBackdropLayout)? {
+    /// The capture composed into its backdrop — the LIVE surface `draw`
+    /// paints the canvas with — or nil when the per-capture background
+    /// composes nothing. Memoized on the image, the whole style and the
+    /// compose scale, so the compose rebuilds only when a dial moves, the
+    /// picture changes or the drag's resolution shifts. (S4: Copy, Save and
+    /// Save As NEVER take this surface — they compose fresh at full
+    /// resolution inside `composedImage()`, tested in pixels.)
+    var composedGround: (surface: CGImage, scale: CGFloat, layout: CaptureBackdropLayout)? {
         guard let state, state.backdropIsActive else { return nil }
         let style = state.backdropStyle.clamped
         let wallpaperPath = style.background.kind == .wallpaper ? style.background.path : ""
+        let scale = liveGroundScale
         if let cached = groundCache,
             cached.source === image,
-            cached.style == style, cached.wallpaperPath == wallpaperPath {
+            cached.style == style, cached.wallpaperPath == wallpaperPath,
+            cached.scale == scale {
             return cached.ground
         }
-        let wallpaper = wallpaperPath.isEmpty ? nil : CaptureBackdropImage.load(path: wallpaperPath)
-        guard let surface = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper) else { return nil }
+        let wallpaper = wallpaperVaulted(wallpaperPath)
+        guard let surface = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper, scale: scale) else { return nil }
         // The layout, not a division: the Inset dial makes the vertical
         // margins differ, so the picture inside the surface is NOT at the
-        // uniform margin this used to assume.
+        // uniform margin this used to assume. It stays the FULL-resolution
+        // layout under a preview, too: the preview is the same composition
+        // scaled, and draw anchors whatever surface with the same frame.
         let layout = CaptureBackdrop.layout(
             for: CGSize(width: image.width, height: image.height),
             style: style
         )
-        let ground = (surface: surface, layout: layout)
-        groundCache = (source: image, style: style, wallpaperPath: wallpaperPath, ground: ground)
+        let ground = (surface: surface, scale: scale, layout: layout)
+        groundCache = (source: image, style: style, wallpaperPath: wallpaperPath, scale: scale, ground: ground)
         return ground
     }
     private var groundCache: (
-        source: CGImage, style: CaptureBackdropStyle, wallpaperPath: String,
-        ground: (surface: CGImage, layout: CaptureBackdropLayout)
+        source: CGImage, style: CaptureBackdropStyle, wallpaperPath: String, scale: CGFloat,
+        ground: (surface: CGImage, scale: CGFloat, layout: CaptureBackdropLayout)
     )?
+
+    // MARK: The ground's speed (S4: the measured cost)
+
+    /// The scale the next live compose runs at. The preview decision reads
+    /// the state's `isTuningBackdrop` FIRST — the one field the panel's
+    /// Sliders write through `onEditingChanged:` (S4): while a slider drag
+    /// runs the live ground composes at the scale captured at its begin; any
+    /// knob change WITHOUT the drag — a first step armed by nothing implied,
+    /// a preset apply, a wallpaper pick — composes full resolution exactly
+    /// as the shipped code always did, and the release composes ONCE at full
+    /// resolution (the settle). Copy, Save and Save As never read this and
+    /// always compose full resolution (tested in bytes).
+    ///
+    /// The measurement behind the preview decision: every slider step
+    /// invalidates the cache the exact style keys and composes at full
+    /// resolution inside `draw` — 168–218 ms a step on a 5K capture
+    /// (5120×2880), against the 16 ms a frame owns at 60 Hz. A preview scale
+    /// none (say no window or fit yet,
+    /// `measuredGroundPreviewScale` answers nil) is full resolution: a
+    /// canvas without a window paints nothing to guess on behalf of.
+    /// The seam first: a test sets `groundPreviewScaleMeasurement` to answer
+    /// without a live window (the production measurement needs a backing
+    /// scale, which lives on the window).
+    var groundPreviewScaleMeasurement: (() -> CGFloat?)? = nil
+    private var liveGroundScale: CGFloat {
+        guard let state, state.isTuningBackdrop else { return 1 }
+        return tuningScale ?? 1
+    }
+
+    /// The canvas's pixel size as a compose scale: one compose pixel per
+    /// device pixel the live ground covers. The ground's captured px
+    /// display `pointsPerPixel` view points, and every view point is
+    /// `backing` device pixels — dividing names exactly the compose
+    /// pixel per device pixel, capped at full resolution because a preview
+    /// never upsamples.
+    static func previewScale(backing: CGFloat, capturePixelsPerPoint: CGFloat) -> CGFloat {
+        guard backing > 0, capturePixelsPerPoint > 0 else { return 1 }
+        return min(1, backing / capturePixelsPerPoint)
+    }
+
+    /// The production measurement. Answers nil when the window side of it
+    /// does not exist (no window yet, no fit named, no backing scale) — the
+    /// caller then composes full resolution, because a canvas without a
+    /// window paints nothing to guess on behalf of.
+    private func measuredGroundPreviewScale() -> CGFloat? {
+        guard let window else { return nil }
+        return Self.previewScale(
+            backing: window.backingScaleFactor,
+            capturePixelsPerPoint: displaySpace(armed: false).pixelsPerPoint
+        )
+    }
+
+    /// S4 seam: the disk behind the wallpaper. Production is
+    /// `CaptureBackdropImage.load`; the tests swap a counter in to pin the
+    /// once-per-path bank.
+    var wallpaperLoader: (String) -> CGImage? = CaptureBackdropImage.load
+
+    /// S4: the wallpaper bank — every path lands here the first time draw,
+    /// Copy or Save needs the image, and everything after reads the bank.
+    /// The ground cache invalidates on EVERY dial move (the exact style is
+    /// its key), so per-step composition re-asked the disk every step
+    /// without this; and Copy and Save re-read their wallpaper per call.
+    /// A path that failed once is banked as absent: one bad path costs one
+    /// disk visit, never a per-draw retry of a file that is not there.
+    private var wallpaperVault: [String: CGImage?] = [:]
+
+    private func wallpaperVaulted(_ path: String) -> CGImage? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let banked = wallpaperVault[trimmed] { return banked ?? nil }
+        let read = wallpaperLoader(trimmed)
+        wallpaperVault[trimmed] = read
+        return read ?? nil
+    }
 
     /// Grows a pixel coverage to the composed ground's surface: the frame
     /// the editor fits into the canvas when the background composes anything
@@ -2350,8 +2459,14 @@ final class CaptureEditorCanvas: NSView {
         let frame = CGRect(
             x: space.display.minX - (space.coverage.minX - bitmapOrigin.x) * pointsPerPixel,
             y: space.display.minY - (space.coverage.minY - bitmapOrigin.y) * pointsPerPixel,
-            width: CGFloat(base.width) * pointsPerPixel,
-            height: CGFloat(base.height) * pointsPerPixel
+            // The frame is sized by the FULL ground canvas, not the surface
+            // on hand: a preview ground (S4) is the same composition at a
+            // smaller scale, and draw scales it into the SAME frame — the
+            // drag shows fewer pixels in the same place, and at scale 1 the
+            // canvas width is the surface's width, so the bytes here are
+            // exactly what they always were (S6).
+            width: CGFloat(ground.map { Int($0.layout.canvas.width) } ?? image.width) * pointsPerPixel,
+            height: CGFloat(ground.map { Int($0.layout.canvas.height) } ?? image.height) * pointsPerPixel
         )
         context.saveGState()
         context.clip(to: space.display)
@@ -3104,30 +3219,44 @@ final class CaptureEditorCanvas: NSView {
         guard let first = stroke.points.first, let last = stroke.points.last else { return }
         let rect = PathBuilder.normalizedRect(from: first, to: last)
         guard rect.width > 0, rect.height > 0 else { return }
-        let source = composedGround?.surface ?? image
+        let ground = composedGround
+        let source = ground?.surface ?? image
+        // The surface px per capture px: 1 on the full-resolution surface,
+        // the preview's scale while the dials are tuned (S4). The patch
+        // samples the surface the canvas draws — always the one scale the
+        // ground ran at — and multiplies by one at full resolution, so the
+        // rect below is exactly today's there.
+        let groundScale = ground?.scale ?? 1
         // The patch only exists where the surface is: the crop is the mark's
         // rect clipped to the surface's own frame, in view space, exactly the
-        // compositor's intersection rule.
-        let surfaceRect = space.viewRect(fromPixel: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        // compositor's intersection rule. The surface's OWN rect names the
+        // limit in capture px first (`groundScale` over) so a preview clips
+        // the same view frame its draw runs in.
+        let surfaceRect = space.viewRect(
+            fromPixel: CGRect(
+                x: 0, y: 0,
+                width: CGFloat(source.width) / groundScale,
+                height: CGFloat(source.height) / groundScale))
         let visible = rect.intersection(surfaceRect)
         guard !visible.isNull, !visible.isEmpty else { return }
         // The compositor's own conversion (drawBlur): the top-down view rect
         // becomes the crop's bottom-left bitmap rect (`y = height − maxY ×
         // scale`), so the patch diffs the pixels UNDER the mark, never the
-        // mirrored strip below (round four S9).
+        // mirrored strip below (round four S9) — sampled at the ground's own
+        // scale, which is one on the full-resolution surface.
         let viewPixelRect = space.pixelRect(fromView: visible)
         let pixelRect = CGRect(
-            x: viewPixelRect.minX,
-            y: CGFloat(source.height) - viewPixelRect.maxY,
-            width: viewPixelRect.width,
-            height: viewPixelRect.height
+            x: viewPixelRect.minX * groundScale,
+            y: CGFloat(source.height) - viewPixelRect.maxY * groundScale,
+            width: viewPixelRect.width * groundScale,
+            height: viewPixelRect.height * groundScale
         )
         guard let patch = MarkRenderer.redactionPatch(
             source,
             pixelRect: pixelRect,
             style: stroke.redactionStyle,
             seed: stroke.redactionSeed,
-            scale: space.pixelsPerPoint
+            scale: space.pixelsPerPoint * groundScale
         ) else { return }
         context.saveGState()
         context.clip(to: rect)
@@ -4468,9 +4597,13 @@ final class CaptureEditorCanvas: NSView {
         // nothing and the arranged canvas is returned exactly as today,
         // byte for byte.
         let style = state?.backdropStyle ?? CaptureBackdropStyle()
+        // S4: the wallpaper rides the ONE bank draw composes from and this
+        // call uses from the same place — Copy's disk read is the bank, not
+        // `CaptureBackdropImage.load(path:)`. The bank never changes what
+        // this composes: the same image, full resolution.
         let wallpaper =
             style.background.kind == .wallpaper
-            ? CaptureBackdropImage.load(path: style.background.path) : nil
+            ? wallpaperVaulted(style.background.path) : nil
         return CaptureBackdrop.composed(marked, style: style, wallpaper: wallpaper) ?? marked
     }
 
@@ -4633,6 +4766,12 @@ extension CaptureEditorContent: NSPopoverDelegate {
         guard let popover = notification.object as? NSPopover,
             popover === backgroundPopover else { return }
         backgroundPopover = nil
+        // The pop is GONE — with it every slider that could hold the drag
+        // flag, including a close that never rode the field (AppKit dismisses
+        // a pop without consulting anyone when the surface is destroyed).
+        if state.isTuningBackdrop {
+            state.isTuningBackdrop = false
+        }
     }
 }
 

@@ -416,8 +416,15 @@ struct EditorBackgroundControl: View {
                         .monospacedDigit()
                 }
             }
-            Slider(value: value, in: range)
-                .controlSize(.mini)
+            Slider(value: value, in: range) { editing in
+                // S4: SwiftUI's own drag signal for a slider — the ONE
+                // writer of the canvas's preview decision. Drag begin arms
+                // the ground's preview, release composes full resolution
+                // (the settle); nothing else writes the flag, so a preset
+                // apply or a wallpaper pick is never a preview.
+                state.isTuningBackdrop = editing
+            }
+            .controlSize(.mini)
         }
     }
 
