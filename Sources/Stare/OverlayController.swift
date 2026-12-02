@@ -651,7 +651,9 @@ final class OverlayController {
                 }
                 return nil
             }
-            if event.modifierFlags.contains(.command),
+            // Command and nothing else (the provider's R3-002): ⇧⌘V and the
+            // rest of that family are other gestures and must not be taken.
+            if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
                event.charactersIgnoringModifiers?.lowercased() == "v" {
                 // The owner's report: "no puedo poner ninguna captura en el
                 // board... pegando". ⌘V puts the clipboard's image on the page

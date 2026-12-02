@@ -458,7 +458,14 @@ class WhiteboardView: OverlayView {
     /// lands — on the current page — because that is what "put this capture on
     /// the board" means everywhere else in the app.
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        Self.image(from: sender.draggingPasteboard) != nil ? .copy : []
+        // A TYPE check, not a decode (the provider's R1-2 and R3-003): the
+        // question here is only whether this drag could land, and decoding a
+        // dropped file on the main thread while the pointer is still moving
+        // buys a hitch in the drag feedback for an answer a type lookup gives.
+        let pasteboard = sender.draggingPasteboard
+        let carriesAnImage = pasteboard.availableType(from: [.png, .tiff]) != nil
+            || pasteboard.availableType(from: [.fileURL]) != nil
+        return carriesAnImage ? .copy : []
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

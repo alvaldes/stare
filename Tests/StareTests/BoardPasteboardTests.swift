@@ -13,6 +13,10 @@ final class BoardPasteboardTests: XCTestCase {
     private var temporaryDirectories: [URL] = []
 
     override func tearDown() {
+        // The tests drive the general pasteboard, so they put it back the way
+        // they found it (the provider's R3-004: a sibling test reading a
+        // pasteboard this file left populated is order-dependent).
+        NSPasteboard.general.clearContents()
         for directory in temporaryDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
