@@ -1030,7 +1030,7 @@ final class OverlayController {
             canvas.view.showsOnlyPointer = true
             canvas.panel.ignoresMouseEvents = true
             canvas.panel.orderFrontRegardless()
-            canvas.panel.level = .screenSaver
+            canvas.panel.level = OverlayWindow.drawingLevel
         }
         canvasUnderPointer()?.view.followPointerFromScreen()
         // Pointer mode is for working in other apps: leave the system cursor
