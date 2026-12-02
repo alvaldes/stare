@@ -56,7 +56,7 @@ S9. Nada más cambia: un solo bar arriba, el set de herramientas (sin Text ni La
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | ⇧⌘Z rehace; menú Edit; Undo/Redo deshabilitados y con nombre del paso | S3, S9 | inline | pendiente | — |
+| T1 | ⇧⌘Z rehace; menú Edit; Undo/Redo deshabilitados y con nombre del paso | S3, S9 | inline | hecho | 9e90172 |
 | T2 | Clear como un paso del journal, pastilla con Undo, tooltip y deshabilitado | S2, S9 | inline | pendiente | — |
 | T3 | Seguimiento de cambios, punto y "— Edited", hoja Save/Don't Save/Cancel en Esc/⌘W/rojo | S1, S9 | inline | pendiente | — |
 | T4 | Feedback de Copy y Save As (éxito y error), ⌘C | S4, S9 | inline | pendiente | — |
