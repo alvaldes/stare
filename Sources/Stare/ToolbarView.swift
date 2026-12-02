@@ -742,9 +742,17 @@ struct ToolbarView: View {
             ForEach(drawnTrailingItems, id: \.self) { item in
                 switch item {
                 case .undo:
-                    iconButton("arrow.uturn.backward", help: "Undo (⌘Z)", action: onUndo)
+                    iconButton(
+                        "arrow.uturn.backward",
+                        help: historyHelp(kind: .undo),
+                        isEnabled: state.historyAvailability.canUndo,
+                        action: onUndo)
                 case .redo:
-                    iconButton("arrow.uturn.forward", help: "Redo (⇧⌘Z)", action: onRedo)
+                    iconButton(
+                        "arrow.uturn.forward",
+                        help: historyHelp(kind: .redo),
+                        isEnabled: state.historyAvailability.canRedo,
+                        action: onRedo)
                 case .clear:
                     iconButton("trash", help: "Clear all (esc)", action: onClear)
                 case .close:
@@ -967,6 +975,7 @@ struct ToolbarView: View {
         _ symbol: String,
         help: String,
         isMarked: Bool = false,
+        isEnabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -981,7 +990,31 @@ struct ToolbarView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // S3/S2: a command the surface cannot offer right now reads as dimmed
+        // and unclickable in the vocabulary the bar already uses for that
+        // (the delete-page button's 0.3), so an empty journal is a visibly
+        // disabled Undo rather than a button that does nothing.
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.3)
         .help(help)
+    }
+
+    /// S3: which history command a tooltip is being written for.
+    enum HistoryCommand { case undo, redo }
+
+    /// The bar's undo and redo tooltips (S3). A surface that names its steps —
+    /// the capture editor — says which one the button would reverse ("Undo
+    /// Arrow", "Redo Clear All"); a surface that does not — the drawing
+    /// overlay, the whiteboard — keeps the shipped key-bearing wording, so
+    /// its bar is exactly what it was (S9).
+    func historyHelp(kind: HistoryCommand) -> String {
+        let availability = state.historyAvailability
+        switch kind {
+        case .undo:
+            return availability.undoTarget.map { "Undo \($0)" } ?? "Undo (⌘Z)"
+        case .redo:
+            return availability.redoTarget.map { "Redo \($0)" } ?? "Redo (⇧⌘Z)"
+        }
     }
 
     private func color(for ink: Ink) -> Color {

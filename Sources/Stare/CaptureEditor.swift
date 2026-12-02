@@ -232,6 +232,39 @@ final class CaptureEditorWindow: NSWindow {
 
     private var onClose: ((CaptureEditorWindow) -> Void)?
 
+    // MARK: - S3: the Edit menu
+
+    /// S3: the app-wide Edit menu reaches ⌘Z, ⇧⌘Z, ⌘C and ⌘V through the
+    /// responder chain. With the canvas as first responder the chain finds
+    /// the canvas's own answers first; with a chrome control holding the
+    /// focus — a palette click, the background fields — the chain reaches
+    /// this window, which forwards to the one editor those commands act on,
+    /// the same way `keyDown` already forwards the armed-item keys (S4). The
+    /// menu never becomes a second editor.
+    @objc func undo(_ sender: Any?) {
+        editorContent?.canvas.undo(sender)
+    }
+
+    @objc func redo(_ sender: Any?) {
+        editorContent?.canvas.redo(sender)
+    }
+
+    @objc func copy(_ sender: Any?) {
+        editorContent?.canvas.copy(sender)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        editorContent?.canvas.paste(sender)
+    }
+
+    /// S3: the menu items disable themselves and name their step on this
+    /// window's route exactly as they do on the canvas's, so an empty journal
+    /// is a disabled Undo whichever control holds the focus.
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let canvas = editorContent?.canvas { return canvas.validateMenuItem(item) }
+        return super.validateMenuItem(item)
+    }
+
     override func close() {
         onClose?(self)
         onClose = nil
@@ -358,6 +391,8 @@ final class CaptureEditorContent: NSView {
     }
 
     private func rebuildChrome() {
+        // S3: the Edit menu's ⌘C and the bar's Copy button are one route.
+        canvas.onCopyDocument = { [weak self] in self?.copyDocument() }
         chrome.rootView = EditorChrome(
             state: state,
             capture: canvas.image,
@@ -365,11 +400,7 @@ final class CaptureEditorContent: NSView {
             onRedo: { [weak self] in self?.canvas.redo() },
             onClear: { [weak self] in self?.canvas.clearMarks() },
             onCrop: { [weak self] in self?.canvas.beginCrop() },
-            onCopy: { [weak self] in
-                guard let self else { return }
-                self.canvas.copyToPasteboard()
-                self.deliverComposed()
-            },
+            onCopy: { [weak self] in self?.copyDocument() },
             // Save As keeps its panel + delivery contract untouched (S1): the
             // ONE panel route both it and the no-overwrite fallback of Save
             // hand through is `launchSaveAsPanel`.
@@ -388,6 +419,14 @@ final class CaptureEditorContent: NSView {
     func deliverComposed() {
         guard let composed = canvas.composedImage() else { return }
         onDeliver?(composed)
+    }
+
+    /// S3/S4: Copy. The bar's button and the Edit menu's ⌘C run THIS one
+    /// route, so the clipboard and the delivery can never disagree about what
+    /// the user just copied.
+    func copyDocument() {
+        canvas.copyToPasteboard()
+        deliverComposed()
     }
 
     // MARK: - The in-place Save (editor-save-in-place)
@@ -1023,6 +1062,30 @@ struct EditorCropRecord: Equatable {
     private(set) var applied: [Step] = []
     /// Undone steps, newest last; `redo` reapplies these.
     private(set) var undone: [Step] = []
+    /// The name each applied step answers to (S3), newest last and aligned
+    /// with `applied` entry for entry: the bar's tooltip and the Edit menu
+    /// say "Undo Arrow" instead of a nameless undo. The journal never invents
+    /// a name — the canvas hands it the name of the change it journals — and
+    /// the accessors below are the only way a surface reads it.
+    private(set) var appliedTitles: [String] = []
+    /// The name each undone step answers to (S3), newest last, aligned with
+    /// `undone` the same way.
+    private(set) var undoneTitles: [String] = []
+
+    /// The journal's own step names (S3): a payload step is the change it is,
+    /// and a mark step is named by whoever journals it — the tool that minted
+    /// the mark, or "Clear All" for the clear that removes all of them.
+    private enum StepTitle {
+        static let crop = "Crop"
+        static let canvas = "Layer"
+        static let mark = "Mark"
+    }
+
+    /// The name of the step the next undo reverses (S3), or nil when there is
+    /// none — "Arrow" makes the bar and the menu say "Undo Arrow".
+    var undoTitle: String? { appliedTitles.last }
+    /// The name of the step the next redo reapplies (S3), or nil.
+    var redoTitle: String? { undoneTitles.last }
 
     /// What an undone payload step restores, appended at undo time, aligned
     /// with the payload entries (crops and canvas steps) of `undone` in
@@ -1039,7 +1102,9 @@ struct EditorCropRecord: Equatable {
     /// Applies a new region as one undoable step.
     mutating func crop(to newRegion: CGRect?) {
         applied.append(.crop(previous: region))
+        appliedTitles.append(StepTitle.crop)
         undone.removeAll()
+        undoneTitles.removeAll()
         redoTargets.removeAll()
         region = newRegion
     }
@@ -1049,16 +1114,20 @@ struct EditorCropRecord: Equatable {
     /// directions' values so ⌘Z and ⇧⌘Z need nothing else.
     mutating func canvas(from previous: [CanvasLayer], to current: [CanvasLayer]) {
         applied.append(.canvas(previous: previous))
+        appliedTitles.append(StepTitle.canvas)
         undone.removeAll()
+        undoneTitles.removeAll()
         redoTargets.removeAll()
         canvasLayers = current
     }
 
     /// Journals a committed mark so the shared journal keeps the true order.
     /// Like the drawing session's own commit, it forks the redo history.
-    mutating func noteMark() {
+    mutating func noteMark(named title: String = StepTitle.mark) {
         applied.append(.marks)
+        appliedTitles.append(title)
         undone.removeAll()
+        undoneTitles.removeAll()
         redoTargets.removeAll()
     }
 
@@ -1069,6 +1138,9 @@ struct EditorCropRecord: Equatable {
     mutating func undo() -> Step? {
         guard let step = applied.popLast() else { return nil }
         undone.append(step)
+        // The name travels with the step (S3), so redo can say what it will
+        // reapply without the journal having to re-derive it.
+        undoneTitles.append(appliedTitles.popLast() ?? title(of: step))
         switch step {
         case .marks: break
         case let .crop(previous):
@@ -1086,6 +1158,7 @@ struct EditorCropRecord: Equatable {
     mutating func redo() -> Step? {
         guard let step = undone.popLast() else { return nil }
         applied.append(step)
+        appliedTitles.append(undoneTitles.popLast() ?? title(of: step))
         switch step {
         case .marks: break
         case .crop:
@@ -1122,14 +1195,42 @@ struct EditorCropRecord: Equatable {
         }
         redoTargets = survivingTargets
         // `removeAll(where:)` drops what the predicate accepts, so it is the
-        // marks that leave, not the crops.
-        applied.removeAll {
-            if case .marks = $0 { return true }
-            return false
+        // marks that leave, not the crops. The names leave with their steps
+        // (S3): `appliedTitles` stays aligned entry for entry.
+        var keptApplied: [Step] = []
+        var keptAppliedTitles: [String] = []
+        var keptUndone: [Step] = []
+        var keptUndoneTitles: [String] = []
+        for (index, step) in applied.enumerated() {
+            guard case .marks = step else {
+                keptApplied.append(step)
+                keptAppliedTitles.append(appliedTitles.indices.contains(index)
+                    ? appliedTitles[index] : title(of: step))
+                continue
+            }
         }
-        undone.removeAll {
-            if case .marks = $0 { return true }
-            return false
+        for (index, step) in undone.enumerated() {
+            guard case .marks = step else {
+                keptUndone.append(step)
+                keptUndoneTitles.append(undoneTitles.indices.contains(index)
+                    ? undoneTitles[index] : title(of: step))
+                continue
+            }
+        }
+        applied = keptApplied
+        appliedTitles = keptAppliedTitles
+        undone = keptUndone
+        undoneTitles = keptUndoneTitles
+    }
+
+    /// The name a step answers to when no caller handed one (S3) — used only
+    /// to repair an alignment that was never broken, never to invent a name a
+    /// surface reads.
+    private func title(of step: Step) -> String {
+        switch step {
+        case .marks: return StepTitle.mark
+        case .crop: return StepTitle.crop
+        case .canvas: return StepTitle.canvas
         }
     }
 }
@@ -1214,7 +1315,14 @@ final class CaptureEditorCanvas: NSView {
     /// editor pero no hace nada", L4).
     private var backdropObservations: [AnyCancellable] = []
     var state: EditorState? {
-        didSet { observeSelection(); observeBackdrop() }
+        didSet {
+            observeSelection()
+            observeBackdrop()
+            // S3: the bar reflects THIS journal from the first frame, so a
+            // fresh editor opens with Undo and Redo visibly disabled instead
+            // of offering two commands that would do nothing.
+            publishHistoryAvailability()
+        }
     }
     private var session = DrawingSession()
     /// The space each mark was recorded in — the display mapping of the
@@ -1224,6 +1332,10 @@ final class CaptureEditorCanvas: NSView {
     /// The applied crop and its journal (S7): ⌘Z pops crops, marks and
     /// canvas steps in the order they happened.
     private var record = EditorCropRecord()
+    /// S3/S4: the editor's own copy route, so the Edit menu's ⌘C runs exactly
+    /// what the bar's Copy button runs — one behaviour, one closure, set by
+    /// the content that owns the delivery.
+    var onCopyDocument: (() -> Void)?
     /// The composable canvas (S19 slice 2): the original capture as the base
     /// and the layers the editor received. Its placements live in the same
     /// pixel space `EditorCropSpace.coverage` names, so the view maps them
@@ -2161,7 +2273,8 @@ final class CaptureEditorCanvas: NSView {
         }
         guard let preview = selectionPreview, let original = selectionOriginal,
             preview != original, session.replace(preview) else { return }
-        record.noteMark()
+        record.noteMark(named: preview.tool.displayName)
+        publishHistoryAvailability()
         Diag.log("editor transform \(preview.tool.rawValue) rotation=\(preview.rotation)")
     }
 
@@ -2381,7 +2494,10 @@ final class CaptureEditorCanvas: NSView {
         // appearing or vanishing, a no-op commit — journals nothing, so a
         // gesture that changed nothing can never eat a ⌘Z.
         if let before = drawingStrokes, session.strokes != before {
-            record.noteMark()
+            // S3: the step carries the name of the tool that minted it, so
+            // the bar's tooltip and the Edit menu can say "Undo Arrow".
+            record.noteMark(named: newestMarkTitle)
+            publishHistoryAvailability()
         }
         drawingStart = nil
         drawingMoved = false
@@ -2415,6 +2531,7 @@ final class CaptureEditorCanvas: NSView {
         gestureSpace = nil
         if let applied = stage.confirm(in: fullBounds), applied != record.region {
             record.crop(to: applied)
+            publishHistoryAvailability()
             Diag.log("editor cropped to region \(applied)")
         }
         state?.endCropSelection()
@@ -2599,6 +2716,7 @@ final class CaptureEditorCanvas: NSView {
         guard updated.layers != composition.layers else { return }
         record.canvas(from: composition.layers, to: updated.layers)
         composition = updated
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
@@ -2654,6 +2772,7 @@ final class CaptureEditorCanvas: NSView {
         }
         guard let start = canvasDragStart, composition.layers != start else { return }
         record.canvas(from: start, to: composition.layers)
+        publishHistoryAvailability()
         Diag.log("editor canvas layer step layers=\(composition.layers.count)")
     }
 
@@ -2860,7 +2979,15 @@ final class CaptureEditorCanvas: NSView {
                 pasteFromClipboard()
                 return
             case "z":
-                undo()
+                // S3 (E3): Shift decides the direction — ⇧⌘Z redoes, ⌘Z
+                // undoes, the same rule the overlay's keys have always had.
+                // Before this the editor read the letter alone and redoing
+                // from the keyboard was impossible.
+                if event.modifierFlags.contains(.shift) {
+                    redo()
+                } else {
+                    undo()
+                }
                 return
             case "0": // ⌘0 — pan and zoom back to the fit (S16/T9)
                 resetViewport()
@@ -2992,6 +3119,7 @@ final class CaptureEditorCanvas: NSView {
         } else {
             _ = session.undo()
         }
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
@@ -3005,6 +3133,7 @@ final class CaptureEditorCanvas: NSView {
         } else {
             _ = session.redo()
         }
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
@@ -3016,6 +3145,63 @@ final class CaptureEditorCanvas: NSView {
         if let id = selectedLayerID, composition.layer(withID: id) == nil {
             selectedLayerID = nil
         }
+    }
+
+    // MARK: - S3: the Edit menu and the bar's step names
+
+    /// The name of the newest committed mark (S3): the journal records it so
+    /// a mark step reads as the tool that minted it — "Undo Arrow", never a
+    /// nameless step. Read after the session committed, which is where every
+    /// journaling site stands.
+    private var newestMarkTitle: String {
+        session.strokes.last?.tool.displayName ?? "Mark"
+    }
+
+    /// Publishes what the bar's undo and redo buttons may offer and how they
+    /// name it (S3). One place, called after every journal mutation, so the
+    /// buttons disable themselves and say the step instead of lying: an
+    /// empty stack is a disabled button, never a ⌘Z that does nothing.
+    func publishHistoryAvailability() {
+        guard let state else { return }
+        let availability = EditorHistoryAvailability(
+            canUndo: record.canUndo,
+            undoTarget: record.undoTitle,
+            canRedo: record.canRedo,
+            redoTarget: record.redoTitle
+        )
+        // Only publish a real change: the bar re-renders on every write, and
+        // a journal that did not move must not cost a redraw.
+        if state.historyAvailability != availability {
+            state.historyAvailability = availability
+        }
+    }
+
+    /// S3: the Edit menu's Undo, arriving from the responder chain instead of
+    /// from the canvas's own key handling. Same route, same journal.
+    @objc func undo(_ sender: Any?) {
+        undo()
+    }
+
+    /// S3: the Edit menu's Redo (⇧⌘Z).
+    @objc func redo(_ sender: Any?) {
+        redo()
+    }
+
+    /// S3/S4: the Edit menu's Copy. With a canvas layer selected the key
+    /// belongs to that layer's own vocabulary, so the editor declines and the
+    /// chain decides (S4: "⌘C copia la imagen editada cuando no hay una capa
+    /// seleccionada"). Otherwise it runs the editor's own copy route — the
+    /// same closure the bar's Copy button runs, so the pill and the delivery
+    /// are one behaviour.
+    @objc func copy(_ sender: Any?) {
+        guard selectedLayerID == nil else { return }
+        onCopyDocument?()
+    }
+
+    /// S3: the Edit menu's Paste — the canvas's own ⌘V route.
+    @objc func paste(_ sender: Any?) {
+        guard !(window?.firstResponder is NSTextView) else { return }
+        pasteFromClipboard()
     }
 
     func clearMarks() {
@@ -3197,5 +3383,34 @@ final class CaptureEditorCanvas: NSView {
             Diag.log("editor saved \(url.lastPathComponent)")
             onSaved?()
         }
+    }
+}
+
+// MARK: - S3: the Edit menu's validation
+
+extension CaptureEditorCanvas: NSMenuItemValidation {
+    /// S3 (E3): Undo and Redo disable themselves on an empty journal and name
+    /// the step they would reverse — the menu says "Undo Arrow" where the
+    /// bar's tooltip does, and an empty stack leaves the item disabled instead
+    /// of offering a ⌘Z that does nothing. Copy declines while a canvas layer
+    /// is selected (S4) and Paste steps aside for a field editor, exactly the
+    /// way the canvas's own keys do.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let action = item.action
+        if action == #selector(undo(_:)) {
+            item.title = record.undoTitle.map { "Undo \($0)" } ?? "Undo"
+            return record.canUndo
+        }
+        if action == #selector(redo(_:)) {
+            item.title = record.redoTitle.map { "Redo \($0)" } ?? "Redo"
+            return record.canRedo
+        }
+        if action == #selector(copy(_:)) {
+            return selectedLayerID == nil
+        }
+        if action == #selector(paste(_:)) {
+            return !(window?.firstResponder is NSTextView)
+        }
+        return true
     }
 }

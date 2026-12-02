@@ -12,6 +12,26 @@ enum CaptureSelection: Equatable {
     case crop
 }
 
+/// What a bar's undo, redo and clear buttons may offer and how they name it
+/// (S3/S2). The capture editor publishes the real state of its journals here,
+/// so its undo and redo disable themselves on an empty stack and say which
+/// step they would reverse ("Undo Arrow", "Redo Clear All"); a surface that
+/// never publishes — the drawing overlay, the whiteboard — keeps the shipped
+/// all-enabled value and its key-bearing tooltips, so its bar is exactly what
+/// it was (S9).
+struct EditorHistoryAvailability: Equatable, Sendable {
+    /// Whether the surface has a step to reverse.
+    var canUndo = true
+    /// The name of the step ⌘Z would reverse — the tool that minted the mark,
+    /// "Crop", "Layer" or "Clear All" — or nil where the surface does not
+    /// name its steps (the overlay's shipped bar).
+    var undoTarget: String?
+    /// Whether the surface has a step to reapply.
+    var canRedo = true
+    /// The name of the step ⇧⌘Z would reapply, on the same terms.
+    var redoTarget: String?
+}
+
 /// Editor state shared by the overlay views and the floating toolbar: the
 /// current tool, the current ink and whether the armed frame is drawn.
 ///
@@ -198,6 +218,12 @@ final class EditorState: ObservableObject {
     /// default. A SAVED preset reaches the store through the seam below (T1)
     /// so the list survives the editor closing and the app relaunching.
     @Published var backdropPresets: [CaptureBackdropPreset] = []
+    /// S3: what the bar's undo and redo buttons answer to. Published, so the
+    /// buttons disable themselves and name their step the moment the journal
+    /// changes — the bar reads it the way it reads the tool and the ink. A
+    /// surface that never sets it keeps the shipped value above, which is
+    /// today's always-enabled bar with its key-bearing tooltips (S9).
+    @Published var historyAvailability = EditorHistoryAvailability()
     /// Whether the background panel's popover is open (R23). It lives here,
     /// not in the chrome's local view state, so there is ONE truth: the
     /// toolbar pill sets it, the G key toggles it, and the popover binds it.

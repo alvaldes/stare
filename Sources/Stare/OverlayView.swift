@@ -1697,6 +1697,35 @@ class OverlayView: NSView {
 
     // MARK: - Keyboard
 
+    // MARK: - S3: the app-wide Edit menu
+
+    /// S3: the app's Edit menu reaches ⌘Z and ⇧⌘Z through the responder
+    /// chain, and NSWindow already answers `undo:` by handing the keystroke to
+    /// its own undo manager — an empty one over a drawing surface. The overlay
+    /// therefore answers both itself, with exactly the route its own keys run,
+    /// so installing the Edit menu can never take ⌘Z away from the canvas it
+    /// has always undone. The whiteboard implements neither and keeps what it
+    /// had (no ⌘Z of its own), and text fields get the standard route.
+    @objc func undo(_ sender: Any?) {
+        if let onUndo {
+            onUndo()
+        } else {
+            session.undo()
+            noteSessionChanged()
+            needsDisplay = true
+        }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if let onRedo {
+            onRedo()
+        } else {
+            session.redo()
+            noteSessionChanged()
+            needsDisplay = true
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { // Escape
             if isSelectingArea {

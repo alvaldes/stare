@@ -407,7 +407,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenuItem.submenu = appMenu
         let menu = NSMenu(title: "Main")
         menu.addItem(appMenuItem)
+        // S3: the Edit menu sits after the app menu, in the place macOS puts
+        // it. Its items carry no target on purpose: each one belongs to the
+        // responder chain, so whichever surface holds the focus answers —
+        // the capture editor's canvas (or its window) for Undo, Redo, Copy
+        // and Paste, and every text field's own field editor, which is what
+        // makes Settings keep behaving like a text field (S3).
+        menu.addItem(makeEditMenuItem())
         return menu
+    }
+
+    /// S3 (E3): the Edit menu. Four items and nothing else: Undo ⌘Z, Redo
+    /// ⇧⌘Z, Copy ⌘C and Paste ⌘V. `autoenablesItems` stays the AppKit default,
+    /// so each item is enabled only where the responder chain can actually
+    /// run it — the editor responds to all four, a text field's field editor
+    /// to its own, and a window that implements none of them (the drawing
+    /// overlay, the whiteboard) leaves the item disabled, which is exactly
+    /// what keeps their own key handling of the same keystroke working.
+    @MainActor
+    static func makeEditMenuItem() -> NSMenuItem {
+        let editMenu = NSMenu(title: "Edit")
+        let undo = NSMenuItem(
+            title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        undo.keyEquivalentModifierMask = [.command]
+        let redo = NSMenuItem(
+            title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        let copy = NSMenuItem(
+            title: "Copy", action: Selector(("copy:")), keyEquivalent: "c")
+        copy.keyEquivalentModifierMask = [.command]
+        let paste = NSMenuItem(
+            title: "Paste", action: Selector(("paste:")), keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = [.command]
+        for item in [undo, redo, copy, paste] { editMenu.addItem(item) }
+        let item = NSMenuItem()
+        item.submenu = editMenu
+        return item
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
