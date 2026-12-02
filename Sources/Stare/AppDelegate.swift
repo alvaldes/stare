@@ -79,6 +79,51 @@ final class EditorSaveShortcutTarget: NSObject {
     }
 }
 
+/// E8/S8: the retained target the File menu's `Save As…` (⇧⌘S) item acts
+/// through — the save target's exact shape (same retained contract, same
+/// key-window gate): it asks the editor for its ONE Save As panel, the same
+/// route the bar's Save chevron runs. A non-editor key window is never
+/// given a panel.
+@MainActor
+final class EditorSaveAsShortcutTarget: NSObject {
+
+    private let keyEditorWindow: @MainActor () -> CaptureEditorWindow?
+
+    init(keyEditorWindow: @escaping @MainActor () -> CaptureEditorWindow? = {
+        NSApp.keyWindow as? CaptureEditorWindow
+    }) {
+        self.keyEditorWindow = keyEditorWindow
+        super.init()
+    }
+
+    @objc func openSaveAsPanel(_ sender: Any?) {
+        keyEditorWindow()?.editorContent?.launchSaveAsPanel()
+    }
+}
+
+/// E8/S8: the retained target the File menu's `Pin to screen` item acts
+/// through — the same editor-only target shape the save/close targets
+/// have, asked through the content's ONE pin route (the same one the bar's
+/// pin button runs, which the overlay wires onto `OverlayController
+/// .pinImage(_\:on\:)`, the capture card's own road). A non-editor key
+/// window pins nothing.
+@MainActor
+final class EditorPinShortcutTarget: NSObject {
+
+    private let keyEditorWindow: @MainActor () -> CaptureEditorWindow?
+
+    init(keyEditorWindow: @escaping @MainActor () -> CaptureEditorWindow? = {
+        NSApp.keyWindow as? CaptureEditorWindow
+    }) {
+        self.keyEditorWindow = keyEditorWindow
+        super.init()
+    }
+
+    @objc func pinEditorImage(_ sender: Any?) {
+        keyEditorWindow()?.editorContent?.pinToScreen()
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let captureService = CaptureService()
     /// The single persisted owner of the app-wide preferences blob (T6
@@ -106,6 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// through (S4) — the same retention contract `settingsMenuTarget`
     /// documents.
     private var editorSaveTarget: EditorSaveShortcutTarget?
+    /// The retained targets the File menu acts through (E8/S8): `Save As…`
+    /// (⇧⌘S) and `Pin to screen` — the same retention contract.
+    private var editorSaveAsTarget: EditorSaveAsShortcutTarget?
+    private var editorPinTarget: EditorPinShortcutTarget?
     /// The Settings shell now observes the single preferences owner and the
     /// shared permission model directly (T6 slice 2); it no longer goes
     /// through the overlay editor's mirrored state.
@@ -217,13 +266,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // retained target that closes the CAPTURE EDITOR key window only, so
         // the Settings window, a floating panel and the app itself stay out
         // of it.
+        // E8/S8: the File menu rides its four editor-only targets — ⌘S
+        // saves in place, ⇧⌘S opens the Save As panel, ⌘W closes the editor
+        // and Pin to screen floats the composed image — all gated on the
+        // key window being an editor's.
         let editorTarget = EditorCloseShortcutTarget()
         editorCloseTarget = editorTarget
         // editor-save-in-place S4: ⌘S saves the editor window's image in
         // place — the same editor-only gate ⌘W rides.
         let saveTarget = EditorSaveShortcutTarget()
         editorSaveTarget = saveTarget
-        NSApp.mainMenu = Self.makeMainMenu(openSettings: target, closeEditor: editorTarget, saveEditor: saveTarget)
+        let saveAsTarget = EditorSaveAsShortcutTarget()
+        editorSaveAsTarget = saveAsTarget
+        let pinTarget = EditorPinShortcutTarget()
+        editorPinTarget = pinTarget
+        NSApp.mainMenu = Self.makeMainMenu(
+            openSettings: target, closeEditor: editorTarget, saveEditor: saveTarget,
+            saveAs: saveAsTarget, pinToScreen: pinTarget)
 
         // Round four S10: the ONE Dock census — this delegate owns both of
         // the app's user-facing window kinds (the editor through the
@@ -355,18 +414,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// S7 (round three) and S8 (round four): the app's main menu, built here
-    /// rather than nib-loaded. The app menu carries `Settings…` with ⌘, and
-    /// — when a target is wired — `Close Editor` with ⌘W routed to the
-    /// editor-only target. No window menu, no edit menus: nothing else in
-    /// this app asked for them, and this menu exists for the shortcuts.
+    /// S7 (round three) through E8/S8: the app's main menu, built here
+    /// rather than nib-loaded. The app menu carries `Settings…` with ⌘,;
+    /// the File menu carries the editor's commands — Save ⌘S, Save As…
+    /// ⇧⌘S, Close ⌘W and Pin to screen — routed through their editor-only
+    /// targets. No window menu: nothing else in this app asked for one;
+    /// the menus exist for the commands they carry.
     /// Internal so the tests build the same menu the app runs with and drive
-    /// ⌘, and ⌘W against real witness targets.
+    /// ⌘, ⌘S, ⇧⌘S and ⌘W against real witness targets.
     @MainActor
     static func makeMainMenu(
         openSettings: SettingsShortcutMenuTarget,
         closeEditor: EditorCloseShortcutTarget? = nil,
-        saveEditor: EditorSaveShortcutTarget? = nil
+        saveEditor: EditorSaveShortcutTarget? = nil,
+        saveAs: EditorSaveAsShortcutTarget? = nil,
+        pinToScreen: EditorPinShortcutTarget? = nil
     ) -> NSMenu {
         let appMenu = NSMenu(title: "Stare")
         appMenu.addItem(
@@ -377,36 +439,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         for item in appMenu.items { item.target = openSettings }
-        // Round four S8: the editor's ⌘W closes ONLY the editor window — the
-        // item rides its own target, so nil-target validation (first
-        // responder → whatever window is key) can never hand ⌘W to the
-        // Settings window or a floating panel. Absent target: the menu is
-        // unchanged, the exact shape round three S7 built.
-        if let closeEditor {
-            let close = NSMenuItem(
-                title: "Close Editor",
-                action: #selector(EditorCloseShortcutTarget.closeEditorWindow(_:)),
-                keyEquivalent: "w")
-            close.target = closeEditor
-            appMenu.addItem(close)
-        }
-        // editor-save-in-place S4: the editor's ⌘S saves in place through the
-        // same editor-only target shape ⌘W rides — no nil-target validation,
-        // which would save into whatever NON-editor window held the key.
-        // Absent target: the menu is unchanged, the exact shape round four
-        // S8 built.
-        if let saveEditor {
-            let save = NSMenuItem(
-                title: "Save Editor",
-                action: #selector(EditorSaveShortcutTarget.saveEditorWindow(_:)),
-                keyEquivalent: "s")
-            save.target = saveEditor
-            appMenu.addItem(save)
-        }
         let appMenuItem = NSMenuItem()
         appMenuItem.submenu = appMenu
         let menu = NSMenu(title: "Main")
         menu.addItem(appMenuItem)
+        // E8/S8: the editor's commands live in the File menu, the "rest of
+        // the app" vocabulary: Save ⌘S with Save As… ⇧⌘S under it and Close
+        // ⌘W, each routed to its own retained editor-only target — no
+        // nil-target validation, which would save, close or pin whatever
+        // NON-editor window held the key. Any of the four targets present
+        // builds the File menu; absent targets leave their item out, the
+        // caller-shapes the tests build.
+        if closeEditor != nil || saveEditor != nil || saveAs != nil || pinToScreen != nil {
+            menu.addItem(makeFileMenuItem(
+                closeEditor: closeEditor, saveEditor: saveEditor,
+                saveAs: saveAs, pinToScreen: pinToScreen))
+        }
         // S3: the Edit menu sits after the app menu, in the place macOS puts
         // it. Its items carry no target on purpose: each one belongs to the
         // responder chain, so whichever surface holds the focus answers —
@@ -415,6 +463,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // makes Settings keep behaving like a text field (S3).
         menu.addItem(makeEditMenuItem())
         return menu
+    }
+
+    /// E8/S8: the File menu. Top-down: Save ⌘S, Save As… ⇧⌘S under it,
+    /// Close ⌘W, Pin to screen. Each item keeps the editor-only targeting
+    /// the first round-four items carried — they must never save, close or
+    /// pin a non-editor window.
+    @MainActor
+    static func makeFileMenuItem(
+        closeEditor: EditorCloseShortcutTarget?,
+        saveEditor: EditorSaveShortcutTarget?,
+        saveAs: EditorSaveAsShortcutTarget?,
+        pinToScreen: EditorPinShortcutTarget?
+    ) -> NSMenuItem {
+        let fileMenu = NSMenu(title: "File")
+        if let saveEditor {
+            let save = NSMenuItem(
+                title: "Save",
+                action: #selector(EditorSaveShortcutTarget.saveEditorWindow(_:)),
+                keyEquivalent: "s")
+            save.target = saveEditor
+            fileMenu.addItem(save)
+        }
+        if let saveAs {
+            let saveAsItem = NSMenuItem(
+                title: "Save As…",
+                action: #selector(EditorSaveAsShortcutTarget.openSaveAsPanel(_:)),
+                keyEquivalent: "s")
+            saveAsItem.keyEquivalentModifierMask = [.command, .shift]
+            saveAsItem.target = saveAs
+            fileMenu.addItem(saveAsItem)
+        }
+        if let closeEditor {
+            let close = NSMenuItem(
+                title: "Close",
+                action: #selector(EditorCloseShortcutTarget.closeEditorWindow(_:)),
+                keyEquivalent: "w")
+            close.target = closeEditor
+            fileMenu.addItem(close)
+        }
+        if let pinToScreen {
+            let pin = NSMenuItem(
+                title: "Pin to screen",
+                action: #selector(EditorPinShortcutTarget.pinEditorImage(_:)),
+                keyEquivalent: "")
+            // No key of its own launches it; the empty modifier mask keeps
+            // the item's shape honest (an implicit ⌘ mask means nothing to
+            // a keyless item).
+            pin.keyEquivalentModifierMask = []
+            pin.target = pinToScreen
+            fileMenu.addItem(pin)
+        }
+        let item = NSMenuItem()
+        item.submenu = fileMenu
+        return item
     }
 
     /// S3 (E3): the Edit menu. Four items and nothing else: Undo ⌘Z, Redo

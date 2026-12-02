@@ -97,6 +97,13 @@ final class CaptureEditorController {
     /// window.
     var onDeliver: ((CGImage) -> Void)?
 
+    /// E8/S8: fires with the composed image when the user pins it to the
+    /// screen — the same closure the overlay wires onto its card route
+    /// (`OverlayController.pinImage(_\:on\:)`), so the editor pins exactly
+    /// what the card pins and keeps no pin implementation of its own. nil in
+    /// detached use and tests that don't pin.
+    var onPin: ((CGImage) -> Void)?
+
     /// The windows this controller opened, open or closed on screen — the seam
     /// a test needs to reach the content it built.
     var windowsForTesting: [CaptureEditorWindow] { windows }
@@ -161,7 +168,8 @@ final class CaptureEditorController {
         app: String? = nil, displayName: String? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
         persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
-        toolShortcuts: ToolShortcutMap = .standard
+        toolShortcuts: ToolShortcutMap = .standard,
+        pinToScreen: ((CGImage) -> Void)? = nil
     ) {
         let window = CaptureEditorWindow(
             image: image,
@@ -170,6 +178,7 @@ final class CaptureEditorController {
             app: app,
             displayName: displayName,
             onDeliver: onDeliver,
+            pinToScreen: pinToScreen,
             saveTarget: saveTarget,
             rewriteHistoryEntry: rewriteHistoryEntry,
             persistPresets: persistPresets,
@@ -208,6 +217,7 @@ final class CaptureEditorWindow: NSWindow {
         app: String? = nil,
         displayName: String? = nil,
         onDeliver: ((CGImage) -> Void)? = nil,
+        pinToScreen: ((CGImage) -> Void)? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
         rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
         persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
@@ -226,6 +236,7 @@ final class CaptureEditorWindow: NSWindow {
             persistBackdropPresets: persistPresets,
             toolShortcuts: toolShortcuts)
         content.onDeliver = onDeliver
+        content.onPin = pinToScreen
         super.init(
             contentRect: CGRect(origin: .zero, size: content.preferredSize),
             styleMask: [.titled, .closable, .resizable],
@@ -413,6 +424,11 @@ final class CaptureEditorContent: NSView {
     private let capture: CapturePreference
     /// Where a composed variant goes once the user copies or saves it (L7).
     var onDeliver: ((CGImage) -> Void)?
+    /// E8/S8: the pin seam — the composed image the user pins to the screen
+    /// lands here, on the route the overlay wired to its capture cards.
+    /// Read at call time, exactly like `onDeliver`, so wiring it after the
+    /// chrome builds still routes.
+    var onPin: ((CGImage) -> Void)?
     /// The overwrite target this editor's `Save` acts on (editor-save-in-place
     /// S1/S2), threaded in by the opening handoff. `.capture` is the default:
     /// the folder save a capture would take, falling back to the Save As
@@ -485,6 +501,15 @@ final class CaptureEditorContent: NSView {
                 app: canvas.fileNameContext.app,
                 displayName: canvas.fileNameContext.displayName)
         }
+    }
+
+    /// The Save split's tooltip (E8/S8), built from the ONE file name the
+    /// editor's save story has: the same `closePromptFileName()` the close
+    /// sheet names the document by — the stored file's name, or the template
+    /// name the folder save and the Save As panel render. The tooltip's
+    /// name and the sheet's name can never disagree.
+    var saveTooltip: String {
+        "Save (⌘S) · overwrites \(closePromptFileName())"
     }
 
     /// The fingerprint publish (T3/S1): the canvas announces "the document
@@ -610,6 +635,8 @@ final class CaptureEditorContent: NSView {
             // ONE panel route both it and the no-overwrite fallback of Save
             // hand through is `launchSaveAsPanel`.
             onSave: { [weak self] in self?.launchSaveAsPanel() },
+            onPin: { [weak self] in self?.pinToScreen() },
+            saveHelp: saveTooltip,
             onSaveInPlace: { [weak self] in
                 guard let self else { return }
                 _ = self.saveInPlace()
@@ -635,6 +662,20 @@ final class CaptureEditorContent: NSView {
         guard canvas.copyToPasteboard() else { return }
         deliverComposed()
         canvas.showTransientHint("Copied to the clipboard")
+    }
+
+    // MARK: - Pin to screen (E8/S8)
+
+    /// The ONE pin route the bar's pin button, the File menu's item and the
+    /// ⌘-pass targets all ask for: compose exactly what the copy, the save
+    /// and the history hold (the same `canvas.composedImage()`), hand it to
+    /// `onPin` — the overlay's card route — and say what happened in the
+    /// pill. The editor keeps no second pin implementation; a compose that
+    /// produced nothing changes nothing (there is nothing to pin).
+    func pinToScreen() {
+        guard let composed = canvas.composedImage() else { return }
+        onPin?(composed)
+        canvas.showTransientHint("Pinned to screen")
     }
 
     // MARK: - The in-place Save (editor-save-in-place)
@@ -918,6 +959,15 @@ struct EditorChrome: View {
     let onCrop: () -> Void
     let onCopy: () -> Void
     let onSave: () -> Void
+    /// E8/S8: the one pin route the bar and the File menu share — the
+    /// content's `pinToScreen()`, the same closure the overlay wired onto
+    /// its card route.
+    var onPin: () -> Void = {}
+    /// E8/S8: the Save split's tooltip. A string, not a computed answer:
+    /// the content builds it from the file name the editor is actually
+    /// overwriting (its `saveTooltip`), and callers that build the chrome
+    /// for a render check keep the shape the words "Save" named.
+    var saveHelp: String = "Save"
     /// Defaults so callers that build the chrome for a render check (the
     /// selftest harness) keep their call shape; the editor always passes
     /// the real route.
@@ -958,18 +1008,21 @@ struct EditorChrome: View {
                     isSelected: state.showsBackgroundPanel,
                     handler: { state.showsBackgroundPanel = true }
                 ),
-                // Copy is a plain glyph action. The save control is the ONE
-                // labelled split control (the owner's second report — the two
-                // glyphs beside each other confused "el icono ... no indica
-                // lo que la accion ... hay que buscar otra solucion"): the
-                // click arm IS the word "Save" — a click overwrites the image
-                // being edited, said on its face, no tooltip needed, no glyph
-                // guessed — and the chevron menu carries "Save As…" under its
-                // own visible label, so nothing reading "save" sits beside
-                // another thing reading "save" again.
+                // Copy is a plain glyph action. The pin action (E8/S8) rides
+                // right after it, on the ONE route the File menu's item runs
+                // too. The save control is the ONE labelled split control
+                // (the owner's second report — the two glyphs beside each
+                // other confused "el icono ... no indica lo que la accion
+                // ... hay que buscar otra solucion"): the click arm IS the
+                // word "Save" — a click overwrites the image being edited,
+                // and its tooltip (E8/S8) says exactly which file — and the
+                // chevron menu carries "Save As…" under its own visible
+                // label, so nothing reading "save" sits beside another
+                // thing reading "save" again.
                 ToolbarAction(symbolName: "doc.on.doc", help: "Copy", handler: onCopy),
+                ToolbarAction(symbolName: "pin", help: "Pin to screen", handler: onPin),
                 ToolbarAction(
-                    help: "Save",
+                    help: saveHelp,
                     handler: onSaveInPlace,
                     label: "Save",
                     menuItems: [ToolbarAction.MenuItem(title: "Save As…", handler: onSave)]
