@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import StareCore
 import SwiftUI
@@ -132,6 +133,48 @@ enum EditorAccessibility {
     }
 
     static let pastedImageSingular = "Pasted image"
+
+    // MARK: - Reduce Motion (T3/S3)
+
+    /// S3: the ONE probe the editor's presentations consult, instead of
+    /// nobody consulting the OS setting at all — the state the capture
+    /// editor shipped in. The app's other surfaces already read the truth:
+    /// the capture card's hover fade reads
+    /// `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion` directly
+    /// (CaptureCard.showControls), the history cells take
+    /// `@Environment(\.accessibilityReduceMotion)` (CaptureHistoryPanel's
+    /// state). The editor honours the SAME truth through this value, which
+    /// a test hands fixed so no live OS setting has to flip.
+    struct ReduceMotion: Equatable {
+        let isOn: Bool
+
+        /// The production default: the live OS setting, read at every
+        /// consult — the same direct read the card's hover fade makes.
+        static var system: ReduceMotion {
+            ReduceMotion(isOn: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+
+        /// A fixed truth for a test to pin with, without touching the
+        /// user's own Reduce Motion setting.
+        static func fixed(_ isOn: Bool) -> ReduceMotion {
+            ReduceMotion(isOn: isOn)
+        }
+    }
+
+    /// S3: the background panel's pop — the ONE panel presentation the
+    /// editor drives itself — slides only when Reduce Motion is off. With
+    /// it on, the popover's `animates` goes to `false`, so the panel comes
+    /// up in place: nothing between the anchor and the showing. The OFF
+    /// half is the system's own pop, unchanged — the appearance the panel
+    /// has always shown (S6).
+    ///
+    /// The bar's style and save menus ride macOS's own `NSMenu`, whose
+    /// appearance carries no animation the app created — and their surface,
+    /// `ToolbarView`, is shared with the floating overlay bar whose
+    /// behaviour S6 keeps untouched.
+    static func backgroundPanelAnimates(with motion: ReduceMotion) -> Bool {
+        !motion.isOn
+    }
 
     // MARK: - The background panel
 

@@ -568,6 +568,32 @@ final class CaptureEditorContent: NSView {
     /// no-overwrite fallback) never opens a real panel.
     var presentSaveAsPanel: ((CapturePreference) -> Void)?
 
+    // MARK: - The background panel's pop (T2/S2, R23; T3/S3)
+
+    /// S3: the fixed Reduce Motion truth a test drives the panel's
+    /// presentation with. Production leaves this nil — the consult then
+    /// reads the live OS flag (`EditorAccessibility.ReduceMotion.system`),
+    /// the same direct read the capture card's hover fade makes.
+    var fixedReduceMotion: EditorAccessibility.ReduceMotion?
+
+    /// The Reduce Motion consult the panel's pop takes: a test's fixed
+    /// value when one was handed in, the live OS setting otherwise.
+    var reduceMotion: EditorAccessibility.ReduceMotion {
+        fixedReduceMotion ?? .system
+    }
+
+    /// The ONE NSPopover the panel rides (R23): presented over the chrome —
+    /// the very surface the chrome's `.popover` binding hung from — with the
+    /// pace S3 decided for it. Held here, the owner that also drives the
+    /// ONE state field, so the pop and the field can never disagree.
+    private(set) var backgroundPopover: NSPopover?
+
+    /// The wiring the pop rides (R23): the ONE field opens and closes it,
+    /// whichever way in — the pill, the G key, the presenter after a
+    /// dismissal. The projection answers with the new value, so the move
+    /// never reads a half-set state.
+    private var backgroundPopCancellable: AnyCancellable?
+
     // MARK: - The unsaved-changes tracking (T3/S1)
 
     /// The ONE unsaved-changes answer (T3/S1): the canvas's document
@@ -679,6 +705,44 @@ final class CaptureEditorContent: NSView {
         canvas.stampDocumentBaseline()
         noteDocumentChange()
     }
+
+    /// R23 with the pace S3 sets: the ONE state moves the pop, every way
+    /// in. A windowless editor (the render checks, the detached fixtures)
+    /// has no surface to present from, so the state keeps its truth and no
+    /// pop rides anywhere.
+    private func moveBackgroundPop(to shown: Bool) {
+        if shown {
+            guard backgroundPopover?.isShown != true,
+                let anchor = chrome.window as? NSWindow else { return }
+            presentBackgroundPop(over: anchor)
+        } else {
+            guard let popover = backgroundPopover else { return }
+            backgroundPopover = nil
+            popover.close()
+        }
+    }
+
+    /// Presents the panel's pop over the chrome: the content is THE ONE
+    /// panel control (T2/S2) — the same control the chrome's binding used
+    /// to host — sized by its own fitting size, so the panel's width and
+    /// its folded height are the panel's from the first point. The pace is
+    /// S3's: with Reduce Motion on `animates` goes to `false`, so the
+    /// popover comes up in place instead of sliding; with it off the
+    /// system's own pop stays exactly the appearance the panel has always
+    /// shown (S6).
+    private func presentBackgroundPop(over window: NSWindow) {
+        let controller = NSHostingController(
+            rootView: EditorBackgroundControl(state: state, capture: canvas.image))
+        controller.sizingOptions = [.intrinsicContentSize]
+        let popover = NSPopover()
+        popover.contentViewController = controller
+        popover.contentSize = controller.view.fittingSize
+        popover.behavior = .transient
+        popover.animates = EditorAccessibility.backgroundPanelAnimates(with: reduceMotion)
+        popover.delegate = self
+        backgroundPopover = popover
+        popover.show(relativeTo: chrome.bounds, of: chrome, preferredEdge: .minY)
+    }
     /// The edge the chrome docks at inside this window (S4): ALWAYS the top.
     /// The orientation snapshot is withdrawn and the editor reads nothing
     /// stored — the palette is one horizontal row at the top of the editor
@@ -754,6 +818,11 @@ final class CaptureEditorContent: NSView {
         // there), so this fastens the ONE observer to the content — the
         // currently-opened document is judged clean, exactly.
         canvas.onDocumentChange = { [weak self] in self?.noteDocumentChange() }
+        // R23/S3: the ONE field drives the pop. The projection delivers the
+        // new value — the subscription itself fires the current one first,
+        // which is the closed pop's move, a quiet no-op.
+        backgroundPopCancellable = state.$showsBackgroundPanel
+            .sink { [weak self] shown in self?.moveBackgroundPop(to: shown) }
         // The editor's own mark creation follows the same preference (T6b/S13):
         // the redaction choice rides in from the overlay, so a mark drawn here
         // redacts with the same style a mark drawn over the live screen does.
@@ -1134,12 +1203,13 @@ struct EditorChrome: View {
     var onSaveInPlace: () -> Void = {}
     let onClose: () -> Void
 
-    /// Whether the background control's popover is open (T2/S2, R23). The
+    /// Whether the background control's panel is open (T2/S2, R23). The
     /// truth lives on `EditorState` (`state.showsBackgroundPanel`), so the
-    /// toolbar pill and the G key drive the same panel: the editor's window
-    /// IS a normal key window — unlike the overlay's screen bar — so a real
-    /// popover is allowed here: it anchors to this pill and keeps the bar
-    /// itself free of a second panel surface.
+    /// toolbar pill and the G key drive the same panel — the ONE field —
+    /// and the content presents it from here: the editor's window IS a
+    /// normal key window — unlike the overlay's screen bar — so a real
+    /// popover is allowed over this pill, and it keeps the bar itself free
+    /// of a second panel surface.
 
     /// The bar the chrome draws (S4). Exposed for the tests, which pin the
     /// editor's own item list — the select tool present, the close button
@@ -1217,9 +1287,6 @@ struct EditorChrome: View {
     var body: some View {
         chromeToolbar
             .padding(.vertical, 6)
-            .popover(isPresented: $state.showsBackgroundPanel, arrowEdge: .bottom) {
-                EditorBackgroundControl(state: state, capture: capture)
-            }
     }
 }
 
@@ -4506,6 +4573,22 @@ final class CaptureEditorCanvas: NSView {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             _ = onSave(url)
+        }
+    }
+}
+
+/// The pop's half of the ONE state (R23, T3/S3): a dismissal — the
+/// transient pop's outside click, the closed state's own close, the window
+/// taking it down with it — reports back into the same field, so the pill's
+/// marking, the G toggle and the pop never disagree, and nothing proposes a
+/// second opening for a panel that is already down.
+extension CaptureEditorContent: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        guard let popover = notification.object as? NSPopover,
+            popover === backgroundPopover else { return }
+        backgroundPopover = nil
+        if state.showsBackgroundPanel {
+            state.showsBackgroundPanel = false
         }
     }
 }
