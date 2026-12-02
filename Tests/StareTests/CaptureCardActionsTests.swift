@@ -14,16 +14,15 @@ import StareCore
 /// path's write instead of re-deriving what the bytes should look like.
 @MainActor
 final class CaptureCardActionsTests: XCTestCase {
-    /// The card's six command voices (B5/S2): tooltip AND accessibility label,
-    /// per identifier — the four the card already answered with, plus the
-    /// edit and the float the owner asked for.
+    /// The card's five command voices after the redesign: tooltip AND
+    /// accessibility label, per identifier. The primary and the secondary are
+    /// the clipboard delivery's pair — Save, and Copy again.
     private let cardVoices: [(identifier: String, label: String)] = [
-        (CaptureCardView.copyButtonIdentifier, "Copy the capture to the clipboard"),
-        (CaptureCardView.editButtonIdentifier, "Edit the capture in the annotator"),
-        (CaptureCardView.downloadButtonIdentifier, "Download the capture to a file"),
-        (CaptureCardView.pinButtonIdentifier, "Pin the card open"),
-        (CaptureCardView.floatButtonIdentifier, "Float the capture as a pinned image"),
-        (CaptureCardView.closeButtonIdentifier, "Discard the capture"),
+        (CaptureCardView.closeButtonIdentifier, "Close the card"),
+        (CaptureCardView.pinToScreenButtonIdentifier, "Pin the capture to the screen"),
+        (CaptureCardView.keepButtonIdentifier, "Keep the card open"),
+        (CaptureCardView.primaryButtonIdentifier, "Save the capture to a file"),
+        (CaptureCardView.secondaryButtonIdentifier, "Copy the capture to the clipboard again"),
     ]
 
     /// In-memory store double, so persistence is tested without touching real
@@ -66,7 +65,7 @@ final class CaptureCardActionsTests: XCTestCase {
             onCopy: onCopy,
             onDownload: onDownload
         )
-        card.onFloat = onFloat
+        card.onPinToScreen = onFloat
         return card
     }
 
@@ -118,7 +117,7 @@ final class CaptureCardActionsTests: XCTestCase {
 
     // MARK: - The four corner commands and their voices
 
-    func testTheCardCarriesItsSixCommands() throws {
+    func testTheCardCarriesItsFiveCommands() throws {
         let card = view()
         card.layoutSubtreeIfNeeded()
         for item in cardVoices {
@@ -126,105 +125,170 @@ final class CaptureCardActionsTests: XCTestCase {
                 self.button(item.identifier, in: card),
                 "the card must carry \(item.identifier)"
             )
-            XCTAssertEqual(button.toolTip, item.label, "\(item.identifier)'s tooltip is the card's own voice")
+            // The system tooltip opens below the card's window level, where
+            // nobody sees it (S6): the name is said inside the card instead.
+            XCTAssertNil(button.toolTip, "\(item.identifier) carries no tooltip that would hide under the card")
             XCTAssertEqual(
                 button.accessibilityLabel(),
                 item.label,
-                "\(item.identifier)'s accessibility label says the same as its tooltip"
+                "\(item.identifier)'s accessibility label is the card's own voice"
             )
         }
-        let copy = try XCTUnwrap(button(CaptureCardView.copyButtonIdentifier, in: card))
-        let edit = try XCTUnwrap(button(CaptureCardView.editButtonIdentifier, in: card))
-        let download = try XCTUnwrap(button(CaptureCardView.downloadButtonIdentifier, in: card))
-        let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier, in: card))
-        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier, in: card))
-        let discard = try XCTUnwrap(button(CaptureCardView.closeButtonIdentifier, in: card))
+        let close = try XCTUnwrap(button(CaptureCardView.closeButtonIdentifier, in: card))
+        let pinToScreen = try XCTUnwrap(button(CaptureCardView.pinToScreenButtonIdentifier, in: card))
+        let keep = try XCTUnwrap(button(CaptureCardView.keepButtonIdentifier, in: card))
+        let secondary = try XCTUnwrap(button(CaptureCardView.secondaryButtonIdentifier, in: card))
+        let primary = try XCTUnwrap(button(CaptureCardView.primaryButtonIdentifier, in: card))
         let midX = card.bounds.midX
         let midY = card.bounds.midY
-        // B5/S2: six commands in two columns of three. The left column is what
-        // the card does with the picture — copy, edit, download — and the right
-        // column is where it goes — pin, float, close — with the destructive
-        // one still at the bottom-right and the pin still top-right, where the
-        // corner pin has always sat and whose placement a test outside this
-        // file pins.
-        XCTAssertLessThan(copy.frame.maxX, midX)
-        XCTAssertLessThan(copy.frame.maxY, midY, "copy rides the top-left corner")
-        XCTAssertLessThan(edit.frame.maxX, midX)
-        XCTAssertEqual(edit.frame.midY, midY, accuracy: 2, "edit sits between the two left corners")
-        XCTAssertLessThan(download.frame.maxX, midX)
-        XCTAssertGreaterThan(download.frame.midY, midY, "download rides the bottom-left corner")
-        XCTAssertGreaterThan(pin.frame.minX, midX)
-        XCTAssertLessThan(pin.frame.maxY, midY, "pin keeps the top-right corner")
-        XCTAssertGreaterThan(float.frame.minX, midX)
-        XCTAssertEqual(float.frame.midY, midY, accuracy: 2, "float sits between the two right corners")
-        XCTAssertGreaterThan(discard.frame.minX, midX)
-        XCTAssertGreaterThan(discard.frame.midY, midY, "discard rides the bottom-right corner")
-        // No control sits over another: every control's centre must land on it.
-        let controls = [copy, edit, download, pin, float, discard]
+        // One small control per corner — close top-left, Pin to screen
+        // top-right where the card's pin always sat, the lock bottom-left and
+        // the secondary action bottom-right — and the labelled primary action
+        // in the centre.
+        XCTAssertLessThan(close.frame.maxX, midX)
+        XCTAssertLessThan(close.frame.maxY, midY, "close rides the top-left corner")
+        XCTAssertGreaterThan(pinToScreen.frame.minX, midX)
+        XCTAssertLessThan(pinToScreen.frame.maxY, midY, "Pin to screen keeps the top-right corner")
+        XCTAssertLessThan(keep.frame.maxX, midX)
+        XCTAssertGreaterThan(keep.frame.minY, midY, "the lock rides the bottom-left corner")
+        XCTAssertGreaterThan(secondary.frame.minX, midX)
+        XCTAssertGreaterThan(secondary.frame.minY, midY, "the secondary action rides the bottom-right corner")
+        XCTAssertEqual(primary.frame.midX, midX, accuracy: 1, "the primary action is centred across")
+        XCTAssertEqual(primary.frame.midY, midY, accuracy: 1, "and down")
+        XCTAssertEqual(primary.title, "Save", "the clipboard delivery's primary action says Save")
+        // The edit button is gone: the click on the picture is the one way in.
+        XCTAssertNil(button("captureCard.edit", in: card), "the card carries no edit button any more")
+        // No control touches another.
+        let controls = [close, pinToScreen, keep, secondary, primary]
         for outer in controls {
             for inner in controls where outer !== inner {
                 XCTAssertFalse(
-                    outer.frame.contains(NSPoint(x: inner.frame.midX, y: inner.frame.midY)),
-                    "\(inner.identifier?.rawValue ?? "") must not be covered by \(outer.identifier?.rawValue ?? "")"
+                    outer.frame.intersects(inner.frame),
+                    "\(inner.identifier?.rawValue ?? "") must not touch \(outer.identifier?.rawValue ?? "")"
                 )
             }
         }
     }
 
-    /// B5/S2: the smallest card the app builds is still big enough for three
-    /// stacked controls, gaps included — a short panorama capture must not
-    /// squeeze two buttons into one another.
-    func testAShortCaptureStillFitsAllSixCommandsWithoutOverlap() throws {
+    /// A short panorama capture gets the same card as any other (S7), so every
+    /// control keeps its place apart from the others and the hint keeps its
+    /// room between the lower corners.
+    func testAShortCaptureStillFitsAllFiveCommandsWithoutOverlap() throws {
         let card = view(image: solid(120, 20))
         card.layoutSubtreeIfNeeded()
 
         let controls = try cardVoices.map { item in
             try XCTUnwrap(self.button(item.identifier, in: card), "the card must carry \(item.identifier)")
         }
+        for control in controls {
+            XCTAssertTrue(card.bounds.contains(control.frame), "\(control.identifier?.rawValue ?? "") stays on the card")
+        }
         for outer in controls {
             for inner in controls where outer !== inner {
                 XCTAssertFalse(
-                    outer.frame.contains(NSPoint(x: inner.frame.midX, y: inner.frame.midY)),
-                    "\(inner.identifier?.rawValue ?? "") must not be covered by \(outer.identifier?.rawValue ?? "")"
+                    outer.frame.intersects(inner.frame),
+                    "\(inner.identifier?.rawValue ?? "") must not touch \(outer.identifier?.rawValue ?? "")"
                 )
             }
         }
-        let columns = Dictionary(grouping: controls) { $0.frame.minX }
-        XCTAssertEqual(columns.count, 2, "two columns, not a scatter")
-        for (_, column) in columns {
-            let sorted = column.sorted { $0.frame.minY < $1.frame.minY }
-            XCTAssertEqual(sorted.count, 3, "three stacked commands per column")
-            for (upper, lower) in zip(sorted, sorted.dropFirst()) {
-                XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY, "stacked controls never touch")
-            }
+        let hint = try XCTUnwrap(textField(CaptureCardView.hintIdentifier, in: card))
+        XCTAssertEqual(card.bounds.size, CaptureCardView.cardSize, "the panorama gets the uniform card")
+        XCTAssertFalse(hint.isHidden, "the uniform card always has room for the hint")
+    }
+
+    /// The hover layer: nothing shows at rest, the pointer brings the commands
+    /// and the hint up, and leaving takes them away again.
+    func testTheCommandsShowOnlyWhileThePointerIsOverTheCard() throws {
+        let card = view()
+        card.layoutSubtreeIfNeeded()
+        XCTAssertFalse(card.areControlsShown, "at rest the card is the picture alone")
+
+        card.mouseEntered(with: enterExitEvent(.mouseEntered))
+        XCTAssertTrue(card.areControlsShown, "the pointer brings the commands up")
+        let hint = try XCTUnwrap(textField(CaptureCardView.hintIdentifier, in: card))
+        XCTAssertEqual(hint.stringValue, "Click to edit · drag to share")
+        XCTAssertFalse(hint.isHidden, "a full-size card has room for the hint")
+
+        card.mouseExited(with: enterExitEvent(.mouseExited))
+        XCTAssertFalse(card.areControlsShown, "leaving takes them away again")
+    }
+
+    /// The hover layer covers the whole card, but it must not eat the click
+    /// that opens the editor or the press a drag leaves from: away from the
+    /// buttons, and over the hint, the hit lands on the card itself.
+    func testTheHoverLayerHandsEveryPressButTheButtonsToTheCard() throws {
+        let card = view()
+        card.layoutSubtreeIfNeeded()
+        let hint = try XCTUnwrap(textField(CaptureCardView.hintIdentifier, in: card))
+        let primary = try XCTUnwrap(button(CaptureCardView.primaryButtonIdentifier, in: card))
+
+        let open = CGPoint(x: card.bounds.midX, y: primary.frame.minY - 6)
+        XCTAssertTrue(card.hitTest(open) === card, "an empty spot of the layer hands the press to the card")
+        let overHint = CGPoint(x: hint.frame.midX, y: hint.frame.midY)
+        XCTAssertTrue(card.hitTest(overHint) === card, "the hint is words, not a target")
+        let overPrimary = CGPoint(x: primary.frame.midX, y: primary.frame.midY)
+        XCTAssertTrue(card.hitTest(overPrimary) === primary, "a button still takes its own click")
+    }
+
+    /// "hay tooltips al hacer hover sobre los botones pero salen por debajo de
+    /// la card y no se ve" — the pointer over a corner control names it in the
+    /// card's own hint line, and leaving the control brings the hint back.
+    func testThePointerOverAControlNamesItInsideTheCard() throws {
+        let card = view()
+        card.layoutSubtreeIfNeeded()
+        let hint = try XCTUnwrap(textField(CaptureCardView.hintIdentifier, in: card))
+        let names: [(String, String)] = [
+            (CaptureCardView.closeButtonIdentifier, "Close"),
+            (CaptureCardView.pinToScreenButtonIdentifier, "Pin to screen"),
+            (CaptureCardView.keepButtonIdentifier, "Keep open"),
+            (CaptureCardView.secondaryButtonIdentifier, "Copy again"),
+        ]
+        for (identifier, name) in names {
+            let control = try XCTUnwrap(button(identifier, in: card))
+            control.mouseEntered(with: enterExitEvent(.mouseEntered))
+            card.layoutSubtreeIfNeeded()
+            XCTAssertEqual(hint.stringValue, name, "the card names \(identifier)")
+            XCTAssertFalse(hint.isHidden, "and the name is visible")
+            control.mouseExited(with: enterExitEvent(.mouseExited))
+            card.layoutSubtreeIfNeeded()
+            XCTAssertEqual(hint.stringValue, CaptureCardView.hintText, "leaving the control brings the hint back")
         }
+
+        let keep = try XCTUnwrap(button(CaptureCardView.keepButtonIdentifier, in: card))
+        keep.performClick(nil)
+        keep.mouseEntered(with: enterExitEvent(.mouseEntered))
+        XCTAssertEqual(hint.stringValue, "Let it close", "the lock names what a press would do now")
     }
 
-    /// B5/S2: edit is the click on the picture, said out loud — one road to
-    /// the editor, so the two entry points cannot drift.
-    func testTheEditControlOpensTheEditorTheClickDoes() throws {
-        var opened = 0
-        let card = view(onOpen: { opened += 1 })
-
-        let edit = try XCTUnwrap(button(CaptureCardView.editButtonIdentifier, in: card))
-        edit.performClick(nil)
-
-        XCTAssertEqual(opened, 1, "the edit control opens the annotator")
+    private func enterExitEvent(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.enterExitEvent(
+            with: type, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
+        )!
     }
 
-    /// B5/S2: float is its OWN control, not the pin: it opens the capture as a
-    /// pinned image and takes the card away (the pin keeps the card).
-    func testTheFloatControlFloatsTheCaptureAndClosesTheCard() throws {
+    private func textField(_ identifier: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == identifier { return field }
+        for subview in view.subviews {
+            if let found = textField(identifier, in: subview) { return found }
+        }
+        return nil
+    }
+
+    /// Pin to screen is its OWN control, not the lock: it opens the capture as
+    /// a floating image and takes the card away (the lock keeps the card).
+    func testPinToScreenFloatsTheCaptureAndClosesTheCard() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let cards = CaptureCardController()
         var floated: [(image: CGImage, screen: NSScreen?)] = []
-        cards.onFloat = { image, screen in floated.append((image, screen)) }
+        cards.onPinToScreen = { image, screen in floated.append((image, screen)) }
         let image = solid(120, 90)
         cards.show(image, on: try XCTUnwrap(NSScreen.screens.first))
         let card = try XCTUnwrap(cards.openCards.first)
         let cardView = try cardView(of: card)
 
-        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier, in: cardView))
+        let float = try XCTUnwrap(button(CaptureCardView.pinToScreenButtonIdentifier, in: cardView))
         float.performClick(nil)
 
         XCTAssertEqual(floated.count, 1, "the float opens the pinned image through its own path")
@@ -238,29 +302,29 @@ final class CaptureCardActionsTests: XCTestCase {
     // el tiempo normal) o se cierre con la 'x'". The float keeps its own effect
     // — the image floats on the coordinator's road — but a PINNED card stays:
     // only its ✕ or its unpinned state's timer closes it.
-    func testAFloatCannotTakeAPinnedCardDown() throws {
+    func testPinToScreenCannotTakeACardKeptOpenDown() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let cards = CaptureCardController()
         var floated: [(image: CGImage, screen: NSScreen?)] = []
-        cards.onFloat = { image, screen in floated.append((image, screen)) }
+        cards.onPinToScreen = { image, screen in floated.append((image, screen)) }
         let image = solid(120, 90)
         cards.show(image, on: try XCTUnwrap(NSScreen.screens.first))
         let card = try XCTUnwrap(cards.openCards.first)
         let cardView = try cardView(of: card)
         defer { cards.dismiss(card) }
 
-        let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier, in: cardView))
+        let pin = try XCTUnwrap(button(CaptureCardView.keepButtonIdentifier, in: cardView))
         pin.performClick(nil)
-        XCTAssertTrue(cardView.isPinned, "the card is pinned before the float press")
+        XCTAssertTrue(cardView.isKeptOpen, "the card is pinned before the float press")
 
-        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier, in: cardView))
+        let float = try XCTUnwrap(button(CaptureCardView.pinToScreenButtonIdentifier, in: cardView))
         float.performClick(nil)
 
         XCTAssertEqual(floated.count, 1, "the float still floats the capture")
         XCTAssertTrue(floated[0].image === image, "the float carries the card's own capture")
         XCTAssertEqual(cards.openCards.count, 1, "a pinned card survives the float press")
         XCTAssertTrue(cards.openCards.contains { $0 === card }, "the surviving card is this one")
-        XCTAssertTrue(cardView.isPinned, "the float does not unpin the card either")
+        XCTAssertTrue(cardView.isKeptOpen, "the float does not unpin the card either")
     }
 
     // MARK: - Copy: the capture tail's own pasteboard write
@@ -268,7 +332,7 @@ final class CaptureCardActionsTests: XCTestCase {
     /// The copy control and the delivery path's clipboard branch call the same
     /// writer for the same image, so the pasteboard the copy leaves carries
     /// exactly the bytes a delivery leaves there — PNG and TIFF.
-    func testTheCopyControlLeavesThePasteboardTheDeliveryPathWouldLeave() throws {
+    func testCopyAgainLeavesThePasteboardTheDeliveryPathWouldLeave() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         // A board of this test's own. A live `NSDraggingSession` from another
         // test keeps the GENERAL pasteboard claimed by a file promise nobody
@@ -297,7 +361,7 @@ final class CaptureCardActionsTests: XCTestCase {
         let delivered = try XCTUnwrap(board.data(forType: .png))
         XCTAssertNotNil(board.data(forType: .tiff), "the delivery path writes PNG and TIFF")
 
-        let copyControl = try XCTUnwrap(button(CaptureCardView.copyButtonIdentifier, in: cardView))
+        let copyControl = try XCTUnwrap(button(CaptureCardView.secondaryButtonIdentifier, in: cardView))
         copyControl.performClick(nil)
 
         XCTAssertEqual(
@@ -309,7 +373,7 @@ final class CaptureCardActionsTests: XCTestCase {
 
     // MARK: - Save: the capture file writer's own path
 
-    func testTheSaveControlWritesThroughTheCaptureFileWriterToTheDestination() throws {
+    func testThePrimarySaveWritesThroughTheCaptureFileWriterToTheDestination() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let folder = tempFolder("stare-card-save")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -328,7 +392,7 @@ final class CaptureCardActionsTests: XCTestCase {
         defer { cards.dismiss(card) }
         let cardView = try cardView(of: card)
 
-        let saveControl = try XCTUnwrap(button(CaptureCardView.downloadButtonIdentifier, in: cardView))
+        let saveControl = try XCTUnwrap(button(CaptureCardView.primaryButtonIdentifier, in: cardView))
         saveControl.performClick(nil)
 
         let contents = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
@@ -351,7 +415,7 @@ final class CaptureCardActionsTests: XCTestCase {
     /// A clipboard destination cannot take the file write: the save then rides
     /// the delivery path's own rule — the capture lands on the clipboard
     /// instead of being lost, exactly what `deliver` does for that destination.
-    func testTheSaveControlOnAClipboardDestinationRidesTheDeliveryFailureFallback() throws {
+    func testThePrimarySaveOnAClipboardDestinationRidesTheDeliveryFailureFallback() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let controller = OverlayController(
             captureService: CaptureService(),
@@ -369,7 +433,7 @@ final class CaptureCardActionsTests: XCTestCase {
         controller.deliverHistoryPick(image)
         let delivered = try XCTUnwrap(NSPasteboard.general.data(forType: .png))
 
-        let saveControl = try XCTUnwrap(button(CaptureCardView.downloadButtonIdentifier, in: cardView))
+        let saveControl = try XCTUnwrap(button(CaptureCardView.primaryButtonIdentifier, in: cardView))
         saveControl.performClick(nil)
 
         XCTAssertEqual(
@@ -425,33 +489,33 @@ final class CaptureCardActionsTests: XCTestCase {
     // solo pinerar..." The pin keeps doing what it always did to the card —
     // fix and free it — and nothing else: no floating image from its press,
     // because the card's two right-column buttons are two different actions.
-    func testThePinControlFixesAndFreesTheCardAndNeverFloatsIt() throws {
+    func testTheLockKeepsAndFreesTheCardAndNeverFloatsIt() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let cards = CaptureCardController()
         var floated = 0
-        cards.onFloat = { _, _ in floated += 1 }
+        cards.onPinToScreen = { _, _ in floated += 1 }
         let image = solid(120, 90)
         cards.show(image, on: try XCTUnwrap(NSScreen.screens.first))
         let card = try XCTUnwrap(cards.openCards.first)
         defer { cards.dismiss(card) }
         let cardView = try cardView(of: card)
 
-        let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier, in: cardView))
-        XCTAssertEqual(cardView.isPinned, false)
+        let pin = try XCTUnwrap(button(CaptureCardView.keepButtonIdentifier, in: cardView))
+        XCTAssertEqual(cardView.isKeptOpen, false)
 
         pin.performClick(nil)
-        XCTAssertTrue(cardView.isPinned, "the pin fixes the card")
+        XCTAssertTrue(cardView.isKeptOpen, "the pin fixes the card")
         XCTAssertEqual(cards.openCards.count, 1, "the card stays exactly where it was")
         XCTAssertEqual(floated, 0, "the pin never floats: that is the float button's press")
 
         pin.performClick(nil)
-        XCTAssertFalse(cardView.isPinned, "the pin releases the card again")
+        XCTAssertFalse(cardView.isKeptOpen, "the pin releases the card again")
         XCTAssertEqual(floated, 0, "still no float from a pin press")
     }
 
     // MARK: - Discard: the close's own path
 
-    func testTheDiscardControlDismissesLikeTheCloseDoes() throws {
+    func testTheCloseControlTakesTheCardOffTheStack() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let controller = CaptureCardController()
         controller.show(solid(), on: try XCTUnwrap(NSScreen.screens.first))
@@ -578,7 +642,7 @@ final class CaptureCardActionsTests: XCTestCase {
 
     func testThePointerOverAControlStillReadsAsAnArrow() throws {
         let card = view()
-        let copy = try XCTUnwrap(button(CaptureCardView.copyButtonIdentifier, in: card))
+        let copy = try XCTUnwrap(button(CaptureCardView.secondaryButtonIdentifier, in: card))
         XCTAssertTrue(
             card.bounds.contains(copy.frame),
             "the control lies inside the card's own tracking area, which owns the pointer there"

@@ -724,14 +724,15 @@ final class PinnedImageWindowTests: XCTestCase {
         XCTAssertEqual(coordinator.windows.count, 0, "and it left the coordinator's list")
     }
 
-    // MARK: - The capture card's pin and float buttons (R3)
+    // MARK: - The capture card's lock and Pin to screen (R3)
 
     // R3: "el pin de la capture card es independite del de float por eso se
     // pusieron los 2 btnes, cuando se presione pin no debe sacar tambien float
     // solo pinerar si el usuario quiere float que toque el btn de float." One
-    // button, one thing: the pin keeps only fixing the CARD, the float is the
-    // only road to a floating image — never both from one press. This drives
-    // the real controller wiring, so the observed effect is a pin count.
+    // button, one thing — after the redesign the card's keep is the lock and
+    // the float is Pin to screen: the lock only keeps the CARD, Pin to screen
+    // is the only road to a floating image — never both from one press. This
+    // drives the real controller wiring, so the observed effect is a pin count.
     func testTheCardButtonsDoExactlyOneThingEach() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "the card needs a real display")
         let image = try XCTUnwrap(solidImage(120, 90))
@@ -745,14 +746,20 @@ final class PinnedImageWindowTests: XCTestCase {
         cards.show(image, on: screen)
         let cardWindow = try XCTUnwrap(cards.openCards.first)
         let view = try XCTUnwrap(cardWindow.contentView as? CaptureCardView)
-        func button(_ identifier: String) -> NSButton? {
-            view.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == identifier }
+        // The commands ride the card's hover layer, so the search walks down.
+        func button(_ identifier: String, in root: NSView? = nil) -> NSButton? {
+            let root = root ?? view
+            if let button = root as? NSButton, button.identifier?.rawValue == identifier { return button }
+            for child in root.subviews {
+                if let found = button(identifier, in: child) { return found }
+            }
+            return nil
         }
 
-        // Pin: the card stays, pinned — and no floating image appears.
-        let pin = try XCTUnwrap(button(CaptureCardView.pinButtonIdentifier))
+        // Lock: the card stays, kept open — and no floating image appears.
+        let pin = try XCTUnwrap(button(CaptureCardView.keepButtonIdentifier))
         pin.performClick(nil)
-        XCTAssertTrue(view.isPinned, "the pin fixes the card")
+        XCTAssertTrue(view.isKeptOpen, "the pin fixes the card")
         XCTAssertEqual(cards.openCards.count, 1, "the card is still there")
         XCTAssertEqual(controller.pinnedImageCount, 0, "the pin never floats: the image stays off the screen")
 
@@ -760,15 +767,15 @@ final class PinnedImageWindowTests: XCTestCase {
         // the only press that floats — but the pinned card stays, exactly where
         // the user left it, still pinned. Pinned closes on its timer or its ✕,
         // never on a float press.
-        let float = try XCTUnwrap(button(CaptureCardView.floatButtonIdentifier))
+        let float = try XCTUnwrap(button(CaptureCardView.pinToScreenButtonIdentifier))
         float.performClick(nil)
         XCTAssertEqual(controller.pinnedImageCount, 1, "the float is the one way to float")
         XCTAssertEqual(cards.openCards.count, 1, "a pinned card survives the float press")
-        XCTAssertTrue(view.isPinned, "the float does not unpin the card either")
+        XCTAssertTrue(view.isKeptOpen, "the float does not unpin the card either")
 
         // Unpin: still one thing each — a pin press never floats anything.
         pin.performClick(nil)
-        XCTAssertFalse(view.isPinned, "the pin releases the card again")
+        XCTAssertFalse(view.isKeptOpen, "the pin releases the card again")
         XCTAssertEqual(cards.openCards.count, 1, "an unpinned card still waits for its own exit")
         XCTAssertEqual(controller.pinnedImageCount, 1, "the unpin press floats nothing")
 

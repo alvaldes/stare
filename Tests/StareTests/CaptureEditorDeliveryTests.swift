@@ -326,4 +326,94 @@ final class AfterCapturePreferenceCaptureEditorDeliveryTests: XCTestCase {
         try assertPasteboardCarries(delivered, on: board)
         XCTAssertEqual(try files(in: fallbackFolder).count, 0, "nothing written anywhere")
     }
+
+    // MARK: - What the card offers after the delivery (card redesign S3)
+
+    /// The card the delivery just showed, and the way to take it down again.
+    private func deliveredCard() throws -> (view: CaptureCardView, close: () -> Void) {
+        let cards = controller.captureCardsForTesting
+        let card = try XCTUnwrap(cards.openCards.last, "the delivery shows a card")
+        let view = try XCTUnwrap(card.contentView as? CaptureCardView)
+        return (view, { cards.dismiss(card) })
+    }
+
+    private func button(_ identifier: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.identifier?.rawValue == identifier { return button }
+        for child in view.subviews {
+            if let found = button(identifier, in: child) { return found }
+        }
+        return nil
+    }
+
+    private func sameFile(_ a: URL?, _ b: URL?) -> Bool {
+        a?.resolvingSymlinksInPath().path == b?.resolvingSymlinksInPath().path
+    }
+
+    /// Already on the clipboard, nowhere on disk: the card offers the save.
+    func testAClipboardDeliveryOffersSaveAndCopyAgain() throws {
+        _ = try deliver(.clipboard)
+        let card = try deliveredCard()
+        defer { card.close() }
+        XCTAssertEqual(card.view.primaryAction, .save)
+        XCTAssertEqual(card.view.secondaryAction, .copyAgain)
+        XCTAssertNil(card.view.savedFile, "nothing was written, so there is no file to show")
+    }
+
+    /// Written to the folder, not copied: the card offers the copy, and the
+    /// file it wrote is the one Show in Finder reveals.
+    func testAFolderDeliveryOffersCopyAndShowInFinderForTheFileItWrote() throws {
+        let folder = destinationFolder()
+        _ = try deliver(.folder(path: folder.path))
+        let card = try deliveredCard()
+        defer { card.close() }
+        XCTAssertEqual(card.view.primaryAction, .copy)
+        XCTAssertEqual(card.view.secondaryAction, .showInFinder)
+        let written = try XCTUnwrap(try files(in: folder).first)
+        XCTAssertTrue(sameFile(card.view.savedFile, written), "the card knows the file the delivery wrote")
+    }
+
+    /// Written AND copied (the after-capture copy): neither is left to do, so
+    /// the file leads and the copy stays one corner away.
+    func testAFolderDeliveryThatAlsoCopiedOffersShowInFinderAndCopyAgain() throws {
+        let folder = destinationFolder()
+        _ = try deliver(.folder(path: folder.path), copyAfterCapture: true)
+        let card = try deliveredCard()
+        defer { card.close() }
+        XCTAssertEqual(card.view.primaryAction, .showInFinder)
+        XCTAssertEqual(card.view.secondaryAction, .copyAgain)
+    }
+
+    /// Copied, and saved by the after-capture save into the fallback folder:
+    /// the card points at that file.
+    func testAClipboardDeliveryThatAlsoSavedShowsTheAfterCaptureFile() throws {
+        _ = try deliver(.clipboard, saveAfterCapture: true)
+        let card = try deliveredCard()
+        defer { card.close() }
+        XCTAssertEqual(card.view.primaryAction, .showInFinder)
+        XCTAssertEqual(card.view.secondaryAction, .copyAgain)
+        let written = try XCTUnwrap(try files(in: fallbackFolder).first)
+        XCTAssertTrue(sameFile(card.view.savedFile, written), "the card knows the after-capture file")
+    }
+
+    /// Show in Finder reveals exactly the file the delivery wrote, through the
+    /// road the overlay installs.
+    func testShowInFinderRevealsTheSavedFile() throws {
+        let folder = destinationFolder()
+        _ = try deliver(.folder(path: folder.path))
+        let cards = controller.captureCardsForTesting
+        XCTAssertNotNil(cards.onShowInFinder, "the overlay installs the reveal road")
+        var revealed: [URL] = []
+        cards.onShowInFinder = { revealed.append($0) }
+        let card = try deliveredCard()
+        defer { card.close() }
+
+        let secondary = try XCTUnwrap(button(CaptureCardView.secondaryButtonIdentifier, in: card.view))
+        XCTAssertEqual(secondary.accessibilityLabel(), "Show the saved capture in Finder")
+        secondary.performClick(nil)
+
+        let written = try XCTUnwrap(try files(in: folder).first)
+        XCTAssertEqual(revealed.count, 1, "one press, one reveal")
+        XCTAssertTrue(sameFile(revealed.first, written), "the reveal names the written file")
+        assertNoCaptureOnThePasteboard(board)
+    }
 }
