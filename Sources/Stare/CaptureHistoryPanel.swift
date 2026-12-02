@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import StareCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -76,6 +77,10 @@ final class CaptureHistoryPanel: NSPanel {
     init(
         store: CaptureHistoryStore,
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
+        pickTarget: @escaping () -> CaptureHistoryPickTarget = { .clipboard },
+        dateStyle: @escaping () -> HistoryDateStyle = { .standard },
+        setDateStyle: @escaping (HistoryDateStyle) -> Void = { _ in },
+        dateStyleChanges: @escaping () -> AnyPublisher<HistoryDateStyle, Never>? = { nil },
         onPick: @escaping (CGImage) -> Void = CaptureHistoryPanel.copyToPasteboard,
         onEdit: ((CGImage) -> Void)? = nil,
         onFloat: ((CGImage) -> Void)? = nil,
@@ -85,6 +90,10 @@ final class CaptureHistoryPanel: NSPanel {
         model = CaptureHistoryPanelModel(
             store: store,
             thumbnailSize: thumbnailSize,
+            pickTarget: pickTarget,
+            dateStyle: dateStyle,
+            setDateStyle: setDateStyle,
+            dateStyleChanges: dateStyleChanges,
             onPick: onPick,
             onClose: {},
             onEdit: onEdit,
@@ -157,6 +166,7 @@ final class CaptureHistoryPanel: NSPanel {
             }
             installKeyMonitor()
             installOutsideClickMonitors()
+            model.beginObservingDateStyle()
             Diag.log(
                 "history shown entries=\(model.entries.count) selected=\(model.selectedIndex.map(String.init) ?? "nil") key=\(isKeyWindow)" +
                     " frame=\(target)"
@@ -182,6 +192,7 @@ final class CaptureHistoryPanel: NSPanel {
             }
             installKeyMonitor()
             installOutsideClickMonitors()
+            model.beginObservingDateStyle()
             Diag.log(
                 "history shown entries=\(model.entries.count) selected=\(model.selectedIndex.map(String.init) ?? "nil") key=\(isKeyWindow)" +
                     " frame=\(target)"
@@ -235,6 +246,7 @@ final class CaptureHistoryPanel: NSPanel {
     func hide() {
         removeKeyMonitor()
         removeOutsideClickMonitors()
+        model.endObservingDateStyle()
         // A hide during the exit slide is not another close: the hook has
         // still not run, and a second run would double it (B3: exactly once).
         guard !isSlideClosing else { return }
@@ -367,6 +379,9 @@ final class CaptureHistoryPanel: NSPanel {
         }
         switch event.keyCode {
         case 53: // Esc
+            // S7: with something armed, Esc backs out of the confirmation
+            // first; only a second Esc closes the sheet.
+            if model.disarmConfirmation() { return true }
             hide()
             return true
         case 123: // ←: one entry newer
@@ -516,9 +531,62 @@ final class CaptureHistoryPanelModel: ObservableObject {
     @Published private(set) var thumbnailSize: Double
     private let thumbnailSizeProvider: () -> Double
 
+    /// Where a click goes right now (S1, S7): the footer names it. Read through
+    /// the owner's closure because only the overlay knows whether the board is
+    /// the pick's destination.
+    private let pickTargetProvider: () -> CaptureHistoryPickTarget
+
+    /// S1/S7: what the footer says the click and the Return key do.
+    var pickTarget: CaptureHistoryPickTarget { pickTargetProvider() }
+
+    /// S3/S10: the ONE persisted date style the panel shows and edits. Read
+    /// from the preferences on every open and on every re-read, written back
+    /// through `dateStyleWriter`, and followed while the sheet stands open —
+    /// the panel keeps no state of its own for it, so the switch in Settings
+    /// and the switch in the header cannot drift apart.
+    @Published private(set) var dateStyle: HistoryDateStyle
+    private let dateStyleProvider: () -> HistoryDateStyle
+    private let dateStyleWriter: (HistoryDateStyle) -> Void
+    private let dateStyleChanges: () -> AnyPublisher<HistoryDateStyle, Never>?
+    private var dateStyleSubscription: AnyCancellable?
+
+    /// S3: the sections the grid draws for the current style.
+    func sections(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> [CaptureHistorySection] {
+        CaptureHistoryGrouping.sections(for: entries, style: dateStyle, now: now, calendar: calendar, locale: locale)
+    }
+
+    /// S10: writing the switch writes the preference. The panel's own state
+    /// follows it, so the binding is the same value the Settings row edits.
+    func setDateStyle(_ style: HistoryDateStyle) {
+        guard style != dateStyle else { return }
+        dateStyle = style
+        dateStyleWriter(style)
+        Diag.log("history date style=\(style.rawValue)")
+    }
+
+    /// S10: the other direction — Settings changes the value while the sheet
+    /// stands open, and the panel follows without being reopened. Subscribed on
+    /// open and dropped on close, so a hidden panel hears nothing.
+    func beginObservingDateStyle() {
+        guard dateStyleSubscription == nil, let changes = dateStyleChanges() else { return }
+        dateStyleSubscription = changes.sink { [weak self] style in
+            guard let self, style != dateStyle else { return }
+            dateStyle = style
+            Diag.log("history date style observed=\(style.rawValue)")
+        }
+    }
+
+    func endObservingDateStyle() {
+        dateStyleSubscription = nil
+    }
+
     init(
         store: CaptureHistoryStore,
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
+        pickTarget: @escaping () -> CaptureHistoryPickTarget = { .clipboard },
+        dateStyle: @escaping () -> HistoryDateStyle = { .standard },
+        setDateStyle: @escaping (HistoryDateStyle) -> Void = { _ in },
+        dateStyleChanges: @escaping () -> AnyPublisher<HistoryDateStyle, Never>? = { nil },
         onPick: @escaping (CGImage) -> Void,
         onClose: @escaping () -> Void,
         onEdit: ((CGImage) -> Void)? = nil,
@@ -529,6 +597,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
         self.store = store
         self.thumbnailSizeProvider = thumbnailSize
         self.thumbnailSize = thumbnailSize()
+        self.pickTargetProvider = pickTarget
+        self.dateStyleProvider = dateStyle
+        self.dateStyle = dateStyle()
+        self.dateStyleWriter = setDateStyle
+        self.dateStyleChanges = dateStyleChanges
         self.onPick = onPick
         self.onClose = onClose
         self.onEdit = onEdit
@@ -545,9 +618,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// rule).
     func refresh() {
         thumbnailSize = thumbnailSizeProvider()
+        dateStyle = dateStyleProvider()
         entries = store.entries
         selectedIndex = entries.isEmpty ? nil : 0
         armedForDelete = nil
+        armedForClear = false
         revision &+= 1
         Diag.log("history refresh entries=\(entries.count) selected=\(selectedIndex.map(String.init) ?? "nil" ) revision=\(revision)")
     }
@@ -569,6 +644,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
     func select(at index: Int) {
         guard entries.indices.contains(index) else { return }
         armedForDelete = nil
+        armedForClear = false
         selectedIndex = index
     }
 
@@ -606,8 +682,10 @@ final class CaptureHistoryPanelModel: ObservableObject {
         }
         let next = min(max(current + delta, 0), entries.count - 1)
         // Walking the grid disarms a pending Delete confirmation: the
-        // confirming click has to be an immediate one on the same cell.
+        // confirming click has to be an immediate one on the same cell. The
+        // header's armed Clear goes with it (S5: an arrow disarms).
         armedForDelete = nil
+        armedForClear = false
         selectedIndex = next
         Diag.log("history move delta=\(delta) from=\(current) to=\(next) entries=\(entries.count)")
     }
@@ -618,6 +696,9 @@ final class CaptureHistoryPanelModel: ObservableObject {
         guard entries.indices.contains(index),
               let image = store.image(for: entries[index])
         else { return }
+        // S5: a pick is a walk away from whatever was armed.
+        armedForDelete = nil
+        armedForClear = false
         onPick(image)
         onClose()
     }
@@ -630,19 +711,106 @@ final class CaptureHistoryPanelModel: ObservableObject {
 
     /// The Clear button (S2a): empties the store — deleting the stored
     /// captures — and the model with it.
-    func clearHistory() {
+    ///
+    /// S5 gives it the two steps the Delete already had, because this is the
+    /// ONE control on the sheet that removes everything at once, files
+    /// included: the first click ARMS — the button turns red and names how
+    /// many captures it would remove — and the second empties the store. One
+    /// click cannot lose the history by accident. Returns whether the store
+    /// was emptied (true) or the click only armed it (false).
+    @discardableResult
+    func armOrConfirmClear() -> Bool {
+        guard !store.entries.isEmpty else { return false }
+        guard armedForClear else {
+            armedForDelete = nil
+            // Arming is the moment the count has to be true. A capture can
+            // arrive while the sheet stands open — a global hotkey does not
+            // wait for the panel — so the list is reconciled with the store
+            // BEFORE the button names what it would remove: a click that
+            // deletes more than the label said is the same accident as a
+            // click that deletes without asking.
+            syncEntriesWithStore()
+            armedForClear = true
+            Diag.log("history clear armed entries=\(entries.count)")
+            return false
+        }
+        armedForClear = false
         store.clear()
         refresh()
+        Diag.log("history cleared")
+        return true
     }
 
-    /// The thumbnail for one grid cell, read through the store at render
-    /// time (session cache first, then the stored file). The panel keeps no
-    /// per-cell decode of its own: every re-render asks the store again, so
-    /// a rewritten file (no cache survived the rewrite — see
-    /// `CaptureHistoryStore.rewrite`) reaches the cell as a fresh decode of
-    /// what is on disk.
+    /// Re-reads the list from the store without the re-read's disarm (S5):
+    /// `refresh()` drops an armed confirmation, and arming runs this instead.
+    /// The revision still bumps, so the grid rebuilds and the grid, the label
+    /// and the store all name the same set of captures.
+    private func syncEntriesWithStore() {
+        let stored = store.entries
+        guard stored != entries else { return }
+        entries = stored
+        selectedIndex = entries.isEmpty ? nil : 0
+        revision &+= 1
+        Diag.log("history reconciled entries=\(entries.count)")
+    }
+
+    /// S5: the header's label — what the click would do, with the count an
+    /// armed Clear is about to lose. Read from the store, because that is what
+    /// the confirming click empties. The singular reads "1 capture" (the
+    /// plural of one is not a plural).
+    var clearButtonTitle: String {
+        HistoryClearConfirmation.title(armed: armedForClear, count: store.entries.count)
+    }
+
+    /// Whether anything on the sheet is waiting for its confirming click (S5,
+    /// S7): the cell's Delete or the header's Clear.
+    var hasArmedConfirmation: Bool { armedForDelete != nil || armedForClear }
+
+    /// Esc's first job (S7): drop the armed confirmation instead of closing
+    /// the sheet — a user who armed a destructive click has to be able to
+    /// back out of it without losing the panel. Returns whether something was
+    /// armed and is now disarmed.
+    @discardableResult
+    func disarmConfirmation() -> Bool {
+        guard hasArmedConfirmation else { return false }
+        armedForDelete = nil
+        armedForClear = false
+        Diag.log("history confirmation disarmed")
+        return true
+    }
+
+    /// The FULL read behind `entry`, from the session cache or the stored
+    /// file (session cache first, then the stored file), or nil when the file
+    /// is gone (a corrupt entry the index kept). Not what a cell paints since
+    /// S8 — the picture draws the reduced `thumbnail(for:boxWidth:)` read —
+    /// this is the road the real capture is handed out on: the drag layer,
+    /// the pick and the context menu. The panel keeps no per-entry decode of
+    /// its own: every re-render asks the store again, so a rewritten file (no
+    /// cache survived the rewrite — see `CaptureHistoryStore.rewrite`)
+    /// reaches the caller as a fresh decode of what is on disk.
     func image(for entry: PersistedCaptureEntry) -> CGImage? {
         store.image(for: entry)
+    }
+
+    /// The reduced read a cell draws (S8): a thumbnail AT THE WIDTH THE CELL
+    /// ACTUALLY PAINTS — `boxWidth` in points scaled by the screen's backing
+    /// factor to pixels, clamped to at least one pixel and never larger than
+    /// the capture itself (a small capture is drawn whole, not poured into a
+    /// bigger box) — decoded once and cached per entry and size by the store.
+    /// The main-screen scale is the render this panel draws into.
+    /// The full read stays on `image(for:)` for the drag layer, the pick and
+    /// the context menu, which hand out the real capture. A rewritten entry
+    /// meets no stale small pixels either: the store's rewrite evicts this
+    /// entry's thumbnails with the full image's, so the next read is a decode
+    /// of the file that is now on disk (the open-sheet rule).
+    func thumbnail(for entry: PersistedCaptureEntry, boxWidth: CGFloat) -> CGImage? {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        var maxPixelSize = max(1, Int((boxWidth * scale).rounded()))
+        let captureEdge = max(entry.pixelWidth, entry.pixelHeight)
+        if captureEdge > 0 {
+            maxPixelSize = min(maxPixelSize, captureEdge)
+        }
+        return store.thumbnail(for: entry, maxPixelSize: maxPixelSize)
     }
 
     /// The one box every cell reserves for its picture (B2/S1). Read from the
@@ -658,6 +826,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     }
 
     // MARK: The right-click context menu (S2)
+
+    /// True when the header's Clear is armed for its confirming click (S5).
+    /// One value for the whole gesture: any walk away — an arrow, a selection,
+    /// a pick, a re-read — puts it back.
+    @Published private(set) var armedForClear = false
 
     /// One entry ID armed for a two-click Delete, nil when nothing is armed.
     /// The first Delete arms — the cell then shows the confirm line and the
@@ -685,7 +858,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         var title: String {
             switch self {
             case .edit: return "Edit"
-            case .float: return "Float"
+            case .float: return "Pin to screen"
             case .copyImage: return "Copy Image"
             case .copyFilePath: return "Copy File Path"
             case .revealInFinder: return "Reveal in Finder"
@@ -811,6 +984,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// it as \"an action happened\", which is what closes the sheet (S1).
     @discardableResult
     private func performDelete(at index: Int, entry: PersistedCaptureEntry) -> Bool {
+        // S5: a click on a cell disarms the header's armed Clear — one
+        // confirmation at a time, on the thing the user is looking at. Both
+        // roads into a cell's Delete run this, so the menu's first Delete
+        // click cannot leave a Clear armed behind it.
+        armedForClear = false
         if armedForDelete == entry.id {
             armedForDelete = nil
             store.remove(entry)
@@ -820,6 +998,25 @@ final class CaptureHistoryPanelModel: ObservableObject {
         armedForDelete = entry.id
         Diag.log("history delete armed index=\(index)")
         return false
+    }
+
+    /// The cell's own delete control (S2): the × in the thumbnail's corner runs
+    /// the SAME two-click arming the context menu's Delete runs — one
+    /// `armedForDelete` for both roads, so the cell and the menu can never
+    /// disagree about what is armed. Unlike a menu action (round four S1: an
+    /// acted action closes the sheet like a pick), the sheet STAYS OPEN: the
+    /// × is the grid's own control, and closing the panel over a deletion the
+    /// user may want to repeat hides the result of their click. Returns whether
+    /// the entry was removed (true) or the click only armed it (false).
+    @discardableResult
+    func armOrConfirmCellDelete(at index: Int) -> Bool {
+        guard entries.indices.contains(index) else { return false }
+        // S5: a click on a cell disarms the header's armed Clear — one
+        // confirmation at a time, on the thing the user is looking at.
+        armedForClear = false
+        let removed = performDelete(at: index, entry: entries[index])
+        Diag.log("history cell delete index=\(index) removed=\(removed)")
+        return removed
     }
 
     /// The shipped Save a Copy… (S2): a save panel names the destination and
@@ -855,6 +1052,13 @@ struct CaptureHistoryPanelContent: View {
         [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 10)]
     }
 
+    /// S3/S10: the picker's binding IS the stored value — reading the model,
+    /// writing the preference. A local `@State` here would let the two
+    /// controls drift apart.
+    private var dateStyleBinding: Binding<HistoryDateStyle> {
+        Binding(get: { model.dateStyle }, set: { model.setDateStyle($0) })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -870,8 +1074,27 @@ struct CaptureHistoryPanelContent: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Clear") { model.clearHistory() }
+                // S3/S10: the ONE date-style value, edited here and in
+                // Settings. The switch writes the preference through the
+                // model, so the two controls read the same stored value.
+                Picker("Capture dates", selection: dateStyleBinding) {
+                    Image(systemName: "calendar")
+                        .accessibilityLabel("Grouped by day")
+                        .tag(HistoryDateStyle.groupedByDay)
+                    Image(systemName: "clock")
+                        .accessibilityLabel("Relative time")
+                        .tag(HistoryDateStyle.relative)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 78)
+                .help("Grouped by day, or relative time")
+                .disabled(model.isEmpty)
+                // S5: two steps, and the armed label says what would go.
+                Button(model.clearButtonTitle) { model.armOrConfirmClear() }
+                    .foregroundStyle(model.armedForClear ? Color.red : Color.accentColor)
                     .disabled(model.isEmpty)
+                    .help(model.armedForClear ? "Click again to delete every capture" : "Clear all captures")
             }
             .padding([.top, .horizontal], 16)
 
@@ -891,14 +1114,31 @@ struct CaptureHistoryPanelContent: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVGrid(columns: columns, spacing: 10) {
-                            ForEach(Array(model.entries.enumerated()), id: \.element.id) { index, entry in
-                                CaptureHistoryCell(
-                                    model: model,
-                                    index: index,
-                                    entry: entry,
-                                    isSelected: model.selectedEntry?.id == entry.id
-                                )
+                        // S3: one grid per section, laid out newest first. The
+                        // relative style draws a single untitled section, so
+                        // both styles keep one path — and the column width is
+                        // measured once, under them, because every section has
+                        // the same width.
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(model.sections()) { section in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    if let title = section.title {
+                                        Text(title)
+                                            .font(.caption)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    LazyVGrid(columns: columns, spacing: 10) {
+                                        ForEach(section.items) { item in
+                                            CaptureHistoryCell(
+                                                model: model,
+                                                index: item.index,
+                                                entry: item.entry,
+                                                isSelected: model.selectedEntry?.id == item.entry.id
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         // The re-read re-keys the GRID's own identity (editor
@@ -913,7 +1153,9 @@ struct CaptureHistoryPanelContent: View {
                         // SITS ON THE GRID CONTENT ITSELF, the placement the
                         // Settings history pane's Clear re-read already uses
                         // on its card, so every re-read rebuilds the cells
-                        // and the thumbnails re-read the store.
+                        // and the thumbnails re-read the store. Since S3 that
+                        // content is the section stack, and the identity sits
+                        // on it rather than on one section's grid.
                         .id(model.revision)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 16)
@@ -939,6 +1181,21 @@ struct CaptureHistoryPanelContent: View {
                     }
                 }
             }
+            // S1/S7: the sheet says what a click does and which keys work. The
+            // hints read the pick's real destination, so the footer can never
+            // describe a behaviour the panel does not have.
+            if !model.isEmpty {
+                HStack(spacing: 12) {
+                    Text(model.pickTarget.clickHint)
+                    Spacer(minLength: 8)
+                    Text(model.pickTarget.keysHint)
+                        .monospacedDigit()
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // The slab (B3/S1): frosted material with only the TOP corners
@@ -946,6 +1203,166 @@ struct CaptureHistoryPanelContent: View {
         // the sheet's material so it reads as a plate rising from the bottom
         // edge, not a floating card.
         .background(.regularMaterial, in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+    }
+}
+
+/// The two-step rule for the ONE control on each history surface that can empty
+/// the whole history with its files (S5 for the ⌥⇧I panel; the Settings pane had
+/// none and lost everything to a single click): the first tap arms, the second
+/// acts, and the armed label names how many captures would go. One value type,
+/// so the two surfaces cannot drift apart in wording or in steps.
+struct HistoryClearConfirmation: Equatable {
+    private(set) var isArmed = false
+
+    /// The button's title. The singular reads "1 capture": the plural of one is
+    /// not a plural.
+    static func title(armed: Bool, count: Int) -> String {
+        guard armed else { return "Clear" }
+        return "Clear \(count) \(count == 1 ? "capture" : "captures")"
+    }
+
+    /// One tap: true when this tap is the confirming one and the caller must
+    /// clear the history now, false when it only armed.
+    mutating func tap(count: Int) -> Bool {
+        guard isArmed else {
+            isArmed = true
+            return false
+        }
+        isArmed = false
+        return true
+    }
+
+    /// A walk away — another section opened, the history re-read, the pane
+    /// closed — drops the armed confirmation.
+    mutating func disarm() {
+        isArmed = false
+    }
+}
+
+/// The history's date labels and sections (S3), as one set of rules: what a
+/// section is called, what a cell's line says, and — because the header
+/// switch, the Settings row and every cell must agree — the single place a
+/// label is derived. Pure values, so the tests pin the same arithmetic the
+/// sheet draws.
+enum CaptureHistoryDateLabels {
+    /// S3's grouped style: "Today", "Yesterday", then a short date for
+    /// anything older. The short date is the user's own locale's order (the
+    /// design's "Sat 28 Nov" is one locale's rendering of it, not a format
+    /// the app should impose on every user).
+    static func sectionTitle(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if Self.isYesterday(date, now: now, calendar: calendar) { return "Yesterday" }
+        return date.formatted(
+            Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+                .weekday(.abbreviated)
+                .day()
+                .month(.abbreviated)
+        )
+    }
+
+    /// Whether `date` fell on the day before `now`. Computed from `now` rather
+    /// than `Calendar.isDateInYesterday`, which reads the REAL today — a label
+    /// derived from an injected reference date has to use that date.
+    static func isYesterday(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)) else {
+            return false
+        }
+        return calendar.isDate(date, inSameDayAs: yesterday)
+    }
+
+    /// S3: what one cell's line says. Grouped shows only the time — the
+    /// section header already says the day; relative says how long ago.
+    static func cellLabel(
+        for date: Date,
+        style: HistoryDateStyle,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        switch style {
+        case .groupedByDay:
+            return date.formatted(
+                Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            )
+        case .relative:
+            return relativeLabel(for: date, now: now, calendar: calendar)
+        }
+    }
+
+    /// S3's relative wording: minutes inside the hour, hours inside the day,
+    /// "Yesterday", then days. "Just now" covers the first minute, where
+    /// "0 min ago" would read as a fault.
+    static func relativeLabel(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+        if calendar.isDate(date, inSameDayAs: now) {
+            if minutes < 1 { return "Just now" }
+            if minutes < 60 { return "\(minutes) min ago" }
+            return "\(minutes / 60) h ago"
+        }
+        if Self.isYesterday(date, now: now, calendar: calendar) { return "Yesterday" }
+        let days = max(0, calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: date),
+            to: calendar.startOfDay(for: now)
+        ).day ?? 0)
+        return days == 1 ? "1 day ago" : "\(days) days ago"
+    }
+}
+
+/// One cell of one section: the entry and its index in the model's own list,
+/// because the pick, the menu and the selection all address entries by index.
+struct CaptureHistorySectionItem: Identifiable {
+    let index: Int
+    let entry: PersistedCaptureEntry
+    var id: UUID { entry.id }
+}
+
+/// One section of the grid (S3). The relative style draws a single section with
+/// no title — the same type with `title == nil`, so both styles render through
+/// one path instead of two grids.
+struct CaptureHistorySection: Identifiable {
+    let title: String?
+    let items: [CaptureHistorySectionItem]
+    var id: String { items.first.map(\.entry.id.uuidString) ?? title ?? "history-section" }
+}
+
+/// S3: the sections the grid draws, newest first — grouped by day with a header
+/// per day, or one untitled section when the labels are relative.
+enum CaptureHistoryGrouping {
+    static func sections(
+        for entries: [PersistedCaptureEntry],
+        style: HistoryDateStyle,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> [CaptureHistorySection] {
+        let items = entries.enumerated().map { CaptureHistorySectionItem(index: $0.offset, entry: $0.element) }
+        guard style == .groupedByDay else {
+            return items.isEmpty ? [] : [CaptureHistorySection(title: nil, items: items)]
+        }
+        var sections: [CaptureHistorySection] = []
+        var currentTitle: String?
+        var currentItems: [CaptureHistorySectionItem] = []
+        for item in items {
+            let title = CaptureHistoryDateLabels.sectionTitle(for: item.entry.date, now: now, calendar: calendar, locale: locale)
+            if title != currentTitle {
+                if let currentTitle, !currentItems.isEmpty {
+                    sections.append(CaptureHistorySection(title: currentTitle, items: currentItems))
+                }
+                currentTitle = title
+                currentItems = []
+            }
+            currentItems.append(item)
+        }
+        if let currentTitle, !currentItems.isEmpty {
+            sections.append(CaptureHistorySection(title: currentTitle, items: currentItems))
+        }
+        return sections
     }
 }
 
@@ -1012,6 +1429,37 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     /// Whether this press is still armed as the click that picks.
     private var isPickPending = false
 
+    // MARK: The cell's delete control (S2)
+
+    /// The small × on the thumbnail's top-right corner. It lives HERE, in the
+    /// drag layer, because this view is the one that owns the pointer: AppKit
+    /// hands a press to the deepest view under it, so a SwiftUI control in the
+    /// cell underneath would never see the click — the card's hover layer
+    /// solves its own corner controls the same way.
+    private let deleteButton = CaptureHistoryDeleteButton()
+    /// The cell's hover, reported to the SwiftUI content: the plate, the scale
+    /// and the metadata line all change on it, and this view is the one that
+    /// knows the pointer is there.
+    var onHoverChange: ((Bool) -> Void)?
+    /// The × was clicked: the cell's owner runs the same two-click arming the
+    /// context menu's Delete runs.
+    var onDelete: (() -> Void)?
+    /// Whether the entry is armed for the two-click delete. On, the × stays
+    /// visible and reads as the confirmation the metadata line names.
+    var isArmedForDelete = false {
+        didSet {
+            guard isArmedForDelete != oldValue else { return }
+            refreshDeleteButton()
+        }
+    }
+    private var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            onHoverChange?(isHovering)
+            refreshDeleteButton()
+        }
+    }
+
     /// The road the row's drag takes — a real dragging session in production,
     /// a witness in the tests (a live session begun in xctest claims the
     /// general pasteboard and stalls every later read of it: the measured
@@ -1031,11 +1479,59 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
             guard let self else { return nil }
             return self.beginDraggingSession(with: [item], event: event, source: self)
         }
+        addSubview(deleteButton)
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteControlClicked)
+        deleteButton.isHidden = true
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("CaptureHistoryDragView is created in code only")
+    }
+
+    /// The × keeps the thumbnail's top-right corner whatever the column width
+    /// the grid handed out; the cell's own 6 pt padding puts it inside the
+    /// picture.
+    override func layout() {
+        super.layout()
+        let side = CaptureHistoryDeleteButton.side
+        deleteButton.frame = NSRect(
+            x: bounds.maxX - side - 6,
+            y: bounds.maxY - side - 6,
+            width: side,
+            height: side
+        )
+    }
+
+    /// `activeAlways` and `inVisibleRect`: the pointer can arrive while the
+    /// panel is not key (it is a non-activating panel), and the area must
+    /// follow the frame the grid gives the cell.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+    }
+
+    @objc private func deleteControlClicked() {
+        onDelete?()
+    }
+
+    /// S2: the × appears on hover and STAYS once the entry is armed — the
+    /// second click has to be possible after the pointer drifted away.
+    private func refreshDeleteButton() {
+        deleteButton.isHidden = !(isHovering || isArmedForDelete)
+        deleteButton.isArmed = isArmedForDelete
     }
 
     /// Keeps the row's drag on the entry's current pixels (the re-read after
@@ -1095,23 +1591,148 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     }
 }
 
+/// The card's corner-control idiom, one size smaller (S2): a template symbol
+/// on a dark disc, so the × reads over any capture. The armed state takes the
+/// red the armed cell already wears, so the control and the cell say the same
+/// thing.
+final class CaptureHistoryDeleteButton: NSButton {
+    static let side: CGFloat = 18
+
+    private static let restColor = NSColor(srgbRed: 0.10, green: 0.11, blue: 0.13, alpha: 0.72)
+    private static let armedColor = NSColor(srgbRed: 0.86, green: 0.26, blue: 0.26, alpha: 0.95)
+
+    /// Whether the cell is armed for the two-click delete. On, the disc turns
+    /// red: the second click is the one that removes the capture.
+    var isArmed = false {
+        didSet { refreshDisc() }
+    }
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        imageScaling = .scaleProportionallyDown
+        wantsLayer = true
+        layer?.cornerRadius = Self.side / 2
+        contentTintColor = .white
+        image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Delete this capture")
+        toolTip = "Delete this capture"
+        setAccessibilityLabel("Delete this capture")
+        refreshDisc()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("CaptureHistoryDeleteButton is created in code only")
+    }
+
+    private func refreshDisc() {
+        layer?.backgroundColor = (isArmed ? Self.armedColor : Self.restColor).cgColor
+        toolTip = isArmed ? "Click again to delete" : "Delete this capture"
+    }
+}
+
+/// What a click on a cell does (S1, S7). Only the overlay knows whether the
+/// whiteboard is the pick's destination, so the panel asks instead of guessing
+/// — the footer then names the behaviour the pick actually has, and the Return
+/// key uses the same verb as the click.
+enum CaptureHistoryPickTarget: Equatable {
+    case clipboard
+    case board
+
+    /// S1: what the click does, in the sheet's own words.
+    var clickHint: String {
+        switch self {
+        case .clipboard: return "Click to copy · drag to share · right-click for more"
+        case .board: return "Click to paste on the board"
+        }
+    }
+
+    /// S7: the key line, with the same verb the click uses.
+    var keysHint: String {
+        switch self {
+        case .clipboard: return "←→↑↓ move · ↩ copy · esc close"
+        case .board: return "←→↑↓ move · ↩ paste · esc close"
+        }
+    }
+}
+
+/// One cell's visual state as a value (S2, S4), so what the cell draws and
+/// what a test asserts are one rule instead of two opinions.
+///
+/// The precedence is the design's: the armed delete reads over the selection,
+/// and the selection over the hover — a cell is never two states at once.
+/// (The plate's colours stay in the view; what is testable is which state a
+/// cell is in and what that state shows, not a literal colour value.)
+enum CaptureHistoryCellState: Equatable {
+    case idle
+    case hover
+    case selected
+    case armed
+
+    /// S4: what an armed cell's metadata line says instead of the date. The
+    /// capsule that used to cover the thumbnail is gone — the picture stays
+    /// whole, and the confirmation lives in the line under it.
+    static let confirmDeleteMessage = "Click Delete again to confirm"
+
+    static func resolve(isSelected: Bool, isHovering: Bool, isArmed: Bool) -> CaptureHistoryCellState {
+        if isArmed { return .armed }
+        if isSelected { return .selected }
+        if isHovering { return .hover }
+        return .idle
+    }
+
+    /// S3: the pixel size shows on hover and stays on the selected cell; the
+    /// resting cell keeps the quiet line S9 leaves alone. An armed cell
+    /// replaces the whole line with the confirmation, so it shows none.
+    var showsPixelSize: Bool {
+        switch self {
+        case .hover, .selected: return true
+        case .idle, .armed: return false
+        }
+    }
+
+    /// S4: the confirmation that replaces the metadata line.
+    var confirmDeleteText: String? {
+        self == .armed ? Self.confirmDeleteMessage : nil
+    }
+
+    /// S2's 1.02 hover scale, kept as a motion gesture: Reduce Motion draws
+    /// the cell flat instead of animating a hover.
+    func thumbnailScale(reduceMotion: Bool) -> CGFloat {
+        self == .hover && !reduceMotion ? 1.02 : 1
+    }
+}
+
 /// The row's drag layer: the AppKit drag view laid over a cell whose entry
 /// has readable pixels, so the drag payload and the click live above the
 /// SwiftUI content that draws the row. Invisible — the row draws itself;
-/// this view only answers the pointer.
+/// this view only answers the pointer, plus the one control that has to own a
+/// press of its own: the delete × (S2).
 struct CaptureHistoryDragLayer: NSViewRepresentable {
     typealias NSViewType = CaptureHistoryDragView
 
     let image: CGImage
+    let isArmedForDelete: Bool
+    let onHoverChange: (Bool) -> Void
+    let onDelete: () -> Void
     let onPick: () -> Void
 
     func makeNSView(context: Context) -> CaptureHistoryDragView {
-        CaptureHistoryDragView(image: image, onPick: onPick)
+        let view = CaptureHistoryDragView(image: image, onPick: onPick)
+        view.isArmedForDelete = isArmedForDelete
+        view.onHoverChange = onHoverChange
+        view.onDelete = onDelete
+        return view
     }
 
     func updateNSView(_ view: CaptureHistoryDragView, context: Context) {
         view.setImage(image)
         view.onPick = onPick
+        view.onHoverChange = onHoverChange
+        view.onDelete = onDelete
+        view.isArmedForDelete = isArmedForDelete
     }
 }
 
@@ -1134,6 +1755,25 @@ struct CaptureHistoryCell: View {
     /// grid's column arithmetic cannot disagree about the width.
     private var box: CGSize { model.thumbnailBox }
 
+    /// The pointer, reported by the drag layer — the view that actually owns
+    /// the press (see `CaptureHistoryDragView`). A cell without readable pixels
+    /// has no drag layer, so it keeps the resting chrome; its context menu
+    /// still offers Delete.
+    @State private var isHovering = false
+
+    /// SwiftUI's own Reduce Motion read (S2): the hover SCALE is motion, the
+    /// rest of the hover is not.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The one state the cell draws (S2, S4).
+    private var state: CaptureHistoryCellState {
+        CaptureHistoryCellState.resolve(
+            isSelected: isSelected,
+            isHovering: isHovering,
+            isArmed: model.isArmedForDelete(entry)
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             // B2/S1: the box is reserved before the picture is known — that is
@@ -1141,10 +1781,16 @@ struct CaptureHistoryCell: View {
             // panorama keep the row one height and the grid never reflows
             // around whichever shape arrived last. The quiet plate under the
             // letterboxed picture makes its bands read as the frame they are.
+            // S8: the picture reads the store's REDUCED decode — one decode at
+            // the width this cell paints, cached per entry and size — while
+            // the full read below it (the drag layer, the pick, the context
+            // menu) stays on `model.image(for:)`, the road that hands out the
+            // real capture. The letterbox rect keys on the thumbnail's own
+            // pixels, which ImageIO produced with the capture's ratio.
             ZStack {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(Color.primary.opacity(0.06))
-                if let image = model.image(for: entry) {
+                if let image = model.thumbnail(for: entry, boxWidth: box.width) {
                     let rect = CaptureHistoryThumbnail.imageRect(
                         forImageSize: CGSize(width: image.width, height: image.height),
                         inBox: box
@@ -1160,19 +1806,20 @@ struct CaptureHistoryCell: View {
             }
             .frame(width: box.width, height: box.height)
             .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(metadata)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            // S2: the picture expands to 1.02 under the pointer, and stays
+            // flat when the user asked for less motion.
+            .scaleEffect(state.thumbnailScale(reduceMotion: reduceMotion))
+            .animation(.easeOut(duration: 0.12), value: state)
+            metadataLine
         }
         .padding(6)
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+                .fill(plate)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2)
+                .strokeBorder(plateBorder, lineWidth: 2)
         )
         // T13/R18: the drag-off lives above the row when its entry has
         // readable pixels — the card's own PNG payload (the shared
@@ -1182,7 +1829,19 @@ struct CaptureHistoryCell: View {
         // gesture keeps only the rows without pixels (an unreadable entry
         // still picks, it just has nothing to drag), where it remains the
         // only click road.
-        .overlay { if let image = model.image(for: entry) { CaptureHistoryDragLayer(image: image, onPick: { model.pick(at: index) }) } }
+        .overlay {
+            if let image = model.image(for: entry) {
+                CaptureHistoryDragLayer(
+                    image: image,
+                    isArmedForDelete: model.isArmedForDelete(entry),
+                    onHoverChange: { isHovering = $0 },
+                    // S2: the × runs the SAME two-click arming the menu's
+                    // Delete runs, and the sheet stays open over it.
+                    onDelete: { model.armOrConfirmCellDelete(at: index) },
+                    onPick: { model.pick(at: index) }
+                )
+            }
+        }
         .onTapGesture { if model.image(for: entry) == nil { model.pick(at: index) } }
         // The right-click menu (S2): built from the model's item list — the
         // ONE shape the tests pin. It works on the clicked cell's own entry,
@@ -1195,25 +1854,62 @@ struct CaptureHistoryCell: View {
                 .disabled(!item.isEnabled)
             }
         }
-        // The armed Delete says so, or the second click would look identical
-        // to the first with nothing on screen explaining it.
-        .overlay(alignment: .top) {
-            if model.isArmedForDelete(entry) {
-                Text("Click Delete again to confirm")
-                    .font(.caption2)
+    }
+
+    /// S4: the armed cell replaces its whole metadata line with the
+    /// confirmation — the capsule that used to cover the picture is gone, and
+    /// the image stays whole.
+    private var metadataLine: some View {
+        HStack(spacing: 6) {
+            if let confirmation = state.confirmDeleteText {
+                Text(confirmation)
                     .foregroundStyle(.red)
-                    .padding(.vertical, 2)
-                    .padding(.horizontal, 6)
-                    .background(Color.red.opacity(0.12), in: Capsule())
-                    .offset(y: -4)
-                    .transition(.opacity)
+                    .lineLimit(1)
+            } else {
+                Text(dateLabel)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if state.showsPixelSize {
+                    Spacer(minLength: 4)
+                    Text(pixelSize)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
+        }
+        .font(.caption2)
+        .frame(width: box.width, alignment: .leading)
+    }
+
+    /// The cell's date read (S3): the time under a section header, or how long
+    /// ago under the relative style.
+    private var dateLabel: String {
+        CaptureHistoryDateLabels.cellLabel(for: entry.date, style: model.dateStyle)
+    }
+
+    /// The capture's pixel size, shown only on hover or on the selected cell.
+    private var pixelSize: String {
+        "\(entry.pixelWidth)×\(entry.pixelHeight)"
+    }
+
+    /// The plate under the cell (S2, S4): a soft wash on hover, the accent on
+    /// the selection, red on an armed delete.
+    private var plate: Color {
+        switch state {
+        case .armed: return Color.red.opacity(0.14)
+        case .selected: return Color.accentColor.opacity(0.18)
+        case .hover: return Color.primary.opacity(0.06)
+        case .idle: return .clear
         }
     }
 
-    /// The one metadata line: when the capture was taken and its pixel size.
-    private var metadata: String {
-        let size = "\(entry.pixelWidth)×\(entry.pixelHeight)"
-        return entry.date.formatted(date: .abbreviated, time: .shortened) + " · " + size
+    /// S4: the armed cell's 2 pt border, in the same red the plate wears.
+    private var plateBorder: Color {
+        switch state {
+        case .armed: return .red
+        case .selected: return .accentColor
+        case .hover, .idle: return .clear
+        }
     }
 }

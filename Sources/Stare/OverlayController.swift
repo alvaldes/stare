@@ -343,6 +343,17 @@ final class OverlayController {
         thumbnailSize: { [weak self] in
             self?.preferences?.history.thumbnailSize ?? HistoryPreference.defaultThumbnailSize
         },
+        // S1/S7: what the sheet's footer says a click does — the same decision
+        // the pick runs, so the hint cannot drift from the delivery.
+        pickTarget: { [weak self] in self?.historyPickTarget ?? .clipboard },
+        // S3/S10: the ONE date-style value. Read on every open and re-read,
+        // written back into the preferences, and followed while the sheet
+        // stands open so the Settings row and the header switch never drift.
+        dateStyle: { [weak self] in self?.preferences?.history.dateStyle ?? .standard },
+        setDateStyle: { [weak self] style in self?.preferences?.history.dateStyle = style },
+        dateStyleChanges: { [weak self] in
+            self?.preferences?.$history.map(\.dateStyle).removeDuplicates().eraseToAnyPublisher()
+        },
         onPick: { [weak self] image in self?.deliverHistoryPick(image) },
         // The context menu's Edit (S2) goes through the ONE editor handoff
         // the capture card and the session history share — a history re-open
@@ -916,6 +927,17 @@ final class OverlayController {
         }
     }
 
+    /// What a history pick would do right now (S1, S7): the SAME decision
+    /// `deliverHistoryPick` runs, exposed so the sheet's footer names it instead
+    /// of describing behaviour the panel does not have.
+    var historyPickTarget: CaptureHistoryPickTarget {
+        let boardView = isBoardActive ? boardCanvasUnderPointer()?.boardView : nil
+        switch HistoryPickDestination.destination(isBoardActive: isBoardActive, hasBoardView: boardView != nil) {
+        case .whiteboardPage: return .board
+        case .clipboard: return .clipboard
+        }
+    }
+
     /// The editor's capture tail (L7): a composed variant the user copies or
     /// saves is a new capture like any other, so it lands in both histories the
     /// way `deliver` puts one there — the on-disk store and the session list.
@@ -1008,7 +1030,7 @@ final class OverlayController {
             canvas.view.showsOnlyPointer = true
             canvas.panel.ignoresMouseEvents = true
             canvas.panel.orderFrontRegardless()
-            canvas.panel.level = .screenSaver
+            canvas.panel.level = OverlayWindow.drawingLevel
         }
         canvasUnderPointer()?.view.followPointerFromScreen()
         // Pointer mode is for working in other apps: leave the system cursor

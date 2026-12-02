@@ -308,12 +308,16 @@ final class CaptureHistoryPanelTests: XCTestCase {
 
     // MARK: Clear
 
-    func testThePanelClearButtonEmptiesTheModelAndTheStore() {
+    func testThePanelClearButtonEmptiesTheModelAndTheStoreOnTheConfirmingClick() {
         let store = makeStore(entries: 2)
         let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
         model.refresh()
 
-        model.clearHistory()
+        // S5: Clear takes two clicks — the first only arms.
+        model.armOrConfirmClear()
+        XCTAssertEqual(store.entries.count, 2, "one click cannot empty the history")
+
+        model.armOrConfirmClear()
 
         XCTAssertTrue(model.isEmpty)
         XCTAssertTrue(store.entries.isEmpty)
@@ -974,7 +978,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
 
         XCTAssertEqual(items.map(\.title), [
             "Edit",
-            "Float",
+            "Pin to screen",
             "Copy Image",
             "Copy File Path",
             "Reveal in Finder",
@@ -998,7 +1002,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
         let expected = try XCTUnwrap(store.image(for: entries[0]))
 
         let item = try XCTUnwrap(model.menuItems(for: 0).first { $0.action == .float })
-        XCTAssertEqual(item.title, "Float")
+        XCTAssertEqual(item.title, "Pin to screen")
         XCTAssertEqual(item.isEnabled, true, "a healthy entry offers the float")
 
         model.perform(.float, at: 0)

@@ -28,6 +28,13 @@ struct HistoryPane: View {
     /// announcement below, from the store every history surface reads.
     @State private var historyRevision = 0
 
+    /// S5's two steps, applied to the Settings pane (the owner: "si pasa a 2
+    /// pasos"): this button used to empty the history — every stored capture,
+    /// files included — with one click, which is the same irreversible delete
+    /// the panel's Clear was taught to confirm. One value type for both
+    /// surfaces, so their wording and their steps cannot drift apart.
+    @State private var clearConfirmation = HistoryClearConfirmation()
+
     init(
         store: CaptureHistoryStore = .shared,
         history: CaptureHistory = .shared,
@@ -134,9 +141,28 @@ struct HistoryPane: View {
             SettingRow(
                 title: "Clear the history",
                 detail: "Removes every remembered capture, from this session and every earlier one. The captures already on the clipboard or in their folder are untouched.",
-                content: Button("Clear") { clear() }
+                content: Button(
+                    HistoryClearConfirmation.title(
+                        armed: clearConfirmation.isArmed,
+                        count: store.entries.count
+                    )
+                ) {
+                    if clearConfirmation.tap(count: store.entries.count) {
+                        clear()
+                    }
+                }
+                .foregroundStyle(clearConfirmation.isArmed ? Color.red : Color.accentColor)
+                .disabled(store.entries.isEmpty)
+                .help(
+                    clearConfirmation.isArmed
+                        ? "Click again to delete every capture"
+                        : "Clear the whole history"
+                )
             )
         }
+        // A walk away drops the armed confirmation: switching sections or
+        // closing the window must not leave a primed destructive click behind.
+        .onDisappear { clearConfirmation.disarm() }
     }
 
     // MARK: Actions
@@ -161,8 +187,10 @@ struct HistoryPane: View {
     }
 
     /// Forgets every stored capture; the store keeps accepting records
-    /// afterwards.
+    /// afterwards. The armed confirmation is spent here, so the next click
+    /// starts over.
     func clear() {
+        clearConfirmation.disarm()
         store.clear()
         historyRevision &+= 1
     }
@@ -187,6 +215,20 @@ struct HistoryPreviewsCard: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 46, alignment: .trailing)
                 }
+            )
+            // S10: the panel's header switch writes this same value, and this
+            // row writes the one the panel reads. Two controls, one stored
+            // value, no local state on either side.
+            SettingRow(
+                title: "Capture dates",
+                detail: "How the history labels each capture. The switch in the panel header changes this too.",
+                content: Picker("Capture dates", selection: $model.history.dateStyle) {
+                    Text("Grouped by day").tag(HistoryDateStyle.groupedByDay)
+                    Text("Relative time").tag(HistoryDateStyle.relative)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 150)
             )
         }
     }
