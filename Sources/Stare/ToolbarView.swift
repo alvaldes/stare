@@ -87,6 +87,15 @@ struct ToolbarAction: Identifiable {
     /// visible label ("Save As…"). Empty keeps a plain button with no menu
     /// arm.
     var menuItems: [MenuItem] = []
+    /// E11/S5: the ONE cell a popover the surface presents is allowed to
+    /// anchor to, reported to the surface's own hook. Surface-neutral: today
+    /// only the capture editor's chrome sets it — on its Background action,
+    /// whose panel pops over the chrome with its arrow pointing at the
+    /// button instead of at the whole bar — and the bar itself stays
+    /// neutral, reporting that cell's frame when the surface asks for it,
+    /// the way the `⁞` reports its own frame (`onOverflowFrame`). Off
+    /// (the default) every other action stays exactly what it drew.
+    var anchorsPop: Bool = false
 
     struct MenuItem: Identifiable {
         let title: String
@@ -102,7 +111,8 @@ struct ToolbarAction: Identifiable {
         isSelected: Bool = false,
         handler: @escaping () -> Void,
         label: String? = nil,
-        menuItems: [MenuItem] = []
+        menuItems: [MenuItem] = [],
+        anchorsPop: Bool = false
     ) {
         self.symbolName = symbolName
         self.help = help
@@ -112,6 +122,7 @@ struct ToolbarAction: Identifiable {
         self.handler = handler
         self.label = label
         self.menuItems = menuItems
+        self.anchorsPop = anchorsPop
     }
 
     /// Whether the bar draws the AppKit-backed labelled split control
@@ -533,6 +544,12 @@ struct ToolbarView: View {
     /// `.global`), so the panel can centre on the button that opened it. The
     /// controller flips it into screen coordinates.
     var onOverflowFrame: ((CGRect) -> Void)? = nil
+    /// E11/S5: where the one `anchorsPop` cell sits, in the same
+    /// window's own top-left space, so the capture editor's chrome can
+    /// anchor the background panel's pop to the Background button the way
+    /// the extras panel centres on the `⁞`. Nil keeps the hook inert — every
+    /// surface other than the editor's chrome, unchanged (S6).
+    var onBackgroundFrame: ((CGRect) -> Void)? = nil
     /// The organiser's measured item sizes, for the drop targets' midpoints.
     @State private var itemSizes: [ToolbarLayoutItem: CGSize] = [:]
 
@@ -754,6 +771,8 @@ struct ToolbarView: View {
                             isMarked: action.isSelected,
                             action: action.handler
                         )
+                        .modifier(CellFrameReporter(
+                            active: action.anchorsPop, onFrame: onBackgroundFrame))
                     }
                 }
             }
@@ -1751,5 +1770,29 @@ final class ShapeStyleToolButtonView: NSView {
     /// land here — the menu on the button itself.
     private final class LabelHost: NSHostingView<ShapeStyleToolButtonLabel> {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// E11/S5: the frame reporter the one `anchorsPop` cell carries
+/// (the same mechanic the `⁞` runs through `onOverflowFrame`): the cell's
+/// frame, in the window's own top-left space (SwiftUI's `.global`), handed
+/// to the surface that asked. Inert by default — a cell that anchors
+/// nothing reports nothing, so every other bar surface is unchanged (S6).
+private struct CellFrameReporter: ViewModifier {
+    let active: Bool
+    let onFrame: ((CGRect) -> Void)?
+
+    func body(content: Content) -> some View {
+        if active, let onFrame {
+            content.background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { onFrame(geo.frame(in: .global)) }
+                        .onChange(of: geo.frame(in: .global)) { _, frame in onFrame(frame) }
+                }
+            )
+        } else {
+            content
+        }
     }
 }

@@ -265,6 +265,10 @@ final class CaptureEditorWindow: NSWindow {
         content.onEditedChange = { [weak self] edited in self?.reflectDocumentEdit(edited) }
         reflectDocumentEdit(content.hasUnsavedEdits)
         setContentSize(content.preferredSize)
+        // E11/S5: the window carries the content's floor — the bar's fitting
+        // width, the bar's fitting height + 200 pt of canvas — so no resize
+        // can squeeze the bar or drop the canvas under 200 pt.
+        contentMinSize = content.minimumContentSize
     }
 
     /// The content this window was built around — the seam the key route
@@ -594,6 +598,16 @@ final class CaptureEditorContent: NSView {
     /// never reads a half-set state.
     private var backgroundPopCancellable: AnyCancellable?
 
+    /// E11/S5: the Background button's OWN cell, in the chrome's own
+    /// coordinates — what the pop anchors to instead of the whole bar. The
+    /// toolbar reports it from its own layout (`ToolbarView`'s
+    /// `onBackgroundFrame` hook, the same mechanic the `⁞` reports its
+    /// frame with); nil until the chrome's first render answers, and the
+    /// presentation then falls back to the chrome the old binding hung
+    /// from, so a windowless fixture can never present from a rect nobody
+    /// measured.
+    private var backgroundAnchorRect: CGRect?
+
     // MARK: - The unsaved-changes tracking (T3/S1)
 
     /// The ONE unsaved-changes answer (T3/S1): the canvas's document
@@ -755,7 +769,33 @@ final class CaptureEditorContent: NSView {
         popover.animates = EditorAccessibility.backgroundPanelAnimates(with: reduceMotion)
         popover.delegate = self
         backgroundPopover = popover
-        popover.show(relativeTo: chrome.bounds, of: chrome, preferredEdge: .minY)
+        // E11/S5: from the Background button's own cell — the arrow points
+        // at the button. The .minY edge keeps its meaning of old: the bar
+        // is the one row at the top (S4), so the pop still presents under
+        // the row with its arrow up; should the row not fit below (a bar
+        // pinned to the very top of the screen), AppKit flips that one edge
+        // itself.
+        popover.show(
+            relativeTo: backgroundAnchorRect ?? chrome.bounds,
+            of: chrome,
+            preferredEdge: .minY)
+    }
+
+    /// E11/S5: the toolbar's frame report for the background cell. The
+    /// hook answers in the window's own top-left space (SwiftUI's
+    /// `.global`, measured here against the whole frame — the titled
+    /// window's title bar sits inside that offset), flipped against the
+    /// frame's height into the bottom-left base AppKit converts from, then
+    /// into the chrome's own coordinates, the space `show(relativeTo:)`
+    /// anchors in.
+    private func noteBackgroundAnchor(_ frame: CGRect) {
+        guard let window, window.frame.height > 0 else { return }
+        let windowBase = CGRect(
+            x: frame.minX,
+            y: window.frame.height - frame.maxY,
+            width: frame.width,
+            height: frame.height)
+        backgroundAnchorRect = chrome.convert(windowBase, from: nil)
     }
     /// The edge the chrome docks at inside this window (S4): ALWAYS the top.
     /// The orientation snapshot is withdrawn and the editor reads nothing
@@ -774,6 +814,17 @@ final class CaptureEditorContent: NSView {
         let chromeSize = chrome.fittingSize
         let canvasHeight = min(max(height, 260), 760)
         return CGSize(width: max(width, chromeSize.width), height: canvasHeight + chromeSize.height)
+    }
+
+    /// E11/S5: the floor the editor window holds itself to, read from the
+    /// bar's own fitting size: its width, and its height plus 200 pt of
+    /// canvas. The window can never get narrower than the bar it draws,
+    /// nor hold a canvas shorter than the 200 pt S5 names. The window
+    /// answers it through `contentMinSize`; resizing below it stops at the
+    /// floor, and `layout()` keeps serving the one row it always drew.
+    var minimumContentSize: CGSize {
+        let bar = chrome.fittingSize
+        return CGSize(width: bar.width, height: bar.height + 200)
     }
 
     init(
@@ -870,7 +921,9 @@ final class CaptureEditorContent: NSView {
                 guard let self else { return }
                 _ = self.saveInPlace()
             },
-            onClose: { [weak self] in self?.window?.close() }
+            onClose: { [weak self] in self?.window?.close() },
+            // E11/S5: the bar's one cell report lands on the presenter.
+            onBackgroundFrame: { [weak self] frame in self?.noteBackgroundAnchor(frame) }
         )
     }
 
@@ -1210,6 +1263,10 @@ struct EditorChrome: View {
     /// the real route.
     var onSaveInPlace: () -> Void = {}
     let onClose: () -> Void
+    /// E11/S5: the background cell's frame hook the bar asks the surface
+    /// for. The editor wires the presenter; a render check (nil) leaves the
+    /// hook inert and its chrome unchanged.
+    var onBackgroundFrame: ((CGRect) -> Void)? = nil
 
     /// Whether the background control's panel is open (T2/S2, R23). The
     /// truth lives on `EditorState` (`state.showsBackgroundPanel`), so the
@@ -1246,7 +1303,11 @@ struct EditorChrome: View {
                     accessibilityLabel: EditorAccessibility.backgroundLabel,
                     accessibilityHint: EditorAccessibility.backgroundHint,
                     isSelected: state.showsBackgroundPanel,
-                    handler: { state.showsBackgroundPanel = true }
+                    handler: { state.showsBackgroundPanel = true },
+                    // E11/S5: the ONE cell the panel's pop anchors to — the
+                    // arrow points at the Background button, never at the
+                    // whole bar.
+                    anchorsPop: true
                 ),
                 // Copy is a plain glyph action. The pin action (E8/S8) rides
                 // right after it, on the ONE route the File menu's item runs
@@ -1288,7 +1349,8 @@ struct EditorChrome: View {
             // (Rectangle/Ellipse fill, Arrow head) — the ONE surface that does;
             // the drawing overlay's and the whiteboard's bars keep the shipped
             // chevron-free cells by the default.
-            shapeStyleMenus: true
+            shapeStyleMenus: true,
+            onBackgroundFrame: onBackgroundFrame
         )
     }
 

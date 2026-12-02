@@ -202,10 +202,12 @@ final class EditorReduceMotionTests: XCTestCase {
             "the presented pop rides the live pace, not a hardwired one")
     }
 
-    /// The presented pop anchors where the chrome's `.popover` binding used
-    /// to hang — the chrome's own bounds — and carries the panel's own
-    /// height from the first point, read from the panel's own fitting size.
-    func testThePresentedPopAnchorsAtTheChromeAndCarriesThePanelsOwnHeight() throws {
+    /// The presented pop anchors to the Background button's OWN cell (E11/S5)
+    /// — a cell the toolbar measures from its own layout — never the
+    /// whole chrome the binding used to hang from. The measured rect is the
+    /// one the live popover presents from, strictly inside the chrome, and
+    /// the panel keeps its own height from the first point (the S3 half).
+    func testThePresentedPopAnchorsAtTheBackgroundCellAndCarriesThePanelsOwnHeight() throws {
         let (window, content) = try liveEditor()
         defer { window.orderOut(nil) }
         content.fixedReduceMotion = .fixed(true)
@@ -213,15 +215,128 @@ final class EditorReduceMotionTests: XCTestCase {
         let popover = try XCTUnwrap(content.backgroundPopover)
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         XCTAssertTrue(popover.isShown)
+        let chromeBounds = content.chrome.bounds
+        XCTAssertFalse(chromeBounds.isEmpty, "the chrome is laid out on screen")
+        XCTAssertGreaterThan(
+            chromeBounds.width, chromeBounds.height * 4,
+            "the anchor test reads a one-row bar, not some other shape")
+        let anchor = popover.positioningRect
+        XCTAssertNotEqual(
+            anchor, chromeBounds,
+            "the pop anchors to the Background button's own cell — never the whole bar again")
+        XCTAssertTrue(
+            chromeBounds.minX < anchor.minX && anchor.maxX < chromeBounds.maxX
+                && chromeBounds.minY < anchor.minY && anchor.maxY < chromeBounds.maxY,
+            "the anchor is a cell strictly inside the chrome row: \(anchor)")
+        XCTAssertLessThan(anchor.width, 40, "the anchor is one button cell, not a stretch of the bar")
+        XCTAssertLessThan(anchor.height, 40, "the anchor is one button cell, not a stretch of the bar")
+        // The reported cell is vertically centred in the one row (S4): a
+        // .minY edge there is the anchor the user's eye is on — the button
+        // itself — and a lost flip can never fake the double span the
+        // conversion runs through.
         XCTAssertEqual(
-            popover.positioningRect, content.chrome.bounds,
-            "the pop anchors over the chrome — the pill the chrome's binding used to host from")
+            anchor.midY, chromeBounds.midY, accuracy: 2,
+            "the cell rides the row it belongs to — the bar's one row")
         let panel = EditorBackgroundControl(state: content.state, capture: content.canvas.image)
         let controller = NSHostingController(rootView: panel)
         controller.sizingOptions = [.intrinsicContentSize]
         XCTAssertEqual(
             popover.contentSize.height, controller.view.fittingSize.height, accuracy: 1,
             "the pop's height is the panel's own folded height, ready at once")
+    }
+
+    /// The anchor is ONE measured cell that tracks its button (E11/S5): a
+    /// resize crowds the bar (its fitting width is more than the window
+    /// then gives it), the row re-lays and the cell moves — and a fresh
+    /// presentation must read the live cell, never the pre-resize origin.
+    func testTheAnchorFollowsTheBackgroundCellAcrossAResize() throws {
+        let (window, content) = try liveEditor()
+        defer { window.orderOut(nil) }
+        content.fixedReduceMotion = .fixed(true)
+        content.state.showsBackgroundPanel = true
+        let popover = try XCTUnwrap(content.backgroundPopover)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(popover.isShown)
+        let chromeBounds = content.chrome.bounds
+        let first = popover.positioningRect
+        XCTAssertEqual(first.width, 26, accuracy: 1, "the anchor is one cell wide")
+        XCTAssertEqual(first.height, 26, accuracy: 1, "the anchor is one cell tall")
+
+        // Crowd the bar: the window hands the row less than its fitting
+        // width, so the row re-lays and the cell moves with it.
+        let tall = window.contentView?.bounds.height ?? 0
+        window.setContentSize(CGSize(width: 900, height: tall))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertGreaterThan(
+            content.chrome.fittingSize.width, 900,
+            "the bar really wanted more room than the crowded window gave it")
+        XCTAssertEqual(content.chrome.bounds.width, 900, "the resize reached the row")
+        XCTAssertEqual(
+            content.chrome.bounds.midY, chromeBounds.midY, accuracy: 2,
+            "the squeeze moved the width, not the row")
+
+        // Re-present: the pop anchors from the LIVE cell again.
+        content.state.showsBackgroundPanel = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        content.state.showsBackgroundPanel = true
+        for _ in 0..<20 where !(content.backgroundPopover?.isShown ?? false) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        let reappeared = try XCTUnwrap(
+            content.backgroundPopover, "the re-presentation after the resize must show")
+        XCTAssertTrue(reappeared.isShown)
+        let second = reappeared.positioningRect
+        XCTAssertNotEqual(
+            second, first,
+            "the resize moved the cell, and the new presentation moved with it")
+        XCTAssertEqual(second.width, 26, accuracy: 1, "still one cell wide")
+        XCTAssertEqual(second.height, 26, accuracy: 1, "still one cell tall")
+        XCTAssertEqual(
+            second.midY, content.chrome.bounds.midY, accuracy: 2,
+            "the cell still rides the row")
+        XCTAssertLessThan(
+            second.minX, first.minX,
+            "the anchor followed the live cell left, never the pre-resize origin")
+    }
+
+    /// The anchor holds WITHOUT a title bar: the same content in a
+    /// borderless window — where the frame's height IS the content's —
+    /// presents from the same cell in the same chrome-local place, so the
+    /// conversion the titled window's anchor rides is not hiding behind a
+    /// title bar offset.
+    func testTheAnchorHoldsWithoutATitleBar() throws {
+        let content = CaptureEditorContent(
+            image: Self.solidImage(width: 200, height: 140)!,
+            capture: .standard,
+            redactionStyle: .blur)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: content.preferredSize),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = content
+        window.confineToPrimaryScreen()
+        window.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(
+            window.styleMask.contains(.borderless),
+            "the fixture is the no-title-bar window the premise rests on")
+        XCTAssertEqual(
+            window.frame.height, window.contentLayoutRect.height, accuracy: 0.5,
+            "borderless: the frame and the layout rect agree — no title strip")
+        content.fixedReduceMotion = .fixed(true)
+        content.state.showsBackgroundPanel = true
+        let popover = try XCTUnwrap(content.backgroundPopover)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(popover.isShown)
+        let anchor = popover.positioningRect
+        let chromeBounds = try XCTUnwrap(content.chrome).bounds
+        XCTAssertEqual(anchor.width, 26, accuracy: 1, "one cell wide, with no title bar in the way")
+        XCTAssertEqual(anchor.height, 26, accuracy: 1, "one cell tall, with no title bar in the way")
+        XCTAssertTrue(
+            chromeBounds.minX < anchor.minX && anchor.maxX < chromeBounds.maxX,
+            "the anchor is a cell inside the chrome row, not its edge: \(anchor)")
+        XCTAssertEqual(
+            anchor.midY, chromeBounds.midY, accuracy: 2,
+            "the cell rides the row's middle with no title to shift it")
     }
 
     /// The bug the late field write had: with the animated close still in
