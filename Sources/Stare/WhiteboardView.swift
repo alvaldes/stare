@@ -132,8 +132,11 @@ class WhiteboardView: OverlayView {
         let transform: BoardTransform
         let scale: CGFloat
         let size: CGSize
-        let imageID: UUID?
-        let imageRect: CGRect?
+        // Identity and rect, never the pixels: the cache is compared per
+        // paint, and CGImage equality is not per-frame work. One entry per
+        // layer, in paste order — a paste, a move or a delete changes the key.
+        let imageIDs: [UUID]
+        let imageRects: [CGRect]
     }
 
     /// Cache of the beneath image: dragging a blur mark repaints per frame,
@@ -171,10 +174,8 @@ class WhiteboardView: OverlayView {
             transform: page.transform,
             scale: scale,
             size: bounds.size,
-            // Identity and rect, never the pixels: the cache is compared per
-            // paint, and CGImage equality is not per-frame work.
-            imageID: page.image?.id,
-            imageRect: page.image?.rect
+            imageIDs: page.images.map(\.id),
+            imageRects: page.images.map(\.rect)
         )
         if let cached = beneathCache, cached.key == key { return cached.image }
         guard let base = page.background.captureBase(
@@ -182,9 +183,10 @@ class WhiteboardView: OverlayView {
             height: Int(bounds.height * scale),
             isDark: isDark
         ) else { return nil }
-        // The image layer is part of the content beneath every mark: into the
-        // base, before the marks composite, exactly as the capture does it.
-        let based = page.image?.composited(over: base, transform: page.transform, scale: scale) ?? base
+        // The image layers are part of the content beneath every mark: composited
+        // into the base in paste order, before the marks composite, exactly as the
+        // capture does it.
+        let based = BoardImage.composited(page.images, over: base, transform: page.transform, scale: scale) ?? base
         guard let image = MarkCompositor.composite(
             marks: beneath,
             over: based,
@@ -230,31 +232,33 @@ class WhiteboardView: OverlayView {
         drawPageImage(in: context)
     }
 
-    /// The page's image layer in view space, through the page transform like
-    /// the marks. The rect is drawn in the view's flipped space — and that is
+    /// The page's image layers in view space, in paste order through the page
+    /// transform like the marks: the earliest pasted beneath, the newest on
+    /// top. Each rect is drawn in the view's flipped space — and that is
     /// exactly why the pixels have to be unflipped first: the image comes
     /// top-down, so a plain `draw` lands it mirrored inside a correctly placed
     /// frame. The capture card and the editor's canvas undo the same flip.
-    /// The dashed outline is the layer's selection chrome: view-only, never
-    /// captured (the capture composites the layer through
+    /// The dashed outline is the SELECTED layer's selection chrome: view-only,
+    /// never captured (the capture composites the layers through
     /// `BoardImage.composited`, not through this paint).
     private func drawPageImage(in context: CGContext) {
-        guard let layer = board.currentPage.image else { return }
-        let rect = layer.viewRect(for: viewTransform)
-        guard rect.intersects(bounds) else { return }
-        context.saveGState()
-        context.translateBy(x: 0, y: rect.midY)
-        context.scaleBy(x: 1, y: -1)
-        context.translateBy(x: 0, y: -rect.midY)
-        context.draw(layer.image, in: rect)
-        context.restoreGState()
-        if isBoardImageSelected {
+        for (index, layer) in board.currentPage.images.enumerated() {
+            let rect = layer.viewRect(for: viewTransform)
+            guard rect.intersects(bounds) else { continue }
             context.saveGState()
-            context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1))
-            context.setLineWidth(1.5)
-            context.setLineDash(phase: 0, lengths: [4, 3])
-            context.stroke(rect.insetBy(dx: -1, dy: -1))
+            context.translateBy(x: 0, y: rect.midY)
+            context.scaleBy(x: 1, y: -1)
+            context.translateBy(x: 0, y: -rect.midY)
+            context.draw(layer.image, in: rect)
             context.restoreGState()
+            if isBoardImageSelected, index == selectedImageIndex {
+                context.saveGState()
+                context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1))
+                context.setLineWidth(1.5)
+                context.setLineDash(phase: 0, lengths: [4, 3])
+                context.stroke(rect.insetBy(dx: -1, dy: -1))
+                context.restoreGState()
+            }
         }
     }
 
@@ -400,21 +404,26 @@ class WhiteboardView: OverlayView {
 
     // MARK: - The page image layer (T2b/S2)
 
-    /// A capture picked in the history while the board is open: it becomes the
-    /// current page's image layer, centred in the visible area and clamped by
-    /// the model (`WhiteboardPages.paste`). The new layer takes the selection
-    /// so ⌫ can act on it right away — the editor's paste convention.
+    /// A capture picked in the history while the board is open: it becomes a
+    /// NEW layer of the current page's stack, appended on top, centred in the
+    /// visible area and clamped by the model (`WhiteboardPages.paste`). The
+    /// new layer takes the selection so ⌫ can act on it right away — the
+    /// editor's paste convention.
     @discardableResult
     func pasteImage(_ image: CGImage) -> Bool {
-        let before = board.currentPage.image
+        let before = board.currentPage.images
         guard let layer = board.paste(image, inView: bounds) else {
             Diag.log("board image paste refused \(image.width)x\(image.height)")
             return false
         }
         isBoardImageSelected = true
+        selectedImageIndex = board.currentPage.images.count - 1
         imageGesture = nil
         needsDisplay = true
-        Diag.log("board image pasted \(image.width)x\(image.height) rect=\(layer.rect) page=\(board.currentIndex + 1)")
+        Diag.log(
+            "board image pasted \(image.width)x\(image.height) rect=\(layer.rect) "
+                + "layers=\(board.currentPage.images.count) page=\(board.currentIndex + 1)"
+        )
         noteBoardImageEdit(before: before)
         return true
     }
@@ -483,35 +492,53 @@ class WhiteboardView: OverlayView {
         pasteFrom(sender.draggingPasteboard)
     }
 
-    /// Whether the current page's image layer takes the keys and gestures.
-    /// Readable by the tests (`private(set)`) so the focus rule can be pinned:
-    /// the border belongs to what the next gesture acts on.
+    /// The page's image stack takes the keys and gestures. Readable by the
+    /// tests (`private(set)`) so the focus rule can be pinned: the border
+    /// belongs to what the next gesture acts on.
     private(set) var isBoardImageSelected = false
 
-    /// Told after the current page's image layer changed (L8), with the
-    /// placement before and after: nil→layer is a paste, layer→layer a move or
-    /// a resize, layer→nil a delete or an Escape. The controller turns that
-    /// into one step on the same undo stream the marks use.
-    var onBoardImageEdited: ((BoardImage?, BoardImage?, Int) -> Void)?
+    /// Which layer the selection marks, when `isBoardImageSelected`: an index
+    /// into the presented page's stack — cleared with the selection. Internal
+    /// (`private(set)`) so the tests can pin WHICH layer a hit, a ⌫ or a drag
+    /// acts on, not just that some layer is selected.
+    private(set) var selectedImageIndex: Int?
 
-    /// The layer as it was when the running gesture began, so a drag reports one
-    /// edit (its start) instead of one per event.
-    private var imageGestureStartLayer: BoardImage?
-
-    /// Emits one image edit to the listener. Called at the END of an edit — a
-    /// paste, a finished drag, a delete — never per mouse event.
-    private func noteBoardImageEdit(before: BoardImage?) {
-        onBoardImageEdited?(before, board.currentPage.image, board.currentIndex)
+    /// Drops the image selection — its index with it — refreshing the border
+    /// it may still paint.
+    private func dropImageSelection() {
+        guard isBoardImageSelected else { return }
+        isBoardImageSelected = false
+        selectedImageIndex = nil
+        needsDisplay = true
     }
 
-    /// Puts a page's image layer back for the undo stream (L8), refreshing the
-    /// paint and the selection it may no longer own.
+    /// Told after the current page's image stack changed (L8), with the FULL
+    /// stack of the page before and after: []→[layer] a paste on an empty
+    /// page, stack→a longer one a paste or a restore, stack→stack a move, a
+    /// resize or a per-layer delete, stack→[] an Escape. The controller turns
+    /// that into one step on the same undo stream the marks use, and the
+    /// restore puts back the exact stack — the page's every layer at once (S6).
+    var onBoardImageEdited: (([BoardImage], [BoardImage], Int) -> Void)?
+
+    /// The stack of the page as it was when the running gesture began, so a
+    /// drag reports one edit (its start) instead of one per event.
+    private var imageGestureStartImages: [BoardImage]?
+
+    /// Emits one image edit to the listener. Called at the END of an edit — a
+    /// paste, a finished drag, a delete, an Escape — never per mouse event.
+    private func noteBoardImageEdit(before: [BoardImage]) {
+        onBoardImageEdited?(before, board.currentPage.images, board.currentIndex)
+    }
+
+    /// Puts a page's image stack back for the undo stream (the whole stack,
+    /// never one layer), refreshing the paint and dropping the selection it
+    /// may no longer own.
     @discardableResult
-    func restorePageImage(_ image: BoardImage?, onPage page: Int) -> Bool {
-        guard board.restorePageImage(image, at: page) else { return false }
-        isBoardImageSelected = false
+    func restorePageImages(_ images: [BoardImage], onPage page: Int) -> Bool {
+        guard board.restorePageImages(images, at: page) else { return false }
+        dropImageSelection()
         needsDisplay = true
-        Diag.log("board image restored page=\(page + 1) present=\(image != nil)")
+        Diag.log("board images restored page=\(page + 1) count=\(images.count)")
         return true
     }
 
@@ -519,12 +546,14 @@ class WhiteboardView: OverlayView {
     /// — the capture editor's own ⌥ conventions, driven by the same grip and
     /// resize rules (`EditorCropRule`) the editor drives its layers with.
     private enum ImageGesture {
-        /// `startPageRect` is the layer's placement when the drag began: a move
-        /// is applied as an ABSOLUTE destination from it, never as a delta on
-        /// top of the already-moved rect — doing the latter re-adds the whole
-        /// travel on every event and the layer runs away from the pointer.
-        case move(grab: CGPoint, startPageRect: CGRect)
-        case resize(handle: CropHandle, startViewRect: CGRect)
+        /// `index` names the layer the gesture runs on — the one the press
+        /// selected. `startPageRect` is the layer's placement when the drag
+        /// began: a move is applied as an ABSOLUTE destination from it, never
+        /// as a delta on top of the already-moved rect — doing the latter
+        /// re-adds the whole travel on every event and the layer runs away
+        /// from the pointer.
+        case move(index: Int, grab: CGPoint, startPageRect: CGRect)
+        case resize(index: Int, handle: CropHandle, startViewRect: CGRect)
     }
 
     private var imageGesture: ImageGesture?
@@ -533,55 +562,70 @@ class WhiteboardView: OverlayView {
     /// the drag began, held fixed so the layer can never land off it.
     private var imageGestureCanvas: CGRect = .zero
 
-    /// A press with the select tool (V) over the layer claims it: the grip
-    /// resize-s, the interior move-s, and the layer takes the selection so the
-    /// keys can act on it. A click with no layer under it falls through to the
-    /// tool's own behaviour, so selecting marks still works around it.
+    /// A press with the select tool (V) claims the TOPMOST layer whose reach
+    /// contains the point — paste order is z-order, so a hit belongs to the
+    /// newest layer covering it (S2) — the grip resize-s, the interior move-s,
+    /// and that layer takes the selection so the keys can act on it. A press
+    /// that claims no layer falls through to the tool's own behaviour, so
+    /// selecting marks still works around the layers.
     private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
-        guard let layer = board.currentPage.image else { return false }
-        let viewRect = layer.viewRect(for: viewTransform)
+        let images = board.currentPage.images
         let reach = EditorCropRule.defaultHandleReach
-        guard viewRect.insetBy(dx: -reach, dy: -reach).contains(viewPoint) else { return false }
-        isBoardImageSelected = true
-        imageGestureStartLayer = layer
-        imageGestureCanvas = viewTransform.rect(toPage: bounds)
-        if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
-            imageGesture = .resize(handle: handle, startViewRect: viewRect)
-        } else {
-            imageGesture = .move(
-                grab: viewTransform.point(toPage: viewPoint),
-                startPageRect: layer.rect
-            )
+        // TOPMOST first: the stack draws in paste order, so the newest layer
+        // covering the point is the one the press takes.
+        for (index, layer) in images.enumerated().reversed() {
+            let viewRect = layer.viewRect(for: viewTransform)
+            guard viewRect.insetBy(dx: -reach, dy: -reach).contains(viewPoint) else { continue }
+            isBoardImageSelected = true
+            selectedImageIndex = index
+            imageGestureStartImages = images
+            imageGestureCanvas = viewTransform.rect(toPage: bounds)
+            if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
+                imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
+            } else {
+                imageGesture = .move(
+                    index: index,
+                    grab: viewTransform.point(toPage: viewPoint),
+                    startPageRect: layer.rect
+                )
+            }
+            needsDisplay = true
+            return true
         }
-        needsDisplay = true
-        return true
+        return false
     }
 
-    /// ⌫ / Delete with the layer selected (and no mark selection to take it
-    /// first): the page's image layer goes away. The mark selection keeps its
-    /// documented ⌫ behaviour whenever it exists.
+    /// ⌫ / Delete with a layer selected (and no mark selection to take it
+    /// first): THAT layer goes away and none other — the earlier pastes stay
+    /// (S3). The mark selection keeps its documented ⌫ behaviour whenever it
+    /// exists.
     private func deleteBoardImageIfSelected() -> Bool {
-        guard isBoardImageSelected, selectedMarkIDs.isEmpty else { return false }
-        let before = board.currentPage.image
-        guard board.removePageImage() else { return false }
-        isBoardImageSelected = false
-        needsDisplay = true
-        Diag.log("board image deleted page=\(board.currentIndex + 1)")
+        guard isBoardImageSelected, selectedMarkIDs.isEmpty, let index = selectedImageIndex
+        else { return false }
+        guard index < board.currentPage.images.count else {
+            // A selection that names a layer the page no longer holds can only
+            // be stale: drop it, delete nothing.
+            dropImageSelection()
+            return false
+        }
+        let before = board.currentPage.images
+        guard board.removePageImage(onLayer: index) else { return false }
+        dropImageSelection()
+        Diag.log("board image deleted index=\(index) page=\(board.currentIndex + 1)")
         noteBoardImageEdit(before: before)
         return true
     }
 
-    /// Escape (keyCode 53) after the overlay's own clear: the page's image
-    /// layer leaves with the marks, so the hint's "esc clear page" is what the
-    /// key actually does. Not journalled — the image lane's edits (⌫, ⌥-drag)
-    /// are session values, not steps of the stroke journal.
+    /// Escape (keyCode 53) after the overlay's own clear: EVERY image layer of
+    /// the page leaves with the marks, so the hint's "esc clear page" is what
+    /// the key actually does. Not journalled — the image lane's edits (⌫,
+    /// drag) are session values, not steps of the stroke journal.
     private func removePageImageOnEscape() {
-        guard board.currentPage.image != nil else { return }
-        let before = board.currentPage.image
-        guard board.removePageImage() else { return }
-        isBoardImageSelected = false
-        needsDisplay = true
-        Diag.log("board image cleared by esc page=\(board.currentIndex + 1)")
+        guard !board.currentPage.images.isEmpty else { return }
+        let before = board.currentPage.images
+        guard board.removeAllPageImages() else { return }
+        dropImageSelection()
+        Diag.log("board images cleared by esc page=\(board.currentIndex + 1)")
         noteBoardImageEdit(before: before)
     }
 
@@ -648,8 +692,9 @@ class WhiteboardView: OverlayView {
         // and the image layer's selection and gesture die with it too, since
         // the layer itself stays on its own page.
         clearSelection()
-        isBoardImageSelected = false
+        dropImageSelection()
         imageGesture = nil
+        imageGestureStartImages = nil
         session = board.currentPage.session
         committedBounds.removeAll()
         needsDisplay = true
@@ -949,8 +994,9 @@ class WhiteboardView: OverlayView {
         isZoomScrolling = false
         scrollZoomGesture = ScrollZoom.Gesture()
         // The image layer's in-flight state dies with the window too.
-        isBoardImageSelected = false
+        dropImageSelection()
         imageGesture = nil
+        imageGestureStartImages = nil
     }
 
     // MARK: - Panning the endless canvas
@@ -979,14 +1025,11 @@ class WhiteboardView: OverlayView {
         if state.tool == .select, !event.modifierFlags.contains(.command) {
             if grabBoardImage(at: convert(event.locationInWindow, from: nil)) { return }
         }
-        // A press that did not take the image layer moves the focus away from
+        // A press that did not take the image stack moves the focus away from
         // it (the owner: "la imagen nunca pierde el borde azul de edicion
         // aunque no este el foco en esa marca"). The border marks what the next
         // gesture acts on, so drawing or selecting a mark drops it.
-        if isBoardImageSelected {
-            isBoardImageSelected = false
-            needsDisplay = true
-        }
+        dropImageSelection()
         super.mouseDown(with: event)
     }
 
@@ -1000,11 +1043,12 @@ class WhiteboardView: OverlayView {
             return
         }
         // The image gesture's live application: the whole drag is ONE value
-        // change on the layer, applied per event and clamped by the model.
-        if let gesture = imageGesture, board.currentPage.image != nil {
+        // change on the layer it grabbed, applied per event and clamped by the
+        // model. Only that layer moves — Selection is the gesture's index (S4).
+        if let gesture = imageGesture {
             let viewPoint = convert(event.locationInWindow, from: nil)
             switch gesture {
-            case let .move(grab, startPageRect):
+            case let .move(index, grab, startPageRect):
                 // The pointer's page-space travel since the grab, applied to
                 // the placement it started from: one point of travel is one
                 // page point at any zoom, so the layer stays under the pointer.
@@ -1013,8 +1057,8 @@ class WhiteboardView: OverlayView {
                     dx: pagePoint.x - grab.x,
                     dy: pagePoint.y - grab.y
                 )
-                board.placePageImage(at: destination, clampedTo: imageGestureCanvas)
-            case let .resize(handle, startViewRect):
+                board.placePageImage(onLayer: index, at: destination, clampedTo: imageGestureCanvas)
+            case let .resize(index, handle, startViewRect):
                 // The resize runs in view space — the grip rules are the
                 // editor's — and lands clamped in page space. Shift holds the
                 // shape, the way it does everywhere the V tool resizes (B4).
@@ -1023,7 +1067,7 @@ class WhiteboardView: OverlayView {
                         from: startViewRect, dragging: handle, to: viewPoint, in: bounds)
                     : EditorCropRule.region(
                         from: startViewRect, dragging: handle, to: viewPoint, in: bounds)
-                board.placePageImage(at: viewTransform.rect(toPage: region), clampedTo: imageGestureCanvas)
+                board.placePageImage(onLayer: index, at: viewTransform.rect(toPage: region), clampedTo: imageGestureCanvas)
             }
             needsDisplay = true
             return
@@ -1033,10 +1077,11 @@ class WhiteboardView: OverlayView {
 
     override func mouseUp(with event: NSEvent) {
         if imageGesture != nil {
-            // One edit per drag, reported with the placement it started from:
-            // a move and a resize are single steps on the undo stream.
-            let before = imageGestureStartLayer
-            imageGestureStartLayer = nil
+            // One edit per drag, reported with the stack the page carried when
+            // the gesture began: a move and a resize are single steps on the
+            // undo stream, and the restore puts back the exact stack (S6).
+            let before = imageGestureStartImages ?? []
+            imageGestureStartImages = nil
             // The gesture is over: the value change already sits on the layer
             // (applied live and clamped by the model). No journal step here —
             // see the undo note on `deleteBoardImageIfSelected`.

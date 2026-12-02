@@ -21,13 +21,15 @@ private enum HistoryEntry {
     /// the clear entry's: the page the move happened on, nil on the overlay.
     case batchMove(displayID: CGDirectDisplayID, page: Int?)
     /// A board image-layer edit (L8): a paste, a move, a resize, a delete or an
-    /// Escape cleared the page's image. Carries the placement BEFORE and AFTER,
-    /// so undo puts back what was there (nil when the page carried nothing) and
-    /// redo re-applies the edit. `page` works exactly like the other
-    /// page-carrying entries. The layers share their `CGImage`: an entry holds
-    /// two references, never two copies of the picture.
+    /// Escape cleared the page's images. Carries the FULL image stack of the
+    /// page BEFORE and AFTER, so undo puts back the exact stack the page
+    /// carried (empty when the page had none) and redo re-applies the edit —
+    /// every layer of the page at once, never one (S6). `page` works exactly
+    /// like the other page-carrying entries. The layers share their
+    /// `CGImage`s: an entry holds two references, never two copies of any
+    /// picture.
     case boardImage(
-        displayID: CGDirectDisplayID, page: Int?, before: BoardImage?, after: BoardImage?
+        displayID: CGDirectDisplayID, page: Int?, before: [BoardImage], after: [BoardImage]
     )
 
     /// The entry's kind, for the diagnostics: which step was skipped and why the
@@ -2171,10 +2173,12 @@ final class OverlayController {
             height: Int(pixelSize.height),
             isDark: boardView.isDarkAppearance
         ) else { return nil }
-        // The page's image layer (T2b/S2) is part of everything the board
-        // shows: composited into the base, at exactly the pixels the view
-        // shows it at — the same page transform the marks move by.
-        let withImage = boardView.board.currentPage.image?.composited(
+        // The page's image layers (several per page) are part of everything
+        // the board shows: composited over the base in paste order — the
+        // newest on top — at exactly the pixels the view shows them at, the
+        // same page transform the marks move by.
+        let withImage = BoardImage.composited(
+            boardView.board.currentPage.images,
             over: base,
             transform: boardView.board.currentPage.transform,
             scale: scale
@@ -2595,6 +2599,8 @@ final class OverlayController {
         if let boardView = view as? WhiteboardView {
             boardView.onBoardImageEdited = { [weak self] before, after, page in
                 guard let self, before != after else { return }
+                // The step carries the page's whole stack on both sides, so
+                // ⌘Z and ⇧⌘Z restore every layer at once (S6).
                 historyOrder.append(
                     .boardImage(displayID: displayID, page: page, before: before, after: after)
                 )
@@ -3202,7 +3208,7 @@ final class DisplayCanvas {
             return boardView.undoBatchMove(onPage: page)
         case let .boardImage(_, page, before, _):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
-            return boardView.restorePageImage(before, onPage: page)
+            return boardView.restorePageImages(before, onPage: page)
         }
     }
 
@@ -3217,7 +3223,7 @@ final class DisplayCanvas {
             return boardView.redoBatchMove(onPage: page)
         case let .boardImage(_, page, _, after):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
-            return boardView.restorePageImage(after, onPage: page)
+            return boardView.restorePageImages(after, onPage: page)
         }
     }
 
