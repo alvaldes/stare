@@ -63,7 +63,7 @@ S9. Nada más cambia: un solo bar arriba, el set de herramientas (sin Text ni La
 | T5 | Menús de estilo en Rectangle/Ellipse/Arrow, teclas 9/0, íconos según estilo | S6, S9 | inline | hecho | 2f468e9 |
 | T6 | Mapa de atajos del usuario en el editor y en sus tooltips | S5, S9 | inline | hecho | 6346e43 |
 | T7 | Control de zoom | S7, S9 | inline | hecho | c5be458 |
-| T8 | Nombres de menú, Pin to screen, tooltip de Save | S8, S9 | inline | pendiente | — |
+| T8 | Nombres de menú, Pin to screen, tooltip de Save | S8, S9 | inline | hecho | d2a9335 |
 
 Ruta: inline en todas; casi todas tocan `CaptureEditor.swift` y `ToolbarView.swift`, así que no hay superficies disjuntas para escritores en paralelo. Orden sugerido: T1 → T2 → T3 primero (son los que hoy pierden trabajo), después el resto.
 Riesgo: T3 decide cuándo se descartan ediciones y cuándo se sobrescribe el original (ítem 1 de alto riesgo) → verificación independiente al cerrar T3. T1 agrega un menú Edit a toda la app y T6 cambia el ruteo de teclas que comparte con el overlay (ítem 3: código compartido) → test de no-regresión del overlay en cada uno. El resto, `Risk: none` salvo lo que encuentre el implementador.
