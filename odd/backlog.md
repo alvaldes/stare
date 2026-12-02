@@ -6,6 +6,45 @@ sees, why it happens, and where it lives. Add at the top; newest first.
 Everything from the owner's 2026-11-25 list is shipped except the one item nobody
 could specify, plus the follow-ups that need something only he can hand over.
 
+## The board's stacking order — focus has never decided it
+
+- **What the user sees**: with two images stacked on a board page, the one that ended up
+  underneath stays underneath. Selecting it does not bring it forward, so there is no way
+  to lift it.
+- **What Excalidraw actually does** (checked 2026-12-02 against
+  `packages/excalidraw/actions/actionZindex.tsx` and PR #784): it does **not** raise an
+  element on selection. The stacking order is stable and the user changes it with four
+  explicit actions in the context menu, with these macOS keys: **Bring Forward `⌘]`**,
+  **Send Backward `⌘[`**, **Bring to Front `⌥⌘]`**, **Send to Back `⌥⌘[`**. Marks and
+  images live in that one order.
+- **Still to decide**: the owner's words were "aplica lo que ellos usen", so the default
+  is Excalidraw's road — the four actions, those four keys, no auto-raise on select. The
+  alternative (raise on selection, the way some image editors behave) is smaller but
+  breaks the stable order every time someone clicks to edit something they wanted to keep
+  at the bottom.
+- **Where**: `Sources/StareCore/WhiteboardPages.swift` (the `images` stack and the
+  `DrawingSession` marks need one order together), `Sources/Stare/WhiteboardView.swift`
+  (layer and mark selection), the board's context menu, and
+  `Sources/Stare/OverlayController.swift` for the key routing.
+- **Reported**: 2026-12-02.
+
+## Copying an image in Finder and pasting it onto the board
+
+- **What the user sees**: copy a PNG in Finder, paste it onto the board, and the generic
+  PNG icon lands instead of the capture.
+- **Why it likely happens**: Finder's clipboard does not carry only the file — it also
+  carries an image representation that is the file's **icon**.
+  `WhiteboardView.image(from:)` reads the pasteboard's `.png`/`.tiff` data first and keeps
+  the `fileURL` as the last resort, so it takes the icon before the file.
+- **Fix direction**: when the pasteboard carries a `fileURL` that **is** an image (the
+  extension check `acceptsDrag` already does), read the file and ignore the icon
+  representation; read pasteboard pixels only when there is no file. Worth confirming
+  first by dumping the pasteboard's types from a real Finder copy.
+- **Where**: `Sources/Stare/WhiteboardView.swift` (`image(from:)`, `acceptsDrag`), with a
+  test in `Tests/StareTests/BoardPasteboardTests.swift` — the "PNG clipboard" and "file"
+  cases already exist; the one missing is "file and icon together, the file wins".
+- **Reported**: 2026-12-02.
+
 ## Settings IA v2 (11 panes to 8) — approved, not started
 
 - **What the user sees**: Settings has 11 panes grouped the way the code is split, not
