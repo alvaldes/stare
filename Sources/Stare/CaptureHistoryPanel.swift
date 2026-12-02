@@ -993,17 +993,17 @@ enum CaptureHistoryThumbnail {
 /// R18: the one drag-off a history row answers — the card's own payload.
 /// The owner: "arrastrar un imagen desde el history deberia hacer la accion
 /// de copiar como en las card cuando capturas". The rows now drag through
-/// the SAME promise the card does: the shared StareCore `CaptureFileDragSource`
-/// builds the promised PNG file and one writer encodes it — a second drag
-/// implementation cannot exist. Because this view lives inside the sheet's
-/// SwiftUI content, the presses of a cell are delivered here (see the drag
-/// layer below) and the click's two halves decide what the press is, exactly
-/// the way the card's press does since R19: the press arms the pick, a drag
-/// disarms it and leaves as the file promise, a plain press-and-release
-/// still picks.
+/// the SAME payload the card does: the shared StareCore `CaptureFileDragSource`
+/// builds the capture's PNG bytes and its real file and one writer encodes it —
+/// a second drag implementation cannot exist. Because this view lives inside
+/// the sheet's SwiftUI content, the presses of a cell are delivered here (see
+/// the drag layer below) and the click's two halves decide what the press is,
+/// exactly the way the card's press does since R19: the press arms the pick, a
+/// drag disarms it and leaves as the payload, a plain press-and-release still
+/// picks.
 final class CaptureHistoryDragView: NSView, NSDraggingSource {
     /// The capture this row drags out. The cell re-renders with a rewritten
-    /// file (editor-save-in-place); `updateNSView` keeps the promise on the
+    /// file (editor-save-in-place); `updateNSView` keeps the payload on the
     /// stored pixels.
     private(set) var image: CGImage?
     /// What an undragged press does: the pick road (the same call the tap
@@ -1014,16 +1014,14 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
 
     /// The road the row's drag takes — a real dragging session in production,
     /// a witness in the tests (a live session begun in xctest claims the
-    /// general pasteboard for a promise nobody will ever request and stalls
-    /// every later read of it: the measured poison noted on the card's drag
-    /// tests). Set after `super.init`, from nothing AppKit needs first.
+    /// general pasteboard and stalls every later read of it: the measured
+    /// poison noted on the card's drag tests). Set after `super.init`, from
+    /// nothing AppKit needs first.
     var dragSessionStarter: (_ item: NSDraggingItem, _ event: NSEvent) -> NSDraggingSession? = { _, _ in nil }
-    /// Read by the tests (the card's `lastPromiseProvider` sibling): the
-    /// promise provider the last drag item built, and the shared source it
-    /// rides on — the source is held while the item lives, or the provider's
-    /// weak delegate would die with the build.
-    private(set) var lastPromiseProvider: NSFilePromiseProvider?
-    private(set) var lastPromiseSource: CaptureFileDragSource?
+    /// Read by the tests (the card's `lastDragPayload` sibling): the payload
+    /// the last drag item built, and the shared source it came from.
+    private(set) var lastDragPayload: NSPasteboardItem?
+    private(set) var lastDragSource: CaptureFileDragSource?
 
     init(image: CGImage?, onPick: @escaping () -> Void) {
         self.image = image
@@ -1046,25 +1044,26 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
         image = newImage
     }
 
-    /// The drag item the row drags out: the shared promise source's file
-    /// promise, with the thumbnail as the drag's visual. Only a row named at
-    /// construction with pixels calls it — the layer above a cell is built
-    /// when the entry's image reads, so there is no empty row in production.
+    /// The drag item the row drags out: the shared source's payload — the
+    /// capture's PNG bytes and its real file — with the thumbnail as the drag's
+    /// visual. Only a row named at construction with pixels calls it — the
+    /// layer above a cell is built when the entry's image reads, so there is no
+    /// empty row in production.
     func dragItem() -> NSDraggingItem {
         guard let image = image else {
             preconditionFailure("a drag off a history row exists where the entry's image reads")
         }
         let source = CaptureFileDragSource(image: image)
-        let provider = source.promiseProvider()
-        lastPromiseProvider = provider
-        lastPromiseSource = source
+        let payload = source.pasteboardItem()
+        lastDragPayload = payload
+        lastDragSource = source
         // A test-built view has no window frame yet; the drag's frame falls
         // back to the capture's own pixel box so the item always has a size.
         let itemFrame = bounds.width > 0 && bounds.height > 0
             ? bounds
             : CGRect(origin: .zero, size: NSSize(width: image.width, height: image.height))
         let visual = NSImage(cgImage: image, size: itemFrame.size)
-        let item = NSDraggingItem(pasteboardWriter: provider)
+        let item = NSDraggingItem(pasteboardWriter: payload)
         item.setDraggingFrame(itemFrame, contents: visual)
         return item
     }
@@ -1079,7 +1078,7 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
         guard image != nil else { return }
         isPickPending = false
         _ = dragSessionStarter(dragItem(), event)
-        Diag.log("history row dragged out as a file promise")
+        Diag.log("history row dragged out as a PNG payload")
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -1097,7 +1096,7 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
 }
 
 /// The row's drag layer: the AppKit drag view laid over a cell whose entry
-/// has readable pixels, so the drag promise and the click live above the
+/// has readable pixels, so the drag payload and the click live above the
 /// SwiftUI content that draws the row. Invisible — the row draws itself;
 /// this view only answers the pointer.
 struct CaptureHistoryDragLayer: NSViewRepresentable {
@@ -1176,7 +1175,7 @@ struct CaptureHistoryCell: View {
                 .strokeBorder(isSelected ? Color.accentColor : .clear, lineWidth: 2)
         )
         // T13/R18: the drag-off lives above the row when its entry has
-        // readable pixels — the card's own file promise (the shared
+        // readable pixels — the card's own PNG payload (the shared
         // StareCore source), the copy action the owner asked for. The row
         // presses then belong to the drag view (CaptureHistoryDragView's
         // doc): its mouseUp picks, its mouseDragged copies — so the tap

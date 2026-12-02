@@ -2241,9 +2241,8 @@ final class OverlayController {
     /// main thread only, like every capture-path caller.
     /// The pasteboard every capture write goes through. The real one in the
     /// app; a test points it at a board of its own so the comparison it makes
-    /// cannot be parked behind a drag session's unfulfilled file promise — a
-    /// live `NSDraggingSession` keeps the general pasteboard claimed, and a
-    /// later read of it waits for a promise nobody will ever request.
+    /// cannot be parked behind a live `NSDraggingSession`, which keeps the
+    /// general pasteboard claimed until a session nobody will ever end.
     var pasteboard: NSPasteboard = .general
 
     /// The folder `saveAfterCapture` (B9/S1) writes into when the capture

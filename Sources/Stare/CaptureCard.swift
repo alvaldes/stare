@@ -6,7 +6,7 @@ import StareCore
 /// commands — one labelled primary action in the centre and four corner
 /// controls: close, pin to screen, keep open and the secondary action. The
 /// click on the picture opens the editor, and the capture can be dragged out
-/// as a file promise (C3/S4).
+/// as a PNG file and image (C3/S4).
 final class CaptureCard: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -156,7 +156,7 @@ struct CaptureCardDelivery: Equatable {
 
 /// The card's surface: the picture, and over it the hover layer that carries
 /// the commands. The whole card is a drag source for dragging into another
-/// app as a file promise, and the click on the picture is the annotate entry.
+/// app as a PNG file and image, and the click on the picture is the annotate entry.
 final class CaptureCardView: NSView, NSDraggingSource {
     /// S1: the card shrank from the old 260×170 plate. S7 ("las card deben
     /// tener un tamaño uniforme"): every card is exactly this size, whatever
@@ -199,7 +199,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
     private let image: CGImage
     /// The softened copy drawn behind a capture that does not fill the card.
     private let backdrop: CGImage?
-    /// The picture the card shows, read by the tests (S3): the promised file,
+    /// The picture the card shows, read by the tests (S3): the dragged file,
     /// the pasteboard write and the saved file all carry THESE pixels, not a
     /// rendition of them.
     var shownImage: CGImage { image }
@@ -211,9 +211,9 @@ final class CaptureCardView: NSView, NSDraggingSource {
     /// The file the delivery wrote, which Show in Finder reveals; nil when
     /// the capture only went to the clipboard.
     let savedFile: URL?
-    /// The card's drag payload, from the shared StareCore promise source
-    /// (T13): the card and the history rows promise the same file through the
-    /// one writer — the card's own tests still read the promise out of it.
+    /// The card's drag payload, from the shared StareCore source (T13): the
+    /// card and the history rows drag the same PNG file through the one
+    /// writer.
     let dragSource: CaptureFileDragSource
     /// What the labelled button and the secondary corner control do.
     let primaryAction: CaptureCardAction
@@ -407,9 +407,8 @@ final class CaptureCardView: NSView, NSDraggingSource {
         // R19: the drag road production takes — a real dragging session. A
         // var set here, not a let, because the tests exchange it for a
         // witness: a live session begun in xctest claims the general
-        // pasteboard for a promise nobody will ever request, and every later
-        // read of that board waits for it (the measured poison noted on the
-        // drag tests).
+        // pasteboard, and every read of that board waits for a session nobody
+        // will ever end (the measured poison noted on the drag tests).
         dragSessionStarter = { [weak self] item, event in
             guard let self else { return nil }
             return self.beginDraggingSession(with: [item], event: event, source: self)
@@ -651,7 +650,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
     /// defecto pero eso no deberia pasar") was `mouseDown` running `onOpen`
     /// outright, before any movement existed to tell a click from the drag
     /// the SAME press begins — so the drag lands in `mouseDragged`, which
-    /// disarms the entry and leaves as the file promise, while a plain
+    /// disarms the entry and leaves as the PNG payload, while a plain
     /// press-and-release still opens exactly the editor the v0.7 contract
     /// pinned for the click on the picture.
     private var isAnnotateClickPending = false
@@ -670,14 +669,14 @@ final class CaptureCardView: NSView, NSDraggingSource {
     }
 
     /// Read by the tests (S3): the drag session the last drag-off began, so
-    /// the payload the card PROMISES can be asserted without a receiver
+    /// the payload the card HANDS OUT can be asserted without a receiver
     /// taking it, and the receiving app's contract is pinned in test conditions.
     private(set) var lastDragSession: NSDraggingSession?
 
-    /// Read by the tests (S3), beside `lastDragSession`: the promise provider
-    /// the last drag-out built — the card's own file promise — so the promised
-    /// name and its bytes are asserted without a receiver taking them.
-    private(set) var lastPromiseProvider: NSFilePromiseProvider?
+    /// Read by the tests (S3), beside `lastDragSession`: the payload the last
+    /// drag-out built — the card's own PNG bytes and file — so what a receiver
+    /// gets is asserted without a receiver taking it.
+    private(set) var lastDragPayload: NSPasteboardItem?
 
     /// R19: the road the card's drag-out takes (see init for why it is a var
     /// the tests swap).
@@ -686,25 +685,25 @@ final class CaptureCardView: NSView, NSDraggingSource {
     override func mouseDragged(with event: NSEvent) {
         // R19: the drag-out press and the annotate click are two different
         // gestures — the drag disarms the armed open and leaves as the card's
-        // file promise: copying only, nothing opens.
+        // payload: copying only, nothing opens.
         isAnnotateClickPending = false
         let item = dragItem()
         lastDragSession = dragSessionStarter(item, event)
-        Diag.log("card dragged out as a file promise")
+        Diag.log("card dragged out as a PNG payload")
     }
 
     /// The drag item the card drags out (S3, now through the shared StareCore
-    /// promise source of T13): a FILE promise of the capture in PNG — the
-    /// file drag other apps accept — built by the one writer the history
-    /// rows use too. The bytes stay unwritten until the receiver actually
-    /// takes the promise; the promise's file name follows the app's own
-    /// default naming idiom ("Stare-<date>-at-<time>.png").
+    /// source of T13): the capture's PNG bytes and the real file that carries
+    /// them, built by the one writer the history rows use too — the payload a
+    /// web page, Finder, Mail or an editor each take (a promise alone
+    /// left the promise-blind receivers with a dead drop). The file follows
+    /// the app's own naming idiom ("Stare-<date>-at-<time>.png").
     func dragItem() -> NSDraggingItem {
-        let provider = dragSource.promiseProvider()
-        lastPromiseProvider = provider
+        let payload = dragSource.pasteboardItem()
+        lastDragPayload = payload
         let frame = Self.imageRect(imageSize: CGSize(width: image.width, height: image.height), in: bounds)
         let visual = NSImage(cgImage: image, size: frame.size)
-        let item = NSDraggingItem(pasteboardWriter: provider)
+        let item = NSDraggingItem(pasteboardWriter: payload)
         item.setDraggingFrame(frame, contents: visual)
         return item
     }

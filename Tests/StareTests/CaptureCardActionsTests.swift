@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 import XCTest
 
 @testable import Stare
@@ -335,8 +334,8 @@ final class CaptureCardActionsTests: XCTestCase {
     func testCopyAgainLeavesThePasteboardTheDeliveryPathWouldLeave() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         // A board of this test's own. A live `NSDraggingSession` from another
-        // test keeps the GENERAL pasteboard claimed by a file promise nobody
-        // will ask for, and reading it then waits: measured 94 s with the drag
+        // test keeps the GENERAL pasteboard claimed, and reading it then
+        // waits: measured 94 s with the drag
         // test ahead of this one, 932 s inside the full bundle, against 0.2 s
         // alone. Both writers below go through the controller's one pasteboard
         // seam, so this still compares the two production paths — it just does
@@ -448,8 +447,8 @@ final class CaptureCardActionsTests: XCTestCase {
     /// the card's body opens the editor, exactly the way the annotate button
     /// used to, through the ONE editor handoff the history pane's reopen shares.
     /// Every test here starts with the general pasteboard released. A live
-    /// `NSDraggingSession` begun by a drag test keeps a file promise on it that
-    /// nobody will ever request, and any later read of that board waits for it —
+    /// `NSDraggingSession` begun by a drag test keeps it claimed forever, and
+    /// any later read of that board waits for it —
     /// that is the fifteen-minute stall this class used to cause, measured at
     /// 94 s for one neighbour and 932 s for the whole bundle.
     override func setUp() {
@@ -529,73 +528,92 @@ final class CaptureCardActionsTests: XCTestCase {
         XCTAssertFalse(controller.cards.contains { $0 === card })
     }
 
-    // MARK: - Drag-out: a file promise of the capture
+    // MARK: - Drag-out: the capture's PNG payload
 
     /// The drag session itself: the off-the-card drag BEGINS (a real session,
-    /// from the card's own press-and-drag). What it promises is pinned in the
-    /// test beside this one, which reads the same promise off an AppKit
+    /// from the card's own press-and-drag). What it carries is pinned in the
+    /// test beside this one, which reads the same payload off an AppKit
     /// pasteboard without a live session — the session machinery is the one
     /// piece xctest's teardown has shown it cannot hold onto. The card keeps
     /// the real path in the app: `mouseDragged` still begins the session.
     // A test that began a real `NSDraggingSession` used to live here. It proved
     // that mouse-drag starts a session — and poisoned the whole process doing it:
     // the session never ends in xctest, so it keeps the GENERAL pasteboard claimed
-    // by a file promise nobody requests, and every later read of that board waits
+    // by a drag session nobody ends, and every later read of that board waits
     // for it. Measured: 0.2 s alone, 94 s for the next test, 932 s inside the full
-    // bundle. The behaviour that matters — the card offers its capture as a file
-    // promise, named in the app's idiom, written through its own encoder — is
-    // proven by testTheDragPromisesTheCaptureAsAFile below, which starts no session
-    // and therefore costs nobody anything.
+    // bundle. The behaviour that matters — the card offers its capture's PNG bytes
+    // and a real file, named in the app's idiom, written through its own encoder —
+    // is proven by testTheDragOutCarriesImageDataAndAFileAnyAppCanTake below, which
+    // starts no session and therefore costs nobody anything.
 
     /// The drag test's window, held past its test's lifetime on purpose — see
     /// the canary note inside the drag test.
     private static var dragTestWindowHold: NSWindow?
 
-    /// What the drag PROMISES the receiving app: writing the card's promise
-    /// provider onto an AppKit pasteboard is exactly what the drag session
-    /// does for one item — read back through the receiver side, the card's
-    /// drag-out is a promised FILE in PNG, named in the app's idiom, whose
-    /// bytes are the capture file path's own encode.
-    func testTheDragPromisesTheCaptureAsAFile() throws {
+    /// The owner: "el drag de la card no funciona en todas las app porque
+    /// por ejemplo probando en arrastrar la imagen desde la card hacia una web
+    /// no hace nada". A file promise is what Finder and Mail read; a web page,
+    /// or any app that only takes image data or a file, reads neither the
+    /// promise nor anything else — so the drop landed as nothing. The card's
+    /// drag item therefore carries the capture's own PNG bytes and a real file
+    /// the receiver can open, both in the app's naming idiom.
+    func testTheDragOutCarriesImageDataAndAFileAnyAppCanTake() throws {
         let card = view()
         _ = card.dragItem()
-        let provider = try XCTUnwrap(
-            card.lastPromiseProvider,
-            "the card's drag item carries a file promise provider"
+        let payload = try XCTUnwrap(
+            card.lastDragPayload,
+            "the card's drag item carries the shared payload"
         )
-        XCTAssertTrue(provider.delegate === card.dragSource, "the drag item's promise is the card's own shared source")
 
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("stare-card-drag-test"))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("stare-card-drag-data-test"))
         pasteboard.releaseGlobally()
         pasteboard.clearContents()
-        pasteboard.writeObjects([provider])
+        pasteboard.writeObjects([payload])
 
-        // The receiving side: an NSFilePromiseReceiver — what Finder, Mail and
-        // every app that takes file drags reads first.
-        let receivers = try XCTUnwrap(
-            pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver]
-        )
-        let receiver = try XCTUnwrap(receivers.first)
-        XCTAssertEqual(receiver.fileTypes, [UTType.png.identifier], "the promised file is a PNG")
-
-        // The promise's name follows the app's own naming idiom — read
-        // through the shared promise source the card now delegates to
-        // (T13: one promise for the card and the history rows).
-        let promise = card.dragSource
-        let name = promise.filePromiseProvider(provider, fileNameForType: UTType.png.identifier)
-        XCTAssertTrue(name.hasPrefix("Stare-"), "the promised file names itself like the app's captures")
-        XCTAssertTrue(name.hasSuffix(".png"))
-
-        // Taking the promise writes the capture through the app's own encoder,
-        // byte for byte.
-        let folder = tempFolder("stare-card-drag")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let promised = folder.appendingPathComponent(name)
-        var writeError: Error?
-        promise.filePromiseProvider(provider, writePromiseTo: promised) { writeError = $0 }
-        XCTAssertNil(writeError, "the promise write must succeed")
         let expected = try XCTUnwrap(CaptureFile.data(for: card.shownImage, format: .png))
-        XCTAssertEqual(try Data(contentsOf: promised), expected)
+        XCTAssertEqual(
+            pasteboard.data(forType: .png),
+            expected,
+            "the drag carries the capture's PNG bytes: what a browser or an image drop zone takes"
+        )
+
+        let dragged = try draggedFileURL(from: pasteboard)
+        defer { try? FileManager.default.removeItem(at: dragged) }
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: dragged.path),
+            "the drag carries a real file, existing when the receiver takes it"
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: dragged),
+            expected,
+            "the dragged file is the app's own PNG encode of the capture"
+        )
+        XCTAssertEqual(dragged.pathExtension, "png")
+        XCTAssertTrue(
+            dragged.lastPathComponent.hasPrefix("Stare-"),
+            "the dragged file names itself like the app's captures"
+        )
+    }
+
+    /// A test that builds a drag item writes the drag's real file; the file
+    /// goes away with the test instead of living out its hour in the scratch
+    /// folder.
+    private func removeDragFile(of payload: NSPasteboardItem?) {
+        guard let string = payload?.string(forType: .fileURL),
+            let url = URL(string: string)
+        else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// The file URL a dragging pasteboard offers, in whichever shape AppKit
+    /// stored it (the plist form of `public.file-url` is a URL string).
+    private func draggedFileURL(from pasteboard: NSPasteboard) throws -> URL {
+        let plist = try XCTUnwrap(pasteboard.propertyList(forType: .fileURL), "the drag carries a file URL")
+        if let url = plist as? URL { return url }
+        if let string = plist as? String {
+            return try XCTUnwrap(URL(string: string), "the dragged file URL reads back as a URL")
+        }
+        return try XCTUnwrap(plist as? NSURL as URL?, "the dragged file URL reads back as a URL")
     }
 
     /// R19: the owner dragged a capture from the card into another app and
@@ -604,17 +622,17 @@ final class CaptureCardActionsTests: XCTestCase {
     /// itself opened the editor — `mouseDown` ran `onOpen` before any movement
     /// existed to tell a click from a drag — and the drag began from the SAME
     /// press in `mouseDragged`. So the annotate click moves to the press's
-    /// RELEASE: the press arms the open, a drag leaves with the file promise
+    /// RELEASE: the press arms the open, a drag leaves with the PNG payload
     /// and cancels it, a plain press-and-release still opens exactly the same
     /// editor the v0.7 contract pinned. No real dragging session is begun here
     /// (the suite's measured poison: a live session claims the general
-    /// pasteboard for a promise nobody requests and stalls later reads); the
+    /// pasteboard and stalls later reads); the
     /// starter seam is observed instead, the card's own drag item bound to it.
     func testADragOutOfTheCardCopiesAndNeverOpensTheEditor() throws {
         var opened = 0
         var dragBegan = 0
         let card = view(onOpen: { opened += 1 })
-        let promiseBeforeThePress = card.lastPromiseProvider
+        let payloadBeforeThePress = card.lastDragPayload
         var starterSawAnItem = false
         card.dragSessionStarter = { item, _ in
             starterSawAnItem = item !== nil
@@ -626,16 +644,17 @@ final class CaptureCardActionsTests: XCTestCase {
         card.mouseDragged(with: mouseEvent(.leftMouseDragged, at: CGPoint(x: 60, y: 60)))
 
         XCTAssertTrue(starterSawAnItem, "the drag from the same press leaves with the card's own drag item")
-        XCTAssertEqual(dragBegan, 1, "the drag from the same press leaves as the card's file promise")
-        let providerAfterThePress = try XCTUnwrap(
-            card.lastPromiseProvider,
-            "the drag-out press built the card's file promise — the payload the receiver gets"
+        XCTAssertEqual(dragBegan, 1, "the drag from the same press leaves as the card's PNG payload")
+        let payloadAfterThePress = try XCTUnwrap(
+            card.lastDragPayload,
+            "the drag-out press built the card's payload — what the receiver gets"
         )
         XCTAssertTrue(
-            providerAfterThePress !== promiseBeforeThePress,
-            "the promise carried out is the one the drag built, not a payload of another shape"
+            payloadAfterThePress !== payloadBeforeThePress,
+            "the payload carried out is the one the drag built"
         )
         XCTAssertEqual(opened, 0, "a drag-out press copies only: it must not open the editor")
+        removeDragFile(of: payloadAfterThePress)
     }
 
     // MARK: - The cursor over the controls

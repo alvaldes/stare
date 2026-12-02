@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import UniformTypeIdentifiers
 
 /// The folder destination's writer (T11/S6; T7/S14 adds save-time
 /// downscaling): the capture goes into the chosen folder, named by
@@ -99,69 +98,123 @@ public enum CaptureFile {
     }
 }
 
-/// The drag-out promise the capture surfaces share (T13/T14): the ONE payload
-/// the capture card drags out — and, since T13, the history rows too — when
-/// a capture is dragged into another app: a promised FILE in PNG, named in
-/// the app's own capture idiom ("Stare-<date>-at-<time>.png"), whose bytes
-/// stay unwritten until the receiver actually takes the promise and then
-/// land byte for byte like a saved capture — the capture file path's own
-/// encoder, `CaptureFile.data(for:format:)`. One promise, one writer, two
-/// drag sources: the card and the rows cannot drift apart.
-public final class CaptureFileDragSource: NSObject, NSFilePromiseProviderDelegate {
-    /// The capture the promise carries — the picture shown, never a rendition
+/// The drag-out payload the capture surfaces share (T13/T14): the ONE
+/// payload the capture card drags out — and, since T13, the history rows too —
+/// when a capture is dragged into another app: the capture's real PNG bytes,
+/// written through the capture file path's own encoder
+/// (`CaptureFile.data(for:format:)`), and a real file that carries them, named
+/// in the app's own naming idiom ("Stare-<date>-at-<time>.png").
+///
+/// The owner's drag report ("el drag de la card no funciona en todas las app
+/// porque … arrastrar la imagen desde la card hacia una web no hace nada; desde
+/// el history tampoco"): this used to be a file promise alone
+/// (`NSFilePromiseProvider`). Finder, Mail and the other promise-aware apps took
+/// it; a web page, an editor that
+/// only takes image data, and even Stare's own editor pasteboard (which
+/// registers `.fileURL`/`.png`/`.tiff` and no promise type) got nothing to take,
+/// so the drop landed as a dead drag. A promise is only worth its indirection
+/// while the file does not exist yet; a file URL is the one shape every
+/// receiver accepts and it is the file the promise would have written anyway —
+/// so the drag materializes that file as it begins. One writer, two drag
+/// sources: the card and the rows cannot drift apart.
+public final class CaptureFileDragSource {
+    /// The capture the payload carries — the picture shown, never a rendition
     /// of it.
     let image: CGImage
 
     public init(image: CGImage) {
         self.image = image
-        super.init()
     }
 
-    /// The promise one drag item carries: a single PNG file promise.
-    public func promiseProvider() -> NSFilePromiseProvider {
-        NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: self)
+    /// The one payload a drag item carries: the capture's PNG bytes and the
+    /// file that holds them. A receiver that wants bytes reads `.png`; a
+    /// receiver that wants something it can open — a browser drop zone, Finder,
+    /// Mail, an upload field — reads `.fileURL` and finds the file already
+    /// there.
+    public func pasteboardItem(now: Date = Date()) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        let data = CaptureFile.data(for: image, format: .png)
+        if let data {
+            item.setData(data, forType: .png)
+        }
+        if let url = Self.dragFile(data, now: now) {
+            item.setString(url.absoluteString, forType: .fileURL)
+        }
+        return item
     }
 
-    public func filePromiseProvider(
-        _ filePromiseProvider: NSFilePromiseProvider,
-        fileNameForType fileType: String
-    ) -> String {
-        "Stare-\(Self.promiseDateFormatter.string(from: Date())).png"
+    /// The dragged file's name, in the app's own capture idiom — the shape
+    /// `CapturePreference.legacyFileName` renders for a saved capture
+    /// ("Stare-<date>-at-<time>.png"). Built from date components, never from a
+    /// `DateFormatter` pattern: in a pattern the literal `at` is the day-period
+    /// symbol, and the format the promise used (`yyyy-MM-dd-at-HH-mm-ss`) named
+    /// every drag of a half-day `Stare-2026-12-01-PM-.png` — harmless while the
+    /// receiver chose the destination file, a silently overwritten capture once
+    /// the name became the file's own path.
+    public static func dragFileName(at date: Date, calendar: Calendar = .current) -> String {
+        let components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        func pad(_ value: Int?) -> String { String(format: "%02d", value ?? 0) }
+        let year = String(format: "%04d", components.year ?? 0)
+        return "Stare-\(year)-\(pad(components.month))-\(pad(components.day))"
+            + "-at-\(pad(components.hour))-\(pad(components.minute))-\(pad(components.second)).png"
     }
 
-    public func filePromiseProvider(
-        _ filePromiseProvider: NSFilePromiseProvider,
-        writePromiseTo url: URL,
-        completionHandler: @escaping (Error?) -> Void
-    ) {
-        guard let data = CaptureFile.data(for: image, format: .png) else {
-            completionHandler(NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.coderReadCorrupt.rawValue))
-            return
+    /// The scratch folder the drag's file lives in: the OS temp directory, in
+    /// one folder this app owns. A file URL has to name a file that exists when
+    /// the receiver opens it, so the copy is written as the drag begins.
+    public static let dragFolder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("Stare Drag", isDirectory: true)
+
+    /// How long a dragged file survives in the scratch folder: long past the
+    /// drop that made it, short enough that the folder never grows unbounded.
+    static let dragFileLifetime: TimeInterval = 60 * 60
+
+    /// Writes the drag's file and returns it, or nil when the capture has no
+    /// PNG encoding or the write fails — the drag then carries the bytes alone,
+    /// which is still a drop an image receiver takes.
+    ///
+    /// The name has second resolution, so a second drag inside the same second
+    /// takes the next free path: a receiver may still be reading the first one
+    /// (a web upload field reads the dropped file at submit, not at drop).
+    public static func dragFile(
+        _ data: Data?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> URL? {
+        guard let data else { return nil }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: dragFolder, withIntermediateDirectories: true)
+        pruneDragFolder(manager: manager, now: now)
+        let name = dragFileName(at: now, calendar: calendar)
+        let stem = (name as NSString).deletingPathExtension
+        var url = dragFolder.appendingPathComponent(name)
+        var attempt = 2
+        while manager.fileExists(atPath: url.path), attempt <= 99 {
+            url = dragFolder.appendingPathComponent("\(stem)-\(attempt).png")
+            attempt += 1
         }
         do {
-            try data.write(to: url)
-            completionHandler(nil)
+            try data.write(to: url, options: .withoutOverwriting)
+            return url
         } catch {
-            completionHandler(error)
+            return nil
         }
     }
 
-    /// The promise's write runs off the main thread, serially: an image encode
-    /// has no reason to sit under the pointer.
-    public func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        queue.qualityOfService = .userInitiated
-        return queue
+    /// Drops the previous drags' files once no drop can still be reading them.
+    /// A file younger than `dragFileLifetime` stays: the receiver that takes it
+    /// may not have finished copying yet.
+    static func pruneDragFolder(manager: FileManager, now: Date) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let entries = try? manager.contentsOfDirectory(
+            at: dragFolder,
+            includingPropertiesForKeys: keys
+        ) else { return }
+        for entry in entries {
+            let written = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate
+            guard let written, now.timeIntervalSince(written) > dragFileLifetime else { continue }
+            try? manager.removeItem(at: entry)
+        }
     }
-
-    /// The promise file's date stamp, in the app's own naming idiom — the
-    /// same date/at/time shape the default file name template renders and the
-    /// card named its promised file with before the promise was lifted here.
-    public static let promiseDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-at-HH-mm-ss"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        return formatter
-    }()
 }

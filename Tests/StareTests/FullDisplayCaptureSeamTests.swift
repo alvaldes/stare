@@ -38,8 +38,8 @@ final class FullDisplayCaptureSeamTests: XCTestCase {
         fake.image = solid(width: 20, height: 10)
         history = CaptureHistory(capacity: 4)
         // A board of this test's own: a live drag session elsewhere keeps the
-        // general pasteboard claimed by a file promise nobody will request,
-        // and a read of it then waits for it (the stall the card tests measured).
+        // general pasteboard claimed, and a read of it then waits for it (the
+        // stall the card tests measured).
         board = NSPasteboard(name: .init("stare.tests.full-display-seam"))
         board.clearContents()
         // The clipboard destination explicitly: `.standard` is the fresh
