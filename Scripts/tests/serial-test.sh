@@ -17,6 +17,19 @@ set -euo pipefail
 
 lock=/tmp/stare-swift-test.lock
 
+# Remove the lock only if THIS process created it, and install the trap before
+# the wait: a wrapper killed while it was still waiting (an outer agent timeout,
+# a closed terminal) used to die before the trap existed, and the next run then
+# waited out the whole lock limit against a lock nobody held — a silent hang
+# where the only symptom was a run that never printed anything.
+owned=0
+release_lock() {
+  if [ "$owned" = "1" ]; then
+    rm -r "$lock" 2>/dev/null || true
+  fi
+}
+trap release_lock EXIT
+
 wait_for_lock() {
   local waited=0
   local limit="${STARE_TEST_LOCK_TIMEOUT:-1800}"
@@ -57,14 +70,41 @@ wait_for_lock() {
 
 wait_for_lock
 echo $$ > "$lock/owner"
-trap 'rm -r "$lock" 2>/dev/null' EXIT
-
+owned=1
 cd "$(dirname "$0")/../.."
 # NOT `exec`: `exec` replaces this shell, so the EXIT trap above would never
 # run and every successful run would leave its lock behind — the next session
 # then waits out its whole limit against a lock nobody holds. That is the bug
 # this script shipped with for one run; the pass-through below keeps the exit
 # status and still releases the lock.
-swift test "$@"
-status=$?
-exit $status
+#
+# The wall-clock watchdog. A UI suite can hang — one did, with the whiteboard
+# ordered front over the menu bar, and the machine had to be restarted because
+# there was nothing left to click (the board's level is fixed; this is the
+# second half of the same lesson). Nothing here can prove a run will finish,
+# so a run that stops making progress is killed, and killing the test process
+# takes its windows with it. STARE_TEST_TIMEOUT overrides the limit; exit 124
+# is the timeout convention.
+timeout_seconds="${STARE_TEST_TIMEOUT:-900}"
+hung_marker="$lock/hung"
+swift test "$@" &
+suite_pid=$!
+(
+  sleep "$timeout_seconds"
+  if kill -0 "$suite_pid" 2>/dev/null; then
+    : > "$hung_marker"
+    echo "serial-test: the suite was still running after ${timeout_seconds}s — killing it, because a hung test would otherwise leave its windows on screen with no way out." >&2
+    kill -TERM "$suite_pid" 2>/dev/null || true
+    sleep 10
+    kill -KILL "$suite_pid" 2>/dev/null || true
+  fi
+) &
+watchdog_pid=$!
+status=0
+wait "$suite_pid" || status=$?
+kill "$watchdog_pid" 2>/dev/null || true
+if [ -e "$hung_marker" ]; then
+  echo "serial-test: killed after ${timeout_seconds}s. Re-run with --filter to narrow down, and name the test that opens a window. (STARE_TEST_TIMEOUT raises the limit.)" >&2
+  status=124
+fi
+exit "$status"
