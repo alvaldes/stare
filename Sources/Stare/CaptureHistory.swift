@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import ImageIO
 import StareCore
 
 /// One entry of the persisted capture history (T2a/S2a): the metadata the
@@ -54,6 +55,12 @@ final class CaptureHistoryStore {
     /// capture whose file write failed still has an image to hand out and a
     /// re-open panel does not re-read every file at once.
     private var imageCache: [UUID: CGImage] = [:]
+    /// The reduced decodes a grid cell draws (S8), one per entry AND per
+    /// requested pixel size — the inner key is the size, so two surfaces that
+    /// read the same capture at two widths never fight over one slot.
+    /// Eagerly evicted at every site `imageCache` is (rewrite, remove, clear,
+    /// the cap and the load's drops), never aged out lazily.
+    private var thumbnailCache: [UUID: [Int: CGImage]] = [:]
 
     /// Creates the store at `directory` (default: the app's Application
     /// Support, `Stare/CaptureHistory`), tolerating anything already there:
@@ -134,6 +141,53 @@ final class CaptureHistoryStore {
         return image
     }
 
+    /// The reduced read a cell draws (S8): a decode of `entry`'s stored file
+    /// at `maxPixelSize` — the longest edge in pixels — built with ImageIO's
+    /// own downscale (`CGImageSourceCreateThumbnailAtIndex`), so drawing a
+    /// small box never rasterizes the whole capture first. Cached per entry
+    /// AND per size. The full read (drags, the pick, the context menu) stays
+    /// on `image(for:)`, because those hand out the real capture.
+    ///
+    /// The cache is invalidated wherever `imageCache` is, for the same
+    /// reason: a rewrite evicts the entry's thumbnails so the next read is a
+    /// fresh decode of the file that is NOW on disk (the open-sheet rule —
+    /// stale small pixels are stale pixels all the same), and remove, clear
+    /// and the cap's evictions drop them with the files they belong to.
+    ///
+    /// A file that cannot be decoded falls back to the session image cache: a
+    /// capture whose PNG write failed exists only in memory, and the store's
+    /// promise is that no entry ever loses its pixels because a smaller read
+    /// asked first. Those full pixels are handed out unwritten into a
+    /// thumbnail slot — the fallback is a size the cache never saw.
+    func thumbnail(for entry: PersistedCaptureEntry, maxPixelSize: Int) -> CGImage? {
+        let size = max(1, maxPixelSize)
+        if let cached = thumbnailCache[entry.id]?[size] { return cached }
+        guard let url = capturedFileURL(for: entry.fileName),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        else { return sessionImage(for: entry) }
+        // Always a reduced decode straight from the file — even a thumbnail
+        // that would match the file's own size is drawn once, by ImageIO,
+        // never by decoding the whole capture into memory in disguise.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: size,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return sessionImage(for: entry)
+        }
+        thumbnailCache[entry.id, default: [:]][size] = image
+        return image
+    }
+
+    /// The session-only pixels behind an entry whose file cannot be decoded
+    /// (a failed write, a vanished file). Not stored into `thumbnailCache`:
+    /// the cache's key is the read that DECODED, and a session pixel set is
+    /// not a decode of a file at any size.
+    private func sessionImage(for entry: PersistedCaptureEntry) -> CGImage? {
+        imageCache[entry.id]
+    }
+
     /// The validated URL of `entry`'s stored file (S2), or nil: only for a
     /// file name the hostile-name rule admits AND a file that actually exists
     /// on disk. The context menu's file actions read this — an item is
@@ -160,6 +214,7 @@ final class CaptureHistoryStore {
         }
         let removed = entries.remove(at: index)
         imageCache.removeValue(forKey: removed.id)
+        thumbnailCache[removed.id] = nil
         deleteStoredFile(for: removed)
         persistIndex()
         Diag.log("capture history: removed entries=\(entries.count)")
@@ -171,6 +226,7 @@ final class CaptureHistoryStore {
     func clear() {
         entries.removeAll()
         imageCache.removeAll()
+        thumbnailCache.removeAll()
         let contents = (try? FileManager.default.contentsOfDirectory(
             at: capturesDirectory,
             includingPropertiesForKeys: nil
@@ -256,8 +312,11 @@ final class CaptureHistoryStore {
         // `image(for:)` decodes the file this write just replaced, so the
         // panel cell, a re-open editor and a fresh store all agree pixel for
         // pixel. (Editor-save-in-place S2 — the store cache half of the
-        // owner's first report.)
+        // owner's first report.) The thumbnails go with it: a cached small
+        // decode is a decode from before the save, and a cell that reads
+        // reduced (S8) must meet the same fresh-file rule as the full read.
         imageCache.removeValue(forKey: written.id)
+        thumbnailCache[written.id] = nil
         persistIndex()
         // The announcement the pane re-reads on: `entries[0]` is the
         // rewritten entry, already moved to the front. Produced on the
@@ -314,6 +373,7 @@ final class CaptureHistoryStore {
         // no orphan files behind, the same way `pruneToCap` evicts.
         for entry in valid.dropFirst(Self.maxEntries) {
             imageCache.removeValue(forKey: entry.id)
+            thumbnailCache[entry.id] = nil
             deleteStoredFile(for: entry)
         }
     }
@@ -338,6 +398,7 @@ final class CaptureHistoryStore {
         entries.removeLast(entries.count - Self.maxEntries)
         for entry in evicted {
             imageCache.removeValue(forKey: entry.id)
+            thumbnailCache[entry.id] = nil
             deleteStoredFile(for: entry)
         }
     }

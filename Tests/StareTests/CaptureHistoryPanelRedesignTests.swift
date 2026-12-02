@@ -61,6 +61,163 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         return model
     }
 
+    // MARK: T5 — the reduced, cached thumbnails (S8)
+
+    /// Pixel sampler the T5 tests read decoded thumbnails through: one colour
+    /// at a point, in device RGB — the same road the full-read rewrite test
+    /// compares pixels through.
+    private func samplePixel(of image: CGImage, at point: CGPoint) throws -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        let rep = try XCTUnwrap(NSBitmapImageRep(cgImage: image))
+        let x = min(image.width - 1, max(0, Int(point.x)))
+        let y = min(image.height - 1, max(0, Int(point.y)))
+        let colour = try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        colour.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return (r, g, b)
+    }
+
+    /// S8: a grid cell paints a small box, so the read behind the box decodes
+    /// a reduced image at the requested pixel size — never the file's full
+    /// resolution just to draw small.
+    func testTheStoreThumbnailDecodesSmallNotTheWholeFile() throws {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        let entry = store.add(makeImage(width: 2000, height: 1200))
+
+        let thumbnail = try XCTUnwrap(store.thumbnail(for: entry, maxPixelSize: 320))
+
+        XCTAssertLessThanOrEqual(thumbnail.width, 320, "the longest edge is the requested size at most")
+        XCTAssertGreaterThan(thumbnail.width, 0)
+        XCTAssertNotEqual(thumbnail.width, 2000, "the thumbnail is not the file's full width")
+    }
+
+    /// S8, decode once: the second read of the same entry at the same size is
+    /// the SAME instance the store handed out the first time — a cache hit,
+    /// not a second decode of the file.
+    func testTheStoreServesTheSameThumbnailForTheSameEntryAndSize() throws {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        let entry = store.add(makeImage(width: 2000, height: 1200))
+
+        let first = try XCTUnwrap(store.thumbnail(for: entry, maxPixelSize: 320))
+        let second = try XCTUnwrap(store.thumbnail(for: entry, maxPixelSize: 320))
+
+        XCTAssertTrue(first === second, "the second read is the cached thumbnail, not a re-decode")
+    }
+
+    /// S8: the cache is keyed by entry AND size, so two widths never fight
+    /// over one slot.
+    func testTheStoreKeepsOneThumbnailPerPixelSize() throws {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        let entry = store.add(makeImage(width: 2000, height: 1200))
+
+        let small = try XCTUnwrap(store.thumbnail(for: entry, maxPixelSize: 320))
+        let large = try XCTUnwrap(store.thumbnail(for: entry, maxPixelSize: 640))
+        let smallAgain = try XCTUnwrap(store.thumbnail(for: entry, maxPixelSize: 320))
+
+        XCTAssertLessThan(small.width, large.width, "a different size decodes its own thumbnail")
+        XCTAssertTrue(small === smallAgain, "the first size's slot survived the second size's read")
+    }
+
+    /// editor-save-in-place, the thumbnails half (S8): the rewrite that evicts
+    /// the full image cache evicts the entry's thumbnails too, so an open
+    /// sheet never keeps showing the old pixels after a save lands. Proven by
+    /// comparing decoded pixels before and after, the same road the full-read
+    /// rewrite test drives — not by trusting that a cache was cleared.
+    func testARewriteServesTheSavedPixelsThroughTheCellsThumbnail() throws {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        let entry = store.add(makeImage(width: 8, height: 6, red: 0, blue: 1))
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
+        model.refresh()
+        let modelEntry = try XCTUnwrap(model.entries.first { $0.id == entry.id })
+        let before = try XCTUnwrap(model.thumbnail(for: modelEntry, boxWidth: 200))
+        let beforePixel = try samplePixel(of: before, at: CGPoint(x: 0, y: 0))
+        XCTAssertEqual(beforePixel.blue, 1, accuracy: 0.05, "the capture before the edit is what the store stored")
+
+        XCTAssertTrue(store.rewrite(entryID: entry.id, with: makeImage(width: 8, height: 6, red: 1, blue: 0)))
+        model.refresh() // the open sheet's own re-read, the seam the overlay runs
+
+        let after = try XCTUnwrap(model.thumbnail(for: modelEntry, boxWidth: 200))
+        let afterPixel = try samplePixel(of: after, at: CGPoint(x: 0, y: 0))
+        XCTAssertEqual(afterPixel.red, 1, accuracy: 0.05, "the cell's thumbnail read answers the saved pixels")
+        XCTAssertEqual(afterPixel.blue, 0, accuracy: 0.05, "the old pixels never survived the rewrite")
+    }
+
+    /// S8: the thumbnail cache leaves with the entry it belongs to — a
+    /// removed entry reads nothing, and a fresh store on the same directory
+    /// re-decodes what survived while finding nothing for what was removed.
+    func testRemoveDropsTheCachedThumbnailAndAFreshStoreReDecodesWhatSurvived() throws {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let first = store.add(makeImage(width: 2000, height: 1200))
+        let second = store.add(makeImage(width: 2000, height: 1200))
+        _ = store.thumbnail(for: first, maxPixelSize: 320)
+        _ = store.thumbnail(for: second, maxPixelSize: 320)
+
+        XCTAssertTrue(store.remove(first), "the removal runs")
+        XCTAssertNil(store.thumbnail(for: first, maxPixelSize: 320), "a removed entry reads nothing")
+
+        let fresh = CaptureHistoryStore(directory: directory)
+        XCTAssertTrue(fresh.entries.allSatisfy { $0.id != first.id }, "the removal reached the persisted index")
+        let freshSecond = try XCTUnwrap(fresh.entries.first { $0.id == second.id })
+        XCTAssertLessThanOrEqual(
+            try XCTUnwrap(fresh.thumbnail(for: freshSecond, maxPixelSize: 320)).width, 320,
+            "a fresh store on the same directory re-decodes the capture that survived")
+        XCTAssertNil(fresh.thumbnail(for: first, maxPixelSize: 320), "a removed entry is nowhere, cached or decoded")
+    }
+
+    /// S8: clear empties everything the entry's small read could come from —
+    /// the entries, the files, the session image cache AND the thumbnail
+    /// cache — so nothing stale can be served, in this store or a fresh one.
+    func testClearDropsTheCachedThumbnailFromEveryWhereItCouldBeServed() throws {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let doomed = store.add(makeImage(width: 2000, height: 1200))
+        _ = store.thumbnail(for: doomed, maxPixelSize: 320)
+
+        store.clear()
+
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertNil(store.thumbnail(for: doomed, maxPixelSize: 320), "a cleared entry reads nothing")
+        XCTAssertTrue(CaptureHistoryStore(directory: directory).entries.isEmpty,
+            "the files went with the clear, so a fresh store has nothing to serve")
+    }
+
+    /// S8: the cell draws the reduced read, but the roads that hand out the
+    /// real capture — the pick and the drag — keep the full image. The model
+    /// exposes both, and one must never become the other.
+    func testTheCellsThumbnailIsSmallWhileThePickRoadKeepsTheFullCapture() throws {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        let entry = store.add(makeImage(width: 2000, height: 1200))
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
+        model.refresh()
+        let modelEntry = try XCTUnwrap(model.entries.first { $0.id == entry.id })
+
+        let full = try XCTUnwrap(model.image(for: modelEntry), "the pick and the drag read the file's pixels")
+        let thumbnail = try XCTUnwrap(model.thumbnail(for: modelEntry, boxWidth: 200))
+
+        XCTAssertEqual(full.width, 2000, "the pick's read is the capture itself")
+        XCTAssertLessThanOrEqual(
+            thumbnail.width, Int(200 * (NSScreen.main?.backingScaleFactor ?? 2)),
+            "the cell's read is the box width times the backing scale at most")
+        XCTAssertLessThan(thumbnail.width, full.width)
+    }
+
+    /// S8: the pixel size the model asks of the store is clamped on both
+    /// ends — never 0, and never larger than the capture itself (upscaling a
+    /// small capture would ask ImageIO to invent pixels).
+    func testTheCellsThumbnailPixelSizeIsClampedToTheCaptureItself() throws {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        let smallEntry = store.add(makeImage(width: 8, height: 6))
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
+        model.refresh()
+        let modelEntry = try XCTUnwrap(model.entries.first { $0.id == smallEntry.id })
+
+        let clamped = try XCTUnwrap(model.thumbnail(for: modelEntry, boxWidth: 10_000))
+        XCTAssertEqual(clamped.width, 8, "never larger than the capture itself")
+
+        let degenerate = try XCTUnwrap(model.thumbnail(for: modelEntry, boxWidth: 0), "a degenerate box still reads")
+        XCTAssertGreaterThanOrEqual(degenerate.width, 1, "the pixel size is never 0")
+    }
+
     /// S5: Clear takes the same two clicks Delete takes. Today one click deletes
     /// every stored capture, files included — the one control on the sheet that
     /// can lose the whole history at once.

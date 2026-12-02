@@ -760,14 +760,38 @@ final class CaptureHistoryPanelModel: ObservableObject {
         return true
     }
 
-    /// The thumbnail for one grid cell, read through the store at render
-    /// time (session cache first, then the stored file). The panel keeps no
-    /// per-cell decode of its own: every re-render asks the store again, so
-    /// a rewritten file (no cache survived the rewrite — see
-    /// `CaptureHistoryStore.rewrite`) reaches the cell as a fresh decode of
-    /// what is on disk.
+    /// The FULL read behind `entry`, from the session cache or the stored
+    /// file (session cache first, then the stored file), or nil when the file
+    /// is gone (a corrupt entry the index kept). Not what a cell paints since
+    /// S8 — the picture draws the reduced `thumbnail(for:boxWidth:)` read —
+    /// this is the road the real capture is handed out on: the drag layer,
+    /// the pick and the context menu. The panel keeps no per-entry decode of
+    /// its own: every re-render asks the store again, so a rewritten file (no
+    /// cache survived the rewrite — see `CaptureHistoryStore.rewrite`)
+    /// reaches the caller as a fresh decode of what is on disk.
     func image(for entry: PersistedCaptureEntry) -> CGImage? {
         store.image(for: entry)
+    }
+
+    /// The reduced read a cell draws (S8): a thumbnail AT THE WIDTH THE CELL
+    /// ACTUALLY PAINTS — `boxWidth` in points scaled by the screen's backing
+    /// factor to pixels, clamped to at least one pixel and never larger than
+    /// the capture itself (a small capture is drawn whole, not poured into a
+    /// bigger box) — decoded once and cached per entry and size by the store.
+    /// The main-screen scale is the render this panel draws into.
+    /// The full read stays on `image(for:)` for the drag layer, the pick and
+    /// the context menu, which hand out the real capture. A rewritten entry
+    /// meets no stale small pixels either: the store's rewrite evicts this
+    /// entry's thumbnails with the full image's, so the next read is a decode
+    /// of the file that is now on disk (the open-sheet rule).
+    func thumbnail(for entry: PersistedCaptureEntry, boxWidth: CGFloat) -> CGImage? {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        var maxPixelSize = max(1, Int((boxWidth * scale).rounded()))
+        let captureEdge = max(entry.pixelWidth, entry.pixelHeight)
+        if captureEdge > 0 {
+            maxPixelSize = min(maxPixelSize, captureEdge)
+        }
+        return store.thumbnail(for: entry, maxPixelSize: maxPixelSize)
     }
 
     /// The one box every cell reserves for its picture (B2/S1). Read from the
@@ -1700,10 +1724,16 @@ struct CaptureHistoryCell: View {
             // panorama keep the row one height and the grid never reflows
             // around whichever shape arrived last. The quiet plate under the
             // letterboxed picture makes its bands read as the frame they are.
+            // S8: the picture reads the store's REDUCED decode — one decode at
+            // the width this cell paints, cached per entry and size — while
+            // the full read below it (the drag layer, the pick, the context
+            // menu) stays on `model.image(for:)`, the road that hands out the
+            // real capture. The letterbox rect keys on the thumbnail's own
+            // pixels, which ImageIO produced with the capture's ratio.
             ZStack {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(Color.primary.opacity(0.06))
-                if let image = model.image(for: entry) {
+                if let image = model.thumbnail(for: entry, boxWidth: box.width) {
                     let rect = CaptureHistoryThumbnail.imageRect(
                         forImageSize: CGSize(width: image.width, height: image.height),
                         inBox: box
