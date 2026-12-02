@@ -271,6 +271,10 @@ final class EditorSaveInPlaceTests: XCTestCase {
     /// its face, no tooltip asked, no glyph guessed — and the chevron menu
     /// carries "Save As…" under its own visible label, so nothing reading
     /// "save" sits beside another thing reading "save" again.
+    /// The chrome's Save control carries ONE labelled split. S8 names its
+    /// tooltip: exactly "Save (⌘S) · overwrites <file>". The control
+    /// assertions here pin the shape; the tooltip's exact string is pinned
+    /// in EditorMenuNamesTests.
     func testTheChromeCarriesOneLabelledSaveControlWithSaveAsInItsMenu() throws {
         let content = CaptureEditorContent(image: solid(40, 20), capture: .standard, redactionStyle: .blur)
         let toolbar = content.chrome.rootView.chromeToolbar
@@ -278,12 +282,13 @@ final class EditorSaveInPlaceTests: XCTestCase {
             toolbar.extraActions.contains { $0.symbolName == "square.and.arrow.down" },
             "S4: Save As… is no longer a second glyph beside the save control")
         XCTAssertEqual(
-            toolbar.extraActions.filter { $0.help == "Save" }.count, 1,
+            toolbar.extraActions.filter { $0.label == "Save" }.count, 1,
             "S4: exactly one Save control: \(toolbar.extraActions.map { ($0.symbolName, $0.help) })")
         let save = try XCTUnwrap(
-            toolbar.extraActions.first { $0.help == "Save" },
+            toolbar.extraActions.first { $0.label == "Save" },
             "the one Save control")
         XCTAssertEqual(save.label, "Save", "S4: the click arm is the word, not a glyph — the label is what it does")
+        XCTAssertFalse(save.help.isEmpty, "S8: the split carries the overwrite tooltip")
         XCTAssertEqual(
             save.menuItems.map(\.title), ["Save As…"],
             "S4: Save As… lives in the split's menu, under its own label")
@@ -306,7 +311,7 @@ final class EditorSaveInPlaceTests: XCTestCase {
         content.presentSaveAsPanel = { asked.append($0) }
 
         let save = try XCTUnwrap(
-            content.chrome.rootView.chromeToolbar.extraActions.first { $0.help == "Save" },
+            content.chrome.rootView.chromeToolbar.extraActions.first { $0.label == "Save" },
             "the chrome carries the one Save arm")
         let saveAs = try XCTUnwrap(save.menuItems.first, "the split's menu carries Save As…")
         saveAs.handler()
@@ -338,7 +343,7 @@ final class EditorSaveInPlaceTests: XCTestCase {
 
         let save = try XCTUnwrap(
             content.chrome.rootView.chromeToolbar.extraActions
-                .last { $0.help == "Save" },
+                .last { $0.label == "Save" },
             "the chrome carries the Save arm")
         save.handler()
 
@@ -387,15 +392,18 @@ final class EditorSaveInPlaceTests: XCTestCase {
             isARepeat: false, keyCode: 1))
     }
 
-    func testTheAppMenuCarriesSaveEditorOnCommandS() throws {
+    func testTheFileMenuCarriesSaveOnCommandS() throws {
         let menu = saveMenu(closeEditor: EditorCloseShortcutTarget(), saveTarget: EditorSaveShortcutTarget())
         NSApp.mainMenu = menu
+        let file = try XCTUnwrap(
+            menu.items.first { $0.submenu?.title == "File" }?.submenu,
+            "S8: the editor's Save lives in the File menu")
         let item = try XCTUnwrap(
-            menu.items.first?.submenu?.items.first {
+            file.items.first {
                 $0.action == #selector(EditorSaveShortcutTarget.saveEditorWindow(_:))
             },
-            "S4 canary: the app menu carries the Save Editor item")
-        XCTAssertEqual(item.title, "Save Editor")
+            "S8 canary: the File menu carries the Save item")
+        XCTAssertEqual(item.title, "Save", "S8: the item is 'Save', never 'Save Editor' again")
         XCTAssertEqual(item.keyEquivalent, "s")
         XCTAssertEqual(item.keyEquivalentModifierMask, [.command])
         XCTAssertTrue(item.target is EditorSaveShortcutTarget, "the item routes to the editor-only target")
@@ -428,7 +436,7 @@ final class EditorSaveInPlaceTests: XCTestCase {
             saveTarget: EditorSaveShortcutTarget(keyEditorWindow: gate))
         NSApp.mainMenu = menu
 
-        XCTAssertTrue(menu.performKeyEquivalent(with: try commandS()), "⌘S belongs to the menu's Save Editor")
+        XCTAssertTrue(menu.performKeyEquivalent(with: try commandS()), "⌘S belongs to the File menu's Save")
         XCTAssertNotEqual(try Data(contentsOf: url), before, "S4: ⌘S saved the editor's image in place")
         XCTAssertTrue(other.isVisible, "S4: ⌘S touches only the editor window")
 
@@ -455,7 +463,7 @@ final class EditorSaveInPlaceTests: XCTestCase {
             contentsOf: url.appendingPathComponent("Sources/Stare/AppDelegate.swift"),
             encoding: .utf8)
         XCTAssertTrue(
-            source.contains("openSettings: target, closeEditor: editorTarget, saveEditor: saveTarget)"),
+            source.contains("closeEditor: editorTarget, saveEditor: saveTarget,"),
             "S4 canary: the launch builds the menu with the editor save target wired")
         XCTAssertTrue(
             source.contains("NSApp.keyWindow as? CaptureEditorWindow"),

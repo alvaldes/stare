@@ -56,6 +56,32 @@ enum CaptureEditorSaveOutcome: Equatable {
     case refused
 }
 
+/// The sheet the close gate asks with (T3/S1): the standard macOS
+/// Save / Don't Save / Cancel document sheet, the ONE ask the editor ever
+/// puts on closing. The copy is exact by contract — the title names the
+/// file, the detail names the loss — and a test reads it through
+/// `CaptureEditorContent.presentClosePrompt`, the same witness seam the
+/// Save As panel has.
+struct EditorClosePrompt: Equatable {
+    /// `Save the changes to “<file>”?` — the file name the save route would
+    /// write, or the name the Save As panel previews.
+    var title: String
+    /// `If you don't save, your marks are lost.`
+    var detail: String
+    /// The buttons in order; the first one is the sheet's default.
+    var buttons: [String]
+
+    /// What the sheet answered with.
+    enum Choice: Equatable {
+        /// Save — the exact route ⌘S runs; only a really written file closes.
+        case save
+        /// Don't Save — the window closes, nothing is written.
+        case dontSave
+        /// Cancel — the window stays, the edits stay.
+        case cancel
+    }
+}
+
 /// Editing a capture: the image with the tools on top, crop, copy and save.
 /// The capture arrives with its marks already composed, so this is a second layer
 /// over a real picture. The save panel's default name and format come from the
@@ -70,6 +96,13 @@ final class CaptureEditorController {
     /// in the history like any other capture instead of vanishing with the
     /// window.
     var onDeliver: ((CGImage) -> Void)?
+
+    /// E8/S8: fires with the composed image when the user pins it to the
+    /// screen — the same closure the overlay wires onto its card route
+    /// (`OverlayController.pinImage(_\:on\:)`), so the editor pins exactly
+    /// what the card pins and keeps no pin implementation of its own. nil in
+    /// detached use and tests that don't pin.
+    var onPin: ((CGImage) -> Void)?
 
     /// The windows this controller opened, open or closed on screen — the seam
     /// a test needs to reach the content it built.
@@ -134,7 +167,9 @@ final class CaptureEditorController {
         image: CGImage, capture: CapturePreference = .standard, redactionStyle: RedactionStyle = .blur,
         app: String? = nil, displayName: String? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
-        persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil
+        persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
+        toolShortcuts: ToolShortcutMap = .standard,
+        pinToScreen: ((CGImage) -> Void)? = nil
     ) {
         let window = CaptureEditorWindow(
             image: image,
@@ -143,9 +178,11 @@ final class CaptureEditorController {
             app: app,
             displayName: displayName,
             onDeliver: onDeliver,
+            pinToScreen: pinToScreen,
             saveTarget: saveTarget,
             rewriteHistoryEntry: rewriteHistoryEntry,
             persistPresets: persistPresets,
+            toolShortcuts: toolShortcuts,
         ) { [weak self] closing in
             self?.editorWindowDidClose(closing)
         }
@@ -180,17 +217,26 @@ final class CaptureEditorWindow: NSWindow {
         app: String? = nil,
         displayName: String? = nil,
         onDeliver: ((CGImage) -> Void)? = nil,
+        pinToScreen: ((CGImage) -> Void)? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
         rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
         persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
+        // S5: the tool-shortcut map the editor resolves its keys against —
+        // the overlay hands its own live map in, so the editor routes the
+        // keys the user edited in Settings while never seeing the
+        // preferences model itself. Detached callers keep the shipped
+        // `.standard` map, exactly the T8/S6 contract.
+        toolShortcuts: ToolShortcutMap = .standard,
         onClose: @escaping (CaptureEditorWindow) -> Void
     ) {
         let content = CaptureEditorContent(
             image: image, capture: capture, redactionStyle: redactionStyle,
             app: app, displayName: displayName,
             saveTarget: saveTarget, rewriteHistoryEntry: rewriteHistoryEntry,
-            persistBackdropPresets: persistPresets)
+            persistBackdropPresets: persistPresets,
+            toolShortcuts: toolShortcuts)
         content.onDeliver = onDeliver
+        content.onPin = pinToScreen
         super.init(
             contentRect: CGRect(origin: .zero, size: content.preferredSize),
             styleMask: [.titled, .closable, .resizable],
@@ -198,7 +244,7 @@ final class CaptureEditorWindow: NSWindow {
             defer: false
         )
 
-        title = "Edit Capture"
+        title = Self.openTitle
         isReleasedWhenClosed = false
         // Windows do not accept mouse-moved events by default; the canvas's
         // per-move cursor re-assertion (S7) needs them, the same opt-in the
@@ -207,6 +253,11 @@ final class CaptureEditorWindow: NSWindow {
         self.onClose = { onClose($0) }
         contentView = content
         self.editorContent = content
+        // T3/S1: the dot and the " — Edited" title follow the content's ONE
+        // unsaved-changes answer. The content announces before this wiring
+        // exists (its init runs first), so the last value is seeded here.
+        content.onEditedChange = { [weak self] edited in self?.reflectDocumentEdit(edited) }
+        reflectDocumentEdit(content.hasUnsavedEdits)
         setContentSize(content.preferredSize)
     }
 
@@ -232,10 +283,212 @@ final class CaptureEditorWindow: NSWindow {
 
     private var onClose: ((CaptureEditorWindow) -> Void)?
 
+    // MARK: - S3: the Edit menu
+
+    /// S3: the app-wide Edit menu reaches ⌘Z, ⇧⌘Z, ⌘C and ⌘V through the
+    /// responder chain. With the canvas as first responder the chain finds
+    /// the canvas's own answers first; with a chrome control holding the
+    /// focus — a palette click, the background fields — the chain reaches
+    /// this window, which forwards to the one editor those commands act on,
+    /// the same way `keyDown` already forwards the armed-item keys (S4). The
+    /// menu never becomes a second editor.
+    @objc func undo(_ sender: Any?) {
+        editorContent?.canvas.undo(sender)
+    }
+
+    @objc func redo(_ sender: Any?) {
+        editorContent?.canvas.redo(sender)
+    }
+
+    @objc func copy(_ sender: Any?) {
+        editorContent?.canvas.copy(sender)
+    }
+
+    @objc func paste(_ sender: Any?) {
+        editorContent?.canvas.paste(sender)
+    }
+
+    /// S3: the menu items disable themselves and name their step on this
+    /// window's route exactly as they do on the canvas's, so an empty journal
+    /// is a disabled Undo whichever control holds the focus.
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let canvas = editorContent?.canvas { return canvas.validateMenuItem(item) }
+        return super.validateMenuItem(item)
+    }
+
     override func close() {
         onClose?(self)
         onClose = nil
         super.close()
+    }
+
+    // MARK: - The close gate (T3/S1)
+
+    /// The window's titles (T3/S1): the opened one, and the edited one the
+    /// dot rides beside.
+    static let openTitle = "Edit Capture"
+    static let editedTitle = "Edit Capture — Edited"
+
+    /// The ONE close gate: ⌘W rides here (the app menu's `Close Editor`
+    /// target performs the close, and this is the standard close button's
+    /// own route) and the canvas's Escape hands in through `requestClose`.
+    /// `close()` stays the tail below — it runs once and never prompts.
+    override func performClose(_ sender: Any?) {
+        requestClose()
+    }
+
+    /// The ask-before-losing-the-work gate (T3/S1): with the document
+    /// against its last save, the window does NOT close — the standard
+    /// Save / Don't Save / Cancel sheet asks. The route is now exactly the
+    /// one seam the quit road runs too (S1 extended on the owner's "si
+    /// sumalo": one rule, one sheet, four roads in — Escape through here,
+    /// ⌘W and the red button through `performClose`, ⌘Q through the
+    /// termination walk): `requestClose` is "resolve through the ONE
+    /// `resolveUnsavedEdits` ask — same prompt, same frozen name, same
+    /// re-entry guard — and close when resolved".
+    func requestClose() {
+        // A4: one ask at a time. A second ⌘W arriving while the close sheet
+        // is already up re-enters here — it must not queue a second prompt;
+        // the ask stands, answered by whatever the user does with it.
+        guard !isPresentingClosePrompt else { return }
+        resolveUnsavedEdits { [weak self] resolved in
+            if resolved { self?.close() }
+        }
+    }
+
+    /// The gap between the prompts (A4): rises when a prompt is presented
+    /// and falls when its answer is read, which every road — the test
+    /// witness's synchronous one and the real sheet's completion — routes
+    /// through `resolveThroughAnswer(_:savingUnder:for:resolved:)`.
+    private var isPresentingClosePrompt = false
+
+    /// The ONE resolution seam (T3/S1; the quit road by the owner's "si
+    /// sumalo"): resolves this window's unsaved edits WITHOUT closing the
+    /// window. With the document against its last save, the standard
+    /// Save / Don't Save / Cancel sheet asks — the same ONE `closePrompt`,
+    /// frozen under the same A3 rule, guarded by the same
+    /// one-ask-at-a-time flag — and the answer is read ONCE (see
+    /// `documentResolvedByAnswer`): Save runs the exact route ⌘S runs
+    /// (`CaptureEditorContent.saveInPlace()`), and only a really written
+    /// file — or an explicit Don't Save — resolves the window. A Cancel, a
+    /// Save As panel the user never confirmed, or a refusal leave the work
+    /// standing, whatever the caller is: the close road closes on resolved,
+    /// the quit road moves on; A4 makes a second ask impossible either way.
+    /// A clean window resolves with no ask at all — quitting must never ask
+    /// about work that does not exist.
+    func resolveUnsavedEdits(_ resolved: @escaping (Bool) -> Void) {
+        guard let content = editorContent, content.hasUnsavedEdits else {
+            resolved(true)
+            return
+        }
+        // A4, for the quit road: this window's sheet is ALREADY up — the
+        // quit neither queues a second ask nor overtakes the standing one;
+        // the ask on screen is the window's only road, so the resolution
+        // comes back unresolved and whatever called (the close route's
+        // nothing, the termination walk) leaves the ask standing.
+        guard !isPresentingClosePrompt else {
+            resolved(false)
+            return
+        }
+        let prompt = content.closePrompt()
+        // A3: the sheet's promise is frozen HERE, when it is presented — the
+        // name this render gives is the name the save its Save button takes
+        // writes under, so the sheet can never name a file the save
+        // re-renders away across a minute boundary.
+        let promisedName = content.closePromptFileName()
+        isPresentingClosePrompt = true
+        if let presentClosePrompt = content.presentClosePrompt {
+            resolveThroughAnswer(
+                presentClosePrompt(prompt), savingUnder: promisedName,
+                for: content, resolved: resolved)
+            return
+        }
+        presentSheet(prompt) { [weak self] answer in
+            guard let self else {
+                resolved(false)
+                return
+            }
+            self.resolveThroughAnswer(
+                answer, savingUnder: promisedName, for: content, resolved: resolved)
+        }
+    }
+
+    /// The ONE reading of the sheet's answer (T3/S1): what the three
+    /// choices do to the DOCUMENT — resolved (saved and landed, or
+    /// explicitly discarded) or the work still standing — is decided here
+    /// and nowhere else. It also lowers the A4 gap before the road's own
+    /// tail runs, so the ask is closed exactly when its answer is in.
+    private func resolveThroughAnswer(
+        _ answer: EditorClosePrompt.Choice,
+        savingUnder promisedName: String,
+        for content: CaptureEditorContent,
+        resolved: @escaping (Bool) -> Void
+    ) {
+        let resolvedValue = Self.documentResolvedByAnswer(
+            answer, savingUnder: promisedName, for: content)
+        isPresentingClosePrompt = false
+        resolved(resolvedValue)
+    }
+
+    /// The answer's meaning, written once for both roads (T3/S1 + quit):
+    /// Cancel keeps the work; Don't Save discards it — the save that would
+    /// have happened never happens; Save is the exact route ⌘S runs, and
+    /// only a landed write (`savedOverFile`, `savedHistoryEntry`,
+    /// `savedToFolder`) resolves — a Save As panel the user never confirmed
+    /// or a refused write does NOT, so an honest failure can never tear the
+    /// edits away. The `nil` content case rides the close road's old
+    /// contract: a window with nothing in it closes even on Save.
+    private static func documentResolvedByAnswer(
+        _ choice: EditorClosePrompt.Choice,
+        savingUnder promisedName: String,
+        for content: CaptureEditorContent?
+    ) -> Bool {
+        switch choice {
+        case .cancel:
+            return false
+        case .dontSave:
+            return true
+        case .save:
+            guard let content else { return true }
+            switch content.saveInPlace(promisedName: promisedName) {
+            case .savedOverFile, .savedHistoryEntry, .savedToFolder:
+                return true
+            case .savePanelRequested, .refused:
+                return false
+            }
+        }
+    }
+
+    /// The production sheet (T3/S1): the standard modal document sheet with
+    /// the prompt value's exact copy on it, the first button the default.
+    /// The road hands in what an answer MEANS — the close route's close on
+    /// resolved, the quit walk's move on — so both roads keep exactly one
+    /// ask and one reading. Tests never reach this — they point
+    /// `presentClosePrompt` at a witness instead.
+    private func presentSheet(
+        _ prompt: EditorClosePrompt,
+        answer: @escaping (EditorClosePrompt.Choice) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.detail
+        alert.addButton(withTitle: prompt.buttons[0])
+        alert.addButton(withTitle: prompt.buttons[1])
+        alert.addButton(withTitle: prompt.buttons[2])
+        alert.beginSheetModal(for: self) { response in
+            switch response {
+            case .alertSecondButtonReturn: answer(.dontSave)
+            case .alertThirdButtonReturn: answer(.cancel)
+            default: answer(.save)
+            }
+        }
+    }
+
+    /// The dot and the title (T3/S1): one reflection, driven by the
+    /// content's ONE answer — never two surfaces deciding separately.
+    private func reflectDocumentEdit(_ edited: Bool) {
+        isDocumentEdited = edited
+        title = edited ? Self.editedTitle : Self.openTitle
     }
 }
 
@@ -258,6 +511,11 @@ final class CaptureEditorContent: NSView {
     private let capture: CapturePreference
     /// Where a composed variant goes once the user copies or saves it (L7).
     var onDeliver: ((CGImage) -> Void)?
+    /// E8/S8: the pin seam — the composed image the user pins to the screen
+    /// lands here, on the route the overlay wired to its capture cards.
+    /// Read at call time, exactly like `onDeliver`, so wiring it after the
+    /// chrome builds still routes.
+    var onPin: ((CGImage) -> Void)?
     /// The overwrite target this editor's `Save` acts on (editor-save-in-place
     /// S1/S2), threaded in by the opening handoff. `.capture` is the default:
     /// the folder save a capture would take, falling back to the Save As
@@ -276,10 +534,103 @@ final class CaptureEditorContent: NSView {
     /// the store seeded.
     private let persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)?
     /// The Save As launcher's seam (S3): production leaves nil, which runs
-    /// the ONE panel `savePanel(preference:onSaved:)` drives with today's
+    /// the ONE panel `savePanel(preference:onSave:)` drives with today's
     /// exact delivery; a test points this at a witness so a Save As (and the
     /// no-overwrite fallback) never opens a real panel.
     var presentSaveAsPanel: ((CapturePreference) -> Void)?
+
+    // MARK: - The unsaved-changes tracking (T3/S1)
+
+    /// The ONE unsaved-changes answer (T3/S1): the canvas's document
+    /// fingerprint differing from its `documentBaseline` — value equality,
+    /// so undoing back to the opened state IS clean again. The window's
+    /// close gate reads this; the content is where it lives because the
+    /// save routes run here.
+    private(set) var hasUnsavedEdits = false
+
+    /// The observation the window lives on (T3/S1): the dot and the
+    /// " — Edited" title follow every change without polling. The window
+    /// wires it once at init; the graph shows nothing until the editor's
+    /// first real change comes through the routes below.
+    var onEditedChange: ((Bool) -> Void)?
+
+    /// The close-sheet seam (T3/S1): production leaves nil, which runs the
+    /// ONE real sheet `CaptureEditorWindow.presentCloseSheet` drives; a
+    /// test points this at a witness that reads the sheet's exact copy and
+    /// answers one of the three buttons synchronously.
+    var presentClosePrompt: ((EditorClosePrompt) -> EditorClosePrompt.Choice)?
+
+    /// The close sheet's value (T3/S1), built from the exact copy S1 writes
+    /// and the name the save route would write. The ONE builder, so the
+    /// real sheet and a test's witness can never disagree about what was
+    /// asked.
+    func closePrompt() -> EditorClosePrompt {
+        EditorClosePrompt(
+            title: "Save the changes to “\(closePromptFileName())”?",
+            detail: "If you don't save, your marks are lost.",
+            buttons: ["Save", "Don't Save", "Cancel"])
+    }
+
+    /// The file name the sheet names the document by (T3/S1): the exact
+    /// file an in-place Save overwrites when one exists; otherwise the ONE
+    /// template name the folder save and the Save As panel both render, so
+    /// the sheet's question is never detached from where a Save would land.
+    /// A `.historyEntry` has no editor-visible file name — the entry's PNG
+    /// belongs to the store — so it reads the template name too; the sheet
+    /// is still about the entry the Save rewrites.
+    ///
+    /// Internal (not private) because the ONE close gate freezes the name
+    /// it renders (A3): the window reads it when a close ask opens, so the
+    /// save the sheet's Save button takes can write under exactly this
+    /// name instead of re-rendering it.
+    func closePromptFileName() -> String {
+        switch saveTarget {
+        case let .storedFile(url):
+            return url.lastPathComponent
+        case .historyEntry, .capture:
+            return CaptureEditorCanvas.savePanelFileName(
+                preference: capture, at: promptInstant,
+                app: canvas.fileNameContext.app,
+                displayName: canvas.fileNameContext.displayName)
+        }
+    }
+
+    /// THE clock the close sheet's name renders through (A3). Production
+    /// leaves nil — the wall clock; a test freezes it so the prompt-time
+    /// name and a write-time render can be observed apart, the way a real
+    /// minute boundary behaves.
+    var closePromptClock: (() -> Date)?
+
+    private var promptInstant: Date { closePromptClock?() ?? Date() }
+
+    /// The Save split's tooltip (E8/S8), built from the ONE file name the
+    /// editor's save story has: the same `closePromptFileName()` the close
+    /// sheet names the document by — the stored file's name, or the template
+    /// name the folder save and the Save As panel render. The tooltip's
+    /// name and the sheet's name can never disagree.
+    var saveTooltip: String {
+        "Save (⌘S) · overwrites \(closePromptFileName())"
+    }
+
+    /// The fingerprint publish (T3/S1): the canvas announces "the document
+    /// moved", and this ONE method decides whether that means anything to
+    /// the saved state. A cheap value compare, announced on the routes that
+    /// already mutate the journal or the knobs — never polled.
+    private func noteDocumentChange() {
+        guard let baseline = canvas.documentBaseline else { return }
+        let edited = canvas.documentFingerprint() != baseline
+        guard edited != hasUnsavedEdits else { return }
+        hasUnsavedEdits = edited
+        onEditedChange?(edited)
+    }
+
+    /// A save landed (T3/S1): the document as it stands is now THE saved
+    /// state, so the baseline moves to it and the dot and the title
+    /// follow. Only the routes that really wrote call this.
+    private func noteSaved() {
+        canvas.stampDocumentBaseline()
+        noteDocumentChange()
+    }
     /// The edge the chrome docks at inside this window (S4): ALWAYS the top.
     /// The orientation snapshot is withdrawn and the editor reads nothing
     /// stored — the palette is one horizontal row at the top of the editor
@@ -304,7 +655,8 @@ final class CaptureEditorContent: NSView {
         app: String? = nil, displayName: String? = nil,
         saveTarget: CaptureEditorSaveTarget = .capture,
         rewriteHistoryEntry: ((CGImage, UUID) -> Bool)? = nil,
-        persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)? = nil
+        persistBackdropPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
+        toolShortcuts: ToolShortcutMap = .standard
     ) {
         self.capture = capture
         self.persistBackdropPresets = persistBackdropPresets
@@ -315,6 +667,12 @@ final class CaptureEditorContent: NSView {
         // closure, not the model, so the state's mirror plumbing never
         // persists a tool or an ink pick.
         let seeded = EditorState()
+        // S5: the tool keys resolve against the map the user edited in
+        // Settings — the overlay hands its own live map over at the
+        // handoff. Seeding here, before the chrome builds, means the bar's
+        // tooltips read the same map the canvas routes against. The state
+        // stays detached: seeding is in-memory only, no pick persists.
+        seeded.toolShortcuts = toolShortcuts
         seeded.seedBackdrop(from: capture)
         seeded.backdropPersist = persistBackdropPresets
         state = seeded
@@ -343,6 +701,11 @@ final class CaptureEditorContent: NSView {
         super.init(frame: .zero)
         chrome.sizingOptions = [.intrinsicContentSize]
         canvas.state = state
+        // T3/S1: the fingerprint machinery rides the state attach inside
+        // the canvas (the baseline is stamped there, the sinks publish from
+        // there), so this fastens the ONE observer to the content — the
+        // currently-opened document is judged clean, exactly.
+        canvas.onDocumentChange = { [weak self] in self?.noteDocumentChange() }
         // The editor's own mark creation follows the same preference (T6b/S13):
         // the redaction choice rides in from the overlay, so a mark drawn here
         // redacts with the same style a mark drawn over the live screen does.
@@ -358,6 +721,8 @@ final class CaptureEditorContent: NSView {
     }
 
     private func rebuildChrome() {
+        // S3: the Edit menu's ⌘C and the bar's Copy button are one route.
+        canvas.onCopyDocument = { [weak self] in self?.copyDocument() }
         chrome.rootView = EditorChrome(
             state: state,
             capture: canvas.image,
@@ -365,15 +730,13 @@ final class CaptureEditorContent: NSView {
             onRedo: { [weak self] in self?.canvas.redo() },
             onClear: { [weak self] in self?.canvas.clearMarks() },
             onCrop: { [weak self] in self?.canvas.beginCrop() },
-            onCopy: { [weak self] in
-                guard let self else { return }
-                self.canvas.copyToPasteboard()
-                self.deliverComposed()
-            },
+            onCopy: { [weak self] in self?.copyDocument() },
             // Save As keeps its panel + delivery contract untouched (S1): the
             // ONE panel route both it and the no-overwrite fallback of Save
             // hand through is `launchSaveAsPanel`.
             onSave: { [weak self] in self?.launchSaveAsPanel() },
+            onPin: { [weak self] in self?.pinToScreen() },
+            saveHelp: saveTooltip,
             onSaveInPlace: { [weak self] in
                 guard let self else { return }
                 _ = self.saveInPlace()
@@ -390,6 +753,31 @@ final class CaptureEditorContent: NSView {
         onDeliver?(composed)
     }
 
+    /// S3/S4: Copy. The bar's button and the Edit menu's ⌘C run THIS one
+    /// route, so the clipboard and the delivery can never disagree about what
+    /// the user just copied. When the copy landed the same pill `Save` uses
+    /// (T4/S4) says exactly what happened; a compose that produced nothing
+    /// stays silent — there is nothing the copy did.
+    func copyDocument() {
+        guard canvas.copyToPasteboard() else { return }
+        deliverComposed()
+        canvas.showTransientHint("Copied to the clipboard")
+    }
+
+    // MARK: - Pin to screen (E8/S8)
+
+    /// The ONE pin route the bar's pin button, the File menu's item and the
+    /// ⌘-pass targets all ask for: compose exactly what the copy, the save
+    /// and the history hold (the same `canvas.composedImage()`), hand it to
+    /// `onPin` — the overlay's card route — and say what happened in the
+    /// pill. The editor keeps no second pin implementation; a compose that
+    /// produced nothing changes nothing (there is nothing to pin).
+    func pinToScreen() {
+        guard let composed = canvas.composedImage() else { return }
+        onPin?(composed)
+        canvas.showTransientHint("Pinned to screen")
+    }
+
     // MARK: - The in-place Save (editor-save-in-place)
 
     /// Save (S1/S2): overwrites the image the editor was opened from — the
@@ -403,11 +791,19 @@ final class CaptureEditorContent: NSView {
     /// back to the Save As panel, so the button never lies; a failed write
     /// is said honestly in the canvas's own hint and returned as `.refused`.
     /// A nil `rewriteHistoryEntry` (a detached editor) refuses the same way.
+    ///
+    /// - Parameter promisedName: the name a close sheet's Save writes under
+    ///   (A3) — the name the sheet rendered when it was presented, frozen by
+    ///   `requestClose`. nil (⌘S, the bar's Save) renders fresh, exactly as
+    ///   before.
     @discardableResult
-    func saveInPlace() -> CaptureEditorSaveOutcome {
+    func saveInPlace(promisedName: String? = nil) -> CaptureEditorSaveOutcome {
         switch saveTarget {
         case let .storedFile(url):
-            return saveInPlace(into: url)
+            let outcome = saveInPlace(into: url)
+            // T3/S1: only a really written file re-stamps the saved state.
+            if case .savedOverFile = outcome { noteSaved() }
+            return outcome
         case let .historyEntry(id):
             guard let composed = canvas.composedImageForSave(format: .png),
                 let rewrite = rewriteHistoryEntry,
@@ -415,6 +811,7 @@ final class CaptureEditorContent: NSView {
             else { return refuse() }
             canvas.showTransientHint("Saved to the capture history")
             Diag.log("editor rewrote history entry \(id) \(composed.width)x\(composed.height)")
+            noteSaved()
             return .savedHistoryEntry
         case .capture:
             guard case .folder(let path) = capture.destination,
@@ -438,11 +835,12 @@ final class CaptureEditorContent: NSView {
                 fileURLWithPath: (path as NSString).expandingTildeInPath,
                 isDirectory: true)
             let url = folder.appendingPathComponent(
-                CaptureEditorCanvas.savePanelFileName(
-                    preference: capture, at: Date(),
+                promisedName ?? CaptureEditorCanvas.savePanelFileName(
+                    preference: capture, at: promptInstant,
                     app: canvas.fileNameContext.app,
                     displayName: canvas.fileNameContext.displayName))
             guard let written = writeInPlace(url, in: capture.format) else { return .refused }
+            noteSaved()
             return .savedToFolder(written)
         }
     }
@@ -495,6 +893,69 @@ final class CaptureEditorContent: NSView {
         return url
     }
 
+    /// S4's exact copy, built in ONE place from the URL the Save As panel
+    /// handed over: success names folder AND file ("Saved to <folder>/<file>"),
+    /// failure names the folder and the underlying error's own description
+    /// ("Couldn't save to <folder>: <cause>") — never a made-up string.
+    static func saveAsHintMessage(_ url: URL, cause: String? = nil) -> String {
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        return cause.map { "Couldn't save to \(folder): \($0)" }
+            ?? "Saved to \(folder)/\(url.lastPathComponent)"
+    }
+
+    /// The Save As panel's format (S4): the file the panel names owns it —
+    /// PNG stays PNG, a .jpg/.jpeg stays JPEG — falling back to the live
+    /// preference's format for an extension the writer does not name.
+    private func saveAsFormat(for url: URL) -> CaptureFormat {
+        switch url.pathExtension.lowercased() {
+        case "png": return .png
+        case "jpg", "jpeg": return .jpeg
+        default: return capture.format
+        }
+    }
+
+    /// Save As's ONE write (T4/S4): compose the pixels, encode them, write
+    /// them, and say what happened — in the ONE pill, 2.4 s, with the
+    /// failure tone when the location refuses. The silent `try?` the panel
+    /// used to carry is gone: THIS is the only write Save As has, and a
+    /// failed write is reported with the cause, never swallowed.
+    @discardableResult
+    func saveAs(to url: URL) -> Bool {
+        let format = saveAsFormat(for: url)
+        guard let composed = canvas.composedImageForSave(format: format),
+            let data = CaptureFile.data(for: composed, format: format)
+        else {
+            canvas.showTransientHint("Couldn't save the image", tone: .failure)
+            Diag.log("editor save-as could not compose or encode \(url.lastPathComponent)")
+            return false
+        }
+        do {
+            try data.write(to: url)
+        } catch {
+            // The cause is the underlying error's own description (S4):
+            // "the disk is full" lives IN the error, never in this switch.
+            Diag.log("editor save-as failed: \(error)")
+            canvas.showTransientHint(
+                Self.saveAsHintMessage(url, cause: error.localizedDescription), tone: .failure)
+            return false
+        }
+        canvas.showTransientHint(Self.saveAsHintMessage(url))
+        Diag.log("editor save-as saved \(url.lastPathComponent) \(composed.width)x\(composed.height)")
+        return true
+    }
+
+    /// The completion both the real panel and the tests drive (T4/S4): the
+    /// write decides everything downstream — a landed Save As delivers its
+    /// copy (L7) and re-stamps the saved state (T3/S1); a failed one runs
+    /// NEITHER, so a write that did not land can never be dressed as one.
+    @discardableResult
+    func completeSaveAs(to url: URL) -> Bool {
+        guard saveAs(to: url) else { return false }
+        deliverComposed()
+        noteSaved()
+        return true
+    }
+
     /// The ONE Save As route: the save panel the chrome's existing save
     /// already drives, with its exact-unchanged delivery (a copy, a new
     /// capture, L7). Nothing to
@@ -508,9 +969,11 @@ final class CaptureEditorContent: NSView {
             return
         }
         // Delivery waits for the write: a cancelled save panel produced
-        // nothing, so it records nothing.
-        canvas.savePanel(preference: capture) { [weak self] in
-            self?.deliverComposed()
+        // nothing, so it records nothing, and a failed write delivers
+        // nothing either (T4/S4) — the panel's completion is ONE call into
+        // `completeSaveAs(to:)`, the same function the tests drive.
+        canvas.savePanel(preference: capture) { [weak self] url in
+            self?.completeSaveAs(to: url) ?? false
         }
     }
 
@@ -601,6 +1064,15 @@ struct EditorChrome: View {
     let onCrop: () -> Void
     let onCopy: () -> Void
     let onSave: () -> Void
+    /// E8/S8: the one pin route the bar and the File menu share — the
+    /// content's `pinToScreen()`, the same closure the overlay wired onto
+    /// its card route.
+    var onPin: () -> Void = {}
+    /// E8/S8: the Save split's tooltip. A string, not a computed answer:
+    /// the content builds it from the file name the editor is actually
+    /// overwriting (its `saveTooltip`), and callers that build the chrome
+    /// for a render check keep the shape the words "Save" named.
+    var saveHelp: String = "Save"
     /// Defaults so callers that build the chrome for a render check (the
     /// selftest harness) keep their call shape; the editor always passes
     /// the real route.
@@ -641,28 +1113,37 @@ struct EditorChrome: View {
                     isSelected: state.showsBackgroundPanel,
                     handler: { state.showsBackgroundPanel = true }
                 ),
-                // Copy is a plain glyph action. The save control is the ONE
-                // labelled split control (the owner's second report — the two
-                // glyphs beside each other confused "el icono ... no indica
-                // lo que la accion ... hay que buscar otra solucion"): the
-                // click arm IS the word "Save" — a click overwrites the image
-                // being edited, said on its face, no tooltip needed, no glyph
-                // guessed — and the chevron menu carries "Save As…" under its
-                // own visible label, so nothing reading "save" sits beside
-                // another thing reading "save" again.
+                // Copy is a plain glyph action. The pin action (E8/S8) rides
+                // right after it, on the ONE route the File menu's item runs
+                // too. The save control is the ONE labelled split control
+                // (the owner's second report — the two glyphs beside each
+                // other confused "el icono ... no indica lo que la accion
+                // ... hay que buscar otra solucion"): the click arm IS the
+                // word "Save" — a click overwrites the image being edited,
+                // and its tooltip (E8/S8) says exactly which file — and the
+                // chevron menu carries "Save As…" under its own visible
+                // label, so nothing reading "save" sits beside another
+                // thing reading "save" again.
                 ToolbarAction(symbolName: "doc.on.doc", help: "Copy", handler: onCopy),
+                ToolbarAction(symbolName: "pin", help: "Pin to screen", handler: onPin),
                 ToolbarAction(
-                    help: "Save",
+                    help: saveHelp,
                     handler: onSaveInPlace,
                     label: "Save",
                     menuItems: [ToolbarAction.MenuItem(title: "Save As…", handler: onSave)]
                 ),
             ],
+            clearHelp: "Clear all marks",
             showsWindowChrome: false,
             // The editor draws over a static captured image: tools that need a
             // live session are not offered here (advisory B). The select tool
             // belongs (S4) — it mints no mark over a still image.
-            toolGroups: Tool.captureEditorGroups
+            toolGroups: Tool.captureEditorGroups,
+            // S9/S6: the capture editor opts into the shape tools' style menus
+            // (Rectangle/Ellipse fill, Arrow head) — the ONE surface that does;
+            // the drawing overlay's and the whiteboard's bars keep the shipped
+            // chevron-free cells by the default.
+            shapeStyleMenus: true
         )
     }
 
@@ -998,6 +1479,30 @@ struct EditorCropRule {
     }
 }
 
+/// What the editor holds right now, as ONE comparable value (T3/S1):
+/// whether it equals the state saved last — the opening, a completed Save
+/// or a completed Save As — is the ENTIRE "unsaved changes" question. The
+/// applied journal steps ride beside their subjects (the marks, the applied
+/// crop region, the canvas layers), so undoing back to the state the editor
+/// opened with compares equal and IS clean again: a counter would have
+/// called that dirt.
+struct EditorDocumentFingerprint: Equatable {
+    /// The applied journal steps, in order — newest last, exactly the index
+    /// `EditorCropRecord` applies to.
+    var appliedSteps: [EditorCropRecord.Step]
+    /// The committed marks, in draw order (a mark step carries no payload:
+    /// the marks themselves ride here).
+    var strokes: [Stroke]
+    /// The applied crop's region, or none.
+    var cropRegion: CGRect?
+    /// The canvas layers, in z-order.
+    var canvasLayers: [CanvasLayer]
+    /// The per-capture backdrop as the composed pixels draw it. nil only on
+    /// a canvas no state was ever attached to: there is no backdrop question
+    /// to answer.
+    var backdrop: CaptureBackdropStyle?
+}
+
 /// The applied crop's own history (S7): which region is live and the steps
 /// undo/redo reverse. Crops share ONE journal with the marks (and, T12/S19
 /// slice 2, with the canvas layers) so ⌘Z always pops the change that
@@ -1023,6 +1528,31 @@ struct EditorCropRecord: Equatable {
     private(set) var applied: [Step] = []
     /// Undone steps, newest last; `redo` reapplies these.
     private(set) var undone: [Step] = []
+    /// The name each applied step answers to (S3), newest last and aligned
+    /// with `applied` entry for entry: the bar's tooltip and the Edit menu
+    /// say "Undo Arrow" instead of a nameless undo. The journal never invents
+    /// a name — the canvas hands it the name of the change it journals — and
+    /// the accessors below are the only way a surface reads it.
+    private(set) var appliedTitles: [String] = []
+    /// The name each undone step answers to (S3), newest last, aligned with
+    /// `undone` the same way.
+    private(set) var undoneTitles: [String] = []
+
+    /// The journal's own step names (S3): a payload step is the change it is,
+    /// and a mark step is named by whoever journals it — the tool that minted
+    /// the mark, or "Clear All" for the clear that removes all of them (S2).
+    private enum StepTitle {
+        static let crop = "Crop"
+        static let canvas = "Layer"
+        static let mark = "Mark"
+        static let clearAll = "Clear All"
+    }
+
+    /// The name of the step the next undo reverses (S3), or nil when there is
+    /// none — "Arrow" makes the bar and the menu say "Undo Arrow".
+    var undoTitle: String? { appliedTitles.last }
+    /// The name of the step the next redo reapplies (S3), or nil.
+    var redoTitle: String? { undoneTitles.last }
 
     /// What an undone payload step restores, appended at undo time, aligned
     /// with the payload entries (crops and canvas steps) of `undone` in
@@ -1039,7 +1569,9 @@ struct EditorCropRecord: Equatable {
     /// Applies a new region as one undoable step.
     mutating func crop(to newRegion: CGRect?) {
         applied.append(.crop(previous: region))
+        appliedTitles.append(StepTitle.crop)
         undone.removeAll()
+        undoneTitles.removeAll()
         redoTargets.removeAll()
         region = newRegion
     }
@@ -1049,16 +1581,20 @@ struct EditorCropRecord: Equatable {
     /// directions' values so ⌘Z and ⇧⌘Z need nothing else.
     mutating func canvas(from previous: [CanvasLayer], to current: [CanvasLayer]) {
         applied.append(.canvas(previous: previous))
+        appliedTitles.append(StepTitle.canvas)
         undone.removeAll()
+        undoneTitles.removeAll()
         redoTargets.removeAll()
         canvasLayers = current
     }
 
     /// Journals a committed mark so the shared journal keeps the true order.
     /// Like the drawing session's own commit, it forks the redo history.
-    mutating func noteMark() {
+    mutating func noteMark(named title: String = StepTitle.mark) {
         applied.append(.marks)
+        appliedTitles.append(title)
         undone.removeAll()
+        undoneTitles.removeAll()
         redoTargets.removeAll()
     }
 
@@ -1069,6 +1605,9 @@ struct EditorCropRecord: Equatable {
     mutating func undo() -> Step? {
         guard let step = applied.popLast() else { return nil }
         undone.append(step)
+        // The name travels with the step (S3), so redo can say what it will
+        // reapply without the journal having to re-derive it.
+        undoneTitles.append(appliedTitles.popLast() ?? title(of: step))
         switch step {
         case .marks: break
         case let .crop(previous):
@@ -1086,6 +1625,7 @@ struct EditorCropRecord: Equatable {
     mutating func redo() -> Step? {
         guard let step = undone.popLast() else { return nil }
         applied.append(step)
+        appliedTitles.append(undoneTitles.popLast() ?? title(of: step))
         switch step {
         case .marks: break
         case .crop:
@@ -1122,14 +1662,42 @@ struct EditorCropRecord: Equatable {
         }
         redoTargets = survivingTargets
         // `removeAll(where:)` drops what the predicate accepts, so it is the
-        // marks that leave, not the crops.
-        applied.removeAll {
-            if case .marks = $0 { return true }
-            return false
+        // marks that leave, not the crops. The names leave with their steps
+        // (S3): `appliedTitles` stays aligned entry for entry.
+        var keptApplied: [Step] = []
+        var keptAppliedTitles: [String] = []
+        var keptUndone: [Step] = []
+        var keptUndoneTitles: [String] = []
+        for (index, step) in applied.enumerated() {
+            guard case .marks = step else {
+                keptApplied.append(step)
+                keptAppliedTitles.append(appliedTitles.indices.contains(index)
+                    ? appliedTitles[index] : title(of: step))
+                continue
+            }
         }
-        undone.removeAll {
-            if case .marks = $0 { return true }
-            return false
+        for (index, step) in undone.enumerated() {
+            guard case .marks = step else {
+                keptUndone.append(step)
+                keptUndoneTitles.append(undoneTitles.indices.contains(index)
+                    ? undoneTitles[index] : title(of: step))
+                continue
+            }
+        }
+        applied = keptApplied
+        appliedTitles = keptAppliedTitles
+        undone = keptUndone
+        undoneTitles = keptUndoneTitles
+    }
+
+    /// The name a step answers to when no caller handed one (S3) — used only
+    /// to repair an alignment that was never broken, never to invent a name a
+    /// surface reads.
+    private func title(of step: Step) -> String {
+        switch step {
+        case .marks: return StepTitle.mark
+        case .crop: return StepTitle.crop
+        case .canvas: return StepTitle.canvas
         }
     }
 }
@@ -1214,7 +1782,18 @@ final class CaptureEditorCanvas: NSView {
     /// editor pero no hace nada", L4).
     private var backdropObservations: [AnyCancellable] = []
     var state: EditorState? {
-        didSet { observeSelection(); observeBackdrop() }
+        didSet {
+            observeSelection()
+            observeBackdrop()
+            // S3: the bar reflects THIS journal from the first frame, so a
+            // fresh editor opens with Undo and Redo visibly disabled instead
+            // of offering two commands that would do nothing.
+            publishHistoryAvailability()
+            // T3/S1: with the state attached, the document as it stands IS
+            // the state the editor opened with — the first saved state every
+            // later fingerprint compares against.
+            stampDocumentBaseline()
+        }
     }
     private var session = DrawingSession()
     /// The space each mark was recorded in — the display mapping of the
@@ -1224,6 +1803,44 @@ final class CaptureEditorCanvas: NSView {
     /// The applied crop and its journal (S7): ⌘Z pops crops, marks and
     /// canvas steps in the order they happened.
     private var record = EditorCropRecord()
+
+    // MARK: - The document fingerprint (T3/S1)
+
+    /// The fingerprint of the last saved state — what the editor opened
+    /// with, or what a completed Save / Save As left (T3/S1). nil only
+    /// before the state attaches: there is no opened state to compare with
+    /// yet, and no publishing routes reach this before that point.
+    private(set) var documentBaseline: EditorDocumentFingerprint?
+
+    /// Announced at every document mutation (T3/S1): the journal mutations
+    /// publish through `publishHistoryAvailability`, the backdrop knobs
+    /// from `observeBackdrop`. The content compares the fingerprint with
+    /// the baseline and owns the dot, the title and the close sheet seam.
+    var onDocumentChange: (() -> Void)?
+
+    /// The value the "unsaved changes" question compares (T3/S1): the
+    /// canvas alone owns the journal, the marks and the composition, so it
+    /// alone can fingerprint the document. One method, never a second copy
+    /// of a field list.
+    func documentFingerprint() -> EditorDocumentFingerprint {
+        EditorDocumentFingerprint(
+            appliedSteps: record.applied,
+            strokes: session.strokes,
+            cropRegion: record.region,
+            canvasLayers: composition.layers,
+            backdrop: state?.backdropStyle)
+    }
+
+    /// Re-stamps the saved-state fingerprint (T3/S1): the state attach
+    /// (the opening) and every successful save route call this — the
+    /// document as it stands IS the saved state from that moment.
+    func stampDocumentBaseline() {
+        documentBaseline = documentFingerprint()
+    }
+    /// S3/S4: the editor's own copy route, so the Edit menu's ⌘C runs exactly
+    /// what the bar's Copy button runs — one behaviour, one closure, set by
+    /// the content that owns the delivery.
+    var onCopyDocument: (() -> Void)?
     /// The composable canvas (S19 slice 2): the original capture as the base
     /// and the layers the editor received. Its placements live in the same
     /// pixel space `EditorCropSpace.coverage` names, so the view maps them
@@ -1263,7 +1880,17 @@ final class CaptureEditorCanvas: NSView {
     private func observeBackdrop() {
         guard let state else { return }
         func observe<T>(_ publisher: Published<T>.Publisher) -> AnyCancellable {
-            publisher.sink { [weak self] _ in self?.needsDisplay = true }
+            // T3/S1: a backdrop knob is a document change — the fingerprint
+            // follows the same values the pixels compose. @Published emits
+            // on willSet, so the exact read needs one deferral: the hop
+            // lets the assignment land first, then the one publish runs —
+            // the same repaint the sink already asked for, without a second
+            // observer grid.
+            publisher.sink { [weak self] _ in
+                guard let self else { return }
+                self.needsDisplay = true
+                DispatchQueue.main.async { self.onDocumentChange?() }
+            }
         }
         backdropObservations = [
             observe(state.$backdropPadding),
@@ -1650,6 +2277,17 @@ final class CaptureEditorCanvas: NSView {
             drawMarkSelectionChrome(space: space, in: context)
         }
 
+        // T7/S7: the zoom control — chrome in the bottom-right corner, a second
+        // door to the viewport the canvas already owns, never a second state
+        // (and nothing of the pill's expiry). It steps aside while the crop is
+        // armed: the crop's own frame reaches that corner with its bracket and
+        // its grip, and the gesture owns the whole canvas until it is confirmed
+        // or given up, so the pixel the user is aiming at must be the picture,
+        // not a control.
+        if !isCropping {
+            drawZoomControl(in: context)
+        }
+
         // The transient hint (editor-save-in-place S4): what a chrome action
         // just did — a save — in the pill the crop hint and the overlay's
         // hints draw, gone after its seconds.
@@ -1662,14 +2300,70 @@ final class CaptureEditorCanvas: NSView {
     /// hint's vocabulary: dark rounded pill, white text) — how a save says
     /// “it happened”, and honestly says when it didn't. One message at a
     /// time; a show replaces the last, and the expiry is scheduled so the
-    /// pill leaves by itself.
-    private var transientHint: (message: String, until: Date)?
+    /// pill leaves by itself. A hint may carry an "Undo" link (S2) whose
+    /// rect is decided by the ONE layout used for drawing and hit testing.
+    private var transientHint: (message: String, until: Date, showsUndoLink: Bool, tone: HintTone, linkRect: CGRect?)?
     private var transientHintExpiry: DispatchWorkItem?
 
-    /// Puts `message` up for `seconds`, replacing whatever was shown.
-    func showTransientHint(_ message: String, seconds: TimeInterval = 2.4) {
+    /// The pill's tone (T4/S4): the ONE feedback pill gets a voice — a
+    /// landed save, capture-history rewrite, clear or copy reads neutral
+    /// (the pill's own dark material); a save that FAILED reads red, so
+    /// “Couldn't save…” is seen as the bad news it is. One surface, two
+    /// tones — never a second feedback mechanism.
+    enum HintTone { case neutral, failure }
+
+    /// The pill's link word (S2).
+    private static let transientHintActionTitle = "Undo"
+
+    /// The pill's geometry: the dark rounded pill and, when the hint carries
+    /// one, the "Undo" link's rect beside the message — one place, so the
+    /// drawing and the mouse hit test can never disagree about where the
+    /// link lives.
+    private func transientHintLayout(message: String, showsUndoLink: Bool) -> (pill: CGRect, link: CGRect?) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium)
+        ]
+        let textSize = (message as NSString).size(withAttributes: attributes)
+        let padding = CGSize(width: 14, height: 8)
+        let pillHeight = textSize.height + padding.height * 2
+        var contentWidth = textSize.width
+        var linkRect: CGRect? = nil
+        if showsUndoLink {
+            let gap: CGFloat = 12
+            let linkSize = (Self.transientHintActionTitle as NSString).size(withAttributes: attributes)
+            contentWidth += gap + linkSize.width
+            // The link's clickable rect: the label with a small margin so a
+            // human click does not need pixel aim.
+            linkRect = CGRect(
+                x: padding.width + textSize.width + gap - 3,
+                y: padding.height - 3,
+                width: linkSize.width + 6,
+                height: linkSize.height + 6)
+        }
+        let pillWidth = contentWidth + padding.width * 2
+        let pill = CGRect(
+            x: bounds.midX - pillWidth / 2,
+            y: bounds.maxY - pillHeight - 12,
+            width: pillWidth,
+            height: pillHeight
+        )
+        linkRect?.origin.x += pill.minX
+        linkRect?.origin.y += pill.minY
+        return (pill, linkRect)
+    }
+
+    /// Puts `message` up for `seconds`, replacing whatever was shown. With
+    /// `undoLink` the pill carries an "Undo" link that runs the canvas's own
+    /// undo until the pill expires (S2); the tone (T4/S4) decides the
+    /// material — neutral by default, `.failure` for a save that failed.
+    func showTransientHint(
+        _ message: String, seconds: TimeInterval = 2.4, undoLink: Bool = false,
+        tone: HintTone = .neutral
+    ) {
         transientHintExpiry?.cancel()
-        transientHint = (message, Date().addingTimeInterval(seconds))
+        lastTransientHintSeconds = seconds
+        let layout = transientHintLayout(message: message, showsUndoLink: undoLink)
+        transientHint = (message, Date().addingTimeInterval(seconds), undoLink, tone, layout.link)
         let expiry = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.transientHint = nil
@@ -1681,11 +2375,30 @@ final class CaptureEditorCanvas: NSView {
         needsDisplay = true
     }
 
-    /// The transient hint's message while it is up, or nil — the seam the
+    /// How long the most recent hint was given (S2): the seam the tests pin
+    /// the clear pill's 4 s through, without waiting on a clock.
+    private(set) var lastTransientHintSeconds: TimeInterval?
+
+    /// The live hint's message while it is up, or nil — the seam the
     /// tests pin the button's honesty through.
     var transientHintMessage: String? {
         guard let hint = transientHint, Date() < hint.until else { return nil }
         return hint.message
+    }
+
+    /// The live hint's Undo link rect in view coordinates, or nil (S2): no
+    /// live hint carrying a link means there is no link — the region dies
+    /// with the hint.
+    var transientHintLinkRect: CGRect? {
+        guard let hint = transientHint, hint.showsUndoLink, Date() < hint.until else { return nil }
+        return hint.linkRect
+    }
+
+    /// The live hint's tone, or nil when nothing is up (T4/S4) — the seam
+    /// the tests pin the failure pill's red through, without reading pixels.
+    var transientHintTone: HintTone? {
+        guard let hint = transientHint, Date() < hint.until else { return nil }
+        return hint.tone
     }
 
     /// The pill: centred at the bottom edge of the canvas, the dark rounded
@@ -1696,22 +2409,23 @@ final class CaptureEditorCanvas: NSView {
             transientHint = nil
             return
         }
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
         let text = hint.message as NSString
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .font: font,
             .foregroundColor: NSColor.white,
         ]
-        let textSize = text.size(withAttributes: attributes)
+        let layout = transientHintLayout(message: hint.message, showsUndoLink: hint.showsUndoLink)
         let padding = CGSize(width: 14, height: 8)
-        let pillWidth = textSize.width + padding.width * 2
-        let pillHeight = textSize.height + padding.height * 2
-        let pill = CGRect(
-            x: bounds.midX - pillWidth / 2,
-            y: bounds.maxY - pillHeight - 12,
-            width: pillWidth,
-            height: pillHeight
-        )
-        context.setFillColor(CGColor(gray: 0, alpha: 0.74))
+        let pill = layout.pill
+        // T4/S4: the tone is the material. Neutral keeps the crop hint's
+        // own dark pill; failure reads red — the same pill, one surface.
+        switch hint.tone {
+        case .neutral:
+            context.setFillColor(CGColor(gray: 0, alpha: 0.74))
+        case .failure:
+            context.setFillColor(CGColor(srgbRed: 0.82, green: 0.15, blue: 0.12, alpha: 0.88))
+        }
         context.addPath(
             CGPath(
                 roundedRect: pill,
@@ -1725,6 +2439,111 @@ final class CaptureEditorCanvas: NSView {
             at: CGPoint(x: pill.minX + padding.width, y: pill.minY + padding.height),
             withAttributes: attributes
         )
+        // S2: the clear pill's Undo link — underlined, and dead once the
+        // hint expires because the hit test only answers a live hint.
+        if let link = layout.link, hint.showsUndoLink {
+            transientHint?.linkRect = link
+            let linkAttributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ]
+            (Self.transientHintActionTitle as NSString).draw(
+                at: CGPoint(x: link.minX + 3, y: link.minY + 3),
+                withAttributes: linkAttributes
+            )
+        }
+    }
+
+    // MARK: - The zoom control (T7/S7)
+
+    /// The control's symbols (S7, the owner's own glyphs).
+    private static let zoomOutTitle = "−"
+    private static let zoomInTitle = "+"
+
+    /// The readout (S7): "Fit" at the fit and the percentage relative to the
+    /// FITTED size otherwise ("250%"), never above the range's 8×. ONE place
+    /// for the rule — the drawing reads this same value, never a string built
+    /// twice.
+    static func zoomReadout(for viewport: EditorViewport) -> String {
+        guard viewport.zoom > EditorViewport.minZoom else { return "Fit" }
+        return "\(Int((viewport.zoom * 100).rounded()))%"
+    }
+
+    /// The live readout, the seam the tests judge the S7 rule through.
+    var zoomControlReadout: String { Self.zoomReadout(for: viewportState) }
+
+    /// Whether one step in / out changes the viewport: the + and − symbols
+    /// draw dimmed at the clamps (1×, 8×), so the control never invites a
+    /// dead click. The same clamp `EditorViewport.zoomed(to:)` applies —
+    /// the target's zoom is anchor-independent, so the check needs no
+    /// gesture anchor.
+    private func clampedStepTarget(_ step: CGFloat) -> CGFloat {
+        min(max(viewport.zoom * step, EditorViewport.minZoom), EditorViewport.maxZoom)
+    }
+    private var canZoomIn: Bool { clampedStepTarget(EditorViewport.zoomStep) != viewport.zoom }
+    private var canZoomOut: Bool { clampedStepTarget(1 / EditorViewport.zoomStep) != viewport.zoom }
+
+    /// The control's three regions in view coordinates (the flipped view's:
+    /// `maxY` is the visual bottom) — the ONE geometry the drawing and the
+    /// mouse hit test share, so they can never disagree about where a click
+    /// lands. The vocabulary is the pill's: the crop hint's dark capsule,
+    /// the same 13 pt medium text, in the bottom-right corner with the
+    /// pill's own 12 pt margin. The readout's slot is the widest the range
+    /// ("800%" against "Fit") can name, so the bar never pulses as the
+    /// percentage changes.
+    var zoomControlRects: (bar: CGRect, minus: CGRect, label: CGRect, plus: CGRect) {
+        let font: NSFont = .systemFont(ofSize: 13, weight: .medium)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let labelWidth = ceil(max(
+            ("Fit" as NSString).size(withAttributes: attributes).width,
+            ("800%" as NSString).size(withAttributes: attributes).width))
+        let segment: CGFloat = 28
+        let height: CGFloat = 28
+        let margin: CGFloat = 12
+        let bar = CGRect(
+            x: bounds.maxX - margin - (segment + labelWidth + segment),
+            y: bounds.maxY - margin - height,
+            width: segment + labelWidth + segment,
+            height: height)
+        return (
+            bar,
+            CGRect(x: bar.minX, y: bar.minY, width: segment, height: height),
+            CGRect(x: bar.minX + segment, y: bar.minY, width: labelWidth, height: height),
+            CGRect(x: bar.maxX - segment, y: bar.minY, width: segment, height: height)
+        )
+    }
+
+    /// The control drawn into the canvas's own pass (T7/S7): one dark
+    /// capsule, "−" dimmed at the floor, the readout, "+" dimmed at the
+    /// ceiling. Always visible — it borrows nothing from the pill's expiry.
+    private func drawZoomControl(in context: CGContext) {
+        let rects = zoomControlRects
+        context.addPath(
+            CGPath(
+                roundedRect: rects.bar,
+                cornerWidth: rects.bar.height / 2,
+                cornerHeight: rects.bar.height / 2,
+                transform: nil
+            )
+        )
+        context.setFillColor(CGColor(gray: 0, alpha: 0.74))
+        context.fillPath()
+
+        func drawSymbol(_ symbol: String, in rect: CGRect, dimmed: Bool) {
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                .foregroundColor: NSColor.white.withAlphaComponent(dimmed ? 0.35 : 1),
+            ]
+            let size = (symbol as NSString).size(withAttributes: attributes)
+            (symbol as NSString).draw(
+                at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                withAttributes: attributes
+            )
+        }
+        drawSymbol(Self.zoomOutTitle, in: rects.minus, dimmed: !canZoomOut)
+        drawSymbol(zoomControlReadout, in: rects.label, dimmed: false)
+        drawSymbol(Self.zoomInTitle, in: rects.plus, dimmed: !canZoomIn)
     }
 
     /// The mark selection's chrome (S3): the overlay's `drawSelectedMarkChrome`
@@ -1987,7 +2806,16 @@ final class CaptureEditorCanvas: NSView {
                 radius: Self.eraserRadius * current.pixelsPerPoint / markSpace.pixelsPerPoint))
         }
         for id in removed { spaces.removeValue(forKey: id) }
-        if !removed.isEmpty { Diag.log("editor erase count=\(removed.count)") }
+        if !removed.isEmpty {
+            Diag.log("editor erase count=\(removed.count)")
+            // T3/S1 (blocker F1): erasing is a real document mutation with NO
+            // journal step — the fingerprint reads `session.strokes` and is
+            // only recomputed at the mutation sites, so the eraser must
+            // republish exactly the way every other mutation site does, or
+            // the window keeps answering "clean" after the pixels changed
+            // and every close route throws an erasure away without a word.
+            publishHistoryAvailability()
+        }
         pruneSelection()
         needsDisplay = true
     }
@@ -2161,7 +2989,8 @@ final class CaptureEditorCanvas: NSView {
         }
         guard let preview = selectionPreview, let original = selectionOriginal,
             preview != original, session.replace(preview) else { return }
-        record.noteMark()
+        record.noteMark(named: preview.tool.displayName)
+        publishHistoryAvailability()
         Diag.log("editor transform \(preview.tool.rawValue) rotation=\(preview.rotation)")
     }
 
@@ -2177,6 +3006,38 @@ final class CaptureEditorCanvas: NSView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
+
+        // S2: the clear pill's Undo link — while the hint is live the link
+        // takes the click before any drawing gesture; once the hint has
+        // expired the region is dead and the canvas draws where it stands.
+        if let hint = transientHint, hint.showsUndoLink, Date() < hint.until,
+            let link = hint.linkRect, link.contains(point) {
+            undo()
+            return
+        }
+
+        // T7/S7: the zoom control's three regions take a click BEFORE any
+        // drawing or crop gesture — a click on the control never leaves a
+        // mark. Each region routes to the canvas's own zoom function (the
+        // ⌘+/⌘−/⌘0 path), so the control is a second door to the same
+        // state, never a second state.
+        // The crop puts the control away with its drawing (see `draw`), so a
+        // click in that corner while the crop is armed is the crop's.
+        if !isCropping {
+            let zoomControl = zoomControlRects
+            if zoomControl.minus.contains(point) {
+                zoomOut()
+                return
+            }
+            if zoomControl.plus.contains(point) {
+                zoomIn()
+                return
+            }
+            if zoomControl.label.contains(point) {
+                resetViewport()
+                return
+            }
+        }
 
         if isCropping {
             let space = displaySpace(armed: true)
@@ -2248,8 +3109,14 @@ final class CaptureEditorCanvas: NSView {
         // S2/S3: the spotlight's armed shape rides the state the way
         // `arrowHeadStyle` does, so an editor-drawn spotlight is the shape the
         // user cycled to.
+        // S6: the shape and arrow styles are armed state like the spotlight's
+        // shape — the same `shapesFilled` the key `9` toggles and the same
+        // `arrowHeadStyle` `0` cycles pass into the minted mark, exactly as
+        // the overlay's own minting site stamps them.
         let stroke = session.begin(
             at: point, tool: state.tool, ink: state.ink,
+            fill: state.shapesFilled,
+            arrowHead: state.arrowHeadStyle,
             redactionStyle: state.redactionStyle,
             spotlightShape: state.spotlightShape)
         spaces[stroke.id] = drawingSpace
@@ -2282,6 +3149,12 @@ final class CaptureEditorCanvas: NSView {
             default: break
             }
             needsDisplay = true
+            // T3/S1: the layer drag's moves place pixels LIVE, one step of
+            // the journal coming only at the drag's end — the same blindness
+            // the eraser had, only shorter: publish after every drag event
+            // the way the mutation sites do, so the close gate never reads
+            // a stale "clean" while the pixels stand elsewhere.
+            publishHistoryAvailability()
             return
         }
 
@@ -2381,7 +3254,10 @@ final class CaptureEditorCanvas: NSView {
         // appearing or vanishing, a no-op commit — journals nothing, so a
         // gesture that changed nothing can never eat a ⌘Z.
         if let before = drawingStrokes, session.strokes != before {
-            record.noteMark()
+            // S3: the step carries the name of the tool that minted it, so
+            // the bar's tooltip and the Edit menu can say "Undo Arrow".
+            record.noteMark(named: newestMarkTitle)
+            publishHistoryAvailability()
         }
         drawingStart = nil
         drawingMoved = false
@@ -2415,6 +3291,7 @@ final class CaptureEditorCanvas: NSView {
         gestureSpace = nil
         if let applied = stage.confirm(in: fullBounds), applied != record.region {
             record.crop(to: applied)
+            publishHistoryAvailability()
             Diag.log("editor cropped to region \(applied)")
         }
         state?.endCropSelection()
@@ -2599,6 +3476,7 @@ final class CaptureEditorCanvas: NSView {
         guard updated.layers != composition.layers else { return }
         record.canvas(from: composition.layers, to: updated.layers)
         composition = updated
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
@@ -2654,6 +3532,7 @@ final class CaptureEditorCanvas: NSView {
         }
         guard let start = canvasDragStart, composition.layers != start else { return }
         record.canvas(from: start, to: composition.layers)
+        publishHistoryAvailability()
         Diag.log("editor canvas layer step layers=\(composition.layers.count)")
     }
 
@@ -2827,7 +3706,16 @@ final class CaptureEditorCanvas: NSView {
                 // up instead of costing the user their editor window.
                 clearMarkSelection()
             } else {
-                window?.close()
+                // T3/S1: Escape without a selection is a close request —
+                // through the ONE gate (`requestClose`), so an edited
+                // document is asked about before its work is torn away. A
+                // bare canvas's window (not an editor's) closes plainly,
+                // exactly as it always did (S9).
+                if let editorWindow = window as? CaptureEditorWindow {
+                    editorWindow.requestClose()
+                } else {
+                    window?.close()
+                }
             }
             return
         }
@@ -2860,7 +3748,15 @@ final class CaptureEditorCanvas: NSView {
                 pasteFromClipboard()
                 return
             case "z":
-                undo()
+                // S3 (E3): Shift decides the direction — ⇧⌘Z redoes, ⌘Z
+                // undoes, the same rule the overlay's keys have always had.
+                // Before this the editor read the letter alone and redoing
+                // from the keyboard was impossible.
+                if event.modifierFlags.contains(.shift) {
+                    redo()
+                } else {
+                    undo()
+                }
                 return
             case "0": // ⌘0 — pan and zoom back to the fit (S16/T9)
                 resetViewport()
@@ -2922,28 +3818,17 @@ final class CaptureEditorCanvas: NSView {
     /// take the keyboard. Only tools the editor offers resolve here: V and T
     /// must not arm a cursor or a text field this surface cannot serve, and
     /// a ⌘-carrying press is never a tool key (⌘V is paste, ⌘Z undo). The
-    /// state is detached from the app's preferences (T8/S6), so it routes
-    /// over its own in-memory map — the shipped standard one.
+    /// state is detached from the app's preferences (T8/S6), and since S5
+    /// it routes over the map the overlay handed in — the user's edited
+    /// map, not the shipped standard one.
     func resolvesArmedKey(_ character: Character) -> Bool {
         guard let state else { return false }
-        // R23: `G` opens and closes the background panel, resolved BEFORE the
-        // router: the panel toggle is not a drawing instrument, so it is not
-        // a `Tool` — a tool case would have to declare a cursor, a symbol,
-        // palette groups and persistence for what only opens a popover, and
-        // the router's arms replace the drawn mark, which a toggle must not
-        // do. The editor's own route is the smallest honest wiring: one case
-        // here, and the state it toggles is the same one the toolbar pill
-        // drives and the popover binds.
-        if character == "G" || character == "g" {
-            // A field editor that owns the key keeps it (the canvas's ⌘V
-            // rule): with a text field focused the press belongs to the field,
-            // so the panel stays shut and the letter lands where the human is
-            // typing. Scoped to this branch on purpose — the tool keys' route
-            // below is not ours to narrow here.
-            guard !(window?.firstResponder is NSTextView) else { return false }
-            state.showsBackgroundPanel.toggle()
-            return true
-        }
+        // S5: the router answers FIRST, against the map the user edited —
+        // never the shipped standard one (T8/S6 kept the state's own map;
+        // this keyed it with the overlay's live map). The overlay's rule: a
+        // rebound tool entry keeps winning over a plain digit, and now over
+        // the editor's own keys too. `G` (the background panel) and the
+        // style digits (`9`/`0`) only run when the router declined the key.
         switch state.shortcutRouter.resolve(character, allowedTools: Tool.captureEditorTools) {
         case .tool(let tool):
             state.tool = tool
@@ -2953,8 +3838,44 @@ final class CaptureEditorCanvas: NSView {
             state.ink = ink
             return true
         case .none:
-            return false
+            break
         }
+        // R23: `G` opens and closes the background panel, resolved only
+        // after the router declined: a tool rebound onto the key keeps
+        // winning, exactly the overlay's rule. The panel toggle is not a
+        // drawing instrument, so it is not a `Tool` — a tool case would
+        // have to declare a cursor, a symbol, palette groups and
+        // persistence for what only opens a popover, and the router's arms
+        // replace the drawn mark, which a toggle must not do. The editor's
+        // own route is the smallest honest wiring: one case here, and the
+        // state it toggles is the same one the toolbar pill drives and the
+        // popover binds.
+        if character == "G" || character == "g" {
+            // A field editor that owns the key keeps it (the canvas's ⌘V
+            // rule): with a text field focused the press belongs to the field,
+            // so the panel stays shut and the letter lands where the human is
+            // typing. Scoped to this branch on purpose — the tool keys' route
+            // above is not ours to narrow here.
+            guard !(window?.firstResponder is NSTextView) else { return false }
+            state.showsBackgroundPanel.toggle()
+            return true
+        }
+        // S6: the style keys the router leaves free — the same order the
+        // overlay keeps (its keyDown: router first, then `9`/`0`). `9`
+        // toggles whether the next shape is filled; `0` cycles the next
+        // arrow's head. Style of the coming mark, never persisted, armed
+        // from anywhere the way the ink digits are.
+        if character == "9" {
+            state.shapesFilled.toggle()
+            Diag.log("editor shapes filled \(state.shapesFilled)")
+            return true
+        }
+        if character == "0" {
+            state.arrowHeadStyle = state.arrowHeadStyle.next
+            Diag.log("editor arrow head \(state.arrowHeadStyle.rawValue)")
+            return true
+        }
+        return false
     }
 
     /// The window-facing key route (S4): one character, no ⌘ modifier, and
@@ -2992,6 +3913,7 @@ final class CaptureEditorCanvas: NSView {
         } else {
             _ = session.undo()
         }
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
@@ -3005,6 +3927,7 @@ final class CaptureEditorCanvas: NSView {
         } else {
             _ = session.redo()
         }
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
@@ -3018,11 +3941,97 @@ final class CaptureEditorCanvas: NSView {
         }
     }
 
+    // MARK: - S3: the Edit menu and the bar's step names
+
+    /// The name of the newest committed mark (S3): the journal records it so
+    /// a mark step reads as the tool that minted it — "Undo Arrow", never a
+    /// nameless step. Read after the session committed, which is where every
+    /// journaling site stands.
+    private var newestMarkTitle: String {
+        session.strokes.last?.tool.displayName ?? "Mark"
+    }
+
+    /// Publishes what the bar's undo and redo buttons may offer and how they
+    /// name it (S3). One place, called after every journal mutation, so the
+    /// buttons disable themselves and say the step instead of lying: an
+    /// empty stack is a disabled button, never a ⌘Z that does nothing.
+    func publishHistoryAvailability() {
+        // T3/S1: the fingerprint is read from the same journal the bar's
+        // availability reads — every journal mutation publishes here, so
+        // the unsaved-changes answer follows every edit without polling.
+        onDocumentChange?()
+        guard let state else { return }
+        let availability = EditorHistoryAvailability(
+            canUndo: record.canUndo,
+            undoTarget: record.undoTitle,
+            canRedo: record.canRedo,
+            redoTarget: record.redoTitle,
+            // S2: the clear button offers itself only while there are marks
+            // to remove; default true keeps the surfaces that never publish
+            // exactly today's always-enabled clear (S9).
+            canClear: !session.strokes.isEmpty
+        )
+        // Only publish a real change: the bar re-renders on every write, and
+        // a journal that did not move must not cost a redraw.
+        if state.historyAvailability != availability {
+            state.historyAvailability = availability
+        }
+    }
+
+    /// S3: the Edit menu's Undo, arriving from the responder chain instead of
+    /// from the canvas's own key handling. Same route, same journal.
+    @objc func undo(_ sender: Any?) {
+        undo()
+    }
+
+    /// S3: the Edit menu's Redo (⇧⌘Z).
+    @objc func redo(_ sender: Any?) {
+        redo()
+    }
+
+    /// S3/S4: the Edit menu's Copy. With a canvas layer selected the key
+    /// belongs to that layer's own vocabulary, so the editor declines and the
+    /// chain decides (S4: "⌘C copia la imagen editada cuando no hay una capa
+    /// seleccionada"). Otherwise it runs the editor's own copy route — the
+    /// same closure the bar's Copy button runs, so the pill and the delivery
+    /// are one behaviour.
+    @objc func copy(_ sender: Any?) {
+        guard selectedLayerID == nil else { return }
+        onCopyDocument?()
+    }
+
+    /// S3: the Edit menu's Paste — the canvas's own ⌘V route.
+    @objc func paste(_ sender: Any?) {
+        guard !(window?.firstResponder is NSTextView) else { return }
+        pasteFromClipboard()
+    }
+
+    /// S2: Clear all removes every mark as ONE undoable step. The drawing
+    /// session journals the whole batch at once (`clearForUndo()`), and the
+    /// shared journal records that step under "Clear All", so the bar and the
+    /// Edit menu read "Undo Clear All" / "Redo Clear All" and one ⌘Z brings
+    /// every mark back. The old route (`session.clear()` plus
+    /// `clearMarkHistory()`) destroyed the history instead — an accidental
+    /// Clear threw the session's work away. The pill says what the batch was
+    /// ("Cleared N marks", or the singular) and carries the Undo link, held
+    /// 4 s because there is something to click.
+    /// The shared journal's name for the clear step (S2/S3) — `EditorCropRecord`
+    /// keeps its titles private, so the canvas hands this one in.
+    private static let clearStepName = "Clear All"
+
+    /// How long the clear pill stays (S2): longer than the save pill's 2.4 s
+    /// because it carries an Undo link there is something to click.
+    static let clearPillSeconds: TimeInterval = 4
+
     func clearMarks() {
-        session.clear()
-        // The mark history died with the clear; the crop steps keep their
-        // place in the shared journal (S7).
-        record.clearMarkHistory()
+        let count = session.strokes.count
+        guard session.clearForUndo() else { return }
+        record.noteMark(named: Self.clearStepName)
+        publishHistoryAvailability()
+        showTransientHint(
+            "Cleared \(count) mark\(count == 1 ? "" : "s")",
+            seconds: Self.clearPillSeconds,
+            undoLink: true)
         needsDisplay = true
     }
 
@@ -3137,11 +4146,16 @@ final class CaptureEditorCanvas: NSView {
             spaces[mark.id] = space
         }
         session = DrawingSession.restored(strokes: marks)
+        // The seam plays the production routes' one publish (T3/S1): the
+        // journal and the fingerprint read from the same session, so a
+        // re-seeded document updates the bar and the dirty state exactly
+        // like a drawn mark would.
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
-    func copyToPasteboard() {
-        guard let composed = composedImage() else { return }
+    func copyToPasteboard() -> Bool {
+        guard let composed = composedImage() else { return false }
         let representation = NSBitmapImageRep(cgImage: composed)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
@@ -3153,6 +4167,7 @@ final class CaptureEditorCanvas: NSView {
             pasteboard.setData(tiff, forType: .tiff)
         }
         Diag.log("editor copied \(composed.width)x\(composed.height)")
+        return true
     }
 
     /// The name the save panel's field defaults from — ONE call, used by
@@ -3176,11 +4191,16 @@ final class CaptureEditorCanvas: NSView {
     /// and preview render from, so the panel's field and the written file
     /// can never disagree. The chosen format sets the panel's type and
     /// extension, instead of the hardcoded "Stare.png" (T11/S6).
-    func savePanel(preference: CapturePreference, onSaved: (() -> Void)? = nil) {
-        // T2/S2: the save encodes the SAME composed pixels the copy path
-        // takes, with the one format step `CaptureFile.write` performs
-        // (the JPEG flatten — see `composedImageForSave`).
-        guard let composed = composedImageForSave(format: preference.format) else { return }
+    ///
+    /// T4/S4: the panel owns NO write any more — the ONE write Save As has
+    /// is `CaptureEditorContent.saveAs(to:)`, driven here through the
+    /// required `onSave` (a URL in, a Bool out), so a write that did not
+    /// land can never complete silently again: the `try?` is gone and a
+    /// failing report is `saveAs`'s failure pill, not the panel's silence.
+    func savePanel(preference: CapturePreference, onSave: @escaping (URL) -> Bool) {
+        // The same viability gate the panel always had: no composed pixels
+        // means no panel to confirm.
+        guard composedImageForSave(format: preference.format) != nil else { return }
         let panel = NSSavePanel()
         let isPNG = preference.format == .png
         panel.allowedContentTypes = [isPNG ? UTType.png : UTType.jpeg]
@@ -3189,13 +4209,37 @@ final class CaptureEditorCanvas: NSView {
             app: fileNameContext.app, displayName: fileNameContext.displayName
         )
         panel.begin { response in
-            guard response == .OK, let url = panel.url,
-                let data = CaptureFile.data(for: composed, format: preference.format) else {
-                return
-            }
-            try? data.write(to: url)
-            Diag.log("editor saved \(url.lastPathComponent)")
-            onSaved?()
+            guard response == .OK, let url = panel.url else { return }
+            _ = onSave(url)
         }
+    }
+}
+
+// MARK: - S3: the Edit menu's validation
+
+extension CaptureEditorCanvas: NSMenuItemValidation {
+    /// S3 (E3): Undo and Redo disable themselves on an empty journal and name
+    /// the step they would reverse — the menu says "Undo Arrow" where the
+    /// bar's tooltip does, and an empty stack leaves the item disabled instead
+    /// of offering a ⌘Z that does nothing. Copy declines while a canvas layer
+    /// is selected (S4) and Paste steps aside for a field editor, exactly the
+    /// way the canvas's own keys do.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let action = item.action
+        if action == #selector(undo(_:)) {
+            item.title = record.undoTitle.map { "Undo \($0)" } ?? "Undo"
+            return record.canUndo
+        }
+        if action == #selector(redo(_:)) {
+            item.title = record.redoTitle.map { "Redo \($0)" } ?? "Redo"
+            return record.canRedo
+        }
+        if action == #selector(copy(_:)) {
+            return selectedLayerID == nil
+        }
+        if action == #selector(paste(_:)) {
+            return !(window?.firstResponder is NSTextView)
+        }
+        return true
     }
 }

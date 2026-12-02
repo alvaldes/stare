@@ -56,14 +56,14 @@ S9. Nada más cambia: un solo bar arriba, el set de herramientas (sin Text ni La
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | ⇧⌘Z rehace; menú Edit; Undo/Redo deshabilitados y con nombre del paso | S3, S9 | inline | pendiente | — |
-| T2 | Clear como un paso del journal, pastilla con Undo, tooltip y deshabilitado | S2, S9 | inline | pendiente | — |
-| T3 | Seguimiento de cambios, punto y "— Edited", hoja Save/Don't Save/Cancel en Esc/⌘W/rojo | S1, S9 | inline | pendiente | — |
-| T4 | Feedback de Copy y Save As (éxito y error), ⌘C | S4, S9 | inline | pendiente | — |
-| T5 | Menús de estilo en Rectangle/Ellipse/Arrow, teclas 9/0, íconos según estilo | S6, S9 | inline | pendiente | — |
-| T6 | Mapa de atajos del usuario en el editor y en sus tooltips | S5, S9 | inline | pendiente | — |
-| T7 | Control de zoom | S7, S9 | inline | pendiente | — |
-| T8 | Nombres de menú, Pin to screen, tooltip de Save | S8, S9 | inline | pendiente | — |
+| T1 | ⇧⌘Z rehace; menú Edit; Undo/Redo deshabilitados y con nombre del paso | S3, S9 | inline | hecho | 9e90172 |
+| T2 | Clear como un paso del journal, pastilla con Undo, tooltip y deshabilitado | S2, S9 | inline | hecho | 5db2744 |
+| T3 | Seguimiento de cambios, punto y "— Edited", hoja Save/Don't Save/Cancel en Esc/⌘W/rojo | S1, S9 | inline | hecho | d6710f6 |
+| T4 | Feedback de Copy y Save As (éxito y error), ⌘C | S4, S9 | inline | hecho | 87f3b80 |
+| T5 | Menús de estilo en Rectangle/Ellipse/Arrow, teclas 9/0, íconos según estilo | S6, S9 | inline | hecho | 2f468e9 |
+| T6 | Mapa de atajos del usuario en el editor y en sus tooltips | S5, S9 | inline | hecho | 6346e43 |
+| T7 | Control de zoom | S7, S9 | inline | hecho | c5be458 |
+| T8 | Nombres de menú, Pin to screen, tooltip de Save | S8, S9 | inline | hecho | d2a9335 |
 
 Ruta: inline en todas; casi todas tocan `CaptureEditor.swift` y `ToolbarView.swift`, así que no hay superficies disjuntas para escritores en paralelo. Orden sugerido: T1 → T2 → T3 primero (son los que hoy pierden trabajo), después el resto.
 Riesgo: T3 decide cuándo se descartan ediciones y cuándo se sobrescribe el original (ítem 1 de alto riesgo) → verificación independiente al cerrar T3. T1 agrega un menú Edit a toda la app y T6 cambia el ruteo de teclas que comparte con el overlay (ítem 3: código compartido) → test de no-regresión del overlay en cada uno. El resto, `Risk: none` salvo lo que encuentre el implementador.
@@ -79,3 +79,7 @@ L3. D1 cerrada (2026-12-01): "1" → Ask (hoja estándar Save / Don't Save / Can
 L4. D2 cerrada (2026-12-01): "inline pero no crees un espacio nuevo pongo en un desplegable como con save. tambien hay que poner una opcion para las figuras rellenas o sin rellenos pero esto no se como lo hariamos porque es algo diferente que el arrow" → chevron en la esquina de cada botón con su propio menú; relleno compartido por Rectangle y Ellipse como en el overlay. Mockup v3. S6 escrito.
 
 L5. "aprobado el canvas sigue" (2026-12-01). Diseño aprobado; entrada arriba de `odd/backlog.md`. Siguiente paso del implementador: crear la rama/worktree y arrancar por T1. Siguiente paso del diseño: canvas de E9–E11.
+
+L6. Implementación de T1–T8 en `design/editor` (worktree `../stare-worktrees/editor`), commits `9e90172` (T1), `5db2744` (T2), `d6710f6` (T3), `87f3b80` (T4), `2f468e9` (T5), `6346e43` (T6), `c5be458` (T7), `d2a9335` (T8) y el arreglo `8c971e6`. La suite completa queda verde (1049 tests) y `swift build -c release` compila. Dos defectos propios encontrados por los tests antes de cerrar: el editor abría con Undo habilitado sobre un journal vacío, y el control de zoom de T7 tapaba la esquina inferior derecha del marco de crop (lo cazó `CaptureCropFrameTests`, que falló en la corrida completa y pasó al esconder el control mientras el crop está armado).
+
+L7. Cierre seguro, segunda vuelta: el verificador independiente encontró un blocker en T3 (S1) —borrar una marca ya guardada no marcaba el documento como sucio, así que Esc/⌘W/el botón rojo cerraban sin hoja y descartaban el borrado en silencio— y el dueño sumó la cuarta salida. `7ed23eb` arregla el blocker en la raíz (el borrador republica la huella en cada remoción real, como el resto de los sitios de mutación; también se publica el arrastre de capas) y suma A3 (el nombre que la hoja promete se congela al presentarla) y A4 (un segundo ⌘W con la hoja arriba no encola otra). `A5` quedó dentro: ⌘Q pide con la misma hoja, ventana por ventana, `.terminateLater` hasta que todas contesten, y no pregunta nunca por trabajo que no existe. A1 (dibujar y borrar deja el documento sucio con un paso de undo aunque los píxeles coincidan con la apertura) sigue abierto y reportado.

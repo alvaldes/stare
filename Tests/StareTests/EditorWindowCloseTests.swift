@@ -74,19 +74,19 @@ final class CaptureEditorWindowCloseTests: XCTestCase {
 
     // MARK: The menu shape
 
-    /// The dispatch route exists, named exactly: `Close Editor` on ⌘W,
+    /// The dispatch route exists, named exactly: `Close` on ⌘W (E8/S8),
     /// routed through the one editor-only target — never nil-target
     /// validation, which would close whatever NON-editor window held the key.
-    func testTheAppMenuCarriesCloseEditorOnCommandW() throws {
+    func testTheFileMenuCarriesCloseOnCommandW() throws {
         let menu = menu(closeEditor: EditorCloseShortcutTarget())
         NSApp.mainMenu = menu
 
         let close = try XCTUnwrap(
-            menu.items.first?.submenu?.items.first {
+            menu.items.first { $0.submenu?.title == "File" }?.submenu?.items.first {
                 $0.action == #selector(EditorCloseShortcutTarget.closeEditorWindow(_:))
             },
-            "S8 canary: the app menu carries the Close Editor item")
-        XCTAssertEqual(close.title, "Close Editor")
+            "S8: the File menu carries the Close item")
+        XCTAssertEqual(close.title, "Close", "S8: the item is 'Close', never 'Close Editor' again")
         XCTAssertEqual(close.keyEquivalent, "w")
         XCTAssertEqual(close.keyEquivalentModifierMask, [.command])
         XCTAssertTrue(
@@ -120,7 +120,7 @@ final class CaptureEditorWindowCloseTests: XCTestCase {
 
         XCTAssertTrue(
             menu.performKeyEquivalent(with: try commandW()),
-            "⌘W belongs to the menu's Close Editor now")
+            "⌘W belongs to the File menu's Close now")
         XCTAssertEqual(tail, 1, "S8: ⌘W closes the editor through its own close tail, exactly once")
         XCTAssertFalse(editor.isVisible, "S8: the editor window is gone")
         XCTAssertTrue(other.isVisible, "S8: ⌘W touches only the editor window")
@@ -178,7 +178,7 @@ final class CaptureEditorWindowCloseTests: XCTestCase {
             contentsOf: url.appendingPathComponent("Sources/Stare/AppDelegate.swift"),
             encoding: .utf8)
         XCTAssertTrue(
-            source.contains("makeMainMenu(openSettings: target, closeEditor:"),
+            source.contains("openSettings: target, closeEditor: editorTarget, saveEditor: saveTarget,"),
             "S8 canary: the launch builds the menu with the editor close target wired")
         XCTAssertTrue(
             source.contains("NSApp.keyWindow as? CaptureEditorWindow"),

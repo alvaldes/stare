@@ -311,8 +311,9 @@ final class OverlayController {
     /// The fourth argument (T5/S5) is the capture's naming identity the
     /// handoff threads into the editor's save panel; the injected test
     /// witness is the old (image, capture) contract — its assertions were
-    /// never about which app was captured.
-    private let openEditor: (CGImage, CapturePreference, RedactionStyle, CaptureEditorIdentity, CaptureEditorSaveTarget) -> Void
+    /// never about which app was captured. The fifth (T8/S2) is the Save
+    /// target the opening names.
+    private let openEditor: (CGImage, CapturePreference, RedactionStyle, CaptureEditorIdentity, CaptureEditorSaveTarget, ToolShortcutMap) -> Void
 
     /// The {app}/{display} identity per capture kept for the editor handoff
     /// (S5): the capture tail resolves them once and registers them here, so
@@ -410,8 +411,8 @@ final class OverlayController {
             { presets in MainActor.assumeIsolated { model.capture.backdropPresets = presets } }
         }
         self.openEditor = editorHandoff.map { handoff in
-            { image, capture, _, _, _ in handoff(image, capture) }
-        } ?? { image, capture, redactionStyle, identity, saveTarget in
+            { image, capture, _, _, _, _ in handoff(image, capture) }
+        } ?? { image, capture, redactionStyle, identity, saveTarget, toolShortcuts in
             // S4: the editor's chrome is always the horizontal row at the
             // top — the read-only snapshot T1 once took of the user's bar
             // configuration is withdrawn (L4) — so the handoff carries only
@@ -424,7 +425,13 @@ final class OverlayController {
                 image: image, capture: capture, redactionStyle: redactionStyle,
                 app: identity.app, displayName: identity.displayName,
                 saveTarget: saveTarget,
-                persistPresets: presetWriter
+                persistPresets: presetWriter,
+                // S5: the editor resolves its tool keys against the map the
+                // user edited in Settings — the overlay state's own live
+                // mirror, threaded at the handoff. The map is all that
+                // crosses: the state stays detached from the model, so no
+                // editor pick ever persists.
+                toolShortcuts: toolShortcuts
             )
         }
         wireEditor()
@@ -700,7 +707,7 @@ final class OverlayController {
         } else {
             deactivate(restoringFocus: false)
         }
-        openEditor(image, capturePreference(), state.redactionStyle, captureIdentity, saveTarget)
+        openEditor(image, capturePreference(), state.redactionStyle, captureIdentity, saveTarget, state.toolShortcuts)
     }
 
     /// The capture tail's ONE identity registration (S5), exposed internal so
@@ -818,6 +825,15 @@ final class OverlayController {
         cards.onPinToScreen = { [weak self] image, screen in
             self?.pinImage(image, on: screen)
         }
+        // E8/S8: the editor's Pin to screen rides the ONE road the capture
+        // card's pin and the history's Float take — `pinImage(_\:on\:)` —
+        // so the editor pins exactly what the card pins and keeps no pin
+        // implementation of its own. A pin from the editor has no card to
+        // anchor beside, so the screen is nil: "where the user is", the same
+        // placement rule the history's Float uses. Read at call time through
+        // the content's `onPin` seam, so an editor opened before this wiring
+        // still routes.
+        editor.onPin = { [weak self] image in self?.pinImage(image, on: nil) }
     }
 
     /// The card path's pin: floats one capture near the card it came from.
