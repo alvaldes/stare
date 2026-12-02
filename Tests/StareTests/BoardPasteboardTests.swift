@@ -221,4 +221,36 @@ final class BoardPasteboardTests: XCTestCase {
 
         XCTAssertFalse(view.isBoardImageSelected, "the press moved the focus off the image")
     }
+
+    /// The owner's report: copying a PNG in Finder pasted the generic PNG icon.
+    /// Finder puts the file's ICON on the clipboard next to the file URL, so the
+    /// file has to win over the pixels — and a file that is not an image pastes
+    /// nothing rather than its icon.
+    func testAFileOnThePasteboardWinsOverItsIcon() throws {
+        let directory = temporaryDirectory()
+        let url = directory.appendingPathComponent("real.png")
+        let real = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage(width: 24, height: 16)).representation(using: .png, properties: [:]))
+        try real.write(to: url)
+        // The decoy the clipboard actually carries: the file's icon, a PNG of a
+        // different size.
+        let icon = try XCTUnwrap(NSBitmapImageRep(cgImage: makeImage(width: 4, height: 4)).representation(using: .png, properties: [:]))
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
+        pasteboard.setData(icon, forType: .png)
+
+        let image = try XCTUnwrap(WhiteboardView.image(from: pasteboard))
+        XCTAssertEqual(image.width, 24, "the file's pixels, not the icon's")
+        XCTAssertEqual(image.height, 16)
+
+        // A file that is not an image pastes nothing, never its document icon.
+        let note = directory.appendingPathComponent("notes.txt")
+        try "hola".write(to: note, atomically: true, encoding: .utf8)
+        let textPasteboard = NSPasteboard.general
+        textPasteboard.clearContents()
+        textPasteboard.writeObjects([note as NSURL])
+        textPasteboard.setData(icon, forType: .png)
+        XCTAssertNil(WhiteboardView.image(from: textPasteboard))
+    }
 }

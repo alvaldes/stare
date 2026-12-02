@@ -445,18 +445,27 @@ class WhiteboardView: OverlayView {
     /// resolves a file URL, which is right for a drop and wrong to assume for
     /// every clipboard.
     static func image(from pasteboard: NSPasteboard) -> CGImage? {
+        // A FILE DECIDES, and it decides FIRST. Finder's clipboard carries the
+        // file's ICON as image data next to the file URL, so reading pixels
+        // first pasted a generic document icon instead of the capture (the
+        // owner's report). A file that is an image is read from disk; a file
+        // that is not an image carries nothing to paste — never its icon.
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+           let url = urls.first {
+            guard let type = UTType(filenameExtension: url.pathExtension),
+                  type.conforms(to: .image)
+            else { return nil }
+            return NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        // No file: the pasteboard's own pixels are the payload, which is what a
+        // copied screenshot or another app's drag carries.
         for type in [NSPasteboard.PasteboardType.png, .tiff] {
             if let data = pasteboard.data(forType: type),
                let representation = NSBitmapImageRep(data: data),
                let image = representation.cgImage {
                 return image
             }
-        }
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
-           let url = urls.first,
-           let image = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            return image
         }
         return nil
     }
