@@ -190,19 +190,11 @@ final class CaptureCardView: NSView, NSDraggingSource {
     static let keepOpenLabel = "Keep the card open"
     static let letCloseLabel = "Let the card close by itself"
 
-    // The borders (C3/S4), where they were drawn: both strokes lived in
-    // `draw(_:)` below. The card's un-pinned BLACK border was not a stroke at
-    // all — it was the dark plate itself, `CGColor(gray: 0.08, alpha: 0.92)`
-    // filling the card inset by 1 pt behind a thumbnail inset 6 pt further,
-    // so the card read as a capture inside a black frame; it is gone with the
-    // plate. The PINNED border was a 2 pt stroke of
-    // `CGColor(red: 0.36, green: 0.66, blue: 1, alpha: 0.95)`; the owner asked
-    // it subtler, so it is now 1 pt at alpha 0.45, same hue.
-    static let pinBorderWidth: CGFloat = 1
-    static let pinBorderColor = CGColor(red: 0.36, green: 0.66, blue: 1, alpha: 0.45)
-
-    static let dismissDelay: TimeInterval = 5
-    static let hoverDismissDelay: TimeInterval = 3
+    // The borders (C3/S4): the card's old BLACK border was the dark plate
+    // `draw(_:)` filled behind an inset thumbnail, and it is gone with the
+    // plate. The old pinned stroke `draw(_:)` painted is gone too (card
+    // redesign S4): the countdown ring is now the card's only border, and a
+    // card kept open shows it full.
 
     private let image: CGImage
     /// The picture the card shows, read by the tests (S3): the promised file,
@@ -232,8 +224,14 @@ final class CaptureCardView: NSView, NSDraggingSource {
     private let primaryButton: CaptureCardPrimaryButton
     private let hintLabel: NSTextField
     private var dismissTimer: Timer?
-    private var hasBeenHovered = false
     private var isHovered = false
+    /// The card's monotonic clock, injectable so the tests drive time.
+    private let clock: () -> TimeInterval
+    /// How long the card has left (card redesign S4): the dismiss timer and
+    /// the border both read it.
+    private(set) var countdown: CaptureCardCountdown
+    /// The border that draws the countdown.
+    let countdownRing = CaptureCardCountdownRing()
 
     /// Whether the hover layer is up (or on its way up). Read by the tests,
     /// since the layer's alpha animates.
@@ -249,22 +247,10 @@ final class CaptureCardView: NSView, NSDraggingSource {
                 symbol: isKeptOpen ? "lock.fill" : "lock.open",
                 label: isKeptOpen ? Self.letCloseLabel : Self.keepOpenLabel
             )
-            needsDisplay = true
-            rescheduleDismiss()
+            countdown.setKeptOpen(isKeptOpen, at: clock())
+            syncCountdown()
             Diag.log("card keptOpen=\(isKeptOpen)")
         }
-    }
-
-    /// When the card may take itself away, and for how long: kept open never,
-    /// hover never, and a card the pointer has left gets the shorter grace. A
-    /// pure policy so the timer and its tests read the same rule.
-    static func autoDismissDelay(
-        isKeptOpen: Bool,
-        isHovered: Bool,
-        hasBeenHovered: Bool
-    ) -> TimeInterval? {
-        if isKeptOpen || isHovered { return nil }
-        return hasBeenHovered ? hoverDismissDelay : dismissDelay
     }
 
     static func preferredSize(for image: CGImage) -> CGSize {
@@ -294,9 +280,12 @@ final class CaptureCardView: NSView, NSDraggingSource {
         onCopy: @escaping () -> Void = {},
         onDownload: @escaping () -> Void = {},
         delivery: CaptureCardDelivery = .clipboard,
-        onShowInFinder: @escaping (URL) -> Void = { _ in }
+        onShowInFinder: @escaping (URL) -> Void = { _ in },
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         let dragSource = CaptureFileDragSource(image: image)
+        self.clock = clock
+        countdown = CaptureCardCountdown(startedAt: clock())
         self.image = image
         self.dragSource = dragSource
         self.onOpen = onOpen
@@ -360,6 +349,9 @@ final class CaptureCardView: NSView, NSDraggingSource {
         }
         hoverLayer.alphaValue = 0
         addSubview(hoverLayer)
+        // Above the hover layer, so the frozen line still reads while the
+        // commands are up; it takes no clicks.
+        addSubview(countdownRing)
 
         // R19: the drag road production takes — a real dragging session. A
         // var set here, not a let, because the tests exchange it for a
@@ -372,7 +364,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
             return self.beginDraggingSession(with: [item], event: event, source: self)
         }
 
-        rescheduleDismiss()
+        syncCountdown()
         Diag.log("card shown \(image.width)x\(image.height)")
     }
 
@@ -393,6 +385,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
     override func layout() {
         super.layout()
         hoverLayer.frame = bounds
+        countdownRing.frame = bounds
         let side = CaptureCardControlButton.side
         let inset = Self.plateInset
         let gap = Self.controlGap
@@ -505,15 +498,16 @@ final class CaptureCardView: NSView, NSDraggingSource {
 
     override func mouseEntered(with event: NSEvent) {
         isHovered = true
-        hasBeenHovered = true
+        countdown.freeze(at: clock())
         showControls(true)
-        rescheduleDismiss()
+        syncCountdown()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
+        countdown.resume(at: clock())
         showControls(false)
-        rescheduleDismiss()
+        syncCountdown()
     }
 
     /// Brings the hover layer up or takes it down, with a short fade unless
@@ -531,17 +525,22 @@ final class CaptureCardView: NSView, NSDraggingSource {
         }
     }
 
-    /// Arms the dismiss timer from `autoDismissDelay`, which owns the policy:
-    /// kept-open and hovered cards get no timer at all.
-    private func rescheduleDismiss() {
+    /// Brings the dismiss timer and the border in line with the countdown,
+    /// which owns the rule: while it runs, the timer fires when it reaches
+    /// zero and the border drains over the same time; while it is frozen or
+    /// kept open there is no timer and the border holds still.
+    private func syncCountdown() {
         dismissTimer?.invalidate()
         dismissTimer = nil
-        guard let delay = Self.autoDismissDelay(
-            isKeptOpen: isKeptOpen,
-            isHovered: isHovered,
-            hasBeenHovered: hasBeenHovered
-        ) else { return }
-        dismissTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+        let now = clock()
+        let left = countdown.timeLeft(at: now)
+        countdownRing.show(
+            fraction: countdown.fraction(at: now),
+            drainingOver: left,
+            dimmed: countdown.isFrozen && !countdown.isKeptOpen
+        )
+        guard let left else { return }
+        dismissTimer = Timer.scheduledTimer(withTimeInterval: left, repeats: false) { [weak self] _ in
             guard let self, !self.isHovered, !self.isKeptOpen else { return }
             self.onClose()
         }
@@ -570,23 +569,6 @@ final class CaptureCardView: NSView, NSDraggingSource {
         context.translateBy(x: 0, y: -bounds.midY)
         context.draw(image, in: bounds)
         context.restoreGState()
-
-        // A card kept open says so on the card itself, not only on the lock —
-        // and subtly (C3/S4): 1 pt at alpha 0.45. The stroke path is inset half
-        // a width so the whole line sits inside the layer's own rounded clip.
-        if isKeptOpen {
-            let half = Self.pinBorderWidth / 2
-            let border = CGPath(
-                roundedRect: bounds.insetBy(dx: half, dy: half),
-                cornerWidth: 10,
-                cornerHeight: 10,
-                transform: nil
-            )
-            context.setStrokeColor(Self.pinBorderColor)
-            context.setLineWidth(Self.pinBorderWidth)
-            context.addPath(border)
-            context.strokePath()
-        }
     }
 
     // MARK: - Actions

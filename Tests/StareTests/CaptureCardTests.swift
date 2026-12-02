@@ -183,25 +183,114 @@ final class CaptureCardTests: XCTestCase {
         XCTAssertTrue(opened)
     }
 
-    // MARK: - Dismiss policy
+    // MARK: - The countdown (card redesign S4)
 
-    func testAPinnedCardNeverAutoDismisses() {
-        XCTAssertNil(
-            CaptureCardView.autoDismissDelay(isKeptOpen: true, isHovered: false, hasBeenHovered: true),
-            "S1: a pinned card stays until it is closed"
-        )
-        XCTAssertNil(
-            CaptureCardView.autoDismissDelay(isKeptOpen: false, isHovered: true, hasBeenHovered: false),
-            "hovering holds the card open"
-        )
-        XCTAssertEqual(
-            CaptureCardView.autoDismissDelay(isKeptOpen: false, isHovered: false, hasBeenHovered: false),
-            CaptureCardView.dismissDelay
-        )
-        XCTAssertEqual(
-            CaptureCardView.autoDismissDelay(isKeptOpen: false, isHovered: false, hasBeenHovered: true),
-            CaptureCardView.hoverDismissDelay
-        )
+    /// A fresh card runs its 5 s down.
+    func testTheCountdownRunsFiveSecondsFromTheCardAppearing() {
+        let countdown = CaptureCardCountdown(startedAt: 100)
+        XCTAssertEqual(CaptureCardCountdown.duration, 5)
+        XCTAssertEqual(countdown.timeLeft(at: 100), 5)
+        XCTAssertEqual(countdown.timeLeft(at: 102), 3)
+        XCTAssertEqual(countdown.fraction(at: 102), 0.6, accuracy: 0.0001)
+        XCTAssertEqual(countdown.timeLeft(at: 109), 0, "it never goes below zero")
+    }
+
+    /// "prefiero que siga desde donde se congelo." — the pointer freezes the
+    /// countdown and leaving carries on from the same point, at the same speed.
+    func testHoverFreezesTheCountdownAndLeavingCarriesOnFromThere() {
+        var countdown = CaptureCardCountdown(startedAt: 100)
+        countdown.freeze(at: 102)
+        XCTAssertNil(countdown.timeLeft(at: 110), "frozen: nothing is counting down")
+        XCTAssertEqual(countdown.fraction(at: 110), 0.6, accuracy: 0.0001, "the line stays where it stopped")
+
+        countdown.resume(at: 110)
+        XCTAssertEqual(countdown.timeLeft(at: 110), 3, "the 3 s that were left, not a fresh grace")
+        XCTAssertEqual(countdown.timeLeft(at: 111), 2)
+    }
+
+    /// "si pon ese minimo" — leaving never gives less than 1.5 s.
+    func testLeavingNeverResumesWithLessThanTheFloor() throws {
+        var countdown = CaptureCardCountdown(startedAt: 100)
+        countdown.freeze(at: 104.8)
+        countdown.resume(at: 120)
+        XCTAssertEqual(CaptureCardCountdown.resumeFloor, 1.5)
+        XCTAssertEqual(try XCTUnwrap(countdown.timeLeft(at: 120)), 1.5, accuracy: 0.0001, "0.2 s left refills to the floor")
+        XCTAssertEqual(countdown.fraction(at: 120), 0.3, accuracy: 0.0001, "and the line shows 1.5 of 5 s")
+    }
+
+    /// The lock: no countdown and a full line while kept open; letting it go
+    /// gives the card its whole duration again.
+    func testTheLockStopsTheCountdownAndShowsAFullLine() {
+        var countdown = CaptureCardCountdown(startedAt: 100)
+        countdown.setKeptOpen(true, at: 103)
+        XCTAssertNil(countdown.timeLeft(at: 200), "kept open never closes by itself")
+        XCTAssertEqual(countdown.fraction(at: 200), 1, "the line is full")
+
+        countdown.setKeptOpen(false, at: 200)
+        XCTAssertEqual(countdown.timeLeft(at: 200), 5, "released, it runs its whole duration")
+    }
+
+    /// The lock pressed and released while the pointer is over the card: the
+    /// countdown stays frozen until the pointer leaves.
+    func testReleasingTheLockUnderThePointerStaysFrozen() {
+        var countdown = CaptureCardCountdown(startedAt: 100)
+        countdown.freeze(at: 101)
+        countdown.setKeptOpen(true, at: 102)
+        countdown.setKeptOpen(false, at: 103)
+        XCTAssertNil(countdown.timeLeft(at: 104), "still under the pointer, still frozen")
+        countdown.resume(at: 104)
+        XCTAssertEqual(countdown.timeLeft(at: 104), 5)
+    }
+
+    /// The card drives its border from the countdown: draining at rest, frozen
+    /// and dimmed under the pointer, full and bright when kept open.
+    func testTheBorderFollowsTheCountdown() throws {
+        var now: TimeInterval = 100
+        let card = CaptureCardView(image: image(), onOpen: {}, onClose: {}, clock: { now })
+        let ring = card.countdownRing
+        XCTAssertTrue(ring.isDraining, "a fresh card's border drains")
+        XCTAssertEqual(ring.shownFraction, 1, accuracy: 0.0001)
+
+        now = 102
+        card.mouseEntered(with: enterExit(.mouseEntered))
+        XCTAssertFalse(ring.isDraining, "the pointer freezes the border")
+        XCTAssertEqual(ring.shownFraction, 0.6, accuracy: 0.0001)
+        XCTAssertTrue(ring.isDimmed, "and dims it")
+
+        card.isKeptOpen = true
+        XCTAssertEqual(ring.shownFraction, 1, "the lock fills the border")
+        XCTAssertFalse(ring.isDimmed, "and shows it at full strength")
+        XCTAssertFalse(ring.isDraining)
+
+        card.isKeptOpen = false
+        now = 110
+        card.mouseExited(with: enterExit(.mouseExited))
+        XCTAssertTrue(ring.isDraining, "leaving starts the drain again")
+        XCTAssertEqual(ring.shownFraction, 1, accuracy: 0.0001, "from the full duration the release gave back")
+    }
+
+    /// The line starts at the top-left corner, where Close sits, and runs
+    /// clockwise: along the top edge first.
+    func testTheBorderPathStartsTopLeftAndRunsClockwise() {
+        let rect = CGRect(x: 0, y: 0, width: 190, height: 126)
+        let path = CaptureCardCountdownRing.path(in: rect, radius: 8)
+        var points: [CGPoint] = []
+        path.applyWithBlock { element in
+            let e = element.pointee
+            if e.type == .moveToPoint || e.type == .addLineToPoint {
+                points.append(e.points[0])
+            }
+        }
+        XCTAssertEqual(points.first, CGPoint(x: 8, y: 0), "it starts just right of the top-left corner")
+        XCTAssertEqual(points.dropFirst().first, CGPoint(x: 182, y: 0), "and runs along the top edge first")
+    }
+
+    private func enterExit(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.enterExitEvent(
+            with: type, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil
+        )!
     }
 
     // MARK: - What the card offers (card redesign S3)
@@ -362,38 +451,18 @@ final class CaptureCardTests: XCTestCase {
         )
     }
 
-    /// A pinned card's border becomes subtle. Where it lived and what it is:
-    /// `CaptureCardView.draw(_:)` again — the old pin stroke was 2 pt wide at
-    /// alpha 0.95 in `CGColor(red: 0.36, green: 0.66, blue: 1, ...)`. The new
-    /// line is 1 pt, and its weight shows at a much lower alpha: measured by
-    /// sampling the pinned card's own pixels, so the constants cannot drift
-    /// away from the render.
-    func testThePinnedBorderIsTheSubtlerOne() throws {
+    /// The kept-open stroke `draw(_:)` used to paint is gone: the countdown
+    /// ring is now the only border, and a card kept open shows it full. The
+    /// picture itself stays untouched to the edge.
+    func testAKeptOpenCardPaintsNoSecondBorder() throws {
         let card = CaptureCardView(image: flat(Self.borderFixture), onOpen: {}, onClose: {})
         card.isKeptOpen = true
         let rep = try renderedPixels(of: card)
         let fixture: (CGFloat, CGFloat, CGFloat) = (0.9, 0.85, 0.8)
-        // Subtlety, at the edge: still a border — the fixture does not show
-        // through untouched — but the capture's red shows through far more
-        // than the old 0.95 weight allowed (its blend read red 0.386; a 0.45
-        // weight reads 0.657 against this fixture).
         for fromTop in [true, false] {
             let rim = try pixel(rep, depth: 0.5, fromTop: fromTop)
-            XCTAssertGreaterThan(
-                rim.r, 0.5,
-                "the border's weight must let the capture show through; the old 0.95 blend reads 0.386 at this depth"
-            )
-            XCTAssertGreaterThan(
-                distance(rim, fixture), 0.1,
-                "and the border is still there: the rim is not the bare capture either"
-            )
-            // Only 1 pt in, the border has ended: the new weight is 1 pt where
-            // the old was 2 pt, which painted this depth a solid blue.
-            let deeper = try pixel(rep, depth: 1.5, fromTop: fromTop)
-            XCTAssertLessThan(
-                distance(deeper, fixture), 0.05,
-                "the border is 1 pt: at 1.5 pt the capture is unbordered"
-            )
+            XCTAssertLessThan(distance(rim, fixture), 0.05, "the picture runs to the edge, unstroked")
         }
+        XCTAssertEqual(card.countdownRing.shownFraction, 1, "the ring is the kept-open border, full")
     }
 }

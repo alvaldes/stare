@@ -21,7 +21,7 @@ S5. Nada más cambia: el stack, el tope de 4 cards sin candado, el drag-out, el 
 | --- | --- | --- | --- | --- | --- |
 | T1 | Capa de hover, nuevos botones/íconos/etiquetas, sin Edit, hint | S1, S2, S5 | inline | hecho (StareTests + StareCoreTests verdes) | `c74ed57` |
 | T2 | Acción principal y secundaria según la entrega, Show in Finder | S3, S5 | inline | hecho (732 + 1035 verdes; RED: compilación sin `savedFile`/`onShowInFinder`) | ver git log |
-| T3 | Timer en el borde con la nueva regla (sigue, mínimo 1.5 s) | S4, S5 | inline | pendiente | |
+| T3 | Timer en el borde con la nueva regla (sigue, mínimo 1.5 s) | S4, S5 | inline | hecho (738 + 1035 verdes, release compila; RED: compilación sin `CaptureCardCountdown`) | ver git log |
 
 Ruta: inline en las tres; las tres tocan `Sources/Stare/CaptureCard.swift`, así que no hay unidades con superficies disjuntas para escritores en paralelo.
 
@@ -36,3 +36,5 @@ L3. "prefiero que siga desde donde se congelo." / "si pon ese minimo" (1.5 s).
 L4. "me parece bien pero mejor eliminar el btn de play/pause y cambiarlo por el de pin" → luego "no podemos arrancar porque esto no lo habia visto cuando decidi quitar el play/pause ... pierdo la feature de pinear la card para que no se cierre hazta que el usuario lo decide" → elegido "Candado para mantener".
 
 L5. "si diseño cerrado y listo para arrancar con implementacion" (2026-12-01). Hallazgo: `deliver()` ya copia al clipboard o escribe el archivo, y `applyCapturePreferences` puede hacer ambas cosas; la card no recibía qué pasó ni la URL del archivo.
+
+L6. Implementación (2026-12-01). T1 `c74ed57`, T2 `37aee52`, T3 en el commit que cierra la rama. Decisiones tomadas al implementar, a confirmar con el owner al probarla: soltar el candado devuelve los 5 s completos (antes el pin reiniciaba el timer); los controles de esquina miden 20 pt (antes 22, el mockup 18); el hint usa 9 pt y se oculta en cards angostas; con guardado y copiado a la vez el principal es Show in Finder (supuesto de S3). Fuera de alcance: la demo de la card en `landing/` sigue mostrando el diseño viejo.
