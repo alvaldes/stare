@@ -582,6 +582,54 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         XCTAssertEqual(store.entries.count, 0)
     }
 
+    // MARK: Settings' Clear takes the same two steps (S5; the owner: "si pasa a 2 pasos")
+
+    /// The Settings pane's Clear used to empty the history — every stored
+    /// capture, files included — with one click. It runs the shared rule now:
+    /// one tap arms, the second acts.
+    func testTheSharedClearConfirmationTakesTwoTaps() {
+        var confirmation = HistoryClearConfirmation()
+        XCTAssertEqual(HistoryClearConfirmation.title(armed: confirmation.isArmed, count: 3), "Clear")
+
+        XCTAssertFalse(confirmation.tap(count: 3), "the first tap only arms")
+        XCTAssertTrue(confirmation.isArmed)
+        XCTAssertEqual(
+            HistoryClearConfirmation.title(armed: confirmation.isArmed, count: 3),
+            "Clear 3 captures"
+        )
+
+        XCTAssertTrue(confirmation.tap(count: 3), "the second tap is the confirming one")
+        XCTAssertFalse(confirmation.isArmed)
+    }
+
+    /// A walk away drops the armed confirmation, and the next tap starts over
+    /// instead of deleting.
+    func testDisarmingDropsTheArmedClear() {
+        var confirmation = HistoryClearConfirmation()
+        _ = confirmation.tap(count: 2)
+
+        confirmation.disarm()
+
+        XCTAssertFalse(confirmation.isArmed)
+        XCTAssertFalse(confirmation.tap(count: 2), "after a disarm the next tap only arms again")
+    }
+
+    /// The singular reads "1 capture" on either surface.
+    func testTheArmedClearReadsTheSingularForOneCapture() {
+        XCTAssertEqual(HistoryClearConfirmation.title(armed: true, count: 1), "Clear 1 capture")
+    }
+
+    /// One rule, one wording: the panel's label IS the shared rule's output, so
+    /// the two surfaces cannot drift apart.
+    func testThePanelAndSettingsShareTheClearWording() {
+        let model = makeModel(makeStore(entries: 2))
+        XCTAssertEqual(model.clearButtonTitle, HistoryClearConfirmation.title(armed: false, count: 2))
+
+        model.armOrConfirmClear()
+
+        XCTAssertEqual(model.clearButtonTitle, HistoryClearConfirmation.title(armed: true, count: 2))
+    }
+
     // MARK: T1 — the cell's own states (S2, S4)
 
     /// S2: the armed delete reads over the selection and the selection over the

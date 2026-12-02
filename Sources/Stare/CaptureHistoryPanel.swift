@@ -759,9 +759,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// the confirming click empties. The singular reads "1 capture" (the
     /// plural of one is not a plural).
     var clearButtonTitle: String {
-        guard armedForClear else { return "Clear" }
-        let count = store.entries.count
-        return "Clear \(count) \(count == 1 ? "capture" : "captures")"
+        HistoryClearConfirmation.title(armed: armedForClear, count: store.entries.count)
     }
 
     /// Whether anything on the sheet is waiting for its confirming click (S5,
@@ -1205,6 +1203,39 @@ struct CaptureHistoryPanelContent: View {
         // the sheet's material so it reads as a plate rising from the bottom
         // edge, not a floating card.
         .background(.regularMaterial, in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+    }
+}
+
+/// The two-step rule for the ONE control on each history surface that can empty
+/// the whole history with its files (S5 for the ⌥⇧I panel; the Settings pane had
+/// none and lost everything to a single click): the first tap arms, the second
+/// acts, and the armed label names how many captures would go. One value type,
+/// so the two surfaces cannot drift apart in wording or in steps.
+struct HistoryClearConfirmation: Equatable {
+    private(set) var isArmed = false
+
+    /// The button's title. The singular reads "1 capture": the plural of one is
+    /// not a plural.
+    static func title(armed: Bool, count: Int) -> String {
+        guard armed else { return "Clear" }
+        return "Clear \(count) \(count == 1 ? "capture" : "captures")"
+    }
+
+    /// One tap: true when this tap is the confirming one and the caller must
+    /// clear the history now, false when it only armed.
+    mutating func tap(count: Int) -> Bool {
+        guard isArmed else {
+            isArmed = true
+            return false
+        }
+        isArmed = false
+        return true
+    }
+
+    /// A walk away — another section opened, the history re-read, the pane
+    /// closed — drops the armed confirmation.
+    mutating func disarm() {
+        isArmed = false
     }
 }
 
