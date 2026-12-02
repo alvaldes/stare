@@ -2172,10 +2172,16 @@ final class CaptureEditorCanvas: NSView {
             drawMarkSelectionChrome(space: space, in: context)
         }
 
-        // T7/S7: the zoom control — always-visible chrome in the bottom-right
-        // corner, a second door to the viewport the canvas already owns, never
-        // a second state (and nothing of the pill's expiry).
-        drawZoomControl(in: context)
+        // T7/S7: the zoom control — chrome in the bottom-right corner, a second
+        // door to the viewport the canvas already owns, never a second state
+        // (and nothing of the pill's expiry). It steps aside while the crop is
+        // armed: the crop's own frame reaches that corner with its bracket and
+        // its grip, and the gesture owns the whole canvas until it is confirmed
+        // or given up, so the pixel the user is aiming at must be the picture,
+        // not a control.
+        if !isCropping {
+            drawZoomControl(in: context)
+        }
 
         // The transient hint (editor-save-in-place S4): what a chrome action
         // just did — a save — in the pill the crop hint and the overlay's
@@ -2901,18 +2907,22 @@ final class CaptureEditorCanvas: NSView {
         // mark. Each region routes to the canvas's own zoom function (the
         // ⌘+/⌘−/⌘0 path), so the control is a second door to the same
         // state, never a second state.
-        let zoomControl = zoomControlRects
-        if zoomControl.minus.contains(point) {
-            zoomOut()
-            return
-        }
-        if zoomControl.plus.contains(point) {
-            zoomIn()
-            return
-        }
-        if zoomControl.label.contains(point) {
-            resetViewport()
-            return
+        // The crop puts the control away with its drawing (see `draw`), so a
+        // click in that corner while the crop is armed is the crop's.
+        if !isCropping {
+            let zoomControl = zoomControlRects
+            if zoomControl.minus.contains(point) {
+                zoomOut()
+                return
+            }
+            if zoomControl.plus.contains(point) {
+                zoomIn()
+                return
+            }
+            if zoomControl.label.contains(point) {
+                resetViewport()
+                return
+            }
         }
 
         if isCropping {
