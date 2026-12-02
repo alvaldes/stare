@@ -1,0 +1,101 @@
+# Stare — el orden de apilado del board (modelo Excalidraw explícito)
+
+Objetivo: marcas e imágenes de una página del board comparten **un** orden de apilado, y ese
+orden se cambia con cuatro acciones explícitas. Seleccionar **no** sube nada.
+
+Origen: `odd/backlog.md` → "The board's stacking order — focus has never decided it".
+Dueño, 2026-12-02: "esta decidido el modelo excalidraw explicito". El worktree
+`../stare-worktrees/board-images` ya no existe y el stack de imágenes está mergeado
+(`d70d79f`), así que esta rama puede salir directo de `main`.
+
+Rama: `design/board-z-order` en el worktree `../stare-worktrees/board-z-order` desde `main`.
+Runner: `swift build` + `swift test` (por `Scripts/tests/serial-test.sh`). Al cerrar:
+`swift build -c release`.
+
+## Specs
+
+Superficie a confirmar al arrancar T1: `Sources/StareCore/WhiteboardPages.swift`
+(`BoardPage.images` L452, en orden de pegado; `BoardPage` documenta L443–452 que las capas
+van encima del color de página y debajo de las marcas), `Sources/StareCore/DrawingSession.swift`
+(L103, las marcas), `Sources/Stare/WhiteboardView.swift` (`keyDown` L1116, el bloque de
+Command L1154, el dibujo del layer y el hit-test), `Sources/Stare/OverlayController.swift`
+(el `keyMonitor` L644 y el ruteo de teclas del board).
+
+S1 (las cuatro acciones). Existen cuatro acciones de orden y se llaman así:
+**Bring Forward `⌘]`**, **Send Backward `⌘[`**, **Bring to Front `⌥⌘]`**, **Send to Back `⌥⌘[`**.
+Son las cuatro de Excalidraw — verificado contra `packages/excalidraw/actions/actionZindex.tsx`
+y su PR #784 — con esas cuatro combinaciones, no otras.
+
+S2 (un solo orden). El orden es **uno** para marcas e imágenes juntas, como en Excalidraw:
+no hay dos listas apiladas por tipo. Una imagen puede quedar encima de una marca y una marca
+encima de una imagen, y el dibujo las pinta de abajo hacia arriba en ese orden.
+
+S3 (la selección no sube nada). Seleccionar una capa o una marca **no** la trae adelante. El
+orden es estable hasta que se usa una de las cuatro acciones. Es la decisión del dueño y la
+alternativa (subir al seleccionar) quedó descartada: rompe el orden cada vez que alguien
+clickea algo que quería dejar abajo.
+
+S4 (sin selección no hay acción). Las cuatro acciones actúan sobre lo seleccionado. Sin
+selección no hacen nada y no son un error visible; la primera y la última capa del orden
+tampoco se mueven más allá de su extremo.
+
+S5 (undo). Cada una de las cuatro acciones es **un** paso del stream de undo que ya existe
+(`onBoardImageEdited`, el mismo que usan pegar, borrar, mover y redimensionar), y deshacer
+restaura el orden exacto. No se agrega un segundo sistema de undo.
+
+S6 (lo que no cambia). El orden de apilado sigue siendo un valor de sesión, no se persiste
+(`persisted`, igual que hoy). Pegar una imagen nueva la deja **sobre las otras imágenes y
+debajo de las marcas**, que es exactamente donde el board la dibuja hoy — levantarla por
+encima de las marcas es ahora Bring to Front, no el pegado. El hit-test sigue encontrando la
+de arriba que contenga el punto. Esc limpia la página. Cambiar de página no mezcla órdenes.
+
+S7 (cierre). `swift test` completo verde y `swift build -c release` compila.
+
+## Tasks
+
+| ID | Tarea | Specs | Ruta | Estado | Commit |
+| --- | --- | --- | --- | --- | --- |
+| T1 | Modelo: un orden para marcas e imágenes (`BoardPage`/`DrawingSession`), APIs de reordenar | S2, S4, S6 | inline | pendiente | — |
+| T2 | Vista: dibujo y hit-test en ese orden | S2, S3, S6 | inline | pendiente | — |
+| T3 | Las cuatro acciones y sus cuatro teclas | S1, S4 | inline | pendiente | — |
+| T4 | Undo: cada acción un paso del stream existente | S5 | inline | pendiente | — |
+| T5 | Tests: orden, estabilidad ante selección, extremos, undo, y que nada más cambió | S1–S7 | inline | pendiente | — |
+
+Riesgo: T1 cambia `BoardPage`/`DrawingSession` en StareCore, que consumen la vista, el undo,
+el archivo de arranque y los tests — ítem 3 de alto riesgo (contrato que otros consumen) →
+verificador independiente al cerrar T1. T2 puede tocar el hit-test compartido (ítem 3).
+
+## Log
+
+L1. `odd/backlog.md`, "The board's stacking order — focus has never decided it" (2026-12-02).
+El dueño: "esta decidido el modelo excalidraw explicito". Síntoma: con dos imágenes apiladas,
+la de abajo queda abajo y no hay forma de levantarla.
+
+L2. Reconciliación (2026-12-02): `odd/tasks/board-multi-image.md` figuraba T1–T4 "pendiente"
+pero estaba mergeado en `d70d79f`. Este doc toma el hilo desde ahí.
+
+L3. Pendiente de confirmación del dueño antes de T3: hoy el board **no tiene** menú de
+contexto (no hay `NSMenu` ni `rightMouseDown` en `WhiteboardView.swift`). El backlog dice
+"the board's context menu", que habría que crear. Las opciones son (a) crear ese menú de
+contexto con las cuatro acciones, (b) dejar las cuatro sólo en teclas y en el menú de la
+barra de menús, o (c) las dos cosas.
+
+L4. T1, decisiones de implementación (2026-12-02). El dueño eligió este frente sobre el
+pulido del editor y Settings IA v2. Worktree `../stare-worktrees/board-z-order`, rama
+`design/board-z-order` desde `main` (`18a6b1a`).
+- El orden se guarda como `BoardPage.layerOrder` y `zOrder` lo **reconcilia al leerlo**: las
+  capas que ya no existen se caen y las nuevas se insertan donde su tipo va. Nada tiene que
+  mantenerlo en `paste`, `removePageImage`, `restorePageImages` ni en el clear, así que una
+  entrada nunca queda colgada.
+- `Stroke` y `BoardImage` ya tienen `id: UUID`, así que la referencia es `.mark(id)` /
+  `.image(id)` y no un índice: deshacer, borrar y rehacer no pueden correr el orden.
+- Un pegado nuevo queda sobre las otras imágenes y **debajo de las marcas**, que es donde el
+  board ya lo dibujaba; subirlo por encima de las marcas es ahora Bring to Front. Así el
+  cambio no altera nada que nadie haya pedido.
+- `PersistedBoardPage` no cambia: el orden sigue siendo valor de sesión (S6).
+
+RED observado: `swift build --build-tests` falla con "value of type `WhiteboardPages` has no
+member `reorder`" / "`zOrder`" (job-1). Tests en `Tests/StareTests/BoardZOrderTests.swift`,
+11 casos: orden por defecto, las cuatro acciones, los dos extremos, una sola capa, capa
+ajena, que mover/redimensionar no reordena, borrar, el seam del undo, el clear y el cambio
+de página.

@@ -28,10 +28,17 @@ S8 (cierre). `swift test` completo verde y `swift build -c release` compila.
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Modelo: `BoardPage.images`, `paste` que agrega, APIs por índice, `restorePageImages` | S1, S6, S7 | inline | pendiente | — |
-| T2 | Vista: dibujo de todas las capas, hit-test de arriba, selección, ⌫, gestos por capa | S2, S3, S4, S5 | inline | pendiente | — |
-| T3 | Undo: el paso lleva el stack de la página y lo restaura entero | S6 | inline | pendiente | — |
-| T4 | Tests existentes adaptados + tests nuevos de acumulación, borrado por capa y orden | S1–S8 | inline | pendiente | — |
+| T1 | Modelo: `BoardPage.images`, `paste` que agrega, APIs por índice, `restorePageImages` | S1, S6, S7 | inline | hecho | `0d4d0bd` |
+| T2 | Vista: dibujo de todas las capas, hit-test de arriba, selección, ⌫, gestos por capa | S2, S3, S4, S5 | inline | hecho | `a3b5e82`, `06f0766`, `6815250`, `afd0410`, `ee2a448` |
+| T3 | Undo: el paso lleva el stack de la página y lo restaura entero | S6 | inline | hecho | `0d4d0bd`, `aeaf066` |
+| T4 | Tests existentes adaptados + tests nuevos de acumulación, borrado por capa y orden | S1–S8 | inline | hecho | `aeaf066` |
+
+Estado reconciliado el 2026-12-02 contra `main`: las cuatro tareas están mergeadas en
+`d70d79f` y el worktree `../stare-worktrees/board-images` ya no existe. Verificado por
+código (`BoardPage.images: [BoardImage]`, `paste` que agrega, `restorePageImages`) y por
+tests (`Tests/StareTests/BoardImageLayerTests.swift`, `BoardImageUndoTests.swift`,
+`BoardPasteboardTests.swift`). Esta tabla decía "pendiente" por desactualización, no
+porque faltara trabajo.
 
 Riesgo: T1 cambia el tipo público `BoardPage.image` de StareCore, que consumen la vista, el undo y los tests — ítem 3 de alto riesgo (contrato que otros consumen) → verificador independiente al cerrar T1.
 
@@ -40,3 +47,9 @@ Riesgo: T1 cambia el tipo público `BoardPage.image` de StareCore, que consumen 
 L1. "si e pega pero al pegar otra se borra la anterior" (2026-12-02). Pedido original: varias imágenes por página. Hoy `BoardPage` documenta "One image per page: pasting again replaces it".
 
 L2. "la imagen nunca pierde el borde azul de edicion aunque no este el foco en esa marca" (2026-12-02). Arreglado aparte en `mouseDown` (un press que no agarra la capa suelta la selección), con test en `BoardPasteboardTests`. S2 lo conserva.
+
+L3. Reconciliación (2026-12-02): T1–T4 se marcaron "pendiente" hasta hoy, pero el trabajo
+estaba mergeado desde `d70d79f`. Las cuatro quedan en "hecho" con sus commits. Lo que
+queda abierto del hilo board es de `odd/backlog.md`, no de este doc: el orden de apilado
+(decidido: modelo Excalidraw explícito, ver `odd/tasks/board-z-order.md`) y que las
+imágenes no sobreviven a un cierre de la app.
