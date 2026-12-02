@@ -896,8 +896,20 @@ final class OverlayController {
         }
     }
 
+    /// The drawing shortcut's own toggle. Mode switching (the owner: "tiene que
+    /// ser capaz de saltar de un modo a otro sin que se rompa nada"): starting
+    /// to DRAW while the board is up hands the screen over — the board stores
+    /// its pages and puts its canvases away, the reverse of what `openBoard`
+    /// does to drawing. A CAPTURE is a different entry and goes through
+    /// `activate()` directly, keeping the board it found so the capture lands
+    /// in it (S1/S2); closing the board there broke exactly that.
     func toggle() {
-        if isActive { deactivate() } else { activate() }
+        if isActive {
+            deactivate()
+            return
+        }
+        if isBoardActive { closeBoard(restoringFocus: false) }
+        activate()
     }
 
     // MARK: Capture history (T2a/S2)

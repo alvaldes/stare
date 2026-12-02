@@ -487,17 +487,28 @@ final class CaptureEditorWindow: NSWindow {
         if titles != prompt.buttons {
             Diag.log("editor close sheet: prompt carried \(prompt.buttons.count) buttons, drawing the standard three")
         }
+        // A sheet is a standard dialog, so the pointer is the plain arrow while
+        // it is up — the owner's report: the tool's cursor (a crosshair, an
+        // arrow-with-marks, whatever the user picked) followed into the sheet
+        // because the editor only re-decides its cursor on mouse moves, and no
+        // move reaches the canvas under a sheet.
+        NSCursor.arrow.set()
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.detail
         alert.addButton(withTitle: titles[0])
         alert.addButton(withTitle: titles[1])
         alert.addButton(withTitle: titles[2])
-        alert.beginSheetModal(for: self) { response in
+        alert.beginSheetModal(for: self) { [weak self] response in
             switch response {
             case .alertSecondButtonReturn: answer(.dontSave)
             case .alertThirdButtonReturn: answer(.cancel)
             default: answer(.save)
+            }
+            // The sheet is gone and the pointer is over the editor again: the
+            // editor's own ONE rule decides the cursor once more.
+            if let self, let content = self.editorContent {
+                content.applyEditorCursor(atWindowPoint: self.mouseLocationOutsideOfEventStream)
             }
         }
     }
@@ -1009,8 +1020,15 @@ final class CaptureEditorContent: NSView {
         // nothing, so it records nothing, and a failed write delivers
         // nothing either (T4/S4) — the panel's completion is ONE call into
         // `completeSaveAs(to:)`, the same function the tests drive.
+        // The same rule as the close sheet: a panel is not the canvas, so the
+        // tool cursor must not follow the pointer into it.
+        NSCursor.arrow.set()
         canvas.savePanel(preference: capture) { [weak self] url in
-            self?.completeSaveAs(to: url) ?? false
+            let written = self?.completeSaveAs(to: url) ?? false
+            if let self, let window = self.window {
+                self.applyEditorCursor(atWindowPoint: window.mouseLocationOutsideOfEventStream)
+            }
+            return written
         }
     }
 

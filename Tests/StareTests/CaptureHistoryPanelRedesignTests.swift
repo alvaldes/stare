@@ -722,8 +722,26 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         XCTAssertFalse(model.isArmedForDelete(armed))
         XCTAssertEqual(store.entries.count, 3)
     }
-}
 
+
+    /// The owner's report: the panel took seconds to open the first time. The
+    /// row paints a reduced thumbnail, but its drag layer used to ask the store
+    /// for the FULL capture while drawing — one full-resolution decode per row.
+    /// The provider is read only when a drag or a pick needs the pixels.
+    func testTheRowReadsTheFullCaptureOnlyWhenADragOrPickNeedsIt() {
+        var reads = 0
+        let view = CaptureHistoryDragView(image: nil, onPick: {})
+        view.fullImageProvider = {
+            reads += 1
+            return self.makeImage()
+        }
+
+        XCTAssertEqual(reads, 0, "drawing a row decodes no full capture")
+
+        _ = view.currentImage
+        XCTAssertEqual(reads, 1, "a drag or a pick reads it on demand")
+    }
+}
 private final class InMemoryHistoryPreferenceStore: PreferenceStore {
     private var values: [String: Any] = [:]
     func object(forKey key: String) -> Any? { values[key] }

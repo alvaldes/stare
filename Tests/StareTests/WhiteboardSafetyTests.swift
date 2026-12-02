@@ -104,4 +104,24 @@ final class WhiteboardSafetyTests: XCTestCase {
         XCTAssertLessThan(SurfaceLevel.palette, SurfaceLevel.captureCard, "a card covers the palette")
         XCTAssertLessThan(SurfaceLevel.captureCard, SurfaceLevel.sheet, "the sheet is the top of the band")
     }
+
+    /// The owner's note: "abro el whiteboard y despues estando dentro abro el
+    /// modo dibujo y todo se rompe". Starting to draw closes the board — it does
+    /// not stack a transparent overlay over an opaque board with two key
+    /// monitors on one screen. The reverse already worked: opening the board
+    /// deactivates drawing.
+    func testStartingToDrawHandsTheScreenOverFromTheBoard() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no screens: the board needs one")
+        _ = NSApplication.shared
+        let controller = OverlayController(captureService: CaptureService())
+        controller.toggleBoard()
+        guard controller.isBoardActive else { throw XCTSkip("board canvas could not be created") }
+        defer { controller.deactivate(restoringFocus: false) }
+
+        controller.toggle()
+
+        XCTAssertTrue(controller.isActive, "drawing took the screen")
+        XCTAssertFalse(controller.isBoardActive, "the board handed it over instead of stacking under the overlay")
+        XCTAssertNil(controller.activeBoard, "and its canvases are gone, not hidden under the overlay")
+    }
 }

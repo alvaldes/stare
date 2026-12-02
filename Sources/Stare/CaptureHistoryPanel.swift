@@ -1423,6 +1423,17 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     /// file (editor-save-in-place); `updateNSView` keeps the payload on the
     /// stored pixels.
     private(set) var image: CGImage?
+
+    /// The FULL capture, read only when a press becomes a drag or a pick.
+    /// The cell paints a reduced thumbnail (S8), so asking the store for the
+    /// whole image while the row draws decoded every capture at full size just
+    /// to build this layer — that is why the panel's first open took seconds
+    /// with a long history. The provider is called on demand, never at render.
+    var fullImageProvider: (() -> CGImage?)?
+
+    /// What a drag or a pick hands out: the full capture, from the provider
+    /// when there is one (production) or the stored image (a test).
+    var currentImage: CGImage? { fullImageProvider?() ?? image }
     /// What an undragged press does: the pick road (the same call the tap
     /// gesture answered before the drag came to live beside it).
     var onPick: () -> Void
@@ -1546,7 +1557,7 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     /// layer above a cell is built when the entry's image reads, so there is no
     /// empty row in production.
     func dragItem() -> NSDraggingItem {
-        guard let image = image else {
+        guard let image = currentImage else {
             preconditionFailure("a drag off a history row exists where the entry's image reads")
         }
         let source = CaptureFileDragSource(image: image)
@@ -1571,7 +1582,7 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     override func mouseDragged(with event: NSEvent) {
         // R18: the drag is the copy; it is the pick's opposite, so it
         // disarms the armed pick — the same shape R19 fixed on the card.
-        guard image != nil else { return }
+        guard currentImage != nil else { return }
         isPickPending = false
         _ = dragSessionStarter(dragItem(), event)
         Diag.log("history row dragged out as a PNG payload")
@@ -1713,14 +1724,18 @@ enum CaptureHistoryCellState: Equatable {
 struct CaptureHistoryDragLayer: NSViewRepresentable {
     typealias NSViewType = CaptureHistoryDragView
 
-    let image: CGImage
+    /// The full capture, read when a drag or a pick needs it — never while the
+    /// row draws (S8: the row paints a reduced thumbnail, and asking for the
+    /// whole image here decoded every capture at full size on first open).
+    let fullImage: () -> CGImage?
     let isArmedForDelete: Bool
     let onHoverChange: (Bool) -> Void
     let onDelete: () -> Void
     let onPick: () -> Void
 
     func makeNSView(context: Context) -> CaptureHistoryDragView {
-        let view = CaptureHistoryDragView(image: image, onPick: onPick)
+        let view = CaptureHistoryDragView(image: nil, onPick: onPick)
+        view.fullImageProvider = fullImage
         view.isArmedForDelete = isArmedForDelete
         view.onHoverChange = onHoverChange
         view.onDelete = onDelete
@@ -1728,7 +1743,7 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
     }
 
     func updateNSView(_ view: CaptureHistoryDragView, context: Context) {
-        view.setImage(image)
+        view.fullImageProvider = fullImage
         view.onPick = onPick
         view.onHoverChange = onHoverChange
         view.onDelete = onDelete
@@ -1741,7 +1756,14 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
 /// the menu's own shape is the model's item list, so a cell's menu and its
 /// actions cannot drift apart.
 struct CaptureHistoryCell: View {
-    let model: CaptureHistoryPanelModel
+    /// OBSERVED, not a plain property: the cell reads the model's date style
+    /// and its armed delete, and a plain `let` never re-renders when either
+    /// changes — the owner saw exactly that: switching the date style dropped
+    /// the section headers but left every label as it was, and an armed × only
+    /// turned red after the pointer left the cell and came back (which is the
+    /// cell's own hover state forcing the re-render). `isSelected` still
+    /// arrives as a value; it was never the only reason the cell went stale.
+    @ObservedObject var model: CaptureHistoryPanelModel
     let index: Int
     let entry: PersistedCaptureEntry
     /// The selection arrives as a VALUE, never read off `model` inside the cell:
@@ -1829,20 +1851,20 @@ struct CaptureHistoryCell: View {
         // gesture keeps only the rows without pixels (an unreadable entry
         // still picks, it just has nothing to drag), where it remains the
         // only click road.
+        // The layer is always there and reads the full capture only when a
+        // press turns into a drag or a pick: gating it on the image meant a
+        // full-resolution decode per row before the panel could open.
         .overlay {
-            if let image = model.image(for: entry) {
-                CaptureHistoryDragLayer(
-                    image: image,
-                    isArmedForDelete: model.isArmedForDelete(entry),
-                    onHoverChange: { isHovering = $0 },
-                    // S2: the × runs the SAME two-click arming the menu's
-                    // Delete runs, and the sheet stays open over it.
-                    onDelete: { model.armOrConfirmCellDelete(at: index) },
-                    onPick: { model.pick(at: index) }
-                )
-            }
+            CaptureHistoryDragLayer(
+                fullImage: { model.image(for: entry) },
+                isArmedForDelete: model.isArmedForDelete(entry),
+                onHoverChange: { isHovering = $0 },
+                // S2: the × runs the SAME two-click arming the menu's
+                // Delete runs, and the sheet stays open over it.
+                onDelete: { model.armOrConfirmCellDelete(at: index) },
+                onPick: { model.pick(at: index) }
+            )
         }
-        .onTapGesture { if model.image(for: entry) == nil { model.pick(at: index) } }
         // The right-click menu (S2): built from the model's item list — the
         // ONE shape the tests pin. It works on the clicked cell's own entry,
         // whether that cell is the selection or not.
