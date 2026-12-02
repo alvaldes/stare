@@ -71,6 +71,12 @@ struct EditorClosePrompt: Equatable {
     /// The buttons in order; the first one is the sheet's default.
     var buttons: [String]
 
+    /// The three buttons this sheet always shows, in this order (S1): Save is
+    /// the default. A sheet is drawn from these when a caller hands in a
+    /// shorter list, so a wrong value can never index past the end of the
+    /// array (finding R1-button-index-assumption).
+    static let standardButtons = ["Save", "Don't Save", "Cancel"]
+
     /// What the sheet answered with.
     enum Choice: Equatable {
         /// Save — the exact route ⌘S runs; only a really written file closes.
@@ -377,6 +383,11 @@ final class CaptureEditorWindow: NSWindow {
     /// A clean window resolves with no ask at all — quitting must never ask
     /// about work that does not exist.
     func resolveUnsavedEdits(_ resolved: @escaping (Bool) -> Void) {
+        // The gate settles what the backdrop's one-hop publish left waiting
+        // BEFORE it answers (findings R1-deferred-publish-race and R3-unch2):
+        // a knob turned and then closed in the same run-loop turn is still an
+        // unsaved edit, and reading the stale answer skipped the sheet.
+        editorContent?.flushPendingDocumentChange()
         guard let content = editorContent, content.hasUnsavedEdits else {
             resolved(true)
             return
@@ -390,12 +401,12 @@ final class CaptureEditorWindow: NSWindow {
             resolved(false)
             return
         }
-        let prompt = content.closePrompt()
-        // A3: the sheet's promise is frozen HERE, when it is presented — the
-        // name this render gives is the name the save its Save button takes
-        // writes under, so the sheet can never name a file the save
-        // re-renders away across a minute boundary.
-        let promisedName = content.closePromptFileName()
+        // A3 and R3-unch3: ONE render gives both the question and the name
+        // the save writes under, so a minute boundary cannot make the sheet
+        // name a file the save does not write.
+        let asked = content.closePromptAndName()
+        let prompt = asked.prompt
+        let promisedName = asked.fileName
         isPresentingClosePrompt = true
         if let presentClosePrompt = content.presentClosePrompt {
             resolveThroughAnswer(
@@ -469,12 +480,19 @@ final class CaptureEditorWindow: NSWindow {
         _ prompt: EditorClosePrompt,
         answer: @escaping (EditorClosePrompt.Choice) -> Void
     ) {
+        // Three buttons, never an index off the end: the value always carries
+        // three, and a shorter list falls back to the standard three instead
+        // of crashing on a user's close (finding R1-button-index-assumption).
+        let titles = prompt.buttons.count == 3 ? prompt.buttons : EditorClosePrompt.standardButtons
+        if titles != prompt.buttons {
+            Diag.log("editor close sheet: prompt carried \(prompt.buttons.count) buttons, drawing the standard three")
+        }
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.detail
-        alert.addButton(withTitle: prompt.buttons[0])
-        alert.addButton(withTitle: prompt.buttons[1])
-        alert.addButton(withTitle: prompt.buttons[2])
+        alert.addButton(withTitle: titles[0])
+        alert.addButton(withTitle: titles[1])
+        alert.addButton(withTitle: titles[2])
         alert.beginSheetModal(for: self) { response in
             switch response {
             case .alertSecondButtonReturn: answer(.dontSave)
@@ -565,10 +583,23 @@ final class CaptureEditorContent: NSView {
     /// real sheet and a test's witness can never disagree about what was
     /// asked.
     func closePrompt() -> EditorClosePrompt {
-        EditorClosePrompt(
-            title: "Save the changes to “\(closePromptFileName())”?",
-            detail: "If you don't save, your marks are lost.",
-            buttons: ["Save", "Don't Save", "Cancel"])
+        closePromptAndName().prompt
+    }
+
+    /// S1 (A3, and the provider's R3-unch3): the sheet's copy AND the name its
+    /// Save writes under, rendered ONCE. Rendering a time-bearing template
+    /// twice — one instant for the question, another for the write — let the
+    /// sheet name a file the save did not write. One render, one instant, so
+    /// the question and the write cannot drift apart.
+    func closePromptAndName() -> (prompt: EditorClosePrompt, fileName: String) {
+        let fileName = closePromptFileName()
+        return (
+            EditorClosePrompt(
+                title: "Save the changes to “\(fileName)”?",
+                detail: "If you don't save, your marks are lost.",
+                buttons: EditorClosePrompt.standardButtons),
+            fileName
+        )
     }
 
     /// The file name the sheet names the document by (T3/S1): the exact
@@ -616,6 +647,12 @@ final class CaptureEditorContent: NSView {
     /// moved", and this ONE method decides whether that means anything to
     /// the saved state. A cheap value compare, announced on the routes that
     /// already mutate the journal or the knobs — never polled.
+    /// The window's half of the flush above: the content owns the comparison,
+    /// the canvas owns the pending publish.
+    func flushPendingDocumentChange() {
+        canvas.flushPendingDocumentChange()
+    }
+
     private func noteDocumentChange() {
         guard let baseline = canvas.documentBaseline else { return }
         let edited = canvas.documentFingerprint() != baseline
@@ -1818,6 +1855,21 @@ final class CaptureEditorCanvas: NSView {
     /// the baseline and owns the dot, the title and the close sheet seam.
     var onDocumentChange: (() -> Void)?
 
+    /// A document change announced but not yet published (the backdrop knob's
+    /// one-hop deferral): the value has already landed, only the publish is
+    /// waiting. A close that arrives in that gap flushes it first, so the gate
+    /// always answers about the document as it stands.
+    private var documentChangePending = false
+
+    /// Publishes a change the deferral left waiting. Safe to call at any time:
+    /// it does nothing when nothing is pending, and calling it from the hop's
+    /// own closure clears the flag so the publish never runs twice.
+    func flushPendingDocumentChange() {
+        guard documentChangePending else { return }
+        documentChangePending = false
+        onDocumentChange?()
+    }
+
     /// The value the "unsaved changes" question compares (T3/S1): the
     /// canvas alone owns the journal, the marks and the composition, so it
     /// alone can fingerprint the document. One method, never a second copy
@@ -1889,7 +1941,14 @@ final class CaptureEditorCanvas: NSView {
             publisher.sink { [weak self] _ in
                 guard let self else { return }
                 self.needsDisplay = true
-                DispatchQueue.main.async { self.onDocumentChange?() }
+                // The hop lets the assignment land (willSet fires first), and
+                // it is also a gap: a close processed inside it read a stale
+                // answer and skipped the sheet, discarding the knob change
+                // (findings R1-deferred-publish-race and R3-unch2). The flag
+                // is what `flushPendingDocumentChange()` uses to publish NOW
+                // when a close arrives first.
+                self.documentChangePending = true
+                DispatchQueue.main.async { self.flushPendingDocumentChange() }
             }
         }
         backdropObservations = [

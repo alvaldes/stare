@@ -863,4 +863,86 @@ final class EditorClosePromptTests: XCTestCase {
         XCTAssertEqual(replies(), [true], "the termination resolves only after BOTH answers are in")
         XCTAssertEqual(tailFirst + tailSecond, 0, "the walk never closes a window to resolve it")
     }
+
+    // MARK: The provider's review findings (non-blocking, fixed anyway)
+
+    /// R1-button-index-assumption: the sheet draws the value's three buttons in
+    /// the value's own order, and the value always carries three.
+    func testTheClosePromptAlwaysCarriesTheThreeStandardButtons() throws {
+        let window = makeEditorWindow(image: solid(40, 20))
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+
+        XCTAssertEqual(content.closePrompt().buttons, EditorClosePrompt.standardButtons)
+        XCTAssertEqual(EditorClosePrompt.standardButtons, ["Save", "Don't Save", "Cancel"])
+    }
+
+    /// R3-unch1: the claim the sheet makes — a Save whose Save As panel is never
+    /// confirmed tears nothing away — was not directly tested. Saving a
+    /// `.capture` target with nothing on disk asks for the panel; the window
+    /// must still stand, with its edits, when that path is taken.
+    func testASheetSaveThatOnlyAsksForTheSaveAsPanelKeepsTheWindowAndTheEdits() throws {
+        var tail = 0
+        // A clipboard destination has no folder to overwrite, so Save falls
+        // back to the Save As panel. The witness stands in for the panel
+        // itself: what the test pins is the WINDOW's answer to "only asked,
+        // never confirmed".
+        var preference = CapturePreference.standard
+        preference.destination = .clipboard
+        let window = makeEditorWindow(image: solid(40, 20), capture: preference) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        content.presentSaveAsPanel = { _ in }
+        content.canvas.seedMarks([mark()])
+        XCTAssertTrue(content.hasUnsavedEdits)
+        content.presentClosePrompt = { _ in .save }
+
+        window.performClose(nil)
+
+        XCTAssertEqual(tail, 0, "an unconfirmed save panel closes nothing")
+        XCTAssertTrue(content.hasUnsavedEdits, "the edits stand")
+        XCTAssertTrue(window.isDocumentEdited, "and the dot still says so")
+    }
+
+    /// R1-deferred-publish-race / R3-unch2: the backdrop knob publishes one
+    /// run-loop hop late, so a close arriving inside that hop used to read a
+    /// clean document and skip the sheet, discarding the knob change. The gate
+    /// settles the pending publish first, so the same-turn close asks.
+    func testABackdropKnobTurnedAndClosedInTheSameTurnStillAsks() throws {
+        let window = makeEditorWindow(image: solid(40, 20))
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .cancel }
+
+        // The knob writes through the state the editor owns, then the close
+        // arrives in the SAME turn — before the deferred publish could run.
+        content.state.backdropPadding = content.state.backdropPadding + 40
+        window.performClose(nil)
+
+        XCTAssertEqual(prompts.count, 1, "the knob change is an unsaved edit, even in the same turn")
+    }
+
+    /// R3-unch3: the sheet's question and the name its Save writes under come
+    /// from ONE render, so a time-bearing template cannot name one file and
+    /// write another across a minute boundary.
+    func testTheSheetNamesTheFileTheSaveWouldWriteEvenAcrossAMinuteBoundary() throws {
+        let window = makeEditorWindow(image: solid(40, 20))
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        var tick = 0
+        // Every read is a different minute: a second render would name another
+        // file, and the notice would stop matching the write.
+        content.closePromptClock = {
+            tick += 1
+            return Date(timeIntervalSince1970: 1_700_000_000 + TimeInterval(tick * 60))
+        }
+
+        let asked = content.closePromptAndName()
+
+        XCTAssertTrue(
+            asked.prompt.title.contains(asked.fileName),
+            "the sheet asks about the very file the save writes, got \(asked.prompt.title) vs \(asked.fileName)"
+        )
+    }
 }
