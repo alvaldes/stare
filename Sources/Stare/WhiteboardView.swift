@@ -220,45 +220,74 @@ class WhiteboardView: OverlayView {
 
     /// The page's solid base colour, then the Freeform-style dot grid (T6/S6):
     /// dots live in page space — they pan and zoom with the content — sit
-    /// under every mark (this runs before `drawMarks`), and their colour reads
-    /// on a white and a black page and on a system-following one. Only the
-    /// dirty rect's dots are enumerated, so a per-frame paint stays cheap.
-    /// Then the page's image layer (T2b/S2), above the colour and the grid and
-    /// beneath the marks — content, not chrome.
+    /// under every mark (this runs before `drawLayers`), and their colour
+    /// reads on a white and a black page and on a system-following one. Only
+    /// the dirty rect's dots are enumerated, so a per-frame paint stays cheap.
+    /// The image layers are NOT here any more (T2/S2): each one paints from
+    /// `drawLayers` at its own position in the page's stacking order, where
+    /// marks can sit above or beneath it.
     override func drawBackground(in context: CGContext, dirty dirtyRect: NSRect) {
         context.setFillColor(board.currentPage.background.cgColor(isDark: isDarkAppearance))
         context.fill(bounds)
         drawDotGrid(in: context, dirty: dirtyRect)
-        drawPageImage(in: context)
     }
 
-    /// The page's image layers in view space, in paste order through the page
-    /// transform like the marks: the earliest pasted beneath, the newest on
-    /// top. Each rect is drawn in the view's flipped space — and that is
+    /// The board's one stacked paint (T2/S2): `board.zOrder` decides, bottom
+    /// first, where every layer paints — an image brought forward sits above
+    /// the marks beneath it, a fresh mark lands on top, and the paint is
+    /// exactly what the board's order reads. The transient marks keep
+    /// painting first, beneath the committed ones, exactly as they always
+    /// have; the transform set up, the priority per stroke and the pending
+    /// marks on top are the base class's shared helpers, not a copied loop.
+    override func drawLayers(in context: CGContext, dirty dirtyRect: NSRect) {
+        let transform = viewTransform
+        let pageDirty = transform.rect(toPage: dirtyRect)
+        context.saveGState()
+        context.concatenate(transform.cgAffineTransform)
+        drawTransientMarks(in: context)
+        for layer in board.zOrder {
+            switch layer {
+            case let .mark(id):
+                guard let stroke = session.strokes.first(where: { $0.id == id }),
+                      !stroke.tool.isTransient
+                else { continue }
+                drawCommittedMark(stroke, in: context, pageDirty: pageDirty)
+            case let .image(id):
+                paintPageImage(with: id, in: context)
+            }
+        }
+        drawPendingMarks(in: context)
+        context.restoreGState()
+    }
+
+    /// One image layer at its own position of the page's stacking order, in
+    /// view space through the page transform like the marks. Its rect is
+    /// drawn in the view's flipped space — and that is
     /// exactly why the pixels have to be unflipped first: the image comes
     /// top-down, so a plain `draw` lands it mirrored inside a correctly placed
     /// frame. The capture card and the editor's canvas undo the same flip.
     /// The dashed outline is the SELECTED layer's selection chrome: view-only,
     /// never captured (the capture composites the layers through
-    /// `BoardImage.composited`, not through this paint).
-    private func drawPageImage(in context: CGContext) {
-        for (index, layer) in board.currentPage.images.enumerated() {
-            let rect = layer.viewRect(for: viewTransform)
-            guard rect.intersects(bounds) else { continue }
+    /// `BoardImage.composited`, not through this paint) — and it stays with
+    /// the selected layer, at the position the order gives it.
+    private func paintPageImage(with id: UUID, in context: CGContext) {
+        guard let index = board.currentPage.images.firstIndex(where: { $0.id == id }) else { return }
+        let layer = board.currentPage.images[index]
+        let rect = layer.viewRect(for: viewTransform)
+        guard rect.intersects(bounds) else { return }
+        context.saveGState()
+        context.translateBy(x: 0, y: rect.midY)
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: 0, y: -rect.midY)
+        context.draw(layer.image, in: rect)
+        context.restoreGState()
+        if isBoardImageSelected, index == selectedImageIndex {
             context.saveGState()
-            context.translateBy(x: 0, y: rect.midY)
-            context.scaleBy(x: 1, y: -1)
-            context.translateBy(x: 0, y: -rect.midY)
-            context.draw(layer.image, in: rect)
+            context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1))
+            context.setLineWidth(1.5)
+            context.setLineDash(phase: 0, lengths: [4, 3])
+            context.stroke(rect.insetBy(dx: -1, dy: -1))
             context.restoreGState()
-            if isBoardImageSelected, index == selectedImageIndex {
-                context.saveGState()
-                context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1))
-                context.setLineWidth(1.5)
-                context.setLineDash(phase: 0, lengths: [4, 3])
-                context.stroke(rect.insetBy(dx: -1, dy: -1))
-                context.restoreGState()
-            }
         }
     }
 
@@ -571,35 +600,54 @@ class WhiteboardView: OverlayView {
     /// the drag began, held fixed so the layer can never land off it.
     private var imageGestureCanvas: CGRect = .zero
 
-    /// A press with the select tool (V) claims the TOPMOST layer whose reach
-    /// contains the point — paste order is z-order, so a hit belongs to the
-    /// newest layer covering it (S2) — the grip resize-s, the interior move-s,
-    /// and that layer takes the selection so the keys can act on it. A press
-    /// that claims no layer falls through to the tool's own behaviour, so
-    /// selecting marks still works around the layers.
+    /// A press with the select tool (V) claims the TOPMOST layer at the
+    /// point — the page's one stacking order decides (S2): the press walks
+    /// `board.zOrder` from the top, and the first layer that covers the point
+    /// wins. A mark that covers it wins over every image beneath it: the
+    /// press falls through to the tool's own behaviour (the overlay's
+    /// selection), so the topmost thing wins. A press that claims neither
+    /// falls through the same way, so selecting marks still works around the
+    /// layers. The mark check is the same one the overlay's own selection
+    /// runs: the press point mapped into page space, with the selection
+    /// reach mapped the same way.
     private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
         let images = board.currentPage.images
         let reach = EditorCropRule.defaultHandleReach
-        // TOPMOST first: the stack draws in paste order, so the newest layer
-        // covering the point is the one the press takes.
-        for (index, layer) in images.enumerated().reversed() {
-            let viewRect = layer.viewRect(for: viewTransform)
-            guard viewRect.insetBy(dx: -reach, dy: -reach).contains(viewPoint) else { continue }
-            isBoardImageSelected = true
-            selectedImageIndex = index
-            imageGestureStartImages = images
-            imageGestureCanvas = viewTransform.rect(toPage: bounds)
-            if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
-                imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
-            } else {
-                imageGesture = .move(
-                    index: index,
-                    grab: viewTransform.point(toPage: viewPoint),
-                    startPageRect: layer.rect
-                )
+        let pagePoint = viewTransform.point(toPage: viewPoint)
+        let markReach = viewTransform.pageLength(OverlayView.selectionHitRadius)
+        // TOP of the order first: the stack draws bottom first, so walking it
+        // backwards, the first layer covering the point is the one the press
+        // takes (S2) — and a mark above the layers grants nothing beneath it.
+        for layer in board.zOrder.reversed() {
+            switch layer {
+            case let .mark(id):
+                // The same check the overlay's own selection runs for a
+                // mark: whether the edit cursor at the point grabs it.
+                if let stroke = session.strokes.first(where: { $0.id == id }),
+                   stroke.isSelectedByCursor(at: pagePoint, radius: markReach) {
+                    return false
+                }
+            case let .image(id):
+                guard let index = images.firstIndex(where: { $0.id == id }) else { continue }
+                let layer = images[index]
+                let viewRect = layer.viewRect(for: viewTransform)
+                guard viewRect.insetBy(dx: -reach, dy: -reach).contains(viewPoint) else { continue }
+                isBoardImageSelected = true
+                selectedImageIndex = index
+                imageGestureStartImages = images
+                imageGestureCanvas = viewTransform.rect(toPage: bounds)
+                if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
+                    imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
+                } else {
+                    imageGesture = .move(
+                        index: index,
+                        grab: viewTransform.point(toPage: viewPoint),
+                        startPageRect: layer.rect
+                    )
+                }
+                needsDisplay = true
+                return true
             }
-            needsDisplay = true
-            return true
         }
         return false
     }

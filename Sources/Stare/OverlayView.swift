@@ -2010,7 +2010,7 @@ class OverlayView: NSView {
 
         drawFrozenAreaBase(in: context)
         drawBackground(in: context, dirty: dirtyRect)
-        drawMarks(in: context, dirty: dirtyRect)
+        drawLayers(in: context, dirty: dirtyRect)
 
         notePaintLatency()
 
@@ -2022,11 +2022,6 @@ class OverlayView: NSView {
         drawAreaLoupe(in: context)
         drawHint()
     }
-
-    /// The layer under the marks. Empty in the transparent overlay; the
-    /// whiteboard paints the current page's background and its dot grid here —
-    /// both only inside the dirty rect, so a per-frame paint stays cheap.
-    func drawBackground(in context: CGContext, dirty dirtyRect: NSRect) {}
 
     /// The area drag's frozen base (S11/T2b slice A): one Stare capture of the
     /// display, painted under the marks for the duration of the drag, so what
@@ -2043,6 +2038,22 @@ class OverlayView: NSView {
         context.restoreGState()
     }
 
+    /// The layer under the marks. Empty in the transparent overlay; the
+    /// whiteboard paints the current page's background and its dot grid here —
+    /// both only inside the dirty rect, so a per-frame paint stays cheap.
+    func drawBackground(in context: CGContext, dirty dirtyRect: NSRect) {}
+
+    /// The one seam between the background and the chrome (S2): every layer
+    /// that lives in page space over the board paints here. The default body
+    /// is today's mark paint, the whole `drawMarks` stack in its original
+    /// order, so any subclass that does not override it — the transparent
+    /// overlay, the pinned window, the capture card — keeps its behaviour
+    /// byte for byte. The whiteboard overrides it to paint its image layers
+    /// and its marks interleaved in the page's one stacking order.
+    func drawLayers(in context: CGContext, dirty dirtyRect: NSRect) {
+        drawMarks(in: context, dirty: dirtyRect)
+    }
+
     /// Every mark on the layer, in page space, translated by the pan offset.
     /// `dirtyRect` is in view space; the context is shifted so page-space
     /// points land where the user sees them, which is what makes panning and
@@ -2052,27 +2063,55 @@ class OverlayView: NSView {
         let pageDirty = transform.rect(toPage: dirtyRect)
         context.saveGState()
         context.concatenate(transform.cgAffineTransform)
+        drawTransientMarks(in: context)
+        for stroke in session.strokes where !stroke.tool.isTransient {
+            drawCommittedMark(stroke, in: context, pageDirty: pageDirty)
+        }
+        drawPendingMarks(in: context)
+        context.restoreGState()
+    }
+
+    /// The transient marks — the laser and its trail — beneath the committed
+    /// ones, exactly where they have always painted: they are not page
+    /// content, so no committed mark or layer can ever end up above them below
+    /// the stack's own geometry. Runs in page space (the caller has
+    /// concatenated the page transform).
+    func drawTransientMarks(in context: CGContext) {
         let now = Date()
         for stroke in session.strokes where stroke.tool.isTransient {
             render(stroke, in: context, now: now)
         }
+    }
 
-        for stroke in session.strokes where !stroke.tool.isTransient {
-            // The live preview of a transform takes over: the mark is drawn
-            // transformed on top instead of both versions at once.
-            if let preview = selectionPreview, stroke.id == preview.id { continue }
-            if !groupPreviews.isEmpty, groupPreviews.contains(where: { $0.id == stroke.id }) { continue }
-            let box = committedBounds[stroke.id] ?? {
-                let computed = stroke.displayBounds
-                committedBounds[stroke.id] = computed
-                return computed
-            }()
-            // A spotlight's dim spans the whole canvas, so it can never be
-            // culled by its own bounds — only its hole is local.
-            guard stroke.tool == .spotlight || box.intersects(pageDirty) else { continue }
-            render(stroke, in: context)
-        }
+    /// One committed mark among the layers: the body the committed loop of
+    /// `drawMarks` runs for every stroke — the live preview taking over the
+    /// paint, the committed-bounds cache and the dirty-rect culling — factored
+    /// out so `drawLayers` implementations can paint marks interleaved with
+    /// other layers without copying the loop. Runs in page space (the caller
+    /// has concatenated the page transform).
+    @discardableResult
+    func drawCommittedMark(_ stroke: Stroke, in context: CGContext, pageDirty: CGRect) -> Bool {
+        // The live preview of a transform takes over: the mark is drawn
+        // transformed on top instead of both versions at once.
+        if let preview = selectionPreview, stroke.id == preview.id { return false }
+        if !groupPreviews.isEmpty, groupPreviews.contains(where: { $0.id == stroke.id }) { return false }
+        let box = committedBounds[stroke.id] ?? {
+            let computed = stroke.displayBounds
+            committedBounds[stroke.id] = computed
+            return computed
+        }()
+        // A spotlight's dim spans the whole canvas, so it can never be
+        // culled by its own bounds — only its hole is local.
+        guard stroke.tool == .spotlight || box.intersects(pageDirty) else { return false }
+        render(stroke, in: context)
+        return true
+    }
 
+    /// The paint over the whole committed stack once its members are done:
+    /// the mark still in hand and the live previews. None of these are page
+    /// content anywhere yet — no order entry names them — so like before T2
+    /// they paint on top of wherever the committed marks end.
+    func drawPendingMarks(in context: CGContext) {
         if let active = session.active {
             // T8b: the mark in hand is the only in-progress mark, and the
             // phase is passed explicitly — the renderer never guesses it
@@ -2085,7 +2124,6 @@ class OverlayView: NSView {
         for preview in groupPreviews {
             render(preview, in: context)
         }
-        context.restoreGState()
     }
 
     /// The selection chrome over the selected mark: a dashed box, four corner
