@@ -40,7 +40,7 @@ S6. Nada más cambia: todo lo de `odd/tasks/editor-redesign.md`, el aspecto visu
 | T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | hecho | `8652373`, `44048c6` |
 | T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | hecho | `9f136e1` |
 | T3 | Reduce Motion en zoom, pan y paneles | S3, S6 | inline | hecho | `060820e`, `08ac686` |
-| T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | pendiente | — |
+| T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | hecho | `e45b3fe` |
 | T5 | Popover anclado al botón y tamaño mínimo de ventana | S5, S6 | inline | pendiente | — |
 
 Ruta: inline en todas. T2 es la más grande (árbol de accesibilidad propio en el NSView del canvas): su propio commit.
@@ -105,3 +105,36 @@ El verificador encontró una **regresión real de S6** y dos huecos de test, tod
 - **Límite honesto**: en una máquina con Reduce Motion APAGADO el test del default de producción no se puede poner en RED cableando producción a `.fixed(false)` — `NSWorkspace.accessibilityDisplayShouldReduceMotion` es de sólo lectura, no hay forma sancionada de invertirlo desde un test —, así que ese test sólo se prueba a sí mismo donde el ajuste está prendido. Queda dicho acá en vez de dejar creer que está cubierto.
 
 **Lo que NO está cumplido de S3, y necesita tu decisión**: S3 pide que los paneles aparezcan "con fundido". Lo que hay es "aparece en el lugar, sin movimiento". `animates` es la única perilla de `NSPopover`, y con el mismo chrome, el mismo anclaje y el mismo cierre que S6 exige, un fade no es alcanzable; un fade real pide otra superficie (`NSPanel`/overlay con transición de opacidad), que es justamente lo que S6 prohíbe. Tampoco es cierto del todo que lo que se sacó fuera "deslizarse": un popover del sistema crece/fundea desde el anclaje. Dos caminos: (a) ajustar la redacción de S3 a lo que la plataforma permite, o (b) aceptar el cambio de superficie y su costo. Recomendación: (a), con esta nota como razón. Mientras tanto, la cláusula queda **sin cumplir tal como está escrita**, no "cumplida".
+
+L10. T4 cerrado en `e45b3fe`. RED observado: `swift build --build-tests` falló (exit 1) con las superficies nuevas ausentes — `value of type 'CaptureEditorCanvas' has no member 'wallpaperLoader'`, `'composedGround' is inaccessible due to 'private' protection level`, `no member 'groundPreviewScaleMeasurement'`, `no member 'groundTuningWind'`, y `value of tuple type '(surface:…, layout:…) has no member 'scale'`.
+
+**LA MEDICIÓN** (lo que S4 pide registrar acá). Cómo se produjo: benchmark compilado con `swiftc -O` contra el producto release (`swift build -c release --product StareCore`), en Apple M2 Pro (10 núcleos), macOS 27.0.1, sin avisos térmicos; fixture de captura sintética 5120×2880 (base cálida con bandas de 13 px cada 97 px para que el remuestreo sea representativo) y wallpaper sintético 2560×1440 escrito como PNG real con ImageIO; por paso, UNA llamada a `CaptureBackdrop.composed` — exactamente la que hace `draw` por paso, porque la caché del ground está indexada por el estilo exacto y cada movimiento de dial la pierde —, con 2 pasos de calentamiento previos. Una corrida en debug dio lo mismo (~205–212 ms por paso): el costo es rasterización de CoreGraphics, no del Swift.
+
+- wallpaper + sombra, padding 0→128 (33 pasos): media **215,40 ms**, máximo 225,57 — 33/33 por encima del presupuesto.
+- wallpaper + sombra, esquinas 0→64 (17 pasos): media 207,47, máximo 215,66 — 17/17.
+- wallpaper, inset 0→128 (33 pasos): media 210,66, máximo 213,67 — 33/33.
+- wallpaper, dial de sombra 0→1 (33 pasos): media 207,36, máximo 214,88 — 33/33.
+- degradado + sombra, padding 0→128: media 175,66, máximo 184,56 — 33/33.
+- blurred + sombra, padding 0→128: media 218,37, máximo **297,81** — 33/33.
+
+Contra los 16 ms de un frame a 60 Hz: entre **10× y 14×** por paso. La decisión que S4 condicionaba queda tomada por el número: la preview se agrega.
+
+Piezas sueltas a 5K (mejor de 5, release): contexto 5376×3136 + blit 1:1 **6,68 ms**; relleno de wallpaper **96,23**; relleno de degradado 60,55; capa del halo de sombra (contexto scratch + path borroneado) **104,74**; blit de la captura con clip redondeado 11,15. Disco: `CaptureBackdropImage.load` del PNG 2560×1440 — **2,61 ms en frío, 0,19 y 0,14 en caliente**. O sea que la cláusula "siempre" del caché no era por el costo de leer: era por releerlo en cada paso de dibujo y en cada Copy.
+
+Costo de la preview con el seam que se entregó (release, peor caso: wallpaper + inset 96 + esquinas 24 + sombra, captura 5K): escala 1,00 = 215,80 ms; 0,45 = 58,00; 0,40 = 42,64; 0,35 = 32,60; 0,30 = 23,76. Una captura 5K en una ventana de ~1200×800 pt con backing 2 cae en escala ≈0,45.
+
+Lo que se entregó, y por qué:
+- **La señal es el arrastre de verdad**, no un temporizador: `EditorState.isTuningBackdrop`, escrito por el único `Slider` del panel vía `onEditingChanged` y por nada más (aplicar un preset o elegir un wallpaper son botones, no diales, y no lo tocan), leído primero por el canvas. El heurístico que había crecido en una primera pasada —una "ventana de ajuste" de ~0,12 s armada por cualquier cambio de dial— **se eliminó entero**: `isBackdropTuning`, `groundTuningWind`, `GroundTuning`, `noteBackdropStyleChange`, el contador de generación y el `DispatchWorkItem` de asentado ya no existen (grep vacío). Un mecanismo, un escritor.
+- El soltar asienta a resolución completa; Copy, Save y Save As componen fresco a resolución completa **siempre** (`composedImage()` no recibe `scale`), y eso no descansa en una bandera sino en la forma del código.
+- El wallpaper se lee una vez por ruta en un banco por canvas, compartido por draw, Copy y Save.
+- Firma del intervalo `os_signpost` rodeando cada composición del backdrop (`OSSignposter`, subsistema `com.alvaldes.stare`, categoría `backdrop`): el instrumento queda puesto para volver a medir.
+
+Lo que el verificador independiente (obligatorio acá por el ítem 6: una regresión de calidad en el archivo guardado no la ve nadie sin test de píxeles) encontró y se cerró:
+- **La prueba de bytes idénticos no se movió**: 5 capturas × 5 fondos × 8 juegos de diales = 200 casos, SHA-256 sobre los datos del `CGImage` contra `git archive 1af3e3e`: **0 líneas distintas**, y los 195 casos no nulos con `layout.canvas` integral. A `scale == 1` la aritmética es idéntica, no "equivalente": `width = max(1, Int(ceil(canvas×1)))` con canvas entero, `bent == false` (no hay `scaleBy`), y el rect del canvas en las mismas coordenadas.
+- **Un test que mentía sobre su nombre**: la prueba de la garantía leía la caché con escala 1, o sea sin preview caliente. Ahora arma el arrastre y afirma primero que el ground retenido ES una preview 0,25, y recién después compara los bytes entregados contra una composición completa independiente.
+- **Descubrimiento del halo**: este SDK dibuja el blur y el offset de una sombra en píxeles de DISPOSITIVO, así que el contexto curvado de la preview llevaba el path pero no el halo (masa 22.447 contra 32.036 del downscale honesto, y el centroide corrido). Se arregló escalando blur y offset con las mismas razones del path; la diferencia media contra un downscale honesto bajó de 2,57 a 0,68 a escala 0,5 (y de 3,13 a 1,60 a 0,25), con un control sin sombra en 0,62/1,19. A escala 1 el guard (`matrix.a != 1 || matrix.d != 1`) devuelve las constantes intactas, y ningún camino entregado puede alcanzar el helper con un CTM no identidad.
+- **El flag no puede sobrevivir al panel**: se desactiva en la única ruta de cierre (`moveBackgroundPop(to: false)`) y en `popoverDidClose`, ambos guardados para que un cierre sin arrastre no escriba nada, con test.
+
+Límites honestos: la escala de la preview necesita la ventana viva (sin backing scale contesta nil y compone a resolución completa — es comportamiento de ventana, y los tests la manejan por el seam inyectado); el `onEditingChanged` de la propia gesta de SwiftUI no es observable sin jerarquía viva, así que se fija por la bandera y el canvas, no con un test vacío; y el guard del helper lee sólo `a`/`d`, invariante que hoy sostiene el hecho de que la única transformación no identidad que ese contexto puede ver es la del propio `composed` — queda anotado como deuda, junto con la rama "over background", que reimplementa la misma regla inline en vez de llamar al helper y por eso puede desincronizarse.
+
+Suite completa **1982 tests, 0 fallos** (StareTests 927 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`; `swift build -c release` compila (32,5 s).
