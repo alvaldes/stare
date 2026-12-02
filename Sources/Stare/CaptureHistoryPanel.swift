@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import StareCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -77,6 +78,9 @@ final class CaptureHistoryPanel: NSPanel {
         store: CaptureHistoryStore,
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
         pickTarget: @escaping () -> CaptureHistoryPickTarget = { .clipboard },
+        dateStyle: @escaping () -> HistoryDateStyle = { .standard },
+        setDateStyle: @escaping (HistoryDateStyle) -> Void = { _ in },
+        dateStyleChanges: @escaping () -> AnyPublisher<HistoryDateStyle, Never>? = { nil },
         onPick: @escaping (CGImage) -> Void = CaptureHistoryPanel.copyToPasteboard,
         onEdit: ((CGImage) -> Void)? = nil,
         onFloat: ((CGImage) -> Void)? = nil,
@@ -87,6 +91,9 @@ final class CaptureHistoryPanel: NSPanel {
             store: store,
             thumbnailSize: thumbnailSize,
             pickTarget: pickTarget,
+            dateStyle: dateStyle,
+            setDateStyle: setDateStyle,
+            dateStyleChanges: dateStyleChanges,
             onPick: onPick,
             onClose: {},
             onEdit: onEdit,
@@ -159,6 +166,7 @@ final class CaptureHistoryPanel: NSPanel {
             }
             installKeyMonitor()
             installOutsideClickMonitors()
+            model.beginObservingDateStyle()
             Diag.log(
                 "history shown entries=\(model.entries.count) selected=\(model.selectedIndex.map(String.init) ?? "nil") key=\(isKeyWindow)" +
                     " frame=\(target)"
@@ -184,6 +192,7 @@ final class CaptureHistoryPanel: NSPanel {
             }
             installKeyMonitor()
             installOutsideClickMonitors()
+            model.beginObservingDateStyle()
             Diag.log(
                 "history shown entries=\(model.entries.count) selected=\(model.selectedIndex.map(String.init) ?? "nil") key=\(isKeyWindow)" +
                     " frame=\(target)"
@@ -237,6 +246,7 @@ final class CaptureHistoryPanel: NSPanel {
     func hide() {
         removeKeyMonitor()
         removeOutsideClickMonitors()
+        model.endObservingDateStyle()
         // A hide during the exit slide is not another close: the hook has
         // still not run, and a second run would double it (B3: exactly once).
         guard !isSlideClosing else { return }
@@ -529,10 +539,54 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// S1/S7: what the footer says the click and the Return key do.
     var pickTarget: CaptureHistoryPickTarget { pickTargetProvider() }
 
+    /// S3/S10: the ONE persisted date style the panel shows and edits. Read
+    /// from the preferences on every open and on every re-read, written back
+    /// through `dateStyleWriter`, and followed while the sheet stands open —
+    /// the panel keeps no state of its own for it, so the switch in Settings
+    /// and the switch in the header cannot drift apart.
+    @Published private(set) var dateStyle: HistoryDateStyle
+    private let dateStyleProvider: () -> HistoryDateStyle
+    private let dateStyleWriter: (HistoryDateStyle) -> Void
+    private let dateStyleChanges: () -> AnyPublisher<HistoryDateStyle, Never>?
+    private var dateStyleSubscription: AnyCancellable?
+
+    /// S3: the sections the grid draws for the current style.
+    func sections(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> [CaptureHistorySection] {
+        CaptureHistoryGrouping.sections(for: entries, style: dateStyle, now: now, calendar: calendar, locale: locale)
+    }
+
+    /// S10: writing the switch writes the preference. The panel's own state
+    /// follows it, so the binding is the same value the Settings row edits.
+    func setDateStyle(_ style: HistoryDateStyle) {
+        guard style != dateStyle else { return }
+        dateStyle = style
+        dateStyleWriter(style)
+        Diag.log("history date style=\(style.rawValue)")
+    }
+
+    /// S10: the other direction — Settings changes the value while the sheet
+    /// stands open, and the panel follows without being reopened. Subscribed on
+    /// open and dropped on close, so a hidden panel hears nothing.
+    func beginObservingDateStyle() {
+        guard dateStyleSubscription == nil, let changes = dateStyleChanges() else { return }
+        dateStyleSubscription = changes.sink { [weak self] style in
+            guard let self, style != dateStyle else { return }
+            dateStyle = style
+            Diag.log("history date style observed=\(style.rawValue)")
+        }
+    }
+
+    func endObservingDateStyle() {
+        dateStyleSubscription = nil
+    }
+
     init(
         store: CaptureHistoryStore,
         thumbnailSize: @escaping () -> Double = { HistoryPreference.defaultThumbnailSize },
         pickTarget: @escaping () -> CaptureHistoryPickTarget = { .clipboard },
+        dateStyle: @escaping () -> HistoryDateStyle = { .standard },
+        setDateStyle: @escaping (HistoryDateStyle) -> Void = { _ in },
+        dateStyleChanges: @escaping () -> AnyPublisher<HistoryDateStyle, Never>? = { nil },
         onPick: @escaping (CGImage) -> Void,
         onClose: @escaping () -> Void,
         onEdit: ((CGImage) -> Void)? = nil,
@@ -544,6 +598,10 @@ final class CaptureHistoryPanelModel: ObservableObject {
         self.thumbnailSizeProvider = thumbnailSize
         self.thumbnailSize = thumbnailSize()
         self.pickTargetProvider = pickTarget
+        self.dateStyleProvider = dateStyle
+        self.dateStyle = dateStyle()
+        self.dateStyleWriter = setDateStyle
+        self.dateStyleChanges = dateStyleChanges
         self.onPick = onPick
         self.onClose = onClose
         self.onEdit = onEdit
@@ -560,6 +618,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// rule).
     func refresh() {
         thumbnailSize = thumbnailSizeProvider()
+        dateStyle = dateStyleProvider()
         entries = store.entries
         selectedIndex = entries.isEmpty ? nil : 0
         armedForDelete = nil
@@ -945,6 +1004,13 @@ struct CaptureHistoryPanelContent: View {
         [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 10)]
     }
 
+    /// S3/S10: the picker's binding IS the stored value — reading the model,
+    /// writing the preference. A local `@State` here would let the two
+    /// controls drift apart.
+    private var dateStyleBinding: Binding<HistoryDateStyle> {
+        Binding(get: { model.dateStyle }, set: { model.setDateStyle($0) })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -960,6 +1026,22 @@ struct CaptureHistoryPanelContent: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                // S3/S10: the ONE date-style value, edited here and in
+                // Settings. The switch writes the preference through the
+                // model, so the two controls read the same stored value.
+                Picker("Capture dates", selection: dateStyleBinding) {
+                    Image(systemName: "calendar")
+                        .accessibilityLabel("Grouped by day")
+                        .tag(HistoryDateStyle.groupedByDay)
+                    Image(systemName: "clock")
+                        .accessibilityLabel("Relative time")
+                        .tag(HistoryDateStyle.relative)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 78)
+                .help("Grouped by day, or relative time")
+                .disabled(model.isEmpty)
                 // S5: two steps, and the armed label says what would go.
                 Button(model.clearButtonTitle) { model.armOrConfirmClear() }
                     .foregroundStyle(model.armedForClear ? Color.red : Color.accentColor)
@@ -984,14 +1066,31 @@ struct CaptureHistoryPanelContent: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVGrid(columns: columns, spacing: 10) {
-                            ForEach(Array(model.entries.enumerated()), id: \.element.id) { index, entry in
-                                CaptureHistoryCell(
-                                    model: model,
-                                    index: index,
-                                    entry: entry,
-                                    isSelected: model.selectedEntry?.id == entry.id
-                                )
+                        // S3: one grid per section, laid out newest first. The
+                        // relative style draws a single untitled section, so
+                        // both styles keep one path — and the column width is
+                        // measured once, under them, because every section has
+                        // the same width.
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(model.sections()) { section in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    if let title = section.title {
+                                        Text(title)
+                                            .font(.caption)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    LazyVGrid(columns: columns, spacing: 10) {
+                                        ForEach(section.items) { item in
+                                            CaptureHistoryCell(
+                                                model: model,
+                                                index: item.index,
+                                                entry: item.entry,
+                                                isSelected: model.selectedEntry?.id == item.entry.id
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         // The re-read re-keys the GRID's own identity (editor
@@ -1006,7 +1105,9 @@ struct CaptureHistoryPanelContent: View {
                         // SITS ON THE GRID CONTENT ITSELF, the placement the
                         // Settings history pane's Clear re-read already uses
                         // on its card, so every re-read rebuilds the cells
-                        // and the thumbnails re-read the store.
+                        // and the thumbnails re-read the store. Since S3 that
+                        // content is the section stack, and the identity sits
+                        // on it rather than on one section's grid.
                         .id(model.revision)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 16)
@@ -1054,6 +1155,133 @@ struct CaptureHistoryPanelContent: View {
         // the sheet's material so it reads as a plate rising from the bottom
         // edge, not a floating card.
         .background(.regularMaterial, in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16))
+    }
+}
+
+/// The history's date labels and sections (S3), as one set of rules: what a
+/// section is called, what a cell's line says, and — because the header
+/// switch, the Settings row and every cell must agree — the single place a
+/// label is derived. Pure values, so the tests pin the same arithmetic the
+/// sheet draws.
+enum CaptureHistoryDateLabels {
+    /// S3's grouped style: "Today", "Yesterday", then a short date for
+    /// anything older. The short date is the user's own locale's order (the
+    /// design's "Sat 28 Nov" is one locale's rendering of it, not a format
+    /// the app should impose on every user).
+    static func sectionTitle(
+        for date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if Self.isYesterday(date, now: now, calendar: calendar) { return "Yesterday" }
+        return date.formatted(
+            Date.FormatStyle(date: .omitted, time: .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+                .weekday(.abbreviated)
+                .day()
+                .month(.abbreviated)
+        )
+    }
+
+    /// Whether `date` fell on the day before `now`. Computed from `now` rather
+    /// than `Calendar.isDateInYesterday`, which reads the REAL today — a label
+    /// derived from an injected reference date has to use that date.
+    static func isYesterday(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)) else {
+            return false
+        }
+        return calendar.isDate(date, inSameDayAs: yesterday)
+    }
+
+    /// S3: what one cell's line says. Grouped shows only the time — the
+    /// section header already says the day; relative says how long ago.
+    static func cellLabel(
+        for date: Date,
+        style: HistoryDateStyle,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        switch style {
+        case .groupedByDay:
+            return date.formatted(
+                Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            )
+        case .relative:
+            return relativeLabel(for: date, now: now, calendar: calendar)
+        }
+    }
+
+    /// S3's relative wording: minutes inside the hour, hours inside the day,
+    /// "Yesterday", then days. "Just now" covers the first minute, where
+    /// "0 min ago" would read as a fault.
+    static func relativeLabel(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let minutes = max(0, Int(now.timeIntervalSince(date) / 60))
+        if calendar.isDate(date, inSameDayAs: now) {
+            if minutes < 1 { return "Just now" }
+            if minutes < 60 { return "\(minutes) min ago" }
+            return "\(minutes / 60) h ago"
+        }
+        if Self.isYesterday(date, now: now, calendar: calendar) { return "Yesterday" }
+        let days = max(0, calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: date),
+            to: calendar.startOfDay(for: now)
+        ).day ?? 0)
+        return days == 1 ? "1 day ago" : "\(days) days ago"
+    }
+}
+
+/// One cell of one section: the entry and its index in the model's own list,
+/// because the pick, the menu and the selection all address entries by index.
+struct CaptureHistorySectionItem: Identifiable {
+    let index: Int
+    let entry: PersistedCaptureEntry
+    var id: UUID { entry.id }
+}
+
+/// One section of the grid (S3). The relative style draws a single section with
+/// no title — the same type with `title == nil`, so both styles render through
+/// one path instead of two grids.
+struct CaptureHistorySection: Identifiable {
+    let title: String?
+    let items: [CaptureHistorySectionItem]
+    var id: String { items.first.map(\.entry.id.uuidString) ?? title ?? "history-section" }
+}
+
+/// S3: the sections the grid draws, newest first — grouped by day with a header
+/// per day, or one untitled section when the labels are relative.
+enum CaptureHistoryGrouping {
+    static func sections(
+        for entries: [PersistedCaptureEntry],
+        style: HistoryDateStyle,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> [CaptureHistorySection] {
+        let items = entries.enumerated().map { CaptureHistorySectionItem(index: $0.offset, entry: $0.element) }
+        guard style == .groupedByDay else {
+            return items.isEmpty ? [] : [CaptureHistorySection(title: nil, items: items)]
+        }
+        var sections: [CaptureHistorySection] = []
+        var currentTitle: String?
+        var currentItems: [CaptureHistorySectionItem] = []
+        for item in items {
+            let title = CaptureHistoryDateLabels.sectionTitle(for: item.entry.date, now: now, calendar: calendar, locale: locale)
+            if title != currentTitle {
+                if let currentTitle, !currentItems.isEmpty {
+                    sections.append(CaptureHistorySection(title: currentTitle, items: currentItems))
+                }
+                currentTitle = title
+                currentItems = []
+            }
+            currentItems.append(item)
+        }
+        if let currentTitle, !currentItems.isEmpty {
+            sections.append(CaptureHistorySection(title: currentTitle, items: currentItems))
+        }
+        return sections
     }
 }
 
@@ -1567,9 +1795,10 @@ struct CaptureHistoryCell: View {
         .frame(width: box.width, alignment: .leading)
     }
 
-    /// The cell's date read (S3 gives it two styles in T4).
+    /// The cell's date read (S3): the time under a section header, or how long
+    /// ago under the relative style.
     private var dateLabel: String {
-        entry.date.formatted(date: .abbreviated, time: .shortened)
+        CaptureHistoryDateLabels.cellLabel(for: entry.date, style: model.dateStyle)
     }
 
     /// The capture's pixel size, shown only on hover or on the selected cell.

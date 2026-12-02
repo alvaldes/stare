@@ -188,6 +188,20 @@ struct HistoryPreviewsCard: View {
                         .frame(width: 46, alignment: .trailing)
                 }
             )
+            // S10: the panel's header switch writes this same value, and this
+            // row writes the one the panel reads. Two controls, one stored
+            // value, no local state on either side.
+            SettingRow(
+                title: "Capture dates",
+                detail: "How the history labels each capture. The switch in the panel header changes this too.",
+                content: Picker("Capture dates", selection: $model.history.dateStyle) {
+                    Text("Grouped by day").tag(HistoryDateStyle.groupedByDay)
+                    Text("Relative time").tag(HistoryDateStyle.relative)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 150)
+            )
         }
     }
 }

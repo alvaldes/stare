@@ -373,9 +373,24 @@ public enum PreferencesMigration {
     }
 }
 
+/// How the capture history labels each capture (S3, D1). The owner wanted
+/// both: grouped by day as the default, with the option to switch to relative
+/// time — and one value the panel's header switch and the Settings row both
+/// edit, so the last choice made anywhere is what the next open shows.
+public enum HistoryDateStyle: String, Codable, CaseIterable, Sendable {
+    /// Today, Yesterday, then a short date per day; each cell shows its time.
+    case groupedByDay
+    /// No sections; each cell says "12 min ago", "Yesterday", "3 days ago".
+    case relative
+
+    /// What a fresh install gets (S3: "por defecto el de agrupar por dia").
+    public static let standard: HistoryDateStyle = .groupedByDay
+}
+
 /// The capture history's own persisted look (B1). Today it is the thumbnail
 /// size: the width a grid cell asks for in the history panel, so the window
-/// shows a few large previews or many small ones.
+/// shows a few large previews or many small ones. S3/S10 adds how the cells
+/// label each capture.
 ///
 /// The value is clamped in the initialiser and in the setter, the way
 /// `PointerStyle.size` is: a hand-edited or foreign document can carry
@@ -394,23 +409,36 @@ public struct HistoryPreference: Codable, Equatable, Sendable {
         didSet { thumbnailSize = Self.clamp(thumbnailSize, to: Self.thumbnailSizeRange) }
     }
 
+    /// S3/S10: how the panel labels each capture. ONE stored value, edited from
+    /// the panel's header switch and from Settings — never a separate default
+    /// beside a current value.
+    public var dateStyle: HistoryDateStyle
+
     /// The history settings a fresh install gets.
     public static let standard = HistoryPreference()
 
-    public init(thumbnailSize: Double = defaultThumbnailSize) {
+    public init(
+        thumbnailSize: Double = defaultThumbnailSize,
+        dateStyle: HistoryDateStyle = .standard
+    ) {
         self.thumbnailSize = Self.clamp(thumbnailSize, to: Self.thumbnailSizeRange)
+        self.dateStyle = dateStyle
     }
 
     private enum CodingKeys: String, CodingKey {
         case thumbnailSize
+        case dateStyle
     }
 
     /// Lenient decoding, like the rest of the blob: a missing or foreign value
-    /// falls back to the shipped size instead of failing the whole document.
+    /// falls back to the shipped one instead of failing the whole document —
+    /// a document written before S10 has no date style at all.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let stored = (try? container.decode(Double.self, forKey: .thumbnailSize)) ?? Self.defaultThumbnailSize
         self.thumbnailSize = Self.clamp(stored, to: Self.thumbnailSizeRange)
+        let storedStyle = (try? container.decode(String.self, forKey: .dateStyle)) ?? nil
+        self.dateStyle = storedStyle.flatMap(HistoryDateStyle.init(rawValue:)) ?? .standard
     }
 
     private static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {

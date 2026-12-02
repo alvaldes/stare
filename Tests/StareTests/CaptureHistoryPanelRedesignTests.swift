@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import StareCore
 import SwiftUI
 import XCTest
@@ -231,6 +232,167 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         XCTAssertEqual(controller.captureHistoryPanel.model.pickTarget, .board)
     }
 
+    // MARK: T4 — the two date styles and their one value (S3, S10)
+
+    /// A fixed calendar so a label test cannot depend on the machine's locale
+    /// or time zone.
+    private var labelsCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
+    private func labelsDate(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        labelsCalendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+    }
+
+    /// S3 grouped style: the section says the day, so the cell says only the
+    /// time.
+    func testTheGroupedStyleNamesTodayYesterdayAndTheShortDate() {
+        let now = labelsDate(28, 15)
+        func title(_ date: Date) -> String {
+            CaptureHistoryDateLabels.sectionTitle(
+                for: date, now: now, calendar: labelsCalendar, locale: Locale(identifier: "en_US")
+            )
+        }
+        XCTAssertEqual(title(labelsDate(28, 9)), "Today")
+        XCTAssertEqual(title(labelsDate(27, 20)), "Yesterday")
+        let older = title(labelsDate(25, 12))
+        XCTAssertTrue(older.contains("25") && older.contains("Nov"), "a short date names the day and the month, got \(older)")
+        XCTAssertFalse(older.contains("2026"), "the short date does not repeat the year, got \(older)")
+    }
+
+    /// S3 grouped style: the time is all a cell adds.
+    func testTheGroupedStyleLabelsACellWithItsTime() {
+        let label = CaptureHistoryDateLabels.cellLabel(
+            for: labelsDate(28, 14, 48),
+            style: .groupedByDay,
+            now: labelsDate(28, 15),
+            calendar: labelsCalendar,
+            locale: Locale(identifier: "en_US")
+        )
+        XCTAssertTrue(label.contains("2:48"), "the cell reads the capture's own time, got \(label)")
+        XCTAssertFalse(label.contains("Nov"), "the section already says the day, got \(label)")
+    }
+
+    /// S3 relative style: the four wordings the design names, plus the first
+    /// minute, which reads "Just now" instead of "0 min ago".
+    func testTheRelativeStyleSaysMinutesHoursYesterdayAndDays() {
+        let now = labelsDate(28, 15)
+        func label(_ date: Date) -> String {
+            CaptureHistoryDateLabels.cellLabel(for: date, style: .relative, now: now, calendar: labelsCalendar)
+        }
+        XCTAssertEqual(label(now.addingTimeInterval(-20)), "Just now")
+        XCTAssertEqual(label(labelsDate(28, 14, 48)), "12 min ago")
+        XCTAssertEqual(label(labelsDate(28, 12)), "3 h ago")
+        XCTAssertEqual(label(labelsDate(27, 20)), "Yesterday")
+        XCTAssertEqual(label(labelsDate(25, 12)), "3 days ago")
+    }
+
+    /// S3: grouped draws one section per day, newest first, keeping each
+    /// entry's index — the index is what the pick, the menu and the selection
+    /// address.
+    func testTheGroupedStyleSectionsKeepEveryEntryAndItsIndex() {
+        let entries = [
+            PersistedCaptureEntry(id: UUID(), date: labelsDate(28, 14, 48), pixelWidth: 10, pixelHeight: 8, fileName: "a.png"),
+            PersistedCaptureEntry(id: UUID(), date: labelsDate(28, 9), pixelWidth: 10, pixelHeight: 8, fileName: "b.png"),
+            PersistedCaptureEntry(id: UUID(), date: labelsDate(27, 20), pixelWidth: 10, pixelHeight: 8, fileName: "c.png"),
+            PersistedCaptureEntry(id: UUID(), date: labelsDate(25, 12), pixelWidth: 10, pixelHeight: 8, fileName: "d.png"),
+        ]
+
+        let sections = CaptureHistoryGrouping.sections(
+            for: entries,
+            style: .groupedByDay,
+            now: labelsDate(28, 15),
+            calendar: labelsCalendar,
+            locale: Locale(identifier: "en_US")
+        )
+
+        XCTAssertEqual(sections.count, 3)
+        XCTAssertEqual(sections[0].title, "Today")
+        XCTAssertEqual(sections[0].items.map(\.index), [0, 1])
+        XCTAssertEqual(sections[1].title, "Yesterday")
+        XCTAssertEqual(sections[1].items.map(\.index), [2])
+        XCTAssertEqual(sections[2].items.map(\.index), [3])
+        XCTAssertEqual(sections.flatMap { $0.items.map(\.entry.id) }, entries.map(\.id), "no capture is lost or reordered")
+    }
+
+    /// S3: the relative style draws no sections at all — one untitled block.
+    func testTheRelativeStyleDrawsOneUntitledSection() {
+        let store = makeStore(entries: 3)
+        let sections = CaptureHistoryGrouping.sections(
+            for: store.entries, style: .relative, now: labelsDate(28, 15), calendar: labelsCalendar
+        )
+        XCTAssertEqual(sections.count, 1)
+        XCTAssertNil(sections[0].title)
+        XCTAssertEqual(sections[0].items.map(\.index), [0, 1, 2])
+    }
+
+    /// S10: the stored document is lenient — a history settings blob written
+    /// before this feature, or one carrying a style this build does not know,
+    /// reads as grouped by day and nothing else in the document fails.
+    func testAStoredHistoryWithoutAKnownDateStyleReadsAsGroupedByDay() throws {
+        let legacy = Data(#"{"thumbnailSize":200}"#.utf8)
+        let decoded = try JSONDecoder().decode(HistoryPreference.self, from: legacy)
+        XCTAssertEqual(decoded.thumbnailSize, 200)
+        XCTAssertEqual(decoded.dateStyle, .groupedByDay)
+
+        let foreign = Data(#"{"thumbnailSize":200,"dateStyle":"calendar-grid"}"#.utf8)
+        let lenient = try JSONDecoder().decode(HistoryPreference.self, from: foreign)
+        XCTAssertEqual(lenient.dateStyle, .groupedByDay)
+        XCTAssertEqual(lenient.thumbnailSize, 200, "an unknown style never costs the rest of the document")
+    }
+
+    /// S10: the value survives a round trip through the stored blob.
+    func testTheDateStyleRoundTripsThroughTheDocument() throws {
+        let data = try JSONEncoder().encode(HistoryPreference(thumbnailSize: 200, dateStyle: .relative))
+        let decoded = try JSONDecoder().decode(HistoryPreference.self, from: data)
+        XCTAssertEqual(decoded.dateStyle, .relative)
+        XCTAssertEqual(decoded.thumbnailSize, 200)
+    }
+
+    /// S10 both ways: the panel's switch writes the preference, and a change
+    /// made in Settings reaches the sheet while it stands open.
+    func testThePanelReadsWritesAndFollowsTheOneDateStyleValue() {
+        var stored: HistoryDateStyle = .groupedByDay
+        let changes = PassthroughSubject<HistoryDateStyle, Never>()
+        let model = CaptureHistoryPanelModel(
+            store: makeStore(entries: 1),
+            dateStyle: { stored },
+            setDateStyle: { stored = $0 },
+            dateStyleChanges: { changes.eraseToAnyPublisher() },
+            onPick: { _ in },
+            onClose: {}
+        )
+        model.refresh()
+        XCTAssertEqual(model.dateStyle, .groupedByDay)
+
+        model.setDateStyle(.relative)
+        XCTAssertEqual(stored, .relative, "the header switch writes the preference, not a local state")
+        XCTAssertEqual(model.dateStyle, .relative)
+
+        model.beginObservingDateStyle()
+        changes.send(.groupedByDay)
+        XCTAssertEqual(model.dateStyle, .groupedByDay, "a change made in Settings reaches the open sheet")
+
+        model.endObservingDateStyle()
+        changes.send(.relative)
+        XCTAssertEqual(model.dateStyle, .groupedByDay, "a closed sheet hears nothing")
+    }
+
+    /// S10: the Settings row owns the same persisted value, so the choice made
+    /// there is the one the next panel opens with.
+    func testTheSettingsModelPersistsTheDateStyleForTheNextOpen() {
+        let store = InMemoryHistoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        XCTAssertEqual(model.history.dateStyle, .groupedByDay)
+
+        model.history.dateStyle = .relative
+
+        XCTAssertEqual(PreferencesModel(store: store).history.dateStyle, .relative)
+    }
+
     // MARK: T1 — the cell's own states (S2, S4)
 
     /// S2: the armed delete reads over the selection and the selection over the
@@ -323,4 +485,10 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         XCTAssertFalse(model.isArmedForDelete(armed))
         XCTAssertEqual(store.entries.count, 3)
     }
+}
+
+private final class InMemoryHistoryPreferenceStore: PreferenceStore {
+    private var values: [String: Any] = [:]
+    func object(forKey key: String) -> Any? { values[key] }
+    func set(_ value: Any?, forKey key: String) { values[key] = value }
 }

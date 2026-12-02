@@ -346,6 +346,14 @@ final class OverlayController {
         // S1/S7: what the sheet's footer says a click does — the same decision
         // the pick runs, so the hint cannot drift from the delivery.
         pickTarget: { [weak self] in self?.historyPickTarget ?? .clipboard },
+        // S3/S10: the ONE date-style value. Read on every open and re-read,
+        // written back into the preferences, and followed while the sheet
+        // stands open so the Settings row and the header switch never drift.
+        dateStyle: { [weak self] in self?.preferences?.history.dateStyle ?? .standard },
+        setDateStyle: { [weak self] style in self?.preferences?.history.dateStyle = style },
+        dateStyleChanges: { [weak self] in
+            self?.preferences?.$history.map(\.dateStyle).removeDuplicates().eraseToAnyPublisher()
+        },
         onPick: { [weak self] image in self?.deliverHistoryPick(image) },
         // The context menu's Edit (S2) goes through the ONE editor handoff
         // the capture card and the session history share — a history re-open
