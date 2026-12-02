@@ -145,6 +145,22 @@ final class EditorClosePromptTests: XCTestCase {
         return space
     }
 
+    /// The eraser's drive (blocker F1's tests): the eraser armed (set the
+    /// state's tool before calling), one press–drag–lift over the drawn
+    /// mark's ink — the same real event chain `drawMark` runs, pointed at
+    /// the ink the mark lays down, so the erasure goes through the canvas's
+    /// real erase routes like a hand would.
+    private func eraseMark(_ window: CaptureEditorWindow) throws {
+        let canvas = try XCTUnwrap(window.editorContent?.canvas)
+        let space = EditorCropSpace.fitted(
+            coverage: CGRect(x: 0, y: 0, width: canvas.image.width, height: canvas.image.height),
+            inCanvas: canvas.bounds)
+        let onInk = space.viewPoint(fromPixel: CGPoint(x: 16, y: 6))
+        canvas.mouseDown(with: try mouse(.leftMouseDown, at: onInk, canvas: canvas, window: window))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: onInk, canvas: canvas, window: window))
+        canvas.mouseUp(with: try mouse(.leftMouseUp, at: onInk, canvas: canvas, window: window))
+    }
+
     // MARK: - S1: a fresh editor is clean; each kind of edit dirties it
 
     func testAFreshEditorOpensClean() throws {
@@ -233,6 +249,188 @@ final class EditorClosePromptTests: XCTestCase {
         XCTAssertFalse(content.hasUnsavedEdits, "S1: the opened state is clean again")
         XCTAssertFalse(window.isDocumentEdited)
         XCTAssertEqual(window.title, "Edit Capture")
+    }
+
+    // MARK: - Blocker F1: the eraser must be visible to the dirty tracking
+
+    /// An erasure of a SAVED mark changes the rendered document without a
+    /// journal step. The fingerprint has to learn about it exactly the way
+    /// every other mutation site publishes, so the close gate asks — and a
+    /// close route can never throw an erasure away silently.
+    func testErasingASavedMarkIsAnUnsavedEdit() throws {
+        let dir = makeTempDir()
+        let url = dir.appendingPathComponent("editor-close-prompt.png")
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: url)
+        let window = makeEditorWindow(image: solid(40, 20), saveTarget: .storedFile(url))
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        try drawMark(window)
+        XCTAssertTrue(content.hasUnsavedEdits, "precondition: the mark made it dirty")
+        XCTAssertEqual(content.saveInPlace(), .savedOverFile(url))
+        XCTAssertFalse(
+            content.hasUnsavedEdits, "precondition: the save is the saved state again")
+        XCTAssertFalse(window.isDocumentEdited, "precondition: the dot is off")
+        let afterSave = try Data(contentsOf: url)
+
+        content.state.tool = .eraser
+        try eraseMark(window)
+
+        XCTAssertTrue(
+            content.hasUnsavedEdits,
+            "S1: erasing a saved mark is an unsaved edit — no journal step, real pixels lost")
+        XCTAssertTrue(window.isDocumentEdited, "S1: the dot shows after an erasure")
+        XCTAssertEqual(window.title, "Edit Capture — Edited", "S1: the title follows the erasure")
+        XCTAssertEqual(
+            try Data(contentsOf: url), afterSave,
+            "S1: the file on disk still holds exactly what was saved — the erasure lives only in the editor")
+    }
+
+    func testEscapeAfterErasingASavedMarkAsksFirst() throws {
+        let dir = makeTempDir()
+        let url = dir.appendingPathComponent("editor-close-prompt.png")
+        try CaptureFile.data(for: solid(40, 20, red: 0, blue: 1), format: .png)!.write(to: url)
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20), saveTarget: .storedFile(url)) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        try drawMark(window)
+        XCTAssertEqual(content.saveInPlace(), .savedOverFile(url))
+        XCTAssertFalse(content.hasUnsavedEdits, "precondition: the save made it clean")
+
+        content.state.tool = .eraser
+        try eraseMark(window)
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .cancel }
+
+        content.canvas.keyDown(with: try escapeKey())
+
+        XCTAssertEqual(
+            prompts.count, 1,
+            "S1: Escape after an erasure asks before throwing the erased mark away")
+        XCTAssertEqual(tail, 0, "S1: the window did not close under the erasure")
+        XCTAssertTrue(content.hasUnsavedEdits, "S1: the erased-and-lost mark still stands until the user answers")
+    }
+
+    /// S1 is a per-window answer: one window's dirty state and one window's
+    /// sheet are never shared or borrowed — closing the clean one must not
+    /// present the dirty one's sheet, and closing the dirty one must not
+    /// touch the clean one's close seam.
+    func testTwoWindowsKeepTheirOwnDirtyStateAndOwnSheet() throws {
+        var tailClean = 0
+        var tailDirty = 0
+        let clean = makeEditorWindow(image: solid(40, 20)) { tailClean += 1 }
+        defer { clean.close() }
+        let dirty = makeEditorWindow(image: solid(40, 20)) { tailDirty += 1 }
+        defer { dirty.close() }
+        let cleanContent = try XCTUnwrap(clean.editorContent)
+        let dirtyContent = try XCTUnwrap(dirty.editorContent)
+        dirtyContent.canvas.seedMarks([mark()])
+        var promptsClean: [EditorClosePrompt] = []
+        var promptsDirty: [EditorClosePrompt] = []
+        cleanContent.presentClosePrompt = { promptsClean.append($0); return .cancel }
+        dirtyContent.presentClosePrompt = { promptsDirty.append($0); return .cancel }
+
+        XCTAssertTrue(dirtyContent.hasUnsavedEdits, "the mark dirtied its own window only")
+        XCTAssertFalse(cleanContent.hasUnsavedEdits, "the other window stayed clean")
+
+        clean.performClose(nil)
+        XCTAssertEqual(
+            tailClean, 1, "S1: the clean window closed directly, without a sheet of its own")
+        XCTAssertEqual(promptsClean.count, 0, "no sheet was presented for the clean window")
+        XCTAssertEqual(
+            promptsDirty.count, 0,
+            "S1: the clean window's close never borrowed the dirty window's sheet")
+        XCTAssertTrue(
+            dirtyContent.hasUnsavedEdits,
+            "S1: the dirty window's dirty state survived the other window's close untouched")
+
+        dirty.performClose(nil)
+        XCTAssertEqual(
+            promptsDirty.count, 1, "S1: the dirty window asks with its OWN sheet")
+        XCTAssertEqual(
+            promptsClean.count, 0, "S1: the clean window's close seam was never touched")
+        XCTAssertEqual(tailDirty, 0, "S1: Cancel keeps the dirty window's work and its window")
+        XCTAssertTrue(dirtyContent.hasUnsavedEdits, "S1: the dirty window's work still stands")
+    }
+
+    // MARK: - A4: one close ask at a time
+
+    /// A second ⌘W while the close sheet is already up re-enters
+    /// `requestClose`, which must not queue a second prompt: the ask that
+    /// re-enters while one is presented is silently declined (A4).
+    func testASecondCloseWhileTheSheetIsUpAsksOnlyOnce() throws {
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20)) { tail += 1 }
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        content.canvas.seedMarks([mark()])
+        var prompts: [EditorClosePrompt] = []
+        var reentered = false
+        content.presentClosePrompt = { prompt in
+            prompts.append(prompt)
+            if !reentered {
+                reentered = true
+                // A ⌘W arriving while the sheet presented by the first one
+                // is still up.
+                window.performClose(nil)
+            }
+            return .cancel
+        }
+
+        window.performClose(nil)
+
+        XCTAssertEqual(
+            prompts.count, 1,
+            "A4: the ⌘W that arrived while the sheet was up queued no second prompt")
+        XCTAssertEqual(tail, 0, "A4: Cancel — twice landed or once — closed nothing")
+        XCTAssertTrue(content.hasUnsavedEdits, "A4: the work still stands")
+    }
+
+    // MARK: - A3: the sheet's name is the write's name
+
+    /// The sheet renders its name at prompt time; the save that follows used
+    /// to render it again at write time (A3), so a template with time (the
+    /// legacy name has seconds!) could name a file the save never wrote
+    /// across the boundary. The close gate now freezes the name: the write
+    /// follows the sheet, whatever the clock does between them.
+    func testTheSaveFollowsTheNameTheSheetPromised() throws {
+        let dir = makeTempDir()
+        let folder = dir.appendingPathComponent("captures")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // No template: the legacy name, whose seconds make every later
+        // instant render a different name.
+        var preference = CapturePreference(format: .png, destination: .folder(path: folder.path))
+        preference.fileNameTemplate = ""
+        let window = makeEditorWindow(image: solid(40, 20), capture: preference, saveTarget: .capture)
+        defer { window.close() }
+        let content = try XCTUnwrap(window.editorContent)
+        content.canvas.seedMarks([mark()])
+        // The sheet's name, rendered by the prompt's clock...
+        let early = Date(timeIntervalSinceReferenceDate: 740_000_000)
+        let earlyName = CaptureEditorCanvas.savePanelFileName(
+            preference: preference, at: early)
+        let late = early.addingTimeInterval(61)
+        let lateName = CaptureEditorCanvas.savePanelFileName(
+            preference: preference, at: late)
+        XCTAssertNotEqual(earlyName, lateName, "the boundary names two files apart")
+        content.closePromptClock = { early }
+        var promptTitle: String?
+        content.presentClosePrompt = { prompt in
+            promptTitle = prompt.title
+            // ...then the minute boundary passes before the user answers.
+            content.closePromptClock = { late }
+            return .save
+        }
+
+        window.performClose(nil)
+
+        XCTAssertEqual(
+            promptTitle, "Save the changes to “\(earlyName)”?",
+            "A3: the sheet named the file its own clock rendered")
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path),
+            [earlyName],
+            "A3: Save wrote exactly the file the sheet named, not the wall clock's re-render")
     }
 
     // MARK: - S1: clean closing — directly, exactly once, no sheet

@@ -345,22 +345,38 @@ final class CaptureEditorWindow: NSWindow {
     /// never tear the edits away. A refusal keeps the window open too: an
     /// honest failure is not a save.
     func requestClose() {
+        // A4: one ask at a time. A second ⌘W arriving while the close sheet
+        // is already up re-enters here — it must not queue a second prompt;
+        // the ask stands, answered by whatever the user does with it.
+        guard !isPresentingClosePrompt else { return }
         guard let content = editorContent, content.hasUnsavedEdits else {
             close()
             return
         }
         let prompt = content.closePrompt()
+        // A3: the sheet's promise is frozen HERE, when it is presented — the
+        // name this render gives is the name the save its Save button takes
+        // writes under, so the sheet can never name a file the save
+        // re-renders away across a minute boundary.
+        let promisedName = content.closePromptFileName()
+        isPresentingClosePrompt = true
         if let presentClosePrompt = content.presentClosePrompt {
-            finishClose(presentClosePrompt(prompt))
+            finishClose(presentClosePrompt(prompt), savingUnder: promisedName)
             return
         }
-        presentCloseSheet(prompt)
+        presentCloseSheet(prompt, savingUnder: promisedName)
     }
+
+    /// The gap between the prompts (A4): rises when a prompt is presented
+    /// and falls in `finishClose`, which every answer — the test witness's
+    /// synchronous one and the real sheet's completion — routes through.
+    private var isPresentingClosePrompt = false
 
     /// The three answers (T3/S1): nothing on Cancel, a plain close on Don't
     /// Save, and Save through the ⌘S route — which only closes the window
     /// after the file truly landed.
-    private func finishClose(_ choice: EditorClosePrompt.Choice) {
+    private func finishClose(_ choice: EditorClosePrompt.Choice, savingUnder promisedName: String) {
+        defer { isPresentingClosePrompt = false }
         switch choice {
         case .cancel:
             break
@@ -368,7 +384,7 @@ final class CaptureEditorWindow: NSWindow {
             close()
         case .save:
             guard let content = editorContent else { close(); return }
-            switch content.saveInPlace() {
+            switch content.saveInPlace(promisedName: promisedName) {
             case .savedOverFile, .savedHistoryEntry, .savedToFolder:
                 close()
             case .savePanelRequested, .refused:
@@ -381,7 +397,7 @@ final class CaptureEditorWindow: NSWindow {
     /// the prompt value's exact copy on it, the first button the default.
     /// Tests never reach this — they point `presentClosePrompt` at a
     /// witness instead.
-    private func presentCloseSheet(_ prompt: EditorClosePrompt) {
+    private func presentCloseSheet(_ prompt: EditorClosePrompt, savingUnder promisedName: String) {
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.detail
@@ -390,9 +406,9 @@ final class CaptureEditorWindow: NSWindow {
         alert.addButton(withTitle: prompt.buttons[2])
         alert.beginSheetModal(for: self) { [weak self] response in
             switch response {
-            case .alertSecondButtonReturn: self?.finishClose(.dontSave)
-            case .alertThirdButtonReturn: self?.finishClose(.cancel)
-            default: self?.finishClose(.save)
+            case .alertSecondButtonReturn: self?.finishClose(.dontSave, savingUnder: promisedName)
+            case .alertThirdButtonReturn: self?.finishClose(.cancel, savingUnder: promisedName)
+            default: self?.finishClose(.save, savingUnder: promisedName)
             }
         }
     }
@@ -491,17 +507,30 @@ final class CaptureEditorContent: NSView {
     /// A `.historyEntry` has no editor-visible file name — the entry's PNG
     /// belongs to the store — so it reads the template name too; the sheet
     /// is still about the entry the Save rewrites.
-    private func closePromptFileName() -> String {
+    ///
+    /// Internal (not private) because the ONE close gate freezes the name
+    /// it renders (A3): the window reads it when a close ask opens, so the
+    /// save the sheet's Save button takes can write under exactly this
+    /// name instead of re-rendering it.
+    func closePromptFileName() -> String {
         switch saveTarget {
         case let .storedFile(url):
             return url.lastPathComponent
         case .historyEntry, .capture:
             return CaptureEditorCanvas.savePanelFileName(
-                preference: capture, at: Date(),
+                preference: capture, at: promptInstant,
                 app: canvas.fileNameContext.app,
                 displayName: canvas.fileNameContext.displayName)
         }
     }
+
+    /// THE clock the close sheet's name renders through (A3). Production
+    /// leaves nil — the wall clock; a test freezes it so the prompt-time
+    /// name and a write-time render can be observed apart, the way a real
+    /// minute boundary behaves.
+    var closePromptClock: (() -> Date)?
+
+    private var promptInstant: Date { closePromptClock?() ?? Date() }
 
     /// The Save split's tooltip (E8/S8), built from the ONE file name the
     /// editor's save story has: the same `closePromptFileName()` the close
@@ -691,8 +720,13 @@ final class CaptureEditorContent: NSView {
     /// back to the Save As panel, so the button never lies; a failed write
     /// is said honestly in the canvas's own hint and returned as `.refused`.
     /// A nil `rewriteHistoryEntry` (a detached editor) refuses the same way.
+    ///
+    /// - Parameter promisedName: the name a close sheet's Save writes under
+    ///   (A3) — the name the sheet rendered when it was presented, frozen by
+    ///   `requestClose`. nil (⌘S, the bar's Save) renders fresh, exactly as
+    ///   before.
     @discardableResult
-    func saveInPlace() -> CaptureEditorSaveOutcome {
+    func saveInPlace(promisedName: String? = nil) -> CaptureEditorSaveOutcome {
         switch saveTarget {
         case let .storedFile(url):
             let outcome = saveInPlace(into: url)
@@ -730,8 +764,8 @@ final class CaptureEditorContent: NSView {
                 fileURLWithPath: (path as NSString).expandingTildeInPath,
                 isDirectory: true)
             let url = folder.appendingPathComponent(
-                CaptureEditorCanvas.savePanelFileName(
-                    preference: capture, at: Date(),
+                promisedName ?? CaptureEditorCanvas.savePanelFileName(
+                    preference: capture, at: promptInstant,
                     app: canvas.fileNameContext.app,
                     displayName: canvas.fileNameContext.displayName))
             guard let written = writeInPlace(url, in: capture.format) else { return .refused }
@@ -2701,7 +2735,16 @@ final class CaptureEditorCanvas: NSView {
                 radius: Self.eraserRadius * current.pixelsPerPoint / markSpace.pixelsPerPoint))
         }
         for id in removed { spaces.removeValue(forKey: id) }
-        if !removed.isEmpty { Diag.log("editor erase count=\(removed.count)") }
+        if !removed.isEmpty {
+            Diag.log("editor erase count=\(removed.count)")
+            // T3/S1 (blocker F1): erasing is a real document mutation with NO
+            // journal step — the fingerprint reads `session.strokes` and is
+            // only recomputed at the mutation sites, so the eraser must
+            // republish exactly the way every other mutation site does, or
+            // the window keeps answering "clean" after the pixels changed
+            // and every close route throws an erasure away without a word.
+            publishHistoryAvailability()
+        }
         pruneSelection()
         needsDisplay = true
     }
@@ -3035,6 +3078,12 @@ final class CaptureEditorCanvas: NSView {
             default: break
             }
             needsDisplay = true
+            // T3/S1: the layer drag's moves place pixels LIVE, one step of
+            // the journal coming only at the drag's end — the same blindness
+            // the eraser had, only shorter: publish after every drag event
+            // the way the mutation sites do, so the close gate never reads
+            // a stale "clean" while the pixels stand elsewhere.
+            publishHistoryAvailability()
             return
         }
 
