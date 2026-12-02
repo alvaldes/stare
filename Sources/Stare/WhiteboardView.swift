@@ -137,6 +137,10 @@ class WhiteboardView: OverlayView {
         // layer, in paste order — a paste, a move or a delete changes the key.
         let imageIDs: [UUID]
         let imageRects: [CGRect]
+        /// The order the layers under the mark were composed in (T2b/S2): the
+        /// same marks and images interleave differently after an arrange, so
+        /// the cached pixels cannot survive one.
+        let layerOrder: [BoardLayer]
     }
 
     /// Cache of the beneath image: dragging a blur mark repaints per frame,
@@ -154,50 +158,80 @@ class WhiteboardView: OverlayView {
     /// the image covers view space and the view's crop lands where the board
     /// shows the patch.
     private func boardContentBeneath(_ stroke: Stroke) -> CGImage? {
-        let committed = session.strokes
-        let beneath: [Stroke]
-        if let active = session.active, active.id == stroke.id {
-            beneath = committed
-        } else if let index = committed.firstIndex(where: { $0.id == stroke.id }) {
-            beneath = Array(committed[..<index])
-        } else {
-            return nil
-        }
         guard bounds.width >= 1, bounds.height >= 1 else { return nil }
         let scale = boardBlurScale
         let isDark = isDarkAppearance
         let page = board.currentPage
-        let key = BeneathKey(
-            strokes: beneath,
+        // What a blur diffuses is what sits UNDER it in the page's one order
+        // (T2b/S2) — an image the user brought above the mark is not there. The
+        // mark being dragged is not committed yet, so it holds no place in the
+        // order and every layer is beneath it.
+        let under: [BoardLayer]
+        if let active = session.active, active.id == stroke.id {
+            under = page.zOrder
+        } else {
+            under = page.layersBeneath(.mark(stroke.id))
+        }
+        let strokesByID = Dictionary(session.strokes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let imagesByID = Dictionary(page.images.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let beneathKey = BeneathKey(
+            strokes: under.compactMap { layer in
+                if case let .mark(id) = layer { return strokesByID[id] }
+                return nil
+            },
             background: page.background,
             isDark: isDark,
             transform: page.transform,
             scale: scale,
             size: bounds.size,
             imageIDs: page.images.map(\.id),
-            imageRects: page.images.map(\.rect)
+            imageRects: page.images.map(\.rect),
+            layerOrder: under
         )
-        if let cached = beneathCache, cached.key == key { return cached.image }
+        if let cached = beneathCache, cached.key == beneathKey { return cached.image }
         guard let base = page.background.captureBase(
             width: Int(bounds.width * scale),
             height: Int(bounds.height * scale),
             isDark: isDark
         ) else { return nil }
-        // The image layers are part of the content beneath every mark: composited
-        // into the base in paste order, before the marks composite, exactly as the
-        // capture does it.
-        let based = BoardImage.composited(page.images, over: base, transform: page.transform, scale: scale) ?? base
-        guard let image = MarkCompositor.composite(
-            marks: beneath,
-            over: based,
-            scale: scale,
-            diffusesContent: true,
-            offset: page.offset,
-            zoom: page.zoom
-        ) else { return nil }
-        beneathCache = (key, image)
-        return image
+        // Walked once, in the page's order: marks compose in runs so each blur
+        // diffuses only what is already beneath it, and an image between two
+        // runs lands between them — the live view and the capture reach the
+        // same pixels by construction, not by two rules that have to agree.
+        var current = base
+        var pending: [Stroke] = []
+        func flushMarks() -> Bool {
+            guard !pending.isEmpty else { return true }
+            guard let composited = MarkCompositor.composite(
+                marks: pending,
+                over: current,
+                scale: scale,
+                diffusesContent: true,
+                offset: page.offset,
+                zoom: page.zoom
+            ) else { return false }
+            current = composited
+            pending.removeAll()
+            return true
+        }
+        for layer in under {
+            switch layer {
+            case let .mark(id):
+                guard let mark = strokesByID[id], mark.id != stroke.id else { continue }
+                pending.append(mark)
+            case let .image(id):
+                guard let image = imagesByID[id] else { continue }
+                guard flushMarks() else { return nil }
+                guard let next = image.composited(over: current, transform: page.transform, scale: scale)
+                else { return nil }
+                current = next
+            }
+        }
+        guard flushMarks() else { return nil }
+        beneathCache = (beneathKey, current)
+        return current
     }
+
 
     // MARK: - Appearance (S4)
 

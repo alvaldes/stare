@@ -2148,20 +2148,26 @@ final class OverlayController {
     /// blur, and the desktop behind the board never shows through a patch.
     private func captureBoardMarks(_ canvas: DisplayCanvas, displayID: CGDirectDisplayID, area: CGRect?) {
         guard let boardView = canvas.boardView else { return }
-        guard let (page, scale) = boardPageComposition(for: canvas, displayID: displayID) else {
+        // The base here carries the page colour and NO image layers: the whole
+        // stack — marks and captures interleaved — is composed once, in the
+        // page's own order, below (T2b/S2).
+        guard let (base, scale) = boardPageComposition(
+            for: canvas,
+            displayID: displayID,
+            includingImages: false
+        ) else {
             Diag.log("board capture failed: background base image")
             return
         }
-        guard let composed = MarkCompositor.composite(
-            marks: canvas.view.session.strokes,
-            over: page,
+        guard let composed = boardView.board.currentPage.composed(
+            over: base,
             scale: scale,
-            diffusesContent: true,
-            // The marks are stored in page space; the capture copies what the
-            // board shows — the same pan and the same zoom (T5/S5), so the
-            // page transform moves them into view space.
-            offset: boardView.board.currentPage.offset,
-            zoom: boardView.board.currentPage.zoom
+            // S1: a blur mark here diffs the board's own content — the page
+            // colour and everything composed before it in the order, never
+            // what the user put above it — so no live frame is involved: the
+            // board never needs Screen Recording for its blur, and the desktop
+            // behind the board never shows through a patch.
+            diffusesContent: true
         ) else {
             Diag.log("board capture failed: composition returned nil")
             return
@@ -2184,7 +2190,8 @@ final class OverlayController {
     /// paints below the loupe through the view's own pass.
     private func boardPageComposition(
         for canvas: DisplayCanvas,
-        displayID: CGDirectDisplayID
+        displayID: CGDirectDisplayID,
+        includingImages: Bool = true
     ) -> (page: CGImage, scale: CGFloat)? {
         guard let boardView = canvas.boardView else { return nil }
         let frameSize = canvas.panel.frame.size
@@ -2203,7 +2210,9 @@ final class OverlayController {
         // The page's image layers (several per page) are part of everything
         // the board shows: composited over the base in paste order — the
         // newest on top — at exactly the pixels the view shows them at, the
-        // same page transform the marks move by.
+        // same page transform the marks move by. The capture path asks for the
+        // bare base and composes the whole order itself (T2b/S2).
+        guard includingImages else { return (base, scale) }
         let withImage = BoardImage.composited(
             boardView.board.currentPage.images,
             over: base,

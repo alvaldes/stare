@@ -899,6 +899,66 @@ public struct PersistedBoard: Codable, Equatable, Sendable {
     }
 }
 
+/// The page's stacked composition in ONE walked order (T2b/S2): the same order
+/// the view paints, walked once, so a capture the user brought above a mark
+/// lands above it in the pixels the capture saves, too.
+public extension BoardPage {
+    /// The layers strictly below `layer` in this page's order — what a blur
+    /// mark may diffuse, and nothing else.
+    func layersBeneath(_ layer: BoardLayer) -> [BoardLayer] {
+        let order = zOrder
+        guard let index = order.firstIndex(of: layer) else { return [] }
+        return Array(order[..<index])
+    }
+
+    /// Composes the page over `base` in its stacking order: marks and image
+    /// layers interleaved exactly as `zOrder` puts them, bottom first. Marks
+    /// compose in runs, so `diffusesContent` only ever sees what is already
+    /// beneath them — a blur diffuses the layers under it and never one the
+    /// user brought above it.
+    func composed(
+        over base: CGImage,
+        scale: CGFloat,
+        diffusesContent: Bool = false
+    ) -> CGImage? {
+        let strokesByID = Dictionary(session.strokes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let imagesByID = Dictionary(images.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var current = base
+        var pending: [Stroke] = []
+
+        func flushMarks() -> Bool {
+            guard !pending.isEmpty else { return true }
+            guard let composited = MarkCompositor.composite(
+                marks: pending,
+                over: current,
+                scale: scale,
+                diffusesContent: diffusesContent,
+                offset: offset,
+                zoom: zoom
+            ) else { return false }
+            current = composited
+            pending.removeAll()
+            return true
+        }
+
+        for layer in zOrder {
+            switch layer {
+            case let .mark(id):
+                guard let stroke = strokesByID[id] else { continue }
+                pending.append(stroke)
+            case let .image(id):
+                guard let image = imagesByID[id] else { continue }
+                guard flushMarks() else { return nil }
+                guard let next = image.composited(over: current, transform: transform, scale: scale)
+                else { return nil }
+                current = next
+            }
+        }
+        guard flushMarks() else { return nil }
+        return current
+    }
+}
+
 /// The stored-form seam for board pages (T10/S11).
 extension BoardPage {
     /// The stored form of the page: its non-transient marks, its background,

@@ -149,3 +149,21 @@ fork del redo.
 teclas por marca y por imagen, la de arriba de una selección múltiple, ida y vuelta con ⌘Z/⇧⌘Z
 para una marca y una imagen, y que ⌘0/⌘B con selección sigan contestando igual). Suite
 completa: 1055 verdes.
+
+L11. T2b implementado en línea (2026-12-02): el lanzamiento del worker fue rechazado por el
+admisor —`Spec: … T2b` no encaja en el patrón numérico `T<n>`, y la regla es no reintentar—
+así que lo escribí yo. StareCore gana `BoardPage.composed(over:scale:diffusesContent:)`, que
+camina `zOrder` UNA vez componiendo las marcas en tandas (cada blur difunde sólo lo que ya
+está debajo, y una imagen entre dos tandas cae entre ellas) y `BoardPage.layersBeneath(_:)`,
+que dice qué hay estrictamente debajo. `captureBoardMarks` pide la base sin imágenes
+(`boardPageComposition(includingImages: false)`) y compone el orden entero; el blur vivo
+(`boardContentBeneath`) dejó de meter todas las imágenes debajo de todas las marcas y camina
+el orden hasta la marca. `BeneathKey` gana `layerOrder`, si no un arrange dejaría píxeles
+viejos en caché: eso era un bug real de la caché, no una precaución.
+
+Cuatro tests en `BoardZOrderCaptureTests`: la captura subida queda encima de la marca, la
+equivalencia con el camino viejo para una página nunca reordenada (cuatro puntos, tolerancia
+0.002), el blur que difunde lo de abajo y no lo de arriba, y qué cuenta como "debajo". Los
+umbrales de color son relaciones —el rojo de la captura domina, el pixel cambia al subirla—
+no constantes de la paleta: las dos primeras versiones fallaban por adivinar los valores del
+ink y del retinte de color, no por el orden.
