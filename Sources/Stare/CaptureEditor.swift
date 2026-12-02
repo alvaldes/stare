@@ -56,6 +56,32 @@ enum CaptureEditorSaveOutcome: Equatable {
     case refused
 }
 
+/// The sheet the close gate asks with (T3/S1): the standard macOS
+/// Save / Don't Save / Cancel document sheet, the ONE ask the editor ever
+/// puts on closing. The copy is exact by contract — the title names the
+/// file, the detail names the loss — and a test reads it through
+/// `CaptureEditorContent.presentClosePrompt`, the same witness seam the
+/// Save As panel has.
+struct EditorClosePrompt: Equatable {
+    /// `Save the changes to “<file>”?` — the file name the save route would
+    /// write, or the name the Save As panel previews.
+    var title: String
+    /// `If you don't save, your marks are lost.`
+    var detail: String
+    /// The buttons in order; the first one is the sheet's default.
+    var buttons: [String]
+
+    /// What the sheet answered with.
+    enum Choice: Equatable {
+        /// Save — the exact route ⌘S runs; only a really written file closes.
+        case save
+        /// Don't Save — the window closes, nothing is written.
+        case dontSave
+        /// Cancel — the window stays, the edits stay.
+        case cancel
+    }
+}
+
 /// Editing a capture: the image with the tools on top, crop, copy and save.
 /// The capture arrives with its marks already composed, so this is a second layer
 /// over a real picture. The save panel's default name and format come from the
@@ -198,7 +224,7 @@ final class CaptureEditorWindow: NSWindow {
             defer: false
         )
 
-        title = "Edit Capture"
+        title = Self.openTitle
         isReleasedWhenClosed = false
         // Windows do not accept mouse-moved events by default; the canvas's
         // per-move cursor re-assertion (S7) needs them, the same opt-in the
@@ -207,6 +233,11 @@ final class CaptureEditorWindow: NSWindow {
         self.onClose = { onClose($0) }
         contentView = content
         self.editorContent = content
+        // T3/S1: the dot and the " — Edited" title follow the content's ONE
+        // unsaved-changes answer. The content announces before this wiring
+        // exists (its init runs first), so the last value is seeded here.
+        content.onEditedChange = { [weak self] edited in self?.reflectDocumentEdit(edited) }
+        reflectDocumentEdit(content.hasUnsavedEdits)
         setContentSize(content.preferredSize)
     }
 
@@ -270,6 +301,88 @@ final class CaptureEditorWindow: NSWindow {
         onClose = nil
         super.close()
     }
+
+    // MARK: - The close gate (T3/S1)
+
+    /// The window's titles (T3/S1): the opened one, and the edited one the
+    /// dot rides beside.
+    static let openTitle = "Edit Capture"
+    static let editedTitle = "Edit Capture — Edited"
+
+    /// The ONE close gate: ⌘W rides here (the app menu's `Close Editor`
+    /// target performs the close, and this is the standard close button's
+    /// own route) and the canvas's Escape hands in through `requestClose`.
+    /// `close()` stays the tail below — it runs once and never prompts.
+    override func performClose(_ sender: Any?) {
+        requestClose()
+    }
+
+    /// The ask-before-losing-the-work gate (T3/S1): with the document
+    /// against its last save, the window does NOT close — the standard
+    /// Save / Don't Save / Cancel sheet asks. Save runs the exact route ⌘S
+    /// runs (`CaptureEditorContent.saveInPlace()`), and only a really
+    /// written file lets the window close, so a cancelled Save As panel can
+    /// never tear the edits away. A refusal keeps the window open too: an
+    /// honest failure is not a save.
+    func requestClose() {
+        guard let content = editorContent, content.hasUnsavedEdits else {
+            close()
+            return
+        }
+        let prompt = content.closePrompt()
+        if let presentClosePrompt = content.presentClosePrompt {
+            finishClose(presentClosePrompt(prompt))
+            return
+        }
+        presentCloseSheet(prompt)
+    }
+
+    /// The three answers (T3/S1): nothing on Cancel, a plain close on Don't
+    /// Save, and Save through the ⌘S route — which only closes the window
+    /// after the file truly landed.
+    private func finishClose(_ choice: EditorClosePrompt.Choice) {
+        switch choice {
+        case .cancel:
+            break
+        case .dontSave:
+            close()
+        case .save:
+            guard let content = editorContent else { close(); return }
+            switch content.saveInPlace() {
+            case .savedOverFile, .savedHistoryEntry, .savedToFolder:
+                close()
+            case .savePanelRequested, .refused:
+                break // nothing landed: the window keeps holding the work
+            }
+        }
+    }
+
+    /// The production sheet (T3/S1): the standard modal document sheet with
+    /// the prompt value's exact copy on it, the first button the default.
+    /// Tests never reach this — they point `presentClosePrompt` at a
+    /// witness instead.
+    private func presentCloseSheet(_ prompt: EditorClosePrompt) {
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.detail
+        alert.addButton(withTitle: prompt.buttons[0])
+        alert.addButton(withTitle: prompt.buttons[1])
+        alert.addButton(withTitle: prompt.buttons[2])
+        alert.beginSheetModal(for: self) { [weak self] response in
+            switch response {
+            case .alertSecondButtonReturn: self?.finishClose(.dontSave)
+            case .alertThirdButtonReturn: self?.finishClose(.cancel)
+            default: self?.finishClose(.save)
+            }
+        }
+    }
+
+    /// The dot and the title (T3/S1): one reflection, driven by the
+    /// content's ONE answer — never two surfaces deciding separately.
+    private func reflectDocumentEdit(_ edited: Bool) {
+        isDocumentEdited = edited
+        title = edited ? Self.editedTitle : Self.openTitle
+    }
 }
 
 /// Toolbar, canvas and the few actions an edit needs.
@@ -313,6 +426,77 @@ final class CaptureEditorContent: NSView {
     /// exact delivery; a test points this at a witness so a Save As (and the
     /// no-overwrite fallback) never opens a real panel.
     var presentSaveAsPanel: ((CapturePreference) -> Void)?
+
+    // MARK: - The unsaved-changes tracking (T3/S1)
+
+    /// The ONE unsaved-changes answer (T3/S1): the canvas's document
+    /// fingerprint differing from its `documentBaseline` — value equality,
+    /// so undoing back to the opened state IS clean again. The window's
+    /// close gate reads this; the content is where it lives because the
+    /// save routes run here.
+    private(set) var hasUnsavedEdits = false
+
+    /// The observation the window lives on (T3/S1): the dot and the
+    /// " — Edited" title follow every change without polling. The window
+    /// wires it once at init; the graph shows nothing until the editor's
+    /// first real change comes through the routes below.
+    var onEditedChange: ((Bool) -> Void)?
+
+    /// The close-sheet seam (T3/S1): production leaves nil, which runs the
+    /// ONE real sheet `CaptureEditorWindow.presentCloseSheet` drives; a
+    /// test points this at a witness that reads the sheet's exact copy and
+    /// answers one of the three buttons synchronously.
+    var presentClosePrompt: ((EditorClosePrompt) -> EditorClosePrompt.Choice)?
+
+    /// The close sheet's value (T3/S1), built from the exact copy S1 writes
+    /// and the name the save route would write. The ONE builder, so the
+    /// real sheet and a test's witness can never disagree about what was
+    /// asked.
+    func closePrompt() -> EditorClosePrompt {
+        EditorClosePrompt(
+            title: "Save the changes to “\(closePromptFileName())”?",
+            detail: "If you don't save, your marks are lost.",
+            buttons: ["Save", "Don't Save", "Cancel"])
+    }
+
+    /// The file name the sheet names the document by (T3/S1): the exact
+    /// file an in-place Save overwrites when one exists; otherwise the ONE
+    /// template name the folder save and the Save As panel both render, so
+    /// the sheet's question is never detached from where a Save would land.
+    /// A `.historyEntry` has no editor-visible file name — the entry's PNG
+    /// belongs to the store — so it reads the template name too; the sheet
+    /// is still about the entry the Save rewrites.
+    private func closePromptFileName() -> String {
+        switch saveTarget {
+        case let .storedFile(url):
+            return url.lastPathComponent
+        case .historyEntry, .capture:
+            return CaptureEditorCanvas.savePanelFileName(
+                preference: capture, at: Date(),
+                app: canvas.fileNameContext.app,
+                displayName: canvas.fileNameContext.displayName)
+        }
+    }
+
+    /// The fingerprint publish (T3/S1): the canvas announces "the document
+    /// moved", and this ONE method decides whether that means anything to
+    /// the saved state. A cheap value compare, announced on the routes that
+    /// already mutate the journal or the knobs — never polled.
+    private func noteDocumentChange() {
+        guard let baseline = canvas.documentBaseline else { return }
+        let edited = canvas.documentFingerprint() != baseline
+        guard edited != hasUnsavedEdits else { return }
+        hasUnsavedEdits = edited
+        onEditedChange?(edited)
+    }
+
+    /// A save landed (T3/S1): the document as it stands is now THE saved
+    /// state, so the baseline moves to it and the dot and the title
+    /// follow. Only the routes that really wrote call this.
+    private func noteSaved() {
+        canvas.stampDocumentBaseline()
+        noteDocumentChange()
+    }
     /// The edge the chrome docks at inside this window (S4): ALWAYS the top.
     /// The orientation snapshot is withdrawn and the editor reads nothing
     /// stored — the palette is one horizontal row at the top of the editor
@@ -376,6 +560,11 @@ final class CaptureEditorContent: NSView {
         super.init(frame: .zero)
         chrome.sizingOptions = [.intrinsicContentSize]
         canvas.state = state
+        // T3/S1: the fingerprint machinery rides the state attach inside
+        // the canvas (the baseline is stamped there, the sinks publish from
+        // there), so this fastens the ONE observer to the content — the
+        // currently-opened document is judged clean, exactly.
+        canvas.onDocumentChange = { [weak self] in self?.noteDocumentChange() }
         // The editor's own mark creation follows the same preference (T6b/S13):
         // the redaction choice rides in from the overlay, so a mark drawn here
         // redacts with the same style a mark drawn over the live screen does.
@@ -446,7 +635,10 @@ final class CaptureEditorContent: NSView {
     func saveInPlace() -> CaptureEditorSaveOutcome {
         switch saveTarget {
         case let .storedFile(url):
-            return saveInPlace(into: url)
+            let outcome = saveInPlace(into: url)
+            // T3/S1: only a really written file re-stamps the saved state.
+            if case .savedOverFile = outcome { noteSaved() }
+            return outcome
         case let .historyEntry(id):
             guard let composed = canvas.composedImageForSave(format: .png),
                 let rewrite = rewriteHistoryEntry,
@@ -454,6 +646,7 @@ final class CaptureEditorContent: NSView {
             else { return refuse() }
             canvas.showTransientHint("Saved to the capture history")
             Diag.log("editor rewrote history entry \(id) \(composed.width)x\(composed.height)")
+            noteSaved()
             return .savedHistoryEntry
         case .capture:
             guard case .folder(let path) = capture.destination,
@@ -482,6 +675,7 @@ final class CaptureEditorContent: NSView {
                     app: canvas.fileNameContext.app,
                     displayName: canvas.fileNameContext.displayName))
             guard let written = writeInPlace(url, in: capture.format) else { return .refused }
+            noteSaved()
             return .savedToFolder(written)
         }
     }
@@ -547,9 +741,11 @@ final class CaptureEditorContent: NSView {
             return
         }
         // Delivery waits for the write: a cancelled save panel produced
-        // nothing, so it records nothing.
+        // nothing, so it records nothing. T3/S1: a completed Save As is a
+        // successful save — the new state becomes the saved baseline.
         canvas.savePanel(preference: capture) { [weak self] in
             self?.deliverComposed()
+            self?.noteSaved()
         }
     }
 
@@ -1038,6 +1234,30 @@ struct EditorCropRule {
     }
 }
 
+/// What the editor holds right now, as ONE comparable value (T3/S1):
+/// whether it equals the state saved last — the opening, a completed Save
+/// or a completed Save As — is the ENTIRE "unsaved changes" question. The
+/// applied journal steps ride beside their subjects (the marks, the applied
+/// crop region, the canvas layers), so undoing back to the state the editor
+/// opened with compares equal and IS clean again: a counter would have
+/// called that dirt.
+struct EditorDocumentFingerprint: Equatable {
+    /// The applied journal steps, in order — newest last, exactly the index
+    /// `EditorCropRecord` applies to.
+    var appliedSteps: [EditorCropRecord.Step]
+    /// The committed marks, in draw order (a mark step carries no payload:
+    /// the marks themselves ride here).
+    var strokes: [Stroke]
+    /// The applied crop's region, or none.
+    var cropRegion: CGRect?
+    /// The canvas layers, in z-order.
+    var canvasLayers: [CanvasLayer]
+    /// The per-capture backdrop as the composed pixels draw it. nil only on
+    /// a canvas no state was ever attached to: there is no backdrop question
+    /// to answer.
+    var backdrop: CaptureBackdropStyle?
+}
+
 /// The applied crop's own history (S7): which region is live and the steps
 /// undo/redo reverse. Crops share ONE journal with the marks (and, T12/S19
 /// slice 2, with the canvas layers) so ⌘Z always pops the change that
@@ -1324,6 +1544,10 @@ final class CaptureEditorCanvas: NSView {
             // fresh editor opens with Undo and Redo visibly disabled instead
             // of offering two commands that would do nothing.
             publishHistoryAvailability()
+            // T3/S1: with the state attached, the document as it stands IS
+            // the state the editor opened with — the first saved state every
+            // later fingerprint compares against.
+            stampDocumentBaseline()
         }
     }
     private var session = DrawingSession()
@@ -1334,6 +1558,40 @@ final class CaptureEditorCanvas: NSView {
     /// The applied crop and its journal (S7): ⌘Z pops crops, marks and
     /// canvas steps in the order they happened.
     private var record = EditorCropRecord()
+
+    // MARK: - The document fingerprint (T3/S1)
+
+    /// The fingerprint of the last saved state — what the editor opened
+    /// with, or what a completed Save / Save As left (T3/S1). nil only
+    /// before the state attaches: there is no opened state to compare with
+    /// yet, and no publishing routes reach this before that point.
+    private(set) var documentBaseline: EditorDocumentFingerprint?
+
+    /// Announced at every document mutation (T3/S1): the journal mutations
+    /// publish through `publishHistoryAvailability`, the backdrop knobs
+    /// from `observeBackdrop`. The content compares the fingerprint with
+    /// the baseline and owns the dot, the title and the close sheet seam.
+    var onDocumentChange: (() -> Void)?
+
+    /// The value the "unsaved changes" question compares (T3/S1): the
+    /// canvas alone owns the journal, the marks and the composition, so it
+    /// alone can fingerprint the document. One method, never a second copy
+    /// of a field list.
+    func documentFingerprint() -> EditorDocumentFingerprint {
+        EditorDocumentFingerprint(
+            appliedSteps: record.applied,
+            strokes: session.strokes,
+            cropRegion: record.region,
+            canvasLayers: composition.layers,
+            backdrop: state?.backdropStyle)
+    }
+
+    /// Re-stamps the saved-state fingerprint (T3/S1): the state attach
+    /// (the opening) and every successful save route call this — the
+    /// document as it stands IS the saved state from that moment.
+    func stampDocumentBaseline() {
+        documentBaseline = documentFingerprint()
+    }
     /// S3/S4: the editor's own copy route, so the Edit menu's ⌘C runs exactly
     /// what the bar's Copy button runs — one behaviour, one closure, set by
     /// the content that owns the delivery.
@@ -1377,7 +1635,17 @@ final class CaptureEditorCanvas: NSView {
     private func observeBackdrop() {
         guard let state else { return }
         func observe<T>(_ publisher: Published<T>.Publisher) -> AnyCancellable {
-            publisher.sink { [weak self] _ in self?.needsDisplay = true }
+            // T3/S1: a backdrop knob is a document change — the fingerprint
+            // follows the same values the pixels compose. @Published emits
+            // on willSet, so the exact read needs one deferral: the hop
+            // lets the assignment land first, then the one publish runs —
+            // the same repaint the sink already asked for, without a second
+            // observer grid.
+            publisher.sink { [weak self] _ in
+                guard let self else { return }
+                self.needsDisplay = true
+                DispatchQueue.main.async { self.onDocumentChange?() }
+            }
         }
         backdropObservations = [
             observe(state.$backdropPadding),
@@ -3022,7 +3290,16 @@ final class CaptureEditorCanvas: NSView {
                 // up instead of costing the user their editor window.
                 clearMarkSelection()
             } else {
-                window?.close()
+                // T3/S1: Escape without a selection is a close request —
+                // through the ONE gate (`requestClose`), so an edited
+                // document is asked about before its work is torn away. A
+                // bare canvas's window (not an editor's) closes plainly,
+                // exactly as it always did (S9).
+                if let editorWindow = window as? CaptureEditorWindow {
+                    editorWindow.requestClose()
+                } else {
+                    window?.close()
+                }
             }
             return
         }
@@ -3238,6 +3515,10 @@ final class CaptureEditorCanvas: NSView {
     /// buttons disable themselves and say the step instead of lying: an
     /// empty stack is a disabled button, never a ⌘Z that does nothing.
     func publishHistoryAvailability() {
+        // T3/S1: the fingerprint is read from the same journal the bar's
+        // availability reads — every journal mutation publishes here, so
+        // the unsaved-changes answer follows every edit without polling.
+        onDocumentChange?()
         guard let state else { return }
         let availability = EditorHistoryAvailability(
             canUndo: record.canUndo,
@@ -3424,6 +3705,11 @@ final class CaptureEditorCanvas: NSView {
             spaces[mark.id] = space
         }
         session = DrawingSession.restored(strokes: marks)
+        // The seam plays the production routes' one publish (T3/S1): the
+        // journal and the fingerprint read from the same session, so a
+        // re-seeded document updates the bar and the dirty state exactly
+        // like a drawn mark would.
+        publishHistoryAvailability()
         needsDisplay = true
     }
 
