@@ -62,4 +62,16 @@ final class WhiteboardSafetyTests: XCTestCase {
             XCTAssertLessThan(window.level.rawValue, NSWindow.Level.mainMenu.rawValue)
         }
     }
+
+    /// The pickers cover the screen while the user chooses an app or a display,
+    /// so they carry the same ceiling as the board: a picker left standing can
+    /// never be the last thing between the user and the menu bar.
+    func testTheScreenCoveringPickersCarryTheSafeCeiling() {
+        for level in [AppPickerWindow.panelLevel, DisplayPickerWindow.panelLevel] {
+            XCTAssertGreaterThan(level.rawValue, NSWindow.Level.normal.rawValue, "still over the work")
+            XCTAssertLessThan(level, NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow))), "the Dock stays reachable")
+            XCTAssertLessThan(level, .mainMenu, "the menu bar stays reachable")
+            XCTAssertLessThan(level, .popUpMenu, "a launcher opens above it")
+        }
+    }
 }

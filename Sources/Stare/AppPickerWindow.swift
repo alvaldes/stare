@@ -90,6 +90,12 @@ enum AppPickerWindowShape {
 /// pixels exist and before the delivery, so the panels are still gone when
 /// the card is shown.
 final class AppPickerWindow: NSPanel {
+    /// The picker covers the whole screen while the user chooses, so it takes
+    /// the safe screen-cover level: above the work, below the Dock, the menu bar
+    /// and a launcher. A picker left standing must never be the only thing on
+    /// screen (see `OverlayWindow.screenCoverLevel`).
+    static let panelLevel = OverlayWindow.screenCoverLevel
+
     init(contentFrame: NSRect) {
         super.init(
             // Absolute screen coordinates (bottom-left origin), as
@@ -104,7 +110,7 @@ final class AppPickerWindow: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         isMovable = false
-        level = .screenSaver
+        level = Self.panelLevel
         collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         animationBehavior = .none

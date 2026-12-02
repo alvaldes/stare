@@ -49,6 +49,12 @@ struct AttachedDisplay: Equatable {
 /// throttle (`AppPickerPointerPoll` is the app picker's concern — its
 /// answer here is always "the panel under the pointer").
 final class DisplayPickerWindow: NSPanel {
+    /// The picker covers the whole screen while the user chooses, so it takes
+    /// the safe screen-cover level: above the work, below the Dock, the menu bar
+    /// and a launcher. A picker left standing must never be the only thing on
+    /// screen (see `OverlayWindow.screenCoverLevel`).
+    static let panelLevel = OverlayWindow.screenCoverLevel
+
     init(contentFrame: NSRect) {
         super.init(
             // Absolute screen coordinates (bottom-left origin), as
@@ -63,7 +69,7 @@ final class DisplayPickerWindow: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         isMovable = false
-        level = .screenSaver
+        level = Self.panelLevel
         collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         animationBehavior = .none
