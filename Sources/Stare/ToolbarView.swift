@@ -742,8 +742,9 @@ struct ToolbarView: View {
                                 width: ToolbarSplitActionView.cellSize.width,
                                 height: ToolbarSplitActionView.cellSize.height)
                             .help(Text(verbatim: action.help))
-                            .accessibilityLabel(Text(verbatim: action.accessibilityLabel ?? action.label ?? action.help))
-                            .accessibilityHint(Text(verbatim: action.accessibilityHint ?? ""))
+                            .explicitAccessibility(
+                                label: action.accessibilityLabel ?? action.label,
+                                hint: action.accessibilityHint)
                     } else {
                         iconButton(
                             action.symbolName,
@@ -1084,8 +1085,7 @@ struct ToolbarView: View {
         .buttonStyle(.plain)
         .help(Text(verbatim: "\(ink.displayName) (\(ink.number))"))
         // S1: "Red colour", and the number is the key — so it rides the hint.
-        .accessibilityLabel(Text(verbatim: EditorAccessibility.inkLabel(ink)))
-        .accessibilityHint(Text(verbatim: EditorAccessibility.inkHint(ink)))
+        .explicitAccessibility(label: EditorAccessibility.inkLabel(ink), hint: EditorAccessibility.inkHint(ink))
     }
 
     /// The selected ring's width for a dot (S11/L30): 2 pt on the 15 pt dot it
@@ -1128,9 +1128,10 @@ struct ToolbarView: View {
         .opacity(isEnabled ? 1 : 0.3)
         .help(help)
         // S1: the name the control answers to, and the key in the hint — the
-        // tooltip above keeps its shipped wording.
-        .accessibilityLabel(Text(verbatim: accessibilityLabel ?? help))
-        .accessibilityHint(Text(verbatim: accessibilityHint ?? ""))
+        // tooltip above keeps its shipped wording. Attached only when the
+        // caller names them: a cell nobody renamed keeps exactly the
+        // accessibility it had (the overlay's and the board's included, S6).
+        .explicitAccessibility(label: accessibilityLabel, hint: accessibilityHint)
     }
 
     /// S3: which history command a tooltip is being written for.

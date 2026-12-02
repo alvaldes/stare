@@ -1200,7 +1200,7 @@ struct EditorChrome: View {
                     menuItems: [ToolbarAction.MenuItem(title: "Save As…", handler: onSave)]
                 ),
             ],
-            clearHelp: "Clear all marks",
+            clearHelp: EditorAccessibility.clearLabel,
             showsWindowChrome: false,
             // The editor draws over a static captured image: tools that need a
             // live session are not offered here (advisory B). The select tool
@@ -2581,6 +2581,62 @@ final class CaptureEditorCanvas: NSView {
     /// pill's own 12 pt margin. The readout's slot is the widest the range
     /// ("800%" against "Fit") can name, so the bar never pulses as the
     /// percentage changes.
+    // MARK: - The zoom control's accessibility (T1/S1)
+
+    /// S1: the control is DRAWN into the canvas, so VoiceOver sees nothing
+    /// unless the view publishes it. One element per region, rebuilt from the
+    /// same `zoomControlRects` the drawing and the press read, so an element
+    /// can never point where a click would not land — and each presses through
+    /// the canvas's own zoom functions (the ⌘+/⌘−/⌘0 route), never a second
+    /// state.
+    override func accessibilityChildren() -> [Any]? {
+        // The crop puts the control away with its drawing, so with the crop
+        // armed there is nothing to answer for — the same gate the press has.
+        guard !isCropping else { return [] }
+        let rects = zoomControlRects
+        let regions: [(label: String, hint: String, rect: CGRect, press: () -> Void)] = [
+            (EditorAccessibility.zoomOutLabel, EditorAccessibility.zoomOutHint, rects.minus, zoomOut),
+            (
+                EditorAccessibility.zoomReadoutLabel(for: zoomControlReadout),
+                EditorAccessibility.zoomReadoutHint,
+                rects.label,
+                resetViewport
+            ),
+            (EditorAccessibility.zoomInLabel, EditorAccessibility.zoomInHint, rects.plus, zoomIn),
+        ]
+        return regions.map { region in
+            let element = CanvasAccessibilityButton()
+            element.setAccessibilityElement(true)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityParent(self)
+            element.setAccessibilityLabel(region.label)
+            element.setAccessibilityHelp(region.hint)
+            element.setAccessibilityFrame(screenRect(for: region.rect))
+            element.onPress = region.press
+            return element
+        }
+    }
+
+    /// The element's frame speaks screen coordinates, as VoiceOver expects. A
+    /// canvas with no window yet has none, and the drawing would not be on
+    /// screen either.
+    private func screenRect(for rect: CGRect) -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(rect, to: nil))
+    }
+
+    /// The press surface of one drawn region: it answers
+    /// `accessibilityPerformPress` with the very route the click takes.
+    private final class CanvasAccessibilityButton: NSAccessibilityElement {
+        var onPress: (() -> Void)?
+
+        override func accessibilityPerformPress() -> Bool {
+            guard let onPress else { return false }
+            onPress()
+            return true
+        }
+    }
+
     var zoomControlRects: (bar: CGRect, minus: CGRect, label: CGRect, plus: CGRect) {
         let font: NSFont = .systemFont(ofSize: 13, weight: .medium)
         let attributes: [NSAttributedString.Key: Any] = [.font: font]

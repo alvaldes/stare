@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 @testable import Stare
 import StareCore
 
@@ -50,6 +51,13 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
             EditorAccessibility.toolHint(for: .rectangle, shortcuts: .standard, hasStyleMenu: false),
             "Key R.",
             "S1: without a style menu the hint is only the key")
+        // The chevron draws INSIDE the tool's own 28×26 cell, so that cell's
+        // hint is the only home the clause has — the verifier's probe measured
+        // it missing from the shipped tree.
+        XCTAssertTrue(
+            EditorAccessibility.styleHint(for: .rectangle, shortcuts: .standard)
+                .contains("Has a style menu: Open head."),
+            "S1: the style cell's hint carries the clause, since the cell is the tool's own")
     }
 
     // MARK: S1: the colours
@@ -134,6 +142,58 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
                 EditorAccessibility.foldLabel(folded: folded).contains("^"),
                 "S1: no caret in the text — the chevron is an image")
         }
+    }
+
+    // MARK: S1: the drawn zoom control
+
+    /// The zoom control is DRAWN into the canvas, so the only way it can answer
+    /// VoiceOver is by publishing elements — and the labels it publishes must
+    /// be the value's, region by region.
+    @MainActor
+    func testTheDrawnZoomRegionsAnswerWithTheirNames() throws {
+        let canvas = CaptureEditorCanvas(image: Self.solid())
+        canvas.state = EditorState()
+        canvas.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+
+        let elements = try XCTUnwrap(canvas.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertEqual(elements.count, 3, "S1: the − region, the reading and the + region")
+        XCTAssertEqual(elements[0].accessibilityLabel(), EditorAccessibility.zoomOutLabel)
+        XCTAssertEqual(
+            elements[1].accessibilityLabel(),
+            EditorAccessibility.zoomReadoutLabel(for: canvas.zoomControlReadout),
+            "S1: the reading says \"Zoom, Fit\" at the fit")
+        XCTAssertEqual(elements[2].accessibilityLabel(), EditorAccessibility.zoomInLabel)
+        XCTAssertEqual(
+            elements[1].accessibilityHelp(), EditorAccessibility.zoomReadoutHint,
+            "S1: the reading carries the action of going back to fit")
+    }
+
+    /// S1 with a pressed element: the region's press runs the canvas's own
+    /// zoom route, so a VoiceOver press and a click are the same door.
+    @MainActor
+    func testTheZoomRegionsPressThroughTheCanvasOwnRoute() throws {
+        let canvas = CaptureEditorCanvas(image: Self.solid())
+        canvas.state = EditorState()
+        canvas.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+
+        let elements = try XCTUnwrap(canvas.accessibilityChildren() as? [NSAccessibilityElement])
+        let plus = try XCTUnwrap(elements[2])
+        XCTAssertTrue(plus.accessibilityPerformPress(), "the + region presses")
+        XCTAssertNotEqual(canvas.zoomControlReadout, "Fit", "S1: the press zoomed in")
+
+        let reading = try XCTUnwrap(elements[1])
+        XCTAssertTrue(reading.accessibilityPerformPress(), "the reading presses")
+        XCTAssertEqual(canvas.zoomControlReadout, "Fit", "S1: the press returned to the fit")
+    }
+
+    private static func solid() -> CGImage {
+        let context = CGContext(
+            data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 400,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+        return context.makeImage()!
     }
 
     // MARK: helpers

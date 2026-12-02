@@ -232,14 +232,21 @@ struct EditorBackgroundControl: View {
                     } label: {
                         HStack(spacing: 2) {
                             Text(EditorAccessibility.foldLabel(folded: folded))
-                            Image(systemName: folded ? "chevron.down" : "chevron.up")
-                                .imageScale(.small)
+                            // S6: only the unfolded state gains the chevron. The
+                            // folded state drew words alone before and keeps
+                            // exactly that, so no glyph appears where the
+                            // baseline had none.
+                            if !folded {
+                                Image(systemName: "chevron.up")
+                                    .imageScale(.small)
+                            }
                         }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(Text(verbatim: EditorAccessibility.foldLabel(folded: folded)))
+                    .explicitAccessibility(
+                        label: EditorAccessibility.foldLabel(folded: folded), hint: nil)
                 }
             }
             if kind == .wallpaper {
@@ -301,7 +308,7 @@ struct EditorBackgroundControl: View {
         // S1: "Gradient 3 of 20" — the kind's singular and its place of the
         // category's OWN total, instead of "gradient 3" off the raw case name.
         .help(Text(verbatim: label))
-        .accessibilityLabel(Text(verbatim: label))
+        .explicitAccessibility(label: label, hint: nil)
     }
 
     /// Wallpapers are the person's own pictures (T4/S2): a thumbnail each,

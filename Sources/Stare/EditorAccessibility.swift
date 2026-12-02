@@ -1,5 +1,6 @@
 import Foundation
 import StareCore
+import SwiftUI
 
 /// S1 (E9): every control of the capture editor answers with a readable
 /// accessibility label, and the key it answers to rides the *hint* — never the
@@ -32,8 +33,12 @@ enum EditorAccessibility {
     /// S1: the style chevron reads "<tool> style".
     static func styleLabel(for tool: Tool) -> String { "\(tool.displayName) style" }
 
+    /// S1: the style chevron IS the tool's own cell (it draws inside the 28×26
+    /// footprint), so it carries both halves of the spec: the cell's name says
+    /// what the cell is, and the hint says the key AND where the menu opens —
+    /// the place the chevron lives is exactly the place that clause must speak.
     static func styleHint(for tool: Tool, shortcuts: ToolShortcutMap) -> String {
-        "\(toolHint(for: tool, shortcuts: shortcuts)) Chevron or right-click shows the styles."
+        "\(toolHint(for: tool, shortcuts: shortcuts, hasStyleMenu: true)) Chevron or right-click shows the styles."
     }
 
     /// S1: the spotlight's own cell keeps its shape clause in the hint.
@@ -106,4 +111,20 @@ enum EditorAccessibility {
     /// S1: "Show less" is words; the chevron beside it is an image, so no
     /// caret ever reaches the reading.
     static func foldLabel(folded: Bool) -> String { folded ? "Show more" : "Show less" }
+}
+
+extension View {
+    /// S1 applied to ONE control at a time: the label and the hint are attached
+    /// only when the caller names them, so a cell nobody renamed keeps exactly
+    /// the accessibility it shipped with — the overlay's and the board's cells
+    /// included (S6). An empty hint is never attached.
+    @ViewBuilder
+    func explicitAccessibility(label: String?, hint: String?) -> some View {
+        if let label {
+            self.accessibilityLabel(Text(verbatim: label))
+                .accessibilityHint(Text(verbatim: hint ?? ""))
+        } else {
+            self
+        }
+    }
 }
