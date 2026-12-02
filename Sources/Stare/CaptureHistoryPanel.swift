@@ -1054,7 +1054,7 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
             preconditionFailure("a drag off a history row exists where the entry's image reads")
         }
         let source = CaptureFileDragSource(image: image)
-        let payload = source.pasteboardItem()
+        let payload = source.pasteboardItem(log: { Diag.log($0) })
         lastDragPayload = payload
         lastDragSource = source
         // A test-built view has no window frame yet; the drag's frame falls

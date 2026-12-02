@@ -117,6 +117,13 @@ public enum CaptureFile {
 /// receiver accepts and it is the file the promise would have written anyway —
 /// so the drag materializes that file as it begins. One writer, two drag
 /// sources: the card and the rows cannot drift apart.
+///
+/// The capture only lives on disk while it can still be dropped: the file is
+/// written when the drag begins, swept once it is older than `dragFileLifetime`,
+/// and every drag file goes when the app quits. The encode and the write are
+/// synchronous on the drag's own thread — measured 23-29 ms for a 2560×1440
+/// capture, 88-96 ms at 5120×2880 and 122-131 ms at 6016×3384 — which is the
+/// price of a file URL that already exists when the receiver opens it.
 public final class CaptureFileDragSource {
     /// The capture the payload carries — the picture shown, never a rendition
     /// of it.
@@ -126,21 +133,45 @@ public final class CaptureFileDragSource {
         self.image = image
     }
 
-    /// The one payload a drag item carries: the capture's PNG bytes and the
-    /// file that holds them. A receiver that wants bytes reads `.png`; a
-    /// receiver that wants something it can open — a browser drop zone, Finder,
-    /// Mail, an upload field — reads `.fileURL` and finds the file already
-    /// there.
-    public func pasteboardItem(now: Date = Date()) -> NSPasteboardItem {
+    /// The one payload a drag item carries: the capture's bytes and the file
+    /// that holds them. A receiver that wants bytes reads `.png`; a receiver
+    /// that wants something it can open — a browser drop zone, Finder, Mail, an
+    /// upload field — reads `.fileURL` and finds the file already there.
+    ///
+    /// - Parameter folder: where the drag's file is written. Production takes
+    ///   the shared scratch folder; a test points it at a folder of its own, so
+    ///   a run never depends on what another run left behind.
+    /// - Parameter log: told why a payload is short of its file, so a drag that
+    ///   degrades is diagnosable instead of silent.
+    public func pasteboardItem(
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        folder: URL = dragFolder,
+        log: (String) -> Void = { _ in }
+    ) -> NSPasteboardItem {
         let item = NSPasteboardItem()
-        let data = CaptureFile.data(for: image, format: .png)
-        if let data {
-            item.setData(data, forType: .png)
+        let png = CaptureFile.data(for: image, format: .png)
+        if let png {
+            item.setData(png, forType: .png)
+        } else if let tiff = Self.tiffData(for: image) {
+            // A PNG encode that fails still leaves a drop an image receiver
+            // takes, instead of an item with no types at all.
+            item.setData(tiff, forType: .tiff)
+            log("drag payload: PNG encode failed, the item carries TIFF and no file")
+        } else {
+            log("drag payload: the capture has no PNG or TIFF encoding, the item carries nothing")
+            return item
         }
-        if let url = Self.dragFile(data, now: now) {
+        if let url = Self.dragFile(png, now: now, calendar: calendar, folder: folder, log: log) {
             item.setString(url.absoluteString, forType: .fileURL)
         }
         return item
+    }
+
+    /// The drag's last-resort encoding, used only when the app's own PNG
+    /// encoder returns nothing.
+    static func tiffData(for image: CGImage) -> Data? {
+        NSBitmapImageRep(cgImage: image).representation(using: .tiff, properties: [:])
     }
 
     /// The dragged file's name, in the app's own capture idiom — the shape
@@ -159,62 +190,129 @@ public final class CaptureFileDragSource {
             + "-at-\(pad(components.hour))-\(pad(components.minute))-\(pad(components.second)).png"
     }
 
-    /// The scratch folder the drag's file lives in: the OS temp directory, in
+    /// The scratch folder the drags' files live in: the OS temp directory, in
     /// one folder this app owns. A file URL has to name a file that exists when
     /// the receiver opens it, so the copy is written as the drag begins.
     public static let dragFolder = FileManager.default.temporaryDirectory
         .appendingPathComponent("Stare Drag", isDirectory: true)
 
     /// How long a dragged file survives in the scratch folder: long past the
-    /// drop that made it, short enough that the folder never grows unbounded.
+    /// drop that made it — a web upload field reads the dropped file when the
+    /// form is submitted — short enough that a capture never sits on disk
+    /// indefinitely. `removeAllDragFiles` clears the rest when the app quits.
     static let dragFileLifetime: TimeInterval = 60 * 60
+
+    /// The names one second offers: the idiom, then `-2` … `-99`.
+    static let dragFileAttempts = 99
 
     /// Writes the drag's file and returns it, or nil when the capture has no
     /// PNG encoding or the write fails — the drag then carries the bytes alone,
-    /// which is still a drop an image receiver takes.
+    /// which is still a drop an image receiver takes. Every nil is logged.
     ///
     /// The name has second resolution, so a second drag inside the same second
-    /// takes the next free path: a receiver may still be reading the first one
-    /// (a web upload field reads the dropped file at submit, not at drop).
+    /// takes the next free path: a receiver may still be reading the first one.
     public static func dragFile(
         _ data: Data?,
         now: Date = Date(),
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        folder: URL = dragFolder,
+        log: (String) -> Void = { _ in }
     ) -> URL? {
         guard let data else { return nil }
         let manager = FileManager.default
-        try? manager.createDirectory(at: dragFolder, withIntermediateDirectories: true)
-        pruneDragFolder(manager: manager, now: now)
-        let name = dragFileName(at: now, calendar: calendar)
-        let stem = (name as NSString).deletingPathExtension
-        var url = dragFolder.appendingPathComponent(name)
-        var attempt = 2
-        while manager.fileExists(atPath: url.path), attempt <= 99 {
-            url = dragFolder.appendingPathComponent("\(stem)-\(attempt).png")
-            attempt += 1
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            log("drag file: the scratch folder could not be created: \(error)")
+            return nil
+        }
+        pruneDragFolder(manager: manager, now: now, folder: folder, log: log)
+        guard let url = freeDragFileURL(in: folder, now: now, calendar: calendar, manager: manager, log: log) else {
+            return nil
         }
         do {
             try data.write(to: url, options: .withoutOverwriting)
             return url
         } catch {
+            log("drag file: \(url.lastPathComponent) could not be written: \(error)")
             return nil
         }
     }
 
+    /// The first free name for a drag begun at `now`. Every candidate is
+    /// checked, the last one included: a full tail returns nil so the payload
+    /// degrades to bytes instead of overwriting a file an earlier drop may
+    /// still read.
+    static func freeDragFileURL(
+        in folder: URL,
+        now: Date,
+        calendar: Calendar,
+        manager: FileManager,
+        log: (String) -> Void
+    ) -> URL? {
+        let name = dragFileName(at: now, calendar: calendar)
+        let stem = (name as NSString).deletingPathExtension
+        for attempt in 1...dragFileAttempts {
+            let candidate = attempt == 1 ? name : "\(stem)-\(attempt).png"
+            let url = folder.appendingPathComponent(candidate)
+            if !manager.fileExists(atPath: url.path) { return url }
+        }
+        log("drag file: all \(dragFileAttempts) names for this second are taken, the payload carries the bytes only")
+        return nil
+    }
+
     /// Drops the previous drags' files once no drop can still be reading them.
     /// A file younger than `dragFileLifetime` stays: the receiver that takes it
-    /// may not have finished copying yet.
-    static func pruneDragFolder(manager: FileManager, now: Date) {
+    /// may not have finished copying yet. A file that cannot be removed is
+    /// reported, so the bounded-growth guarantee stays observable.
+    static func pruneDragFolder(
+        manager: FileManager,
+        now: Date,
+        folder: URL = dragFolder,
+        log: (String) -> Void = { _ in }
+    ) {
         let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let entries = try? manager.contentsOfDirectory(
-            at: dragFolder,
-            includingPropertiesForKeys: keys
-        ) else { return }
+        let entries: [URL]
+        do {
+            entries = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            log("drag file: the scratch folder could not be read: \(error)")
+            return
+        }
         for entry in entries {
             let written = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?
                 .contentModificationDate
             guard let written, now.timeIntervalSince(written) > dragFileLifetime else { continue }
-            try? manager.removeItem(at: entry)
+            do {
+                try manager.removeItem(at: entry)
+            } catch {
+                log("drag file: \(entry.lastPathComponent) could not be pruned: \(error)")
+            }
+        }
+    }
+
+    /// Removes every drag file, whatever its age. Called when the app quits: a
+    /// capture then has no drop left to land in, and the scratch folder must not
+    /// keep somebody's screen on disk.
+    public static func removeAllDragFiles(folder: URL = dragFolder, log: (String) -> Void = { _ in }) {
+        let manager = FileManager.default
+        let entries: [URL]
+        do {
+            entries = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            log("drag file: the scratch folder could not be read at quit: \(error)")
+            return
+        }
+        for entry in entries {
+            do {
+                try manager.removeItem(at: entry)
+            } catch {
+                log("drag file: \(entry.lastPathComponent) could not be removed at quit: \(error)")
+            }
         }
     }
 }

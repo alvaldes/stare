@@ -577,8 +577,10 @@ final class CaptureCardActionsTests: XCTestCase {
             "the drag carries the capture's PNG bytes: what a browser or an image drop zone takes"
         )
 
-        let dragged = try draggedFileURL(from: pasteboard)
-        defer { try? FileManager.default.removeItem(at: dragged) }
+        let dragged = try XCTUnwrap(
+            DragPayloadTestSupport.fileURL(of: payload),
+            "the drag carries a real file URL"
+        )
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: dragged.path),
             "the drag carries a real file, existing when the receiver takes it"
@@ -595,26 +597,6 @@ final class CaptureCardActionsTests: XCTestCase {
         )
     }
 
-    /// A test that builds a drag item writes the drag's real file; the file
-    /// goes away with the test instead of living out its hour in the scratch
-    /// folder.
-    private func removeDragFile(of payload: NSPasteboardItem?) {
-        guard let string = payload?.string(forType: .fileURL),
-            let url = URL(string: string)
-        else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    /// The file URL a dragging pasteboard offers, in whichever shape AppKit
-    /// stored it (the plist form of `public.file-url` is a URL string).
-    private func draggedFileURL(from pasteboard: NSPasteboard) throws -> URL {
-        let plist = try XCTUnwrap(pasteboard.propertyList(forType: .fileURL), "the drag carries a file URL")
-        if let url = plist as? URL { return url }
-        if let string = plist as? String {
-            return try XCTUnwrap(URL(string: string), "the dragged file URL reads back as a URL")
-        }
-        return try XCTUnwrap(plist as? NSURL as URL?, "the dragged file URL reads back as a URL")
-    }
 
     /// R19: the owner dragged a capture from the card into another app and
     /// "se esta abiendo el editor por defecto pero eso no deberia pasar, deberia
@@ -654,7 +636,7 @@ final class CaptureCardActionsTests: XCTestCase {
             "the payload carried out is the one the drag built"
         )
         XCTAssertEqual(opened, 0, "a drag-out press copies only: it must not open the editor")
-        removeDragFile(of: payloadAfterThePress)
+        DragPayloadTestSupport.removeFile(of: payloadAfterThePress)
     }
 
     // MARK: - The cursor over the controls

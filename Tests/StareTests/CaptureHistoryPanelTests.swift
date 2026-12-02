@@ -1355,16 +1355,10 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
             "the row's drag carries the capture's PNG bytes, the payload a web page takes"
         )
 
-        let plist = try XCTUnwrap(
-            pasteboard.propertyList(forType: .fileURL),
+        let url = try XCTUnwrap(
+            DragPayloadTestSupport.fileURL(of: payload),
             "the row's drag carries a real file URL"
         )
-        let url: URL = {
-            if let url = plist as? URL { return url }
-            if let string = plist as? String, let url = URL(string: string) { return url }
-            return (plist as? NSURL) as URL? ?? URL(fileURLWithPath: "")
-        }()
-        defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: url.path),
             "the row's dragged file exists when the receiver takes it"
@@ -1389,11 +1383,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
 
         XCTAssertEqual(dragBegan, 1, "the drag leaves the row with its own PNG payload")
         XCTAssertEqual(picked, 0, "a drag-out from the row is the copy action, never the pick")
-        if let string = dragView.lastDragPayload?.string(forType: .fileURL),
-            let url = URL(string: string)
-        {
-            try? FileManager.default.removeItem(at: url)
-        }
+        DragPayloadTestSupport.removeFile(of: dragView.lastDragPayload)
     }
 
     /// The click on a row still picks (the shape the tap gesture owned): a

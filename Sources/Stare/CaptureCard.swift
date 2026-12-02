@@ -699,7 +699,7 @@ final class CaptureCardView: NSView, NSDraggingSource {
     /// left the promise-blind receivers with a dead drop). The file follows
     /// the app's own naming idiom ("Stare-<date>-at-<time>.png").
     func dragItem() -> NSDraggingItem {
-        let payload = dragSource.pasteboardItem()
+        let payload = dragSource.pasteboardItem(log: { Diag.log($0) })
         lastDragPayload = payload
         let frame = Self.imageRect(imageSize: CGSize(width: image.width, height: image.height), in: bounds)
         let visual = NSImage(cgImage: image, size: frame.size)

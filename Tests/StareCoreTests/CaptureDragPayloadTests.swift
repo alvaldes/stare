@@ -3,19 +3,28 @@ import XCTest
 
 @testable import StareCore
 
-/// The owner's drag report made the capture's drag a REAL file, so its name is no longer the
-/// receiver's business: the app names it, and two drags must never share a
-/// path — a web upload field reads the dropped file at submit, not at drop, so
-/// a second drag overwriting the first drag's file would upload the wrong
-/// picture. These tests pin the name (the app's own capture idiom, time
-/// included) and the scratch folder's pruning.
+/// The capture's drag is a REAL file (see `CaptureFileDragSource`), so its name
+/// and its scratch folder are the app's responsibility: two drags must never
+/// share a path — a web upload field reads the dropped file at submit, not at
+/// drop — the folder must not keep a capture nobody can drop any more, and a
+/// payload that loses its file must say why.
+///
+/// Every test runs in a folder of its own, so a run never depends on what
+/// another run left behind and never sweeps another process's files.
 final class CaptureDragPayloadTests: XCTestCase {
-    private var written: [URL] = []
+    private var folder: URL!
 
-    override func tearDown() {
-        for url in written { try? FileManager.default.removeItem(at: url) }
-        written = []
-        super.tearDown()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stare-drag-payload-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+        folder = nil
+        try super.tearDownWithError()
     }
 
     private func image(_ width: Int, _ height: Int) -> CGImage {
@@ -35,16 +44,26 @@ final class CaptureDragPayloadTests: XCTestCase {
         )!
     }
 
+    private func item(_ source: CaptureFileDragSource, at date: Date, log: @escaping (String) -> Void = { _ in })
+        -> NSPasteboardItem
+    {
+        source.pasteboardItem(now: date, folder: folder, log: log)
+    }
+
+    /// The file the payload names. AppKit stores `public.file-url` as a URL
+    /// string, so that is the one shape read here.
     private func fileURL(of item: NSPasteboardItem) throws -> URL {
-        try XCTUnwrap(URL(string: try XCTUnwrap(item.string(forType: .fileURL))))
+        try XCTUnwrap(
+            item.string(forType: .fileURL).flatMap(URL.init(string:)),
+            "the drag carries a real file URL"
+        )
     }
 
     /// The dragged file names itself the way a saved capture does — date AND
     /// time — so two drags in one afternoon cannot share a path.
     func testTwoDragsInOneAfternoonKeepTheirOwnFile() throws {
-        let first = try fileURL(of: CaptureFileDragSource(image: image(40, 30)).pasteboardItem(now: at(18, 0, 0)))
-        let second = try fileURL(of: CaptureFileDragSource(image: image(50, 35)).pasteboardItem(now: at(18, 30, 15)))
-        written += [first, second]
+        let first = try fileURL(of: item(CaptureFileDragSource(image: image(40, 30)), at: at(18, 0, 0)))
+        let second = try fileURL(of: item(CaptureFileDragSource(image: image(50, 35)), at: at(18, 30, 15)))
 
         XCTAssertEqual(
             first.lastPathComponent,
@@ -68,73 +87,82 @@ final class CaptureDragPayloadTests: XCTestCase {
     /// second resolution, and a receiver may be reading the first one.
     func testTwoDragsInTheSameSecondDoNotShareAPath() throws {
         let now = at(9, 15, 42)
-        let first = try fileURL(of: CaptureFileDragSource(image: image(40, 30)).pasteboardItem(now: now))
-        let second = try fileURL(of: CaptureFileDragSource(image: image(50, 35)).pasteboardItem(now: now))
-        written += [first, second]
+        let first = try fileURL(of: item(CaptureFileDragSource(image: image(40, 30)), at: now))
+        let second = try fileURL(of: item(CaptureFileDragSource(image: image(50, 35)), at: now))
 
         XCTAssertNotEqual(first, second, "a same-second drag gets a path of its own")
-        XCTAssertTrue(
-            first.lastPathComponent.hasPrefix("Stare-2026-12-01-at-09-15-42"),
-            "the second drag keeps the idiom and only differentiates the tail"
-        )
+        XCTAssertEqual(second.lastPathComponent, "Stare-2026-12-01-at-09-15-42-2.png")
         XCTAssertNotEqual(try Data(contentsOf: first), try Data(contentsOf: second))
-    }
-
-    /// The scratch folder keeps what a drop may still read and drops only what
-    /// is older than the lifetime.
-    func testOnlyFilesOlderThanTheLifetimeArePruned() throws {        let folder = CaptureFileDragSource.dragFolder
-        let manager = FileManager.default
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        let old = folder.appendingPathComponent("Stare-probe-old.png")
-        let recent = folder.appendingPathComponent("Stare-probe-recent.png")
-        try Data([1]).write(to: old)
-        try Data([2]).write(to: recent)
-        written += [old, recent]
-        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: old.path)
-        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: recent.path)
-
-        let fresh = try XCTUnwrap(CaptureFileDragSource.dragFile(Data([9]), now: Date()))
-        written.append(fresh)
-
-        XCTAssertFalse(manager.fileExists(atPath: old.path), "an hour-old drag file is gone")
-        XCTAssertTrue(manager.fileExists(atPath: recent.path), "a drop that may still be read keeps its file")
-        XCTAssertTrue(manager.fileExists(atPath: fresh.path))
     }
 
     /// A file already sitting on the drag's path belongs to an earlier drag: the
     /// new one takes the next free path and never touches it.
     func testAnOccupiedPathIsNeverOverwritten() throws {
         let now = at(14, 5, 9)
-        let occupied = CaptureFileDragSource.dragFolder.appendingPathComponent(
-            CaptureFileDragSource.dragFileName(at: now)
-        )
-        try FileManager.default.createDirectory(
-            at: CaptureFileDragSource.dragFolder,
-            withIntermediateDirectories: true
-        )
+        let occupied = folder.appendingPathComponent(CaptureFileDragSource.dragFileName(at: now))
         try Data([0xAA]).write(to: occupied)
-        written.append(occupied)
 
-        let dragged = try fileURL(of: CaptureFileDragSource(image: image(40, 30)).pasteboardItem(now: now))
-        written.append(dragged)
+        let dragged = try fileURL(of: item(CaptureFileDragSource(image: image(40, 30)), at: now))
 
         XCTAssertNotEqual(dragged, occupied, "the drag does not reuse a path an earlier drop may still read")
         XCTAssertEqual(try Data(contentsOf: occupied), Data([0xAA]), "the earlier file keeps its bytes")
         XCTAssertNotEqual(try Data(contentsOf: dragged), Data([0xAA]))
     }
 
+    /// The whole tail of names can be taken. Then the payload keeps its bytes,
+    /// loses its file, leaves every earlier file untouched and says so — the
+    /// last candidate is checked too, so nothing is written over a drop's file.
+    func testAFullTailOfNamesDegradesToBytesAndSaysWhy() throws {
+        let now = at(11, 11, 11)
+        let name = CaptureFileDragSource.dragFileName(at: now)
+        let stem = (name as NSString).deletingPathExtension
+        for attempt in 1...CaptureFileDragSource.dragFileAttempts {
+            let candidate = attempt == 1 ? name : "\(stem)-\(attempt).png"
+            try Data([UInt8(attempt % 251)]).write(to: folder.appendingPathComponent(candidate))
+        }
+
+        var logged: [String] = []
+        let payload = item(CaptureFileDragSource(image: image(40, 30)), at: now, log: { logged.append($0) })
+
+        XCTAssertNil(payload.string(forType: .fileURL), "no free name: the payload carries no file")
+        XCTAssertNotNil(payload.data(forType: .png), "the bytes still ride the drag")
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), Data([1]),
+                       "the first drag's file keeps its bytes")
+        XCTAssertTrue(
+            logged.contains { $0.contains("names for this second are taken") },
+            "a payload that loses its file says why: \(logged)"
+        )
+    }
+
+    /// The scratch folder keeps what a drop may still read and drops only what
+    /// is older than the lifetime.
+    func testOnlyFilesOlderThanTheLifetimeArePruned() throws {
+        let manager = FileManager.default
+        let old = folder.appendingPathComponent("Stare-probe-old.png")
+        let recent = folder.appendingPathComponent("Stare-probe-recent.png")
+        try Data([1]).write(to: old)
+        try Data([2]).write(to: recent)
+        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: old.path)
+        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: recent.path)
+
+        let fresh = try XCTUnwrap(CaptureFileDragSource.dragFile(Data([9]), now: Date(), folder: folder))
+
+        XCTAssertFalse(manager.fileExists(atPath: old.path), "an hour-old drag file is gone")
+        XCTAssertTrue(manager.fileExists(atPath: recent.path), "a drop that may still be read keeps its file")
+        XCTAssertTrue(manager.fileExists(atPath: fresh.path))
+    }
+
     /// What a receiver gets from one item: a file it can open and an image it can
     /// read, both the same capture the `.png` entry carries.
     func testThePayloadReadsBackAsAFileAndAnImage() throws {
         let source = CaptureFileDragSource(image: image(64, 48))
-        let item = source.pasteboardItem()
-        let url = try fileURL(of: item)
-        written.append(url)
+        let payload = item(source, at: Date())
+        let url = try fileURL(of: payload)
 
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("stare-drag-payload-round-trip"))
         pasteboard.releaseGlobally()
         pasteboard.clearContents()
-        XCTAssertTrue(pasteboard.writeObjects([item]), "the item writes onto a pasteboard")
+        XCTAssertTrue(pasteboard.writeObjects([payload]), "the item writes onto a pasteboard")
 
         let urls = try XCTUnwrap(pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])
         XCTAssertEqual(urls.first, url, "a receiver reading file URLs gets the dragged file")
