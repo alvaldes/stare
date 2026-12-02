@@ -41,7 +41,7 @@ S6. Nada más cambia: todo lo de `odd/tasks/editor-redesign.md`, el aspecto visu
 | T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | hecho | `9f136e1` |
 | T3 | Reduce Motion en zoom, pan y paneles | S3, S6 | inline | hecho | `060820e`, `08ac686` |
 | T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | hecho | `e45b3fe` |
-| T5 | Popover anclado al botón y tamaño mínimo de ventana | S5, S6 | inline | pendiente | — |
+| T5 | Popover anclado al botón y tamaño mínimo de ventana | S5, S6 | inline | hecho | `df5d762` |
 
 Ruta: inline en todas. T2 es la más grande (árbol de accesibilidad propio en el NSView del canvas): su propio commit.
 Riesgo: T4 cambia cómo se compone la imagen que se guarda y copia (ítem 6: una regresión de calidad en el archivo guardado no la ve nadie si el test no compara píxeles) → test de píxeles a resolución completa y verificación independiente al cerrar T4. T1 toca `ToolbarView`, compartido con el overlay (ítem 3) → test de que el overlay mantiene su comportamiento. El resto, `Risk: none` salvo lo que encuentre el implementador.
@@ -138,3 +138,21 @@ Lo que el verificador independiente (obligatorio acá por el ítem 6: una regres
 Límites honestos: la escala de la preview necesita la ventana viva (sin backing scale contesta nil y compone a resolución completa — es comportamiento de ventana, y los tests la manejan por el seam inyectado); el `onEditingChanged` de la propia gesta de SwiftUI no es observable sin jerarquía viva, así que se fija por la bandera y el canvas, no con un test vacío; y el guard del helper lee sólo `a`/`d`, invariante que hoy sostiene el hecho de que la única transformación no identidad que ese contexto puede ver es la del propio `composed` — queda anotado como deuda, junto con la rama "over background", que reimplementa la misma regla inline en vez de llamar al helper y por eso puede desincronizarse.
 
 Suite completa **1982 tests, 0 fallos** (StareTests 927 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`; `swift build -c release` compila (32,5 s).
+
+L11. **T5 cerrado en `df5d762`. La feature E9–E11 queda con sus cinco tareas cerradas.** RED observado: la construcción del piso falló compilando (`value of type 'CaptureEditorContent' has no member 'minimumContentSize'`) y el anclaje falló midiendo — `XCTAssertNotEqual failed: ("(0.0, 0.0, 958.0, 54.0)") is equal to ("(0.0, 0.0, 958.0, 54.0)") — the pop anchors to the Background button's own cell — never the whole bar again`.
+
+Lo que se entregó, y cómo se sabe que está bien:
+- **El anclaje.** El popover apunta a la celda de 26×26 de la acción Background, no a la barra entera. El rect sale del layout de la propia barra (un `GeometryReader` en esa única celda reporta al chrome, que lo pasa del espacio `.global` de SwiftUI al del chrome), y la conversión tiene un detalle que costó medir: en este SDK `.global` mide desde el FRAME de la ventana, barra de título incluida (46 = 32 de barra + 14 de la celda), así que el volteo va contra `window.frame.height` y no contra el rect del contenido. El verificador lo comprobó con una proyección propia e independiente: **delta 0**. Y con dos mutaciones que lo ponen en rojo si alguien se equivoca: volver al anclaje de la barra entera (958 contra 26) y voltear contra `contentLayoutRect` (midY 59 contra 27, exactamente los 32 pt de la barra de título). Sin barra de título (ventana borderless) el mismo anclaje cae en el mismo lugar, y ahora hay test — es el caso del que cuelga toda la observación del SDK.
+- **El redimensionado.** Angostar la ventana re-reporta la celda (la barra se aprieta y la celda se corre), y el anclaje la sigue en vez de quedarse en el origen viejo: medido y con test.
+- **El piso.** `contentMinSize` = ancho de la barra por (alto de la barra + 200 pt de canvas): en la ventana real da (958, 254), AppKit deriva `minSize` (958, 286) con la barra de título, y en el piso el canvas tiene exactamente 200 pt.
+- **S6.** `ToolbarAction.anchorsPop` es neutral respecto de la superficie (el struct compartido no aprende sobre el panel de una sola), y el verificador midió que la barra del overlay renderiza **byte por byte idéntica** con y sin el modificador, en procesos separados.
+
+Deudas que quedan anotadas y NO codeadas, porque hoy son inalcanzables y no quiero código especulativo en un cierre:
+- El piso se asigna una vez, en el init, y no se relee: si algún día la barra del editor cambia de alto o de ancho, el piso queda viejo. Hoy la paleta es fija y el alto de la barra es la constante 54.
+- `backgroundAnchorRect` se guarda en coordenadas del chrome pero se convierte con el `window.frame.height` del momento del reporte: si el ALTO del chrome cambiara sin que la celda se mueva, el rect quedaría viejo (no hay `onChange` para eso). Misma familia que lo anterior.
+- Un tercer caso de la misma familia, que el verificador tampoco cubrió: la celda reporta cuando SwiftUI vuelve a evaluar la vista, así que un re-layout del chrome que no re-renderice SwiftUI dejaría el rect guardado viejo. Alcanzable sólo por cirugía manual de frames, que nadie hace hoy.
+- De T4, dos deudas ya escritas en L10: el guard del halo lee sólo `a`/`d` del CTM (invariante que hoy sostiene que la única transformación no identidad es la del propio `composed`), y la rama "over background" reimplementa la regla de la razón inline en vez de llamar al helper, así que las dos copias pueden desincronizarse.
+
+Y las dos tensiones de spec que siguen esperando decisión del dueño, ya anotadas: la palabra "fundido" de S3 (lo que hay es "aparece en el lugar, sin movimiento") y el "un paso de undo" de S2 para borrar una marca (hoy el borrado a mano no asienta paso, así que la acción de VoiceOver es idéntica a la mano y tampoco es deshacible).
+
+Suite completa **1985 tests, 0 fallos** (StareTests 930 + StareCoreTests 1055), exit 0 bajo `Scripts/tests/serial-test.sh`; `swift build -c release` compila (33,35 s).
