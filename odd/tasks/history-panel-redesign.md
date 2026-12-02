@@ -39,11 +39,11 @@ S9. Nada más cambia: el sheet con solo las esquinas de arriba redondeadas, el l
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Hover de la celda, × con armado, celda armada en rojo sin cápsula | S2, S4, S9 | inline | pendiente | — |
-| T2 | Clear en dos pasos y Esc que desarma | S5, S7, S9 | inline | pendiente | — |
-| T3 | Pie con hints de click/teclas (variante board) y "Pin to screen" en el menú | S1, S6, S7, S9 | inline | pendiente | — |
-| T4 | Dos estilos de metadata, tamaño solo en hover/selección, preferencia `dateStyle` con switch en el panel y fila en Settings sincronizados | S3, S10, S9 | inline | pendiente | — |
-| T5 | Thumbnails reducidos y cacheados, invalidados por revisión | S8, S9 | inline | pendiente | — |
+| T1 | Hover de la celda, × con armado, celda armada en rojo sin cápsula | S2, S4, S9 | inline | hecho | 3f473e8 |
+| T2 | Clear en dos pasos y Esc que desarma | S5, S7, S9 | inline | hecho | 3f473e8 |
+| T3 | Pie con hints de click/teclas (variante board) y "Pin to screen" en el menú | S1, S6, S7, S9 | inline | hecho | 3f473e8 |
+| T4 | Dos estilos de metadata, tamaño solo en hover/selección, preferencia `dateStyle` con switch en el panel y fila en Settings sincronizados | S3, S10, S9 | inline | hecho | 94149c0 |
+| T5 | Thumbnails reducidos y cacheados, invalidados por revisión | S8, S9 | inline + worker acotado | hecho | 6a8c6a6 |
 
 Ruta: inline en todas; T1–T4 tocan `CaptureHistoryPanel.swift`, así que no hay superficies disjuntas para escritores en paralelo. T5 puede tocar `CaptureHistoryStore` (StareCore) además del panel.
 Riesgo: T2 toca un borrado irreversible (ítem 1 de alto riesgo: borra capturas guardadas) → verificación independiente al cerrar T2. El resto, `Risk: none` salvo lo que encuentre el implementador.
@@ -57,3 +57,16 @@ L2. "crea otro canva como el hicimos con la card para dejar todo documentado y q
 L3. D1 cerrada (2026-12-01): "me gustan las 2 opciones asi que por defecto el de agrupar por dia pero con la opcion de pasar a hora relativa. Y en settings decidir cual es el default o cual es el actual para que persista y se sincronice con el del historial en amgbos sentidos" → S3 reescrito, S10 agregado, T4 desbloqueado. El mockup v2 muestra el switch en el header y la fila de Settings sincronizados.
 
 L4. "esta aprobado registra el en el backlog esto y donde esta cada info para cuando se resuelva el agente sepa donde esta la informacion" (2026-12-01). Diseño aprobado; entrada agregada arriba de `odd/backlog.md` con los punteros al doc, al mockup v2, al mirror de Engram y al código. Siguiente paso del implementador: crear la rama/worktree y arrancar por T1.
+
+L5. "tu vas a implementar el history pane mientras el otro agente hace lo que le pediste" (2026-12-01). El panel lo implementa el padre, en paralelo con el worker del editor. Rama `design/history-panel`, worktree `../stare-worktrees/history-panel`, desde `main` en `25d501c`. T1–T3 en un commit, T4 en el siguiente, T5 delegado a un worker acotado sobre el mismo worktree.
+
+Decisiones e interpretaciones registradas al implementar (todas dentro de S1–S10, ninguna agrega comportamiento pedido):
+
+- El × de la celda (S2) **no** cierra el sheet, a diferencia de la acción armada del menú (round four S1): el × es el control de la grilla, y cerrar el panel encima de un borrado que el usuario puede querer repetir le esconde el resultado. Comparte el mismo `armedForDelete`, así que el armado de las dos puertas es uno solo.
+- El × vive en la capa de arrastre (AppKit), no en SwiftUI: esa capa es la que recibe el press — un control de SwiftUI debajo nunca vería el click. Es el mismo recurso que ya usa la capture card para sus controles de esquina.
+- La fecha corta de S3 ("Sat 28 Nov" en el mockup) se formatea en el orden del locale del usuario, no con un orden fijo día-mes: el ejemplo del canvas es cómo se ve en un locale, no un formato que la app deba imponer a todos.
+- El estilo relativo dice "Just now" por debajo del minuto (S3 no nombra ese caso y "0 min ago" se lee como un defecto). Singular: "1 day ago".
+- El Clear armado dice "Clear 1 capture" en singular (S5 nombra el plural; el plural de uno no es un plural).
+- La celda armada muestra la confirmación en lugar de la fecha **y** del tamaño (S4 dice que reemplaza la línea de metadata).
+- `isDateInYesterday` no se usa para nada derivado de un `now` inyectado: lee el "hoy" real. `CaptureHistoryDateLabels.isYesterday` lo calcula desde la referencia, que es lo que hace deterministas los tests de los tres encabezados.
+- El pie (S1/S7) pregunta la ruta al overlay en vez de adivinarla: `OverlayController.historyPickTarget` corre la misma decisión `HistoryPickDestination` que la entrega, así que el texto no puede describir un comportamiento que el pick no tiene.
