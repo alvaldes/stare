@@ -86,6 +86,53 @@ enum EditorAccessibility {
     /// "Zoom, 250%" — never a bare percentage next to two unnamed glyphs.
     static func zoomReadoutLabel(for readout: String) -> String { "Zoom, \(readout)" }
 
+    // MARK: - The canvas's content (T2/S2)
+
+    /// S2: the two actions every mark and pasted layer answers with — Select
+    /// (the cursor pick's effect) and Delete (the ⌴⌥ route). The names ride
+    /// here so the canvas's custom actions and this pin cannot drift apart.
+    static let selectActionName = "Select"
+    static let deleteActionName = "Delete"
+
+    /// S2: the empty canvas announces the capture itself — "Capture, 512×384",
+    /// the capture's own pixel size.
+    static func captureLabel(width: Int, height: Int) -> String {
+        "Capture, \(width)×\(height)"
+    }
+
+    /// S2: "<type>, <colour>[, filled], N of M" — e.g. "Rectangle, red, filled,
+    /// 2 of 3" or "Numbered step 1, blue, 3 of 3". One place for the shape, so
+    /// the canvas's elements and this pinned wording cannot drift apart.
+    static func markLabel(
+        _ tool: Tool,
+        ink: Ink,
+        filled: Bool,
+        stepNumber: Int?,
+        index: Int,
+        total: Int
+    ) -> String {
+        var parts: [String] = []
+        if let stepNumber {
+            parts.append("\(tool.displayName) \(stepNumber)")
+        } else {
+            parts.append(tool.displayName)
+        }
+        parts.append(ink.displayName.lowercased())
+        if filled {
+            parts.append("filled")
+        }
+        parts.append("\(index + 1) of \(total)")
+        return parts.joined(separator: ", ")
+    }
+
+    /// S2: a pasted image layer speaks "Pasted image, 1 of 1", its place of its
+    /// own total, and carries the same two actions a mark carries.
+    static func pastedImageLabel(index: Int, total: Int) -> String {
+        "\(pastedImageSingular), \(index + 1) of \(total)"
+    }
+
+    static let pastedImageSingular = "Pasted image"
+
     // MARK: - The background panel
 
     /// S1: "Gradient 3 of 12" — the kind's singular, then its place of the

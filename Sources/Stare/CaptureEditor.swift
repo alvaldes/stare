@@ -2590,9 +2590,37 @@ final class CaptureEditorCanvas: NSView {
     /// the canvas's own zoom functions (the ⌘+/⌘−/⌘0 route), never a second
     /// state.
     override func accessibilityChildren() -> [Any]? {
+        var elements: [CanvasAccessibilityButton] = []
+
+        // S2: the marks and pasted layers come first — the order they were
+        // made — each with its on-screen frame and its Select/Delete actions.
+        // They are published whenever the canvas draws them, crop armed
+        // included: only the zoom control is what the crop puts away.
+        for item in contentAccessibilityItems {
+            let element = CanvasAccessibilityButton()
+            element.setAccessibilityElement(true)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityParent(self)
+            element.setAccessibilityLabel(item.label)
+            element.setAccessibilityFrame(screenRect(for: item.frame))
+            element.setAccessibilityCustomActions([
+                NSAccessibilityCustomAction(
+                    name: EditorAccessibility.selectActionName
+                ) { [weak self] in
+                    item.select()
+                },
+                NSAccessibilityCustomAction(
+                    name: EditorAccessibility.deleteActionName
+                ) { [weak self] in
+                    item.delete()
+                },
+            ])
+            elements.append(element)
+        }
+
         // The crop puts the control away with its drawing, so with the crop
         // armed there is nothing to answer for — the same gate the press has.
-        guard !isCropping else { return [] }
+        guard !isCropping else { return elements }
         let rects = zoomControlRects
         let regions: [(label: String, hint: String, rect: CGRect, press: () -> Void)] = [
             (EditorAccessibility.zoomOutLabel, EditorAccessibility.zoomOutHint, rects.minus, zoomOut),
@@ -2604,7 +2632,7 @@ final class CaptureEditorCanvas: NSView {
             ),
             (EditorAccessibility.zoomInLabel, EditorAccessibility.zoomInHint, rects.plus, zoomIn),
         ]
-        return regions.map { region in
+        elements += regions.map { region in
             let element = CanvasAccessibilityButton()
             element.setAccessibilityElement(true)
             element.setAccessibilityRole(.button)
@@ -2615,6 +2643,128 @@ final class CaptureEditorCanvas: NSView {
             element.onPress = region.press
             return element
         }
+        return elements
+    }
+
+    // MARK: - The content's accessibility (T2/S2)
+
+    /// One published entry of the canvas's content: what it reads, where it
+    /// sits, and the Select/Delete routes of the thing it stands for — a
+    /// mark's and a layer's own routes, never one shared translation.
+    private struct ContentAccessibilityItem {
+        let label: String
+        let frame: CGRect
+        let select: () -> Bool
+        let delete: () -> Bool
+    }
+
+    /// S2: every mark and pasted layer the canvas shows, published as content
+    /// elements — marks in draw order (the order the session committed them),
+    /// then the pasted layers in z-order, the order they arrived. The list is
+    /// computed from live state on every traversal, so drawn, deleted, undone
+    /// and redone marks are answers to the next question, never a cached one.
+    private var contentAccessibilityItems: [ContentAccessibilityItem] {
+        let space = displaySpace(armed: isCropping)
+        var items: [ContentAccessibilityItem] = []
+        let marks = session.visibleStrokes
+        for (index, stroke) in marks.enumerated() {
+            items.append(
+                ContentAccessibilityItem(
+                    label: EditorAccessibility.markLabel(
+                        stroke.tool,
+                        ink: stroke.ink,
+                        filled: stroke.isFilled,
+                        stepNumber: stroke.stepNumber,
+                        index: index,
+                        total: marks.count),
+                    frame: markViewRect(stroke, in: space),
+                    select: { [weak self] in self?.selectAccessibilityMark(stroke.id) ?? false },
+                    delete: { [weak self] in self?.deleteAccessibilityMark(stroke.id) ?? false }))
+        }
+        let layers = composition.layers
+        for (index, layer) in layers.enumerated() {
+            items.append(
+                ContentAccessibilityItem(
+                    label: EditorAccessibility.pastedImageLabel(index: index, total: layers.count),
+                    frame: space.viewRect(fromPixel: layer.placement),
+                    select: { [weak self] in self?.selectAccessibilityLayer(layer.id) ?? false },
+                    delete: { [weak self] in self?.deleteAccessibilityLayer(layer.id) ?? false }))
+        }
+        return items
+    }
+
+    /// S2: the frames the content elements publish, in the canvas's own view
+    /// coordinates, in exactly the order `accessibilityChildren()` publishes
+    /// the elements — the ONE geometry the elements are built from, mapped
+    /// through the same `displaySpace` the draw pass reads (zoom and pan ride
+    /// inside it). Internal: the read seam the tests judge, the zoom control's
+    /// `zoomControlRects` precedent.
+    var contentAccessibilityFrames: [(label: String, rect: CGRect)] {
+        contentAccessibilityItems.map { ($0.label, $0.frame) }
+    }
+
+    /// The frame a mark's element carries: the mark's rotated bounds as its own
+    /// recorded space maps them, re-mapped through the space the canvas draws
+    /// with now. The same conversion every draw pass performs — the element can
+    /// never point where its mark does not render.
+    private func markViewRect(_ stroke: Stroke, in current: EditorCropSpace) -> CGRect {
+        let markSpace = spaces[stroke.id] ?? current
+        return current.viewRect(
+            fromPixel: markSpace.pixelRect(fromView: stroke.displayBounds))
+    }
+
+    /// S2: Select on a mark — the cursor pick's effect without the gesture: the
+    /// mark takes the ONE selection (its chrome draws), no move drag is minted,
+    /// and a previous selection is given up first the same way hands give it up.
+    @discardableResult
+    func selectAccessibilityMark(_ id: UUID) -> Bool {
+        guard session.strokes.contains(where: { $0.id == id }) else { return false }
+        clearMarkSelection()
+        selectedMarkID = id
+        needsDisplay = true
+        Diag.log("editor mark selected by accessibility \(id)")
+        return true
+    }
+
+    /// S2: Delete on a mark — deleting it by hand: the mark becomes the
+    /// selection first (that is how hands delete), then the ⌴ route
+    /// (`deleteSelectedMark`) owns the removal. No second removal path.
+    @discardableResult
+    func deleteAccessibilityMark(_ id: UUID) -> Bool {
+        guard selectAccessibilityMark(id) else { return false }
+        return deleteSelectedMark()
+    }
+
+    /// S2: Select on a pasted layer — the ⌥-click's claim without the pointer:
+    /// the layer takes the selection so the keys can act on it.
+    @discardableResult
+    func selectAccessibilityLayer(_ id: UUID) -> Bool {
+        guard let layer = composition.layer(withID: id) else { return false }
+        selectedLayerID = id
+        needsDisplay = true
+        Diag.log("editor canvas layer selected by accessibility; layer is \(layer.image.width)×\(layer.image.height)")
+        return true
+    }
+
+    /// S2: Delete on a pasted layer — deleting it by hand: the layer becomes
+    /// the selection first, then the ⌫ route (`removeSelectedCanvasLayer`)
+    /// owns the removal — one step of the ONE journal.
+    @discardableResult
+    func deleteAccessibilityLayer(_ id: UUID) -> Bool {
+        guard selectAccessibilityLayer(id) else { return false }
+        return removeSelectedCanvasLayer()
+    }
+
+    /// S2: the EMPTY canvas announces itself — the capture's own size,
+    /// "Capture, 100×100". With content the marks are the list and the canvas
+    /// steps down to a container, so VoiceOver never double-speaks.
+    override func isAccessibilityElement() -> Bool {
+        contentAccessibilityItems.isEmpty
+    }
+
+    override func accessibilityLabel() -> String? {
+        guard contentAccessibilityItems.isEmpty else { return nil }
+        return EditorAccessibility.captureLabel(width: image.width, height: image.height)
     }
 
     /// The element's frame speaks screen coordinates, as VoiceOver expects. A
