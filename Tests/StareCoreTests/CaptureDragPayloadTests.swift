@@ -273,19 +273,26 @@ final class CaptureDragPayloadTests: XCTestCase {
         XCTAssertFalse(manager.fileExists(atPath: ten.path))
     }
 
-    /// The launch sweep applies the same hour-long rule, so a file a quit kept
-    /// does not outlive the next launch.
-    func testTheLaunchSweepRemovesOnlyOldDragFiles() throws {
+    /// The launch sweep applies the hour-long rule, not the quit's short grace:
+    /// what a quit kept minutes ago is still inside the hour and stays.
+    func testTheLaunchSweepUsesTheHourNotTheQuitGrace() throws {
         let manager = FileManager.default
         let old = folder.appendingPathComponent("Stare-probe-launch-old.png")
+        let graceKept = folder.appendingPathComponent("Stare-probe-launch-ten.png")
         let recent = folder.appendingPathComponent("Stare-probe-launch-recent.png")
         try Data([1]).write(to: old)
-        try Data([2]).write(to: recent)
+        try Data([2]).write(to: graceKept)
+        try Data([3]).write(to: recent)
         try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: old.path)
+        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: graceKept.path)
 
         CaptureFileDragSource.pruneDragFiles(folder: folder)
 
-        XCTAssertFalse(manager.fileExists(atPath: old.path))
+        XCTAssertFalse(manager.fileExists(atPath: old.path), "two hours is past the hour")
+        XCTAssertTrue(
+            manager.fileExists(atPath: graceKept.path),
+            "ten minutes is inside the hour, so the launch sweep keeps what a quit kept"
+        )
         XCTAssertTrue(manager.fileExists(atPath: recent.path))
     }
 

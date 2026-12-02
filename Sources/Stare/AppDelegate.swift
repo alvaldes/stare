@@ -166,11 +166,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // A quit keeps a drop made moments before it; this is where the rest of
-        // that folder goes, on the same rule the drag path applies.
-        CaptureFileDragSource.pruneDragFiles(log: { Diag.log($0) })
         Diag.reset()
         Diag.log("launched path=\(Bundle.main.bundlePath)")
+        // A quit keeps a drop made moments before it; this is where the rest of
+        // that folder goes, on the same rule the drag path applies. After
+        // `Diag.reset` on purpose: a reset truncates the log, and the sweep's
+        // own diagnostics would go with it.
+        CaptureFileDragSource.pruneDragFiles(log: { Diag.log($0) })
 
         statusBar = StatusBarController(
             onDraw: { [weak self] in self?.overlay.toggle() },
