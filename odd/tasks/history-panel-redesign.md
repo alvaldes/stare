@@ -70,3 +70,10 @@ Decisiones e interpretaciones registradas al implementar (todas dentro de S1–S
 - La celda armada muestra la confirmación en lugar de la fecha **y** del tamaño (S4 dice que reemplaza la línea de metadata).
 - `isDateInYesterday` no se usa para nada derivado de un `now` inyectado: lee el "hoy" real. `CaptureHistoryDateLabels.isYesterday` lo calcula desde la referencia, que es lo que hace deterministas los tests de los tres encabezados.
 - El pie (S1/S7) pregunta la ruta al overlay en vez de adivinarla: `OverlayController.historyPickTarget` corre la misma decisión `HistoryPickDestination` que la entrega, así que el texto no puede describir un comportamiento que el pick no tiene.
+
+L6. Verificación independiente de T2 (ítem de alto riesgo 1: el Clear borra archivos). Veredicto: ningún click único alcanza `CaptureHistoryStore.clear()`; las cláusulas de S5 y S7 cubiertas, con dos hallazgos que se corrigieron en `547e409`:
+
+- El primer click del Delete del menú dejaba armado el Clear del header: dos confirmaciones destructivas esperando a la vez. S5 dice que un click en una celda desarma Clear, y ahora las dos puertas a la celda pasan por el mismo lugar.
+- El label armado contaba la lista del modelo, que no ve una captura tomada con el sheet abierto (un atajo global no espera al panel): decía "Clear 2 captures" y borraba tres. Ahora lee el store, que es exactamente lo que vacía el click confirmador, y armar reconcilia la lista con el store.
+
+Queda registrado como riesgo residual, **fuera** de T2 y preexistente en `25d501c`: el botón Clear del panel de Settings (`SettingsHistoryPane.swift:137 → 166`) vacía todo el historial con un click, sin confirmación ni undo. Es el mismo peligro del ítem 1 en otra superficie, y no lo cambié porque S9 cierra el alcance en el sheet.
