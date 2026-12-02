@@ -61,7 +61,7 @@ S9. Nada más cambia: un solo bar arriba, el set de herramientas (sin Text ni La
 | T3 | Seguimiento de cambios, punto y "— Edited", hoja Save/Don't Save/Cancel en Esc/⌘W/rojo | S1, S9 | inline | hecho | d6710f6 |
 | T4 | Feedback de Copy y Save As (éxito y error), ⌘C | S4, S9 | inline | hecho | 87f3b80 |
 | T5 | Menús de estilo en Rectangle/Ellipse/Arrow, teclas 9/0, íconos según estilo | S6, S9 | inline | hecho | 2f468e9 |
-| T6 | Mapa de atajos del usuario en el editor y en sus tooltips | S5, S9 | inline | pendiente | — |
+| T6 | Mapa de atajos del usuario en el editor y en sus tooltips | S5, S9 | inline | hecho | 6346e43 |
 | T7 | Control de zoom | S7, S9 | inline | pendiente | — |
 | T8 | Nombres de menú, Pin to screen, tooltip de Save | S8, S9 | inline | pendiente | — |
 
