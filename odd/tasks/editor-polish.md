@@ -1,0 +1,57 @@
+# Stare — pulido del editor de capturas (E9–E11): accesibilidad, costo del fondo y layout de la ventana
+
+Objetivo: implementar el diseño del mockup https://claude.ai/artifact/H34NpBj6MBuCSi1odgwSXQ (v3). **Estado: diseño aprobado (2026-12-01), listo para implementar. Registrado en `odd/backlog.md`.** Va **después** de `odd/tasks/editor-redesign.md` (E1–E8): S1 etiqueta controles que ese doc agrega (chevrons de estilo E6, control de zoom E7, Pin to screen E8).
+Rama sugerida: `design/editor-polish` en un worktree `../stare-worktrees/editor-polish` desde `main` con E1–E8 ya integrado. Estrategia de entrega: `ask-on-risk`. Runner: `swift build` + `swift test` en el worktree; `swift build -c release` al cerrar.
+
+## Specs
+
+Superficie principal: `Sources/Stare/ToolbarView.swift` (botones de herramienta ~L874, colores ~L952, undo/redo/clear ~L966–985), `Sources/Stare/EditorBackgroundPanel.swift` ("Show less ^" L224, `.help("\(kind.rawValue) \(index + 1)")` L290, sliders), `Sources/Stare/CaptureEditor.swift` (`.popover` sobre `chromeToolbar` L668–674, `preferredSize` L286–300, `composedGround` y `groundCache` L1284–1308, `draw` ~L1555–1578, carga de wallpaper en copy/save ~L3100). Tests existentes: `Tests/StareTests/CaptureEditor*Tests.swift` (`CaptureEditorBackdropTests.swift` para el fondo).
+
+S1 (E9, etiquetas). Todo control del editor tiene etiqueta de accesibilidad legible; la tecla va en el hint, no en la etiqueta.
+- Herramientas: "Arrow", "Rectangle"… con estado seleccionado; hint "Key A." (la tecla del usuario, editor-redesign S5) y, si tiene menú de estilo, "Has a style menu: Open head."
+- Colores: "Red colour", hint "Key 1.". Acciones: "Background" (hint "Key G. Opens the background panel."), "Copy" (hint "Command C. Copies the edited image."), "Pin to screen", "Save", "Undo Arrow"/"Redo …" (con el nombre del paso de editor-redesign S3), "Clear all marks".
+- Los controles nuevos de E1–E8 también: el chevron de estilo ("Rectangle style"), el control de zoom ("Zoom out", "Zoom in", y la lectura "Zoom, Fit" / "Zoom, 250%" con la acción de volver a fit).
+- Panel de fondo: swatches "Gradient 3 of 12" (singular del tipo + posición de total, en vez de "Gradients 3"); "Show less ^" pasa a "Show less" con un chevron como imagen.
+- Hoy VoiceOver lee nombres de SF Symbols ("arrow.up.right, button") o solo "button".
+
+S2 (E9, marcas). D3 cerrada: "2" → **las marcas también**.
+- El canvas expone cada marca como elemento de accesibilidad con etiqueta "<tipo>, <color>[, filled], N of M" (p. ej. "Rectangle, red, filled, 2 of 3"; "Numbered step 1, blue, 3 of 3"), en el orden en que se dibujaron, con su frame en pantalla (respetando zoom y pan).
+- Acciones: Select (equivale a seleccionarla con el Cursor) y Delete (un paso de undo, como borrarla a mano). Las capas de imagen pegadas también aparecen ("Pasted image, 1 of 1"), con las mismas acciones.
+- El canvas sin marcas se anuncia como "Capture, <ancho>×<alto>". La lista se actualiza al dibujar, borrar, deshacer y rehacer.
+
+S3 (E9, Reduce Motion). Con Reduce Motion activo, zoom y pan saltan al estado final sin animar, y los paneles y menús del editor aparecen con fundido en vez de deslizarse. Hoy nada en el editor lo consulta.
+
+S4 (E10, costo del fondo). D4 cerrada: "1." → **preview a tamaño de pantalla mientras se arrastra**.
+- Primero medir: un signpost (`os_signpost`) alrededor de la composición del fondo y una medición del tiempo por paso de slider con una captura 5K (5120×2880), registrada en el Log de este doc. El hallazgo es inferido del código (la caché se invalida con cada paso porque se indexa por el estilo exacto, y la composición es a resolución completa dentro de `draw`, en el main thread).
+- Si un paso supera 16 ms: mientras un slider se arrastra, la composición corre al tamaño en píxeles del canvas; al soltar se compone una vez a resolución completa. Copy, Save y Save As usan **siempre** la composición a resolución completa (test que lo pruebe con píxeles).
+- Siempre (aunque la medición dé bien): el wallpaper se carga una vez por ruta y se reutiliza en `draw`, Copy y Save (hoy Copy y Save lo vuelven a leer de disco, ~L3100).
+- Si la medición da por debajo de 16 ms, no se agrega la preview y el Log dice el número.
+
+S5 (E11, layout).
+- El popover de Background se ancla al botón Background, no a todo el bar (hoy `.popover` cuelga de `chromeToolbar`, L672), así que la flecha apunta a ese botón. `G` sigue abriéndolo y cerrándolo.
+- Tamaño mínimo de la ventana: `contentMinSize` = ancho del bar (`chrome.fittingSize.width`) × (alto del bar + 200 pt de canvas). La ventana nunca queda más angosta que su bar ni con un canvas de menos de 200 pt.
+
+S6. Nada más cambia: todo lo de `odd/tasks/editor-redesign.md`, el aspecto visual de los controles, el resultado de Copy/Save, y la barra flotante del overlay (que comparte `ToolbarView`: las etiquetas nuevas también la benefician, pero su comportamiento no cambia). Suite verde y `swift build -c release` compila.
+
+## Tasks
+
+| ID | Tarea | Specs | Ruta | Estado | Commit |
+| --- | --- | --- | --- | --- | --- |
+| T1 | Etiquetas y hints en bar, panel de fondo y controles nuevos; "Show less"; swatches | S1, S6 | inline | pendiente | — |
+| T2 | Marcas y capas como elementos de accesibilidad con Select/Delete | S2, S6 | inline | pendiente | — |
+| T3 | Reduce Motion en zoom, pan y paneles | S3, S6 | inline | pendiente | — |
+| T4 | Medir; preview a tamaño de pantalla si hace falta; caché del wallpaper por ruta | S4, S6 | inline | pendiente | — |
+| T5 | Popover anclado al botón y tamaño mínimo de ventana | S5, S6 | inline | pendiente | — |
+
+Ruta: inline en todas. T2 es la más grande (árbol de accesibilidad propio en el NSView del canvas): su propio commit.
+Riesgo: T4 cambia cómo se compone la imagen que se guarda y copia (ítem 6: una regresión de calidad en el archivo guardado no la ve nadie si el test no compara píxeles) → test de píxeles a resolución completa y verificación independiente al cerrar T4. T1 toca `ToolbarView`, compartido con el overlay (ítem 3) → test de que el overlay mantiene su comportamiento. El resto, `Risk: none` salvo lo que encuentre el implementador.
+
+## Log
+
+L1. "si y anota E9-E11 para cuando terminemos este canva crear uno para estos 3" (2026-12-01). Origen: auditoría del editor (ver `odd/tasks/editor-redesign.md` L1–L2). Canvas publicado: https://claude.ai/artifact/H34NpBj6MBuCSi1odgwSXQ.
+
+L2. D3 cerrada (2026-12-01): "2" → las marcas también son accesibles, no solo los controles. S2 escrito.
+
+L3. D4 cerrada (2026-12-01): "1." → preview a tamaño de pantalla mientras se arrastra, condicionada a medir primero. S4 escrito.
+
+L4. "aprobado el canvas sigue" (2026-12-01). Diseño aprobado; entrada en `odd/backlog.md`. Siguiente paso del implementador: terminar `editor-redesign.md`, después crear la rama/worktree y arrancar por T1.

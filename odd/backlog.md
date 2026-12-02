@@ -6,6 +6,67 @@ sees, why it happens, and where it lives. Add at the top; newest first.
 Everything from the owner's 2026-11-25 list is shipped except the one item nobody
 could specify, plus the follow-ups that need something only he can hand over.
 
+## Capture editor polish (E9–E11) — approved, implement after E1–E8
+
+- **What the user sees**: VoiceOver reads the editor's buttons as SF Symbol names
+  ("arrow.up.right") or just "button", and it can't reach the marks on the picture.
+  Nothing honours Reduce Motion. Dragging a background slider probably lags on large
+  captures, since every step recomposes at full resolution on the main thread
+  (inferred, not measured). The Background popover points at the middle of the bar,
+  and the window can be dragged narrower than its bar.
+- **What was decided**: the owner approved the design on 2026-12-01. D3: the marks
+  become accessible too (Select and Delete actions), not just the controls. D4: if a
+  slider step measures over 16 ms on a 5K capture, the background is composed at
+  screen size while dragging and at full resolution on release. Copy and Save always
+  use full resolution.
+- **Where each piece of information lives**:
+  - The spec: `odd/tasks/editor-polish.md`. Specs S1–S6 and tasks T1–T5, with the
+    route, the risk and the code anchors.
+  - The approved visual design: https://claude.ai/artifact/H34NpBj6MBuCSi1odgwSXQ
+    (v3), with the VoiceOver, slider and window demos.
+  - The recovery copy: Engram, project `stare`, topic `odd/editor-polish/tasks`.
+- **How to start**: after `odd/tasks/editor-redesign.md` is merged, because S1 labels
+  the controls that doc adds. Create branch `design/editor-polish` in the worktree
+  `../stare-worktrees/editor-polish` from `main`, then begin with T1. T4 changes how
+  the saved image is composed, so it gets a pixel test and an independent verifier.
+- **Reported**: 2026-12-01.
+
+## Capture editor redesign (E1–E8) — approved, ready to implement
+
+- **What the user sees**: in the "Edit Capture" window, Esc, ⌘W or the close button
+  throw away unsaved marks without asking. Clear all can't be undone, and its tooltip
+  names Esc, which closes the window. ⇧⌘Z undoes instead of redoing. Copy and Save As
+  say nothing, and Save As hides write errors. Keys changed in Settings don't work in
+  the editor. Filled shapes and filled arrow heads can't be drawn here. Zoom is
+  invisible. The names differ from the rest of the app ("Save Editor"), and there is
+  no Pin to screen.
+- **What was decided**: the owner approved the design on 2026-12-01. D1: closing
+  with unsaved edits shows the standard Save / Don't Save / Cancel sheet. D2: no new
+  space in the bar. Rectangle, Ellipse and Arrow each get a chevron in the corner of
+  their own button that opens a style menu. Rectangle and Ellipse share one Filled
+  setting, as they do on the overlay.
+- **Where each piece of information lives**:
+  - The spec, the single source of truth: `odd/tasks/editor-redesign.md`. Specs
+    S1–S9 quote the owner verbatim. Tasks T1–T8 give the route, the risk and the code
+    anchors. Read it up to `## Log` before writing code.
+  - The approved visual design: https://claude.ai/artifact/F1d5VyRqFeWYGmdzg2zbG4
+    (v3). It has the audit table, a working editor with every proposal, and still
+    frames of each state.
+  - The recovery copy: Engram, project `stare`, topic `odd/editor-redesign/tasks`.
+  - The code: `Sources/Stare/CaptureEditor.swift`, `EditorState.swift`,
+    `ToolbarView.swift`, `AppDelegate.swift` (the app menu), `OverlayView.swift` (the
+    `9`/`0` keys). The tests are in `Tests/StareTests/CaptureEditor*Tests.swift`.
+- **How to start**: create branch `design/editor` in the worktree
+  `../stare-worktrees/editor` from `main`, then begin with T1. T1–T3 are the items
+  that lose work today. T3 decides when edits are discarded or the original file is
+  overwritten, so it gets an independent verifier.
+- **Not included**: E9 (accessibility labels, Reduce Motion), E10 (the background
+  re-composed at full resolution on every slider step) and E11 (where the
+  Background popover is anchored, no minimum window size). They are planned in
+  `odd/tasks/editor-polish.md` (the entry above).
+- **Base**: branch from `main` at or after `64ef79e`.
+- **Reported**: 2026-12-01.
+
 ## Capture history panel redesign — approved, ready to implement
 
 - **What the user sees**: the ⌥⇧I history panel has no hover state, repeats the full
