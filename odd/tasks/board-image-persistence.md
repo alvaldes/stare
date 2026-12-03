@@ -98,3 +98,22 @@ the list only through `Scripts/tests/screen-audit.sh`.
   (`PreferenceStore.swift:143-158`), so a machine restart starts the board fresh, marks
   and images alike. That is the existing contract, not a regression this feature
   introduces; S7 keeps it that way.
+
+## Log (cont.)
+
+- **L6 (verification, 2026-12-04):** the independent verifier held every spec and
+  reproduced the archive's compat from both sides (an older build reads the new
+  archive, a legacy page round-trips value-equal, `encode(decode(encode))` is
+  byte-identical), plus the gap case, the junk-token case and the store's reach.
+  Two defects fixed in `fc1984d`: a malformed image record used to throw and take
+  the whole archive with it (marks and pages of every display read as fresh), and
+  the identity tests clobbered the owner's clipboard through
+  `NSPasteboard.general`.
+- **L7 (product consequence, for the owner):** the persisted history keeps the
+  newest 50 entries, so a layer stops surviving after **50 further captures** —
+  at the next board open S4 skips it and the re-save drops its record. Measured,
+  not estimated. Pinning the entries a board names (or raising the cap for them)
+  is a separate decision, not taken here.
+- **L8 (not verified):** a live UI round trip (paste → quit → reopen) and a real
+  Finder drag onto a live board were not executed; the model seam is pinned by
+  tests and the drag path by its payload tests.
