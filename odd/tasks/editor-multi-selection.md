@@ -81,3 +81,25 @@ sites keep working.
 - **L3 (evidence, 2026-12-04):** selection today — `selectedMarkID` `CaptureEditor.swift:2375`, `selectedLayerID` `:4014`; press handling `beginMarkSelection` `:3477-3529` (handle first, then topmost hit which arms an immediate move, then give up); drag state `:3425-3441`; commit `commitSelectionDrag` `:3578-3594` via `session.replace`; chrome `:3128-3172`; ⌫ `:3178`, Escape `:4298`. Nothing enforces one kind at a time (the board does, `WhiteboardView.swift:834`).
 - **L4 (evidence, 2026-12-04):** the shared pieces — `MarkMultiSelection` `MarkSelection.swift:23-96`, `MarkTransform.translated` `MarkTransform.swift:16-22`, `DrawingSession.replaceBatch` `DrawingSession.swift:483-505` (one `.movedBatch` op, `:149`), the editor journal `EditorCropRecord` `CaptureEditor.swift:1735` with `noteMark` `:1820` and `undo()` routing `.marks` to `session.undo()` `:4500-4503`.
 - **L5 (decision, 2026-12-04):** marks only. Layers would make this two units and the editor has no interleaved order to sort a mixed marquee against; S7 states the limit where the code decides it instead of leaving it implicit.
+
+## Log (cont.)
+
+- **L6 (verification, 2026-12-04):** the independent verifier held S1, S2, S3, S5 and
+  S7, including the cross-space delta it was asked to doubt (its probe: a mark in the
+  fit space and one in a zoom-2 space move the same distance in pixels; the ratio
+  composes to `current.ppP/member.ppP`). It found the delete's journal fault: N
+  selected marks produced N redo entries and NO journal step, so after ⌫ the next ⌘Z
+  undid an unrelated step — with three marks, two selected, ⌫, ⌘Z left zero marks
+  standing. Pre-existing for a single mark, and worse with a set. Fixed as a
+  `removedBatch` op: one session entry, one journal step, one ⌘Z restores the whole
+  set (`8e8205d`).
+- **L7 (advisories kept as designed, 2026-12-04):** a thin sweep (120×3 px) counts as
+  a click and clears the selection; a press in a 12–16 px gap between two marks grabs
+  the nearest mark instead of starting a marquee; a press on a non-primary member's
+  corner arming a group move (no handle is drawn there); ⇧-click on empty canvas
+  clearing the set. All four are exactly what the board and the overlay already do,
+  so the editor stays one language with them; none is changed here.
+- **L8 (known gap, 2026-12-04):** the cross-space group delta and the multi-frame
+  drag are verified by the verifier's probes but not pinned in the committed suite —
+  the fixture needs two marks in different `EditorCropSpace`s, which the class does
+  not build yet.
