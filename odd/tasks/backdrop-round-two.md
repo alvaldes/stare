@@ -110,3 +110,12 @@ Lectura, para la unidad de corrección:
 - **Fuerza**: `shadowStrength` llega a 1 y el alfa de fábrica es 0,4, así que el techo real es "gris". El dueño pide más rango para poder ir más oscuro.
 - **El borde único (el grave)**: con distancia larga aparecen espacios en blanco entre la captura y la sombra. Eso es geometría: el halo tiene que ser la silueta completa desplazada, no una banda de borde. Se arregla en la composición, no con un dial.
 
+L12. El dueño probó el build 15 (B5) y reportó dos detalles, textuales:
+
+    - los elementos dentro de blurred no caben en el ancho y hay que ponerlos como el wallpaper
+    - el btn de blur background deberia funcionar no para la seccion de blurred esa ya tiene blur sino para el resto: gradiente y wallpaper y colores
+
+Lectura:
+- **El ancho**: es el mismo defecto que tuvieron las cards de wallpaper (R2/B1) — los swatches del tipo `blurredCapture` son una `Image` con `scaledToFill()` y sólo se les fija el alto, así que desbordan su celda. Se arregla con la misma métrica cuadrada (ancho y alto de la celda) que B1 aplicó a los wallpapers.
+- **El interruptor**: hoy reemplaza el fondo entero por la captura difuminada, sea cual sea la muestra elegida. El dueño quiere que **no** aplique a `Blurred` (que ya es un blur) y sí al resto — degradado, wallpaper y colores. Falta decidir si "funcionar para el resto" significa difuminar la muestra elegida (mi lectura) o sólo habilitarse cuando la muestra no es un blur. Decision registrada abajo cuando la conteste.
+
