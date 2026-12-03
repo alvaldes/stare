@@ -734,14 +734,6 @@ final class TextRecognitionFlow {
     /// already refused above) leaves the frame nil and the drag loupe-less,
     /// exactly the no-permission contract the area drag keeps.
     private func fetchSurfaceFrame(for window: TextSelectionWindow, pointerFrame: CGRect) {
-        // The loupe's seam (the verifier's finding on B6): the veil and the
-        // pill are already ordered front when a frame is asked for, and this
-        // is the ONE capture seam the OCR gesture skipped — the seed frame
-        // ran on whatever the registry last held, so the loupe magnified the
-        // gesture's own veil. Re-derive the numbers from the live window list
-        // with the same sweep the controller runs at its seams — never a
-        // second classifier.
-        syncGestureWindowRegistry()
         guard let screen = NSScreen.screens.first(where: { $0.frame == pointerFrame }),
             let displayID = TextRecognitionClient.displayID(of: screen) else { return }
         let captureService = client.captureService
@@ -775,9 +767,6 @@ final class TextRecognitionFlow {
     }
 
     private func closeSurface() {
-        // The panel this close retires, remembered before the window goes: the
-        // registry subtraction below counts on its number.
-        let outgoing = window
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
         cancelIdleDismiss()
@@ -793,35 +782,6 @@ final class TextRecognitionFlow {
             NSApp.deactivate()
         }
         didActivateForTheGesture = false
-        // The registry is process-wide: every exit from the gesture rebuilds
-        // it once the veil is gone, so its number can never punch a hole
-        // into the next capture's pixels (the OCR gesture's close is
-        // otherwise never synced — see `fetchSurfaceFrame`).
-        syncGestureWindowRegistry()
-        // The fresh sweep alone cannot say the gesture ended: AppKit keeps a
-        // panel that anything still holds in `NSApp.windows` listed even
-        // after close and orderOut (probed: it survives a runloop turn), so
-        // the sweep would re-register the veil this close just closed. The
-        // close itself is known here — retire exactly the outgoing panel's
-        // own number. A removal only: it never adds an exclusion, so a number
-        // already re-earned by a new gesture surface this same instant keeps
-        // what it earned — the sweep's next run re-derives everything.
-        if let outgoing, let number = CGWindowID(exactly: outgoing.windowNumber) {
-            ScreenContent.setGestureWindowNumbers(
-                ScreenContent.currentGestureWindowNumbers.filter { $0 != number }
-            )
-        }
-    }
-
-    /// The same registry sync the controller runs at its seams
-    /// (`OverlayController.syncGestureWindowRegistry`): one sweep over the
-    /// app's live window list, feeding `ScreenContent.setGestureWindowNumbers`
-    /// — the OCR gesture's seams re-derive instead of trusting whatever the
-    /// registry last held. Main thread: the sweep reads AppKit window facts.
-    private func syncGestureWindowRegistry() {
-        ScreenContent.setGestureWindowNumbers(
-            ScreenContent.gestureWindowNumbers(in: NSApp.windows)
-        )
     }
 
     private func recognise(_ selected: CGRect, on pointerFrame: CGRect) {
