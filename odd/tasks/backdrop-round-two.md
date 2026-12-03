@@ -97,3 +97,16 @@ L10. Dos unidades cerradas y confirmadas por el dueño probando los builds 12 y 
 - **El gesto de OCR (build 13, confirmado: "la lupa funciona y al salir esc el cursor vuelve normal").** Dos defectos distintos, y el segundo no era del registro: (a) la costura de `⌘⇧0` nunca sincronizaba el registro de superficies, así que su frame congelado se tomaba con el velo del 25 % ya en pantalla y la lupa magnificaba su propio velo; ahora sincroniza antes del frame y antes del reconocimiento, y retira su número al cerrar. (b) La restauración del cursor dependía de que AppKit entregara `resignKey` al cerrar, y en el estado que el gesto crea (Stare activo + panel nonactivating) ese aviso **nunca llega**: el cursor quedaba clavado en cruz para un usuario real. Ahora cada salida hace su propio pop, con guarda para no desbalancear la pila. El worker que lo encontró tardó tres horas y murió por timeout con el arreglo incompleto: lo que sobrevivió fue su diagnóstico, y el arreglo se hizo en una unidad corta después de cortarlo.
 - Y `⌘⇧0` cierra el historial antes de armarse (R6b/L7), que era el otro ítem del reporte del dueño sobre esa tecla.
 
+L11. El dueño probó el build 14 (B4) y reportó cuatro defectos de la misma zona, textuales:
+
+    - el unico de los sliders que tiene numero es el padding
+    - el diffusion y distance hacen cosas raras con el bg
+    - el shadow no se muestra con suficioente fuerza como se espera hay que darle mas rango para que vaya mas oscuro
+    - el shadoe solo muesrtra un vorde por lo que con una distancia larga quedan espacios en blanco (sin shadow) entre el shadow y la captura
+
+Lectura, para la unidad de corrección:
+- **Los números en los diales**: sólo `Padding` declara `showsValue: true` en `EditorBackgroundPanelSpec`; el resto (Inset, Shadow, Angle, Distance, Diffusion, Corners) no. Es una decisión de la spec, no un bug, y el dueño la quiere al revés: el valor visible en los diales que lo tienen.
+- **Distance y Diffusion "hacen cosas raras con el bg"**: hay que medirlo con el fondo compuesto (wallpaper/degradado) antes de tocarlo — probablemente el halo escalado en el contexto curvado de la preview o la reserva derivada interactúan con el relleno del fondo.
+- **Fuerza**: `shadowStrength` llega a 1 y el alfa de fábrica es 0,4, así que el techo real es "gris". El dueño pide más rango para poder ir más oscuro.
+- **El borde único (el grave)**: con distancia larga aparecen espacios en blanco entre la captura y la sombra. Eso es geometría: el halo tiene que ser la silueta completa desplazada, no una banda de borde. Se arregla en la composición, no con un dial.
+
