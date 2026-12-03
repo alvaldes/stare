@@ -62,6 +62,15 @@ S7 (cierre). `swift test` completo verde y `swift build -c release` compila.
 | T4 | Undo: cada acción un paso del stream existente | S5 | inline | hecho | mismo commit que T3 |
 | T5 | Tests: orden, estabilidad ante selección, extremos, undo, y que nada más cambió | S1–S7 | inline | en curso | 34 tests propios hasta T4 |
 
+Nota de T7 (L13): los tres los reporta el dueño sobre la app construida del worktree, así que son
+regresiones de aceptación, no del modelo. (1) seleccionar una marca y después una imagen deja las dos
+seleccionadas; (2) una marca encima de una imagen no se puede agarrar del marco para moverla o rotarla
+porque el press la resuelve la imagen; (3) con sólo imágenes y sin selección previa, el menú de contexto
+abre con los cuatro ítems deshabilitados, porque el click derecho no resuelve qué capa está debajo.
+(3) contradice S4 leído al pie de la letra —"sin selección no hacen nada"— y el dueño pide lo contrario:
+el menú actúa sobre lo que está debajo del cursor. S4 se lee entonces como "sin nada debajo del cursor
+no hacen nada", y el click derecho selecciona lo que va a mover.
+
 Riesgo: T1 cambia `BoardPage`/`DrawingSession` en StareCore, que consumen la vista, el undo,
 el archivo de arranque y los tests — ítem 3 de alto riesgo (contrato que otros consumen) →
 verificador independiente al cerrar T1. T2 puede tocar el hit-test compartido (ítem 3).
@@ -195,3 +204,35 @@ Hallazgos y qué se hizo:
 
 Los 11 probes del verificador quedaron en `BoardZOrderModelProbeTests` como cobertura.
 `swift build -c release` compila. Suite completa: ver L13.
+
+L13. Prueba del dueño sobre `build/Stare.app` del worktree (2026-12-02). Reporte, verbatim:
+
+```
+issues:
+- abri el board y me pidio este permiso:
+"“Stare” is requesting to bypass the system private window picker and directly access your screen and audio."
+si este es un permiso que se necesita entonces debe estar en permisos de settings y debe de pedirse en la guia de inicio.
+- selecciono una marca y despues hago click en una imagen y se quedan marcados los 2 o sea no se desmarca la marca
+- una marca encima de una imagen no me deja hacer click sobre el marco para modificar/rotar porque selecciona la imagen
+- la imagen debe tener el mismo marco que tiene una marca asi es homogeneo el disenno y tambien permite que se rote la imagen
+- cuando hago una captura en la pizarra esta se genera bien pero automaticamente se pega en el board y eso no deberia
+  pasar, se pega solo si el usuario asi lo quiere y lo pega manual mente.
+
+1. funcionan los comandos pero al abrir el menu no puedo hacer click sobre ningun elemento si solo hay imagenes y no he
+   hecho ninguna marca y no he usado el menu en la marca. Hasta ese momento no se activa nada el menu.
+2. funciona
+3. funciona
+4. funciona
+5. funciona
+6. funciona
+```
+
+De dónde sale cada cosa (verificado en el código, no supuesto):
+- El auto-pegado de la captura en el board es **anterior a esta rama**: `OverlayController.swift:2313`
+  («B3/T3: an open board takes the capture as insertable content»). Revertirlo es una decisión de producto
+  nueva, no un defecto de esta feature.
+- El permiso es ScreenCaptureKit pidiendo el picker privado (`ScreenRecordingPermission`), también anterior.
+- El marco/rotación homogéneo de la imagen es una funcionalidad nueva: `BoardImage` no tiene rotación.
+Los tres quedan como ítems aparte (ver `odd/backlog.md`). Los otros tres son defectos de T2/T3 y se arreglan en T7.
+
+| T7 | Defectos de la prueba del dueño: deselección entre tipos, el marco de la marca encima de una imagen, y el menú con sólo imágenes | S1, S2, S4 | inline | pendiente | — |

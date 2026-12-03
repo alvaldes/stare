@@ -269,6 +269,98 @@ final class BoardZOrderArrangeTests: XCTestCase {
         XCTAssertTrue(menu.item(at: 3)!.isEnabled)
     }
 
+    // MARK: The menu acts on what is under the cursor (S4, T7)
+
+    /// With NOTHING selected, a right click on the image selects it the way
+    /// a left press would — one kind of selection at a time — and the four
+    /// items answer from THAT selection and the order of the moment. The
+    /// right click itself never reorders: the page order leaves it exactly
+    /// as it was.
+    func testARightClickOnAnImageSelectsItAndEnablesItsMoves() throws {
+        let (view, board, window) = try makeBoardView()
+        defer { window.orderOut(nil) }
+        view.pasteImage(solid(100, 80, 1, 0, 0))
+        let bottom = board.currentPage.images[0].id
+        view.pasteImage(solid(60, 40, 0, 0, 1))
+        let top = board.currentPage.images[1].id
+        XCTAssertTrue(board.movePageImage(onLayer: 1, by: CGSize(width: 300, height: 0), clampedTo: CGRect(x: -500, y: -500, width: 2000, height: 2000)))
+        click(view, window: window, at: CGPoint(x: 700, y: 80))
+        XCTAssertFalse(view.isBoardImageSelected, "the fixture starts with nothing selected")
+        XCTAssertTrue(view.selectedMarkIDs.isEmpty)
+
+        let event = buttonEvent(.rightMouseDown, at: CGPoint(x: 450, y: 300), window: window)!
+        let menu = try XCTUnwrap(view.menu(for: event), "the right click opens the menu")
+
+        XCTAssertTrue(view.isBoardImageSelected, "the right click selected the image under the cursor")
+        XCTAssertEqual(view.selectedImageIndex, 0, "the BOTTOM image is the one the click points at")
+        XCTAssertTrue(view.selectedMarkIDs.isEmpty, "one kind of selection at a time")
+        XCTAssertTrue(menu.item(at: 0)!.isEnabled, "Bring Forward exists beneath the top")
+        XCTAssertFalse(menu.item(at: 1)!.isEnabled, "already at the bottom: no Send Backward")
+        XCTAssertTrue(menu.item(at: 2)!.isEnabled, "Bring to Front exists there")
+        XCTAssertFalse(menu.item(at: 3)!.isEnabled, "already at the bottom: no Send to Back")
+        XCTAssertEqual(
+            board.zOrder, [.image(bottom), .image(top)],
+            "the right click chose what to arrange, it never arranged"
+        )
+    }
+
+    /// The same for a mark: the right click selects the mark under the
+    /// cursor, and the items answer from that mark's place in the order.
+    func testARightClickOnAMarkSelectsItAndEnablesItsMoves() throws {
+        let (view, board, window) = try makeBoardView()
+        defer { window.orderOut(nil) }
+        let first = strokeReal(
+            view, window: window, from: CGPoint(x: 120, y: 120), to: CGPoint(x: 160, y: 160)
+        )
+        let second = strokeReal(
+            view, window: window, from: CGPoint(x: 300, y: 300), to: CGPoint(x: 340, y: 340)
+        )
+        XCTAssertEqual(board.zOrder, [.mark(first), .mark(second)])
+        XCTAssertNil(view.selectedMarkID, "nothing selected before the click")
+
+        let event = buttonEvent(.rightMouseDown, at: CGPoint(x: 320, y: 320), window: window)!
+        let menu = try XCTUnwrap(view.menu(for: event), "the right click opens the menu")
+
+        XCTAssertEqual(
+            view.selectedMarkIDs, [second],
+            "the right click selected the mark under the cursor"
+        )
+        XCTAssertFalse(view.isBoardImageSelected, "one kind of selection at a time")
+        XCTAssertFalse(menu.item(at: 0)!.isEnabled, "topmost mark: no Bring Forward")
+        XCTAssertTrue(menu.item(at: 1)!.isEnabled, "Send Backward exists there")
+        XCTAssertFalse(menu.item(at: 2)!.isEnabled, "topmost mark: no Bring to Front")
+        XCTAssertTrue(menu.item(at: 3)!.isEnabled, "Send to Back exists there")
+        XCTAssertEqual(
+            board.zOrder, [.mark(first), .mark(second)],
+            "the right click chose what to arrange, it never arranged"
+        )
+    }
+
+    /// A right click on empty canvas keeps the selection as it is: with
+    /// nothing under the cursor and nothing selected, the items disable
+    /// what cannot move and nothing gets selected by accident (S4).
+    func testARightClickOnEmptyCanvasSelectsNothingAndDisablesEverything() throws {
+        let (view, board, window) = try makeBoardView()
+        defer { window.orderOut(nil) }
+        view.pasteImage(solid(100, 80, 1, 0, 0))
+        _ = strokeReal(
+            view, window: window, from: CGPoint(x: 120, y: 120), to: CGPoint(x: 160, y: 160)
+        )
+        XCTAssertEqual(board.zOrder.count, 2)
+        deselect(view, window: window)
+
+        let event = buttonEvent(.rightMouseDown, at: CGPoint(x: 700, y: 80), window: window)!
+        let menu = try XCTUnwrap(view.menu(for: event), "the right click still opens the menu")
+
+        for index in 0..<4 {
+            XCTAssertFalse(menu.item(at: index)!.isEnabled, "nothing under the cursor, no move")
+        }
+        XCTAssertTrue(view.selectedMarkIDs.isEmpty, "nothing was selected by the click")
+        XCTAssertFalse(view.isBoardImageSelected)
+        XCTAssertNil(view.selectedImageIndex)
+        XCTAssertEqual(board.zOrder.count, 2, "and the page is untouched")
+    }
+
     /// The item DOES its move: the Bring Forward item an enabled menu hands
     /// back performs exactly the reorder on the selection, the path a real
     /// click takes.

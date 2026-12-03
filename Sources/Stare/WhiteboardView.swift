@@ -634,56 +634,88 @@ class WhiteboardView: OverlayView {
     /// the drag began, held fixed so the layer can never land off it.
     private var imageGestureCanvas: CGRect = .zero
 
-    /// A press with the select tool (V) claims the TOPMOST layer at the
-    /// point — the page's one stacking order decides (S2): the press walks
-    /// `board.zOrder` from the top, and the first layer that covers the point
-    /// wins. A mark that covers it wins over every image beneath it: the
-    /// press falls through to the tool's own behaviour (the overlay's
-    /// selection), so the topmost thing wins. A press that claims neither
-    /// falls through the same way, so selecting marks still works around the
-    /// layers. The mark check is the same one the overlay's own selection
-    /// runs: the press point mapped into page space, with the selection
-    /// reach mapped the same way.
-    private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
-        let images = board.currentPage.images
+    /// What a select-tool press at a view point claims (S2, the ONE press
+    /// walk for both askers): the left press turns it into a mark grab that
+    /// falls through to the tool's own editing (`grabBoardImage`) and the
+    /// right-click selects the layer under the cursor for the arrange menu
+    /// (`menu(for:)`).
+    private enum BoardPressResolution {
+        /// The press lands on a mark: the tool's own selection takes it.
+        case mark(Stroke)
+        /// The press lands on the image layer at this stack index.
+        case image(index: Int)
+    }
+
+    /// The topmost layer `board.zOrder` carries over the point (S2): the
+    /// stack draws bottom first, so walking it backwards, the first layer
+    /// covering the point wins. A mark covers it when the overlay's own
+    /// selection would grab that mark — its ink at the mapped cursor reach,
+    /// or, while the mark is the selected primary, any piece of its chrome
+    /// (frame, handles, rotation knob), which draws OVER what is beneath
+    /// without granting the press to it (T7 owner report). An image covers
+    /// it through its rect with the same grip reach a left press uses. A
+    /// press that claims neither is nil.
+    private func boardPressResolution(at viewPoint: CGPoint) -> BoardPressResolution? {
         let reach = EditorCropRule.defaultHandleReach
         let pagePoint = viewTransform.point(toPage: viewPoint)
         let markReach = viewTransform.pageLength(OverlayView.selectionHitRadius)
-        // TOP of the order first: the stack draws bottom first, so walking it
-        // backwards, the first layer covering the point is the one the press
-        // takes (S2) — and a mark above the layers grants nothing beneath it.
         for layer in board.zOrder.reversed() {
             switch layer {
             case let .mark(id):
+                guard let stroke = session.strokes.first(where: { $0.id == id }) else { continue }
+                // The chrome drawn over the layers wins first: a press on the
+                // selected mark's frame or a handle edits the mark, never the
+                // image under it (T7).
+                if selectedMarkID == stroke.id,
+                   selectedMarkChromeGrabs(stroke.id, at: pagePoint) {
+                    return .mark(stroke)
+                }
                 // The same check the overlay's own selection runs for a
                 // mark: whether the edit cursor at the point grabs it.
-                if let stroke = session.strokes.first(where: { $0.id == id }),
-                   stroke.isSelectedByCursor(at: pagePoint, radius: markReach) {
-                    return false
+                if stroke.isSelectedByCursor(at: pagePoint, radius: markReach) {
+                    return .mark(stroke)
                 }
             case let .image(id):
-                guard let index = images.firstIndex(where: { $0.id == id }) else { continue }
-                let layer = images[index]
-                let viewRect = layer.viewRect(for: viewTransform)
-                guard viewRect.insetBy(dx: -reach, dy: -reach).contains(viewPoint) else { continue }
-                isBoardImageSelected = true
-                selectedImageIndex = index
-                imageGestureStartImages = images
-                imageGestureCanvas = viewTransform.rect(toPage: bounds)
-                if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
-                    imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
-                } else {
-                    imageGesture = .move(
-                        index: index,
-                        grab: viewTransform.point(toPage: viewPoint),
-                        startPageRect: layer.rect
-                    )
-                }
-                needsDisplay = true
-                return true
+                guard let index = board.currentPage.images.firstIndex(where: { $0.id == id }),
+                      board.currentPage.images[index]
+                          .viewRect(for: viewTransform)
+                          .insetBy(dx: -reach, dy: -reach).contains(viewPoint)
+                else { continue }
+                return .image(index: index)
             }
         }
-        return false
+        return nil
+    }
+
+    /// A press with the select tool (V) claiming the TOPMOST layer at the
+    /// point takes the page's image layer: the shared walk answers what a
+    /// press resolves to, and only an image at the point claims the gesture
+    /// — a mark at it falls through to the tool's own behaviour (the
+    /// overlay's selection), the way the layer chrome does too.
+    private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
+        guard case let .image(index) = boardPressResolution(at: viewPoint) else { return false }
+        let images = board.currentPage.images
+        let layer = images[index]
+        let viewRect = layer.viewRect(for: viewTransform)
+        // The image takes the WHOLE selection: the mark selection the tool's
+        // own press would have collapsed is dropped with it, so exactly one
+        // kind of thing is selected at a time (T7 owner report).
+        clearSelection()
+        isBoardImageSelected = true
+        selectedImageIndex = index
+        imageGestureStartImages = images
+        imageGestureCanvas = viewTransform.rect(toPage: bounds)
+        if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
+            imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
+        } else {
+            imageGesture = .move(
+                index: index,
+                grab: viewTransform.point(toPage: viewPoint),
+                startPageRect: layer.rect
+            )
+        }
+        needsDisplay = true
+        return true
     }
 
     /// ⌫ / Delete with a layer selected (and no mark selection to take it
@@ -758,10 +790,50 @@ class WhiteboardView: OverlayView {
         return menu
     }
 
-    /// The right-click menu: the arrange menu, built fresh at every click so
-    /// the enabled answers match the selection of THAT moment (L9).
+    /// The right-click menu (L9): the arrange menu, built fresh at every
+    /// click so the enabled answers match the selection of THAT moment (L9).
+    /// It acts on the layer under the cursor (T7/S4, the owner's read): the
+    /// right-click resolves the TOPMOST layer at the point through the SAME
+    /// walk a left press runs and selects it — one kind of selection at a
+    /// time (T7) — so a page of images with nothing selected opens the menu
+    /// about that image; a right-click on empty canvas keeps whatever
+    /// selection exists and disables what cannot move (S4). The menu carries
+    /// the four actions and nothing else; the overlay itself never gains a
+    /// context menu.
     override func menu(for event: NSEvent) -> NSMenu? {
-        arrangeMenu()
+        if let target = boardPressResolution(at: convert(event.locationInWindow, from: nil)) {
+            switch target {
+            case let .mark(stroke):
+                selectMarkForArrangeMenu(stroke)
+            case let .image(index):
+                selectImageForArrangeMenu(index)
+            }
+        }
+        return arrangeMenu()
+    }
+
+    /// Selects the mark for the menu exactly the way a left press selects
+    /// it: a mark outside the selection collapses the selection to it
+    /// (T11/S6), a mark already in it leaves the selection as it is, and the
+    /// image selection — the other kind — drops with it.
+    private func selectMarkForArrangeMenu(_ stroke: Stroke) {
+        dropImageSelection()
+        guard !selectedMarkIDs.contains(stroke.id) else { return }
+        restoreSelection([stroke.id])
+        onSelectionChanged?(stroke.id)
+        needsDisplay = true
+    }
+
+    /// Selects the image for the menu the way a left press selects it — the
+    /// layer takes the selection state, the mark selection drops — but no
+    /// move or resize gesture is armed: a right-click selects what to
+    /// arrange, it never starts dragging.
+    private func selectImageForArrangeMenu(_ index: Int) {
+        clearSelection()
+        guard !(isBoardImageSelected && selectedImageIndex == index) else { return }
+        isBoardImageSelected = true
+        selectedImageIndex = index
+        needsDisplay = true
     }
 
     @objc private func bringSelectedLayerForward(_ sender: Any) { arrange(.bringForward) }

@@ -1164,6 +1164,28 @@ class OverlayView: NSView {
         viewTransform.pageLength(MarkSelection.defaultRotationHandleOffset)
     }
 
+    /// Whether a press on the SELECTED mark's chrome — the dashed frame
+    /// `drawSelectedMarkChrome` paints, its four handles and the rotation
+    /// knob — would land on the mark (T7, owner's report: a mark above an
+    /// image lost those presses to the image beneath). It resolves through
+    /// the one geometry the chrome draws and `beginSelection` asks for a
+    /// left press — `MarkSelection.handle(at:)` with the screen-sized
+    /// handle size and the knob offset mapped through the layer's own
+    /// transform — so what the chrome draws over and what the press edits
+    /// are the same truth, never a second geometry. Only the mark the
+    /// single-mark chrome acts on (the primary) answers; a multi-selection
+    /// grabs through the ink reach as it always has.
+    func selectedMarkChromeGrabs(_ markID: UUID, at point: CGPoint) -> Bool {
+        guard selectedMarkID == markID,
+              let stroke = session.strokes.first(where: { $0.id == markID })
+        else { return false }
+        return MarkSelection(stroke: stroke).handle(
+            at: point,
+            handleSize: selectionHandleSize,
+            rotationHandleOffset: selectionRotationHandleOffset
+        ) != nil
+    }
+
     /// A click with the edit cursor. A handle of the already selected mark wins
     /// first, ⇧ or not: ⇧ is the shape-preserving resize, so a ⇧-press on a
     /// corner edits the mark instead of dropping it out of the selection. Then
