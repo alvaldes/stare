@@ -84,6 +84,15 @@ final class TextRecognitionClient {
         let plan = TextRecognition.plan(selection: selection, displayScale: screen.backingScaleFactor)
         guard case let .capture(visionScale) = plan else { return .dismissed }
 
+        // The recognition seam (the verifier's finding on B6): the capture
+        // below read whatever the gesture-surface registry last held, so a
+        // stale veil number punched a hole into this gesture's own pixels.
+        // The same sweep the controller runs re-derives it from the live
+        // window list — the veil is closed before this is called, and any
+        // gesture chrome still live is still excluded, nothing else.
+        ScreenContent.setGestureWindowNumbers(
+            ScreenContent.gestureWindowNumbers(in: NSApp.windows)
+        )
         guard let display = try? captureService.captureDisplay(displayID) else { return .failed }
 
         let pixelScale = CGFloat(display.width) / screen.frame.width
