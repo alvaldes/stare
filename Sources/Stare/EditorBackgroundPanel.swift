@@ -121,11 +121,12 @@ enum EditorBackgroundPanelSpec {
         limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: true
     )
 
-    /// B5/R4: the background-blur switch — the whole background (the capture
-    /// enlarged behind the capture) blurred, not only an image chosen as the
-    /// background. A STOP, not a dial: declared in the spec like the dials
-    /// are, so a switch on the panel the spec does not carry would bind
-    /// nothing, and the test reads it the same way.
+    /// B5/R4, the owner's follow-up (L13): the background-blur switch —
+    /// the SAMPLE chosen as the background blurred behind the capture, not
+    /// the capture itself, and the Blurred row's grid does not draw it (that
+    /// category already is a blur). A STOP, not a dial: declared in the
+    /// spec like the dials are, so a switch on the panel the spec does not
+    /// carry would bind nothing, and the test reads it the same way.
     struct Switch: Equatable {
         let title: String
         let field: ReferenceWritableKeyPath<EditorState, Bool>
@@ -141,6 +142,16 @@ enum EditorBackgroundPanelSpec {
     static let backgroundBlurSwitch = Switch(
         title: "Blur background", field: \.backdropBackgroundBlur
     )
+
+    /// Whether the panel draws the blur switch over a chosen background
+    /// category (L13, "Difumina la muestra que elegí"): every category but
+    /// the Blurred row shows it. The Blurred row's own sample already IS a
+    /// blur of the capture, so the switch is not drawn there at all; the
+    /// rest — gradient, wallpaper, plain colour, and None, where the switch
+    /// simply has no sample to act on — keeps it.
+    static func drawsBlurSwitch(for kind: CaptureBackdropBackground.Kind) -> Bool {
+        kind != .blurred
+    }
 
     /// All of them, drawn order.
     static let dials: [Dial] = [
@@ -181,15 +192,17 @@ struct EditorBackgroundControl: View {
                 .padding(.bottom, 2)
             }
             .frame(maxHeight: 320)
-            // B5/R4: the whole-background blur switch, above the dials the
-            // way the reference separates the look's choices from its
-            // measurements.
-            Toggle(isOn: EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state)) {
-                Text(EditorBackgroundPanelSpec.backgroundBlurSwitch.title)
-                    .font(.system(size: 11))
+            // B5/R4, the owner's follow-up (L13): the switch blurs the SAMPLE
+            // the person chose, and the Blurred row's grid hides it — that
+            // category already is a blur.
+            if EditorBackgroundPanelSpec.drawsBlurSwitch(for: state.backdropBackground.kind) {
+                Toggle(isOn: EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state)) {
+                    Text(EditorBackgroundPanelSpec.backgroundBlurSwitch.title)
+                        .font(.system(size: 11))
+                }
+                .controlSize(.small)
+                .help("Blur the background you chose - the sample, not this capture itself")
             }
-            .controlSize(.small)
-            .help("Blur the whole background - the capture enlarged behind the capture - not only an image used as it")
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
                 .font(.caption2)
@@ -344,11 +357,20 @@ struct EditorBackgroundControl: View {
     ) -> some View {
         let selected = state.backdropBackground.kind == kind && state.backdropBackground.index == index
         let label = EditorAccessibility.swatchLabel(kind: kind, index: index, total: total)
+        // L12: ONE cell metric for the row, the way the wallpapers got theirs
+        // (R2/B1). A blurredCapture swatch is an Image with `scaledToFill`, and
+        // the old frame fixed only its HEIGHT, so the image grew past the
+        // grid's fixed-width cell and the overflow spilled — the too-wide row
+        // the owner photographed. Width AND height are the cell's now, clipped
+        // to the rounded shape; the gradient and colour swatches are shapes
+        // and still draw exactly as they did.
+        let cell = swatchSize(columns: kind == .gradient ? 5 : kind == .plainColour ? 10 : 3)
         return Button {
             state.backdropBackground = CaptureBackdropBackground(kind: kind, index: index)
         } label: {
             SampleSwatch(fill: fill, capture: capture)
-                .frame(height: swatchSize(columns: kind == .gradient ? 5 : kind == .plainColour ? 10 : 3))
+                .frame(width: cell, height: cell)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
                         .strokeBorder(

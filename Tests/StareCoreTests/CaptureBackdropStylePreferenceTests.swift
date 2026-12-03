@@ -280,7 +280,10 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         preference.backdropInset = 99_999
         XCTAssertEqual(preference.backdropInset, CaptureBackdrop.maxInset, "a giant one degrades to the max")
         preference.backdropShadowStrength = 7
-        XCTAssertEqual(preference.backdropShadowStrength, 1, "the dial's ceiling is one")
+        XCTAssertEqual(
+            preference.backdropShadowStrength, 2,
+            "the dial's ceiling is two (L14: the range reaches a properly dark shadow, "
+                + "1 still composing exactly what it composed before)")
         preference.backdropShadowStrength = -2
         XCTAssertEqual(preference.backdropShadowStrength, 0, "and its floor is off")
     }

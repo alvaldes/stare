@@ -402,10 +402,12 @@ public enum CaptureBackdrop {
         return context.makeImage()
     }
 
-    /// The whole-background blur's reduction factor (B5/R4): the switch
-    /// paints the CAPTURE ITSELF, cover-filled and blurred at the row's
-    /// strong treatment — an unmistakable whole-background one, clearly past
-    /// the medium look the row's own stop composes.
+    /// The background-blur switch's reduction factor (B5/R4): the switch
+    /// reads the SAMPLE the person chose (L13) and reduces it by this factor
+    /// before it fills the frame back — the row's strong treatment, so the
+    /// blurred wallpaper is unmistakably blurred. A gradient, a colour and
+    /// the Blurred row's own stops are shapes and blurs already: the switch
+    /// leaves them exactly as their samples paint them.
     static let backgroundBlurFactor = 48
 
     /// Paints the style's background over the whole canvas. Answers whether
@@ -413,11 +415,16 @@ public enum CaptureBackdrop {
     /// background behind the capture, an opaque fill for the shadow would
     /// cover it.
     ///
-    /// The background-blur switch (B5/R4) comes FIRST: on, the canvas is
-    /// filled with the capture itself, cover-filled and blurred — the same
-    /// two-pass fill the Blurred row paints, at `backgroundBlurFactor` —
-    /// and the chosen background sample waits off, kept for the switch's
-    /// very next turn off, which restores every pixel it turned away.
+    /// The background-blur switch (B5/R4, the owner's decision in L13 —
+    /// "Difumina la muestra que elegí") applies to the CHOSEN SAMPLE, not
+    /// to the capture: a wallpaper is reduced and cover-filled back (the
+    /// Blurred row's own two-pass fill) at `backgroundBlurFactor`. The
+    /// gradient and the plain colour are shapes and blurs already — a blur
+    /// of a solid colour is the colour, of a vertical gradient the gradient —
+    /// so the switch leaves their paints identical to the switch off, and
+    /// the Blurred row's stops compose themselves, the way they always
+    /// did: the switch is not drawn over that row at all (L13). With no
+    /// background chosen there is no sample to blur and nothing paints.
     @discardableResult
     private static func paint(
         _ background: CaptureBackdropBackground,
@@ -427,17 +434,16 @@ public enum CaptureBackdrop {
         wallpaper: CGImage?,
         context: CGContext
     ) -> Bool {
-        if blurred {
-            guard let small = downscaled(capture, factor: backgroundBlurFactor) else { return false }
-            context.interpolationQuality = .high
-            drawFilling(small, in: canvas, context: context)
-            return true
-        }
         switch background.kind {
         case .none:
             return false
         case .wallpaper:
             guard let wallpaper else { return false }
+            if blurred, let small = downscaled(wallpaper, factor: backgroundBlurFactor) {
+                context.interpolationQuality = .high
+                drawFilling(small, in: canvas, context: context)
+                return true
+            }
             drawFilling(wallpaper, in: canvas, context: context)
             return true
         case .gradient, .blurred, .plainColour:

@@ -731,11 +731,17 @@ extension CaptureEditorBackdropTests {
         XCTAssertEqual(state.backdropPadding, 30, "with the rest of the style it saved")
     }
 
-    /// The live canvas follows the switch: with it on and a padding to show
-    /// the background, the ground composes the blurred whole-background —
-    /// the same liveness every other backdrop knob rides (S5's dead-control
-    /// rule). The picture pixel test lives in StareCore; this is the editor's
-    /// own surface: the ground exists with no background kind picked at all.
+    /// The live canvas follows the switch (L13 — it blurs the SAMPLE the
+    /// person chose): with a plain colour picked and a padding to show the
+    /// margins, turning it on still invalidates the canvas like every knob,
+    /// and the ground it returns is the chosen colour exactly as the switch
+    /// off composes it — a blur of a colour is the colour, and the blurred
+    /// capture the B5 behaviour painted over the sample must stay out. The
+    /// pixel proofs for each category live in StareCore
+    /// (CaptureBackdropBackgroundTests, the L13 extension); this is the
+    /// editor's own surface: the toggle invalidates, the style reaches the
+    /// renderer, and no chosen background disappears because the switch is
+    /// on.
     func testTogglingTheBackgroundBlurSwitchRepaintsTheLiveCanvas() throws {
         let content = CaptureEditorContent(image: solid(120, 90), capture: .standard, redactionStyle: .blur)
         // A real, visible window: the dirty-flag assertion reads the same
@@ -752,13 +758,15 @@ extension CaptureEditorBackdropTests {
 
         let state = try XCTUnwrap(content.canvas.state)
         state.backdropPadding = 24
+        state.backdropBackground = CaptureBackdropBackground(kind: .plainColour, index: 2)
         let before = pngData(try XCTUnwrap(content.canvas.composedImage()))
 
         state.backdropBackgroundBlur = true
         XCTAssertTrue(content.canvas.needsDisplay, "the switch invalidates the canvas like every knob")
-        XCTAssertNotEqual(
+        XCTAssertEqual(
             pngData(try XCTUnwrap(content.canvas.composedImage())), before,
-            "and the ground it returns composes the blurred whole-background now")
+            "and the ground it returns is the chosen colour, as the switch off composed it — "
+                + "never the blurred whole-background the switch no longer replaces it with")
     }
 }
 

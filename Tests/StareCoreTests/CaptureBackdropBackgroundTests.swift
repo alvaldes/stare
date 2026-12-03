@@ -524,7 +524,9 @@ extension CaptureBackdropBackgroundTests {
     }
 }
 
-// MARK: - B5/R4 continued: the background-blur switch
+// MARK: - B5/R4 continued: the background-blur switch (L12/L13: it serves the
+// other categories — it blurs the SAMPLE the person chose, and the Blurred
+// row, already a blur, is left alone)
 
 extension CaptureBackdropBackgroundTests {
     /// A fresh style carries the switch OFF: the switch is a per-capture
@@ -536,33 +538,105 @@ extension CaptureBackdropBackgroundTests {
         XCTAssertFalse(CaptureBackdropStyle().isActive, "and a switch-off nothing composes nothing yet, as always")
     }
 
-    /// The switch ON paints the CAPTURE ITSELF as the whole background —
-    /// enlarged and blurred behind the frame — where before this round only
-    /// an image chosen AS the background could be blurred. With no background
-    /// kind picked at all, the switch alone composes: every margin is the
-    /// blurred capture filling the frame edge to edge, the capture's dark
-    /// half at its edge, and the blur visible as the edge band a blur with
-    /// shapes in it paints. Factor-wise it is the strong treatment: the band
-    /// is wider than the row's softest stop composed over the same frame.
-    func testTheBackgroundBlurSwitchPaintsTheCaptureAsTheWholeBackground() throws {
+    /// The switch ON (L13 — "Difumina la muestra que elegí") reads the
+    /// CHOSEN SAMPLE, not the capture: with a wallpaper picked the frame
+    /// is that wallpaper blurred — its dark and bright halves ride through
+    /// the margin separated by the wide wash only a blur paints, where the
+    /// B5 behaviour this follow-up replaces painted the CAPTURE (flat mid
+    /// values in every margin pixel) instead.
+    func testTheBlurSwitchBlursTheChosenWallpaperBehindTheCapture() throws {
+        var style = CaptureBackdropStyle()
+        style.padding = 20
+        style.background = CaptureBackdropBackground(kind: .wallpaper, path: "/tmp/edge.png")
+        style.backgroundBlur = true
+        let composed = try XCTUnwrap(
+            CaptureBackdrop.composed(sampleImage, style: style, wallpaper: edgeCapture))
+        XCTAssertEqual(
+            pixel(composed, x: 0, y: 0).a, 255,
+            "the chosen wallpaper still covers the frame edge to edge")
+        let left = pixel(composed, x: 2, y: 10)
+        let right = pixel(composed, x: composed.width - 3, y: 10)
+        XCTAssertLessThan(
+            Int(left.r), 32,
+            "the chosen wallpaper's dark half rides through the blur in the margin")
+        XCTAssertGreaterThan(
+            Int(right.r), 224,
+            "and its bright half at the other side: the margins are the wallpaper's blur, not the capture's")
+        let band = (2..<(composed.width - 3)).filter { x in
+            let p = pixel(composed, x: x, y: 10)
+            return p.r > 32 && p.r < 224 && p.g > 32 && p.g < 224 && p.b > 32 && p.b < 224
+        }.count
+        XCTAssertGreaterThan(
+            band, 10,
+            "the wallpaper's edge rides through the margin as a blurred band, not a cut")
+    }
+
+    /// A plain colour blurred is the colour: with it chosen the switch must
+    /// not replace it with the capture, and the margin keeps the very colour
+    /// its sample paints (B5 before this follow-up painted the blurred
+    /// capture instead).
+    func testTheBlurSwitchKeepsTheChosenColourExactlyAsItsSamplePaintsIt() throws {
+        var style = CaptureBackdropStyle()
+        style.padding = 20
+        style.background = CaptureBackdropBackground(kind: .plainColour, index: 2)
+        style.backgroundBlur = true
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
+        let corner = pixel(composed, x: 0, y: 0)
+        XCTAssertEqual(Int(corner.r), 255, "the plain colour's red, exactly")
+        XCTAssertEqual(Int(corner.g), 0, "its green")
+        XCTAssertEqual(Int(corner.b), 0, "and its blue")
+        XCTAssertEqual(corner.a, 255, "opaque: the sample blurred is still the sample")
+    }
+
+    /// The same for a gradient — byte for byte: the switch on composes the
+    /// very bytes the switch off does, because a blur of a vertical gradient
+    /// is that gradient. Before this follow-up the switch painted the blurred
+    /// capture over it instead, and the bytes moved — which is what this pin
+    /// keeps out.
+    func testTheBlurSwitchKeepsTheChosenGradientExactlyAsItsSamplePaintsIt() throws {
+        var style = CaptureBackdropStyle()
+        style.padding = 20
+        style.background = CaptureBackdropBackground(kind: .gradient, index: 0)
+        style.backgroundBlur = true
+        var withoutSwitch = style
+        withoutSwitch.backgroundBlur = false
+        XCTAssertEqual(
+            pngData(try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))),
+            pngData(try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: withoutSwitch))),
+            "the switch on paints the gradient exactly as the switch off does")
+    }
+
+    /// With the Blurred row chosen the switch means nothing (L13): that
+    /// sample ALREADY is a blur of the capture, and the row is not drawn
+    /// with the switch on the panel at all. A stored value that carries
+    /// both composes exactly what the switch off composes — the row's own
+    /// stop — never the whole-background replacement B5 once performed.
+    func testTheBlurSwitchLeavesTheBlurredRowAlone() throws {
+        var style = CaptureBackdropStyle()
+        style.padding = 20
+        style.background = CaptureBackdropBackground(kind: .blurred, index: 1)
+        var switched = style
+        switched.backgroundBlur = true
+        XCTAssertEqual(
+            pngData(try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: switched))),
+            pngData(try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: style))),
+            "the row's own medium blur composes identically with the stored switch on and off")
+    }
+
+    /// The switch has a sample only when one is chosen: with None picked it
+    /// has nothing behind the capture to blur, and it composes exactly what
+    /// the switch off composes — no whole-background treatment of a capture
+    /// nobody chose as a background.
+    func testTheBlurSwitchComposesNothingWhereThereIsNoSampleToBlur() throws {
         var style = CaptureBackdropStyle()
         style.padding = 20
         style.backgroundBlur = true
-        XCTAssertTrue(style.isActive, "the switch alone composes: it IS a background")
-        let composed = try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: style))
-        let corner = pixel(composed, x: 0, y: 0)
-        XCTAssertEqual(corner.a, 255, "the whole background is the blurred capture, edge to edge")
-        XCTAssertLessThan(Int(corner.r), 200, "and it is the capture's own dark half at the edge")
-        let switchBand = transitionCount(composed)
-        XCTAssertGreaterThan(
-            switchBand, 0, "the background is blurred: the capture's edge rides through it as a band")
-        var soft = CaptureBackdropStyle()
-        soft.padding = 20
-        soft.background = CaptureBackdropBackground(kind: .blurred, index: 0)
-        let softBand = transitionCount(try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: soft)))
-        XCTAssertGreaterThan(
-            switchBand, softBand,
-            "the whole-background treatment is the strong one (\(switchBand) vs the soft stop's \(softBand))")
+        var withoutSwitch = CaptureBackdropStyle()
+        withoutSwitch.padding = 20
+        XCTAssertEqual(
+            pngData(try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))),
+            pngData(try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: withoutSwitch))),
+            "with None chosen the switch on and off compose the same honest frame")
     }
 
     /// The switch off is today's bytes exactly: a background None with the

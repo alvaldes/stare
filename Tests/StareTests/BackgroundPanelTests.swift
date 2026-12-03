@@ -201,6 +201,29 @@ final class BackgroundPanelTests: XCTestCase {
         XCTAssertEqual(state.backdropBackground, background, "nor the chosen background")
     }
 
+    /// The switch ABOVE the Blurred row is not shown (L13): that category's
+    /// chosen sample already IS a blur of the capture, and a second blur on
+    /// top of it is not what the owner chose the switch to do. It belongs to
+    /// the categories whose sample a blur has an effect on: a wallpaper, and
+    /// the shades the blur leaves untouched (a blurred colour is the colour,
+    /// a blurred gradient the gradient). One call, one place — the view's
+    /// Toggle is drawn from this answer, so a kind the panel shows or hides
+    /// shows or hides through the spec the test reads.
+    func testThePanelDrawsTheBlurSwitchOnlyOutsideTheBlurredRow() {
+        XCTAssertFalse(
+            EditorBackgroundPanelSpec.drawsBlurSwitch(for: .blurred),
+            "L13: with Blurred chosen the switch is not drawn — that row already is a blur")
+        for kind in [
+            CaptureBackdropBackground.Kind.gradient,
+            .wallpaper,
+            .plainColour,
+        ] {
+            XCTAssertTrue(
+                EditorBackgroundPanelSpec.drawsBlurSwitch(for: kind),
+                "L13: the switch belongs to \(kind.rawValue) — the owner listed gradient, wallpaper and colours")
+        }
+    }
+
     // MARK: B4/R1 — the shadow's geometry dials sit inside their ranges
 
     /// The sliders' ranges are the dials' clamped ranges, so a drag can be

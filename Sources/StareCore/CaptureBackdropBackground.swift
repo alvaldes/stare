@@ -294,11 +294,15 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// blurred at 12; zero is a hard shadow.
     public var shadowDiffusion: Double
 
-    /// The background-blur switch (B5/R4): with it on, the backdrop's
-    /// background is the CAPTURE ITSELF enlarged and blurred as a whole —
-    /// a whole treatment of the background's pixels — instead of only an
-    /// image used as the background being so. Per capture like every dial;
-    /// off is exactly what every style before this round composed.
+    /// The background-blur switch (B5/R4, the owner's decision in L13): with
+    /// it on, the style blurs the SAMPLE the person chose behind the capture
+    /// — a wallpaper reads its own pixels reduced and cover-filled back — not
+    /// the capture itself. A gradient, a plain colour and the Blurred row's
+    /// own stops are shapes and blurs already, so their paints are byte-
+    /// identical to the switch off, and the panel draws the switch only
+    /// outside that row (`EditorBackgroundPanelSpec.drawsBlurSwitch`).
+    /// Per capture like every dial; off is exactly what every style before
+    /// this round composed.
     public var backgroundBlur: Bool
 
     public init(
