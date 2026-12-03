@@ -1554,23 +1554,26 @@ final class OverlayController {
             displays[String(canvas.displayID)] = canvas.view.session.persistedStrokes.map(\.persisted)
         }
         // S3: the board is stored ONCE, under one stable key — not one entry
-        // per CGDirectDisplayID. Once the board is in memory the map is rebuilt
-        // from it, so an older build's per-display entries leave here after the
-        // adoption that read them and the archive never accumulates dead
-        // boards.
+        // per CGDirectDisplayID. Once the board is in memory the map keeps the
+        // stable entry current. The entry adoption consumed is dropped here
+        // (its pages now live under the stable key, so nothing is lost and the
+        // archive does not carry the same board twice). Any legacy entry that
+        // was NEVER adopted is kept untouched: it is the only copy of that
+        // display's pages, and a save is not the place to destroy work nobody
+        // asked to lose.
         //
         // A run that never opened the board carries the WHOLE stored map
         // forward untouched. It must not be reduced to one entry: this save
         // runs at quit and at every drawing-mode exit, before the owner may
         // have called the board at all, and picking one of several legacy
-        // boards here would drop the others — the pages of the display whose
-        // entry lost the pick, gone with no way back. They are adopted (and
-        // only then collapsed) when the board actually opens.
-        let storedBoards: [String: PersistedBoard]
+        // boards here would drop the others with no way back. They are read
+        // (and only then collapsed to the adopted one) when the board opens.
+        var storedBoards = previous?.boards ?? [:]
         if let board = boardPages {
-            storedBoards = [SessionArchive.boardStorageKey: board.persistedBoard()]
-        } else {
-            storedBoards = previous?.boards ?? [:]
+            storedBoards[SessionArchive.boardStorageKey] = board.persistedBoard()
+        }
+        if let adopted = adoptedBoardKey {
+            storedBoards.removeValue(forKey: adopted)
         }
         sessionStore.save(SessionArchive(displays: displays, boards: storedBoards))
         Diag.log("session saved displays=\(displays.count) boards=\(storedBoards.count)")
@@ -1681,7 +1684,7 @@ final class OverlayController {
         // at the delivery; a board capture that delivered nothing waits
         // for this exit).
         restoreShotSurfaces()
-        Diag.log("board close pages kept=\(boardPages != nil)")
+        Diag.log("board close pages kept=\(boardPages == nil ? 0 : 1)")
     }
 
     private func rememberFrontmostApplication() {
@@ -3154,6 +3157,11 @@ final class OverlayController {
     }
     // MARK: - Board canvases
 
+    /// The archive key a legacy per-display board was adopted from (S3), so the
+    /// save can drop that one entry once its pages live under the stable key.
+    /// Nil while the stable entry answered, and for a board that started fresh.
+    private var adoptedBoardKey: String?
+
     /// The ONE board's shared pages (S2). The first ask builds and restores
     /// them; every display that asks for the board afterwards gets the same
     /// instance — and since exactly one canvas is ever built (S1), the board
@@ -3174,16 +3182,22 @@ final class OverlayController {
         // they were — marks, backgrounds, pan, zoom and the presented page —
         // from the ONE stable-key entry. An older build's per-display entries
         // are adopted the first time the board opens: this display's entry
-        // first, then the lowest display key, so the pick is the same board
-        // on every launch instead of whichever entry hashes first. The adopted
-        // entries leave the archive at the next save, once the board is in
-        // memory. Only a board that is not already in memory restores; a live
-        // board keeps being authoritative.
+        // first, then the smallest key in string order (deterministic, so the
+        // same board is adopted on every launch, even though it is not the
+        // numerically lowest display id). Only the adopted entry is dropped at
+        // the next save; the others are left in the archive, unread but whole,
+        // because their pages have no other home. Only a board that is not
+        // already in memory restores; a live board keeps being authoritative.
         let stored: PersistedBoard? = {
             guard sessionPersistenceEnabled, let archive = sessionStore?.load() else { return nil }
             if let current = archive.boards[SessionArchive.boardStorageKey] { return current }
-            if let mine = archive.boards[String(displayID)] { return mine }
-            return archive.boards.keys.sorted().first.flatMap { archive.boards[$0] }
+            if let mine = archive.boards[String(displayID)] {
+                adoptedBoardKey = String(displayID)
+                return mine
+            }
+            guard let key = archive.boards.keys.sorted().first else { return nil }
+            adoptedBoardKey = key
+            return archive.boards[key]
         }()
         let fresh = stored.flatMap { WhiteboardPages(restoring: $0, fallbackBackground: background) }
             ?? WhiteboardPages(background: background)

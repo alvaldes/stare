@@ -312,6 +312,36 @@ final class SingleBoardTests: XCTestCase {
         XCTAssertEqual(saved.boards["11"], one, "display 11's board is still there for adoption (S3)")
         XCTAssertEqual(saved.boards["22"], two, "and so is display 22's")
     }
+
+    // MARK: - S3: adopting one legacy board never destroys the others
+
+    func testAdoptingOneLegacyBoardLeavesTheUnadoptedOnesWhole() throws {
+        func page(_ background: BoardBackground) -> PersistedBoard {
+            PersistedBoard(
+                pages: [PersistedBoardPage(strokes: [], background: background, offset: .zero, zoom: 1)],
+                currentIndex: 0)
+        }
+        let one = page(.white), two = page(.black)
+        let controller = makeController(
+            archive: SessionArchive(bootTime: boot, displays: [:], boards: ["11": one, "22": two]))
+        controller.toggleBoard()
+        addTeardownBlock {
+            self.dismissCards(controller)
+            if controller.isBoardActive { controller.toggleBoard() }
+        }
+        controller.toggleBoard()  // the close saves
+
+        let saved = try XCTUnwrap(store.archive)
+        XCTAssertNotNil(saved.boards[SessionArchive.boardStorageKey], "the one board is stored (S3)")
+        let survivors = saved.boards.filter { $0.key != SessionArchive.boardStorageKey }
+        XCTAssertEqual(survivors.count, 1, "the board this open did NOT adopt is still archived")
+        // Both stored boards still exist after the save: the adopted one under
+        // the stable key, the other under its own. A save is not the place to
+        // destroy work nobody asked to lose.
+        let archived = [saved.boards[SessionArchive.boardStorageKey]] + survivors.values.map { Optional($0) }
+        XCTAssertEqual(archived.count, 2)
+        XCTAssertTrue(archived.contains(one) && archived.contains(two), "neither board was destroyed")
+    }
 }
 
 private extension String {
