@@ -313,6 +313,41 @@ final class CaptureShotSurfacesTests: XCTestCase {
         XCTAssertTrue(stack.cardsHiddenForCapture.isEmpty, "the collection is empty again")
     }
 
+    // MARK: (9b) the AREA route with the history open (owner, build 11)
+
+    /// The owner's report against build 11: the history closes with ⌘⇧1 and
+    /// ⌘⇧2 but not with his rebound Capture Area (⌘⇧3). The route hides first
+    /// and then refuses nothing, so the test asks the code directly whether the
+    /// history survives that press.
+    func testTheAreaRouteClosesAnOpenHistory() throws {
+        controller.toggleCaptureHistory()
+        XCTAssertTrue(controller.isCaptureHistoryVisible, "the strip the test stands on: the history is up")
+
+        controller.beginAreaCaptureFromShortcut()
+
+        XCTAssertFalse(
+            controller.isCaptureHistoryVisible,
+            "R6b: the area press closes the history it would photograph")
+    }
+
+    /// The bar, and the press that keeps it: with a mode up the AREA shortcut is
+    /// REFUSED by contract (R3-003) — nothing is captured and nothing is hidden,
+    /// because Stare never starts a shot over its own live session. The owner's
+    /// "si aparece la barra" is therefore a press Stare did not take: ⌘⇧3 is
+    /// macOS's own screenshot key, which it consumes first (v0.8 R8), so macOS
+    /// photographed the screen — Stare's bar included.
+    func testTheAreaShortcutIsRefusedWhileAModeIsUpSoNothingIsHidden() {
+        controller.activate()
+        XCTAssertTrue(controller.isToolbarShowing, "the strip the test stands on: the bar is up")
+
+        controller.beginAreaCaptureFromShortcut()
+
+        XCTAssertTrue(controller.isActive, "the mode is not disturbed by the refused press")
+        XCTAssertTrue(
+            controller.isToolbarShowing,
+            "a refused press hides nothing: Stare never photographed over its own session")
+    }
+
     // MARK: (10) R6b second round (L8): the floating bar and the pins leave the shot
 
     /// L8, owner's words: the drawing mode's floating bar — «la barra flotante
