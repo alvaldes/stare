@@ -76,3 +76,18 @@ L8. Decisiones del dueño a las dos preguntas que su corrección no cubría (opc
 - **Imágenes pinneadas: "Ocultarlas también"** — mismo tratamiento.
 
 Con esto, el "ocultar y restaurar" cubre card + barra flotante + pins, y el "cerrar al disparar" cubre el historial. Amplía la tarea B6b, que estaba en vuelo con card e historial: el resto entra como unidad siguiente, junto con el arreglo del gesto de OCR — la única costura de captura que hoy no sincroniza el registro y por eso su lupa fotografía su propio velo (hallazgo del verificador sobre el build 10).
+
+L9. Diagnóstico del build 11 con el log prendido (`STARE_DIAG=1`, una sola instancia, el dueño apretando `⌘⇧3` con el historial abierto). Lo que el log midió, textual:
+
+    hotkeys armed=… captureArea=⇧⌘3 refused=
+    hotkey pressed id=9 action=captureArea
+    capture surfaces: the window server did not acknowledge the hide in 0.25s
+    shot surfaces: history closed for the capture
+    area selection started …
+
+Conclusiones, y corrigen dos supuestos míos:
+- **`⌘⇧3` SÍ llega a Stare** (el rebind está registrado y la acción dispara): no es el atajo de macOS comiéndosela, como supuse.
+- **El historial sí se cierra** en esa ruta.
+- **El defecto real es el aviso del techo**: el window server no confirma que la superficie se fue dentro de los 0,25 s que el worker de R6b puso como cota, y el contrato de ese techo dice que entonces los píxeles se entregan como estaban — o sea que la captura puede llevarse el historial adentro aunque Stare lo haya cerrado. Es el riesgo que R6b dejó escrito ("losing it delivers the pixels as they truthfully then were"), ahora medido en la máquina del dueño.
+- Queda por medir con el mismo log: el caso de la barra flotante (una corrida con la barra arriba y `⌘⇧1`), y por qué el server no confirma el hide del panel.
+
