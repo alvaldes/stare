@@ -45,11 +45,11 @@ class WhiteboardView: OverlayView {
         self.board = board
         super.init(frame: frame, state: state, onEscape: onEscape)
         boardSink = { [weak self] session in self?.board.adopt(session) }
-        // A canvas can join a board that already has pages — a scope change
-        // (S3) or a display change rebuilds the canvases while the board is
-        // open, and reopening the board finds the session's pages. Present
-        // what the board holds, never an empty page; later changes flow back
-        // through the sink, so the page stays authoritative.
+        // A canvas can join a board that already has pages — a rebuild (S7)
+        // or a display change rebinds the canvas while the board keeps its
+        // one shared page set, and reopening the board finds the session's
+        // pages. Present what the board holds, never an empty page; later
+        // changes flow back through the sink, so the page stays authoritative.
         session = board.currentPage.session
         // Drags land on the board now: the history's own payload (PNG bytes and
         // the file), and a file dragged in from Finder.

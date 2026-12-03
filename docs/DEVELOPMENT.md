@@ -127,14 +127,14 @@ Sources/StareCore/        no AppKit: geometry, session, shortcuts, compositing
   Tool Ink Stroke         the model: instruments, inks, one mark
   PathBuilder             freehand smoothing, arrow heads, shapes, badges
   DrawingSession          begin/extend/commit, undo, erase, transient pruning
-  WhiteboardPages         per-display pages: marks, background, pan offset
+  WhiteboardPages         the one board's pages: marks, background, pan offset
   MarkRenderer            draws marks into any CGContext
   MarkCompositor          recomposes marks over a captured frame at pixel scale
   CoordinateMapping       AppKit <-> overlay <-> capture pixels
   ShortcutRouter          one mapping from key press to tool or ink
 
 Sources/Stare/            AppKit and SwiftUI
-  OverlayController       one window per display, the two modes, capture, undo order
+  OverlayController       the drawing layer's windows and the ONE board canvas, the two modes, capture, undo order
   OverlayWindow/View      the transparent drawing layer and its input
   WhiteboardView          the opaque board: pages, background colour, pan
   ToolbarPanel/View       the floating palette (also the editor's bar)

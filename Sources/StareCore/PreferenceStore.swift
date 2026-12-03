@@ -109,8 +109,15 @@ public struct SessionArchive: Codable, Equatable, Sendable {
     public var bootTime: Date
     /// Drawing marks per display, keyed by the display's decimal id.
     public var displays: [String: [PersistedStroke]]
-    /// Board pages per display, keyed by the display's decimal id.
+    /// The board's pages. Since the single-board rule (board-single-display)
+    /// there is one board entry under `boardStorageKey`; older builds wrote
+    /// one entry per display id, which the reader adopts and the next save
+    /// drops.
     public var boards: [String: PersistedBoard]
+
+    /// The stable key the one board entry is stored under — never a display
+    /// id, so a board keeps its identity whatever display it sat on.
+    public static let boardStorageKey = "board"
 
     public init(bootTime: Date = Date(), displays: [String: [PersistedStroke]], boards: [String: PersistedBoard]) {
         self.bootTime = bootTime

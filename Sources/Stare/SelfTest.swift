@@ -1355,14 +1355,14 @@ enum SelfTest {
                 + "png=/tmp/stare-board-system-light.png,/tmp/stare-board-system-dark.png ok=\(colourOk)"
         )
 
-        // --- S3: the scope opens the expected canvases and keeps the pages ---
+        // --- S1: the board is ONE canvas, on the display it was called from,
+        // and no scope exists to make it more (board-single-display/S4) ---
         let controller = OverlayController(captureService: CaptureService())
-        controller.state.boardScope = "active"
-        // The pointer decides the active display; warp it to the main screen's
+        // The pointer decides the calling display; warp it to the main screen's
         // centre so the probe is deterministic on any machine.
         let main = NSScreen.screens[0]
         let warpOk = CGWarpMouseCursorPosition(
-            CGPoint(x: main.frame.midX, y: main.frame.midY)
+            CGPoint(x: main.frame.midX, y: main.frame.maxY - main.frame.midY)
         ) == .success
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         controller.toggleBoard()
@@ -1370,7 +1370,7 @@ enum SelfTest {
 
         let activeViews = controller.selfTestViews
         let activeCount = activeViews.count
-        // A mark on the active display's board, through the real event path.
+        // A mark on the board, through the real event path.
         controller.state.tool = .pen
         controller.state.ink = .red
         if let activeView = activeViews.first as? WhiteboardView, let panel = activeView.window {
@@ -1379,34 +1379,32 @@ enum SelfTest {
         let boardBefore = (controller.selfTestViews.first as? WhiteboardView)?.board
         let drewMark = boardBefore?.currentPage.session.strokes.isEmpty == false
 
-        // Switch the scope while the board is open: every display.
-        controller.state.boardScope = "all"
+        // Rebuilding while the board is open keeps ONE canvas and the SAME
+        // board — the shared pages and their marks ride every rebuild.
+        controller.screenParametersChanged()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        let allViews = controller.selfTestViews
-        let allCount = allViews.count
-        let sameBoardKept = allViews.contains { ($0 as? WhiteboardView)?.board === boardBefore }
-        let marksKept = allViews.contains {
+        let afterViews = controller.selfTestViews
+        let afterCount = afterViews.count
+        let sameBoardKept = afterViews.contains { ($0 as? WhiteboardView)?.board === boardBefore }
+        let marksKept = afterViews.contains {
             ($0 as? WhiteboardView)?.board.currentPage.session.strokes.isEmpty == false
         }
-        let allOk = allCount == NSScreen.screens.count && sameBoardKept && marksKept
+        let allOk = afterCount == 1 && sameBoardKept && marksKept
         report.append(
-            "board prefs scope active canvases=\(activeCount) expect 1 (warp=\(warpOk)) mark=\(drewMark), "
-                + "all canvases=\(allCount) expect \(NSScreen.screens.count) "
+            "board single canvas open canvases=\(activeCount) expect 1 (warp=\(warpOk)) mark=\(drewMark), "
+                + "after rebuild canvases=\(afterCount) expect 1 "
                 + "sameBoard=\(sameBoardKept) marksKept=\(marksKept) ok=\(allOk && drewMark)"
         )
 
-        // And back to the active display only: the mark is still there.
-        controller.state.boardScope = "active"
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        let backViews = controller.selfTestViews
-        let backCount = backViews.count
+        let backViews = afterViews
+        let backCount = afterCount
         let backKept = backViews.contains {
             ($0 as? WhiteboardView)?.board === boardBefore
                 && $0.session.strokes.isEmpty == false
         }
         let backOk = backCount == 1 && backKept
         report.append(
-            "board prefs scope back canvases=\(backCount) expect 1 markKept=\(backKept) ok=\(backOk)"
+            "board single canvas persists canvases=\(backCount) expect 1 markKept=\(backKept) ok=\(backOk)"
         )
 
         controller.toggleBoard()

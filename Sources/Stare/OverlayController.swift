@@ -127,6 +127,27 @@ private enum HistoryEntry {
         }
     }
 
+    /// The entry moves to another display id (S6): the board carried its
+    /// shared pages onto a different screen. The page the entry names travels
+    /// with the board, so only the display id changes.
+    func remappingDisplay(from old: CGDirectDisplayID, to new: CGDirectDisplayID) -> HistoryEntry {
+        guard owningDisplayID == old else { return self }
+        switch self {
+        case let .mark(_, strokeID):
+            return .mark(displayID: new, strokeID: strokeID)
+        case let .clear(_, page):
+            return .clear(displayID: new, page: page)
+        case let .batchMove(_, page):
+            return .batchMove(displayID: new, page: page)
+        case let .boardImage(_, page, before, after):
+            return .boardImage(displayID: new, page: page, before: before, after: after)
+        case let .boardOrder(_, page, before, after):
+            return .boardOrder(displayID: new, page: page, before: before, after: after)
+        case let .boardMove(_, page, beforeImages, afterImages):
+            return .boardMove(displayID: new, page: page, beforeImages: beforeImages, afterImages: afterImages)
+        }
+    }
+
     /// Whether this entry was wiped out of the owning display's session by a
     /// hard clear of the page the clear ran on: marks with these ids are gone
     /// with no journal trail and that page's journal itself was emptied, so
@@ -238,11 +259,18 @@ final class OverlayController {
     /// THAT moment. Main-thread state: opened, kept, read and dropped only
     /// where the press's synchronous tail runs.
     private var areaStockOperation: CaptureOperation?
-    /// Whiteboard mode (T6): one opaque board canvas per display, with the
-    /// pages kept per display for the whole app session.
+    /// Whiteboard mode (T6/board-single-display): ONE opaque board canvas on
+    /// the display it was called from, with ONE shared set of pages for the
+    /// whole app — opening it again, from any display, shows the same board.
     private(set) var isBoardActive = false
+    /// The board's canvases by display id. The dictionary shape stays — every
+    /// `boardCanvases.values` loop reads one element — but nothing may hold
+    /// more than one: `buildBoardCanvases` builds exactly one canvas, on the
+    /// display under the pointer (S1).
     private var boardCanvases: [CGDirectDisplayID: DisplayCanvas] = [:]
-    private var boards: [CGDirectDisplayID: WhiteboardPages] = [:]
+    /// The one board's pages (S2): shared state for the whole app, not one per
+    /// display. `board(for:)` hands the call sites this one instance.
+    private var boardPages: WhiteboardPages?
     /// Global history across displays, in real order: draws, cursor transforms
     /// and layer clears interleave exactly as they happened, newest last, so
     /// Command-Z replays the session backwards no matter which display each
@@ -267,6 +295,11 @@ final class OverlayController {
         let strokeID: UUID
     }
     private var pageOfMark: [MarkLocation: Int] = [:]
+    /// The display id the board's history entries and page records are keyed
+    /// by right now (S6). When the board's canvas binds to another display —
+    /// a rebuild after a layout change, an open from another display — every
+    /// board entry is remapped onto the new id, so ⌘Z still resolves.
+    private var boardHistoryDisplay: CGDirectDisplayID?
 
     /// Whether this mark entry names one of `strokeIDs` of `displayID` — the
     /// retire rule the page deletion and the hard clear apply to the mark
@@ -557,18 +590,6 @@ final class OverlayController {
                 guard let self else { return }
                 if !tool.isSelection { self.clearAllSelections() }
                 self.repaintCanvases()
-            }
-            .store(in: &cancellables)
-        // S3: the board scope is decided in Settings and takes effect while
-        // the board is open — the canvases rebuild, the pages of the displays
-        // that stay are kept (they live in `boards`, keyed by display). The
-        // emitted value is used directly: @Published fires on willSet, so
-        // `state.boardScope` still holds the old value here.
-        state.$boardScope
-            .dropFirst()
-            .sink { [weak self] scope in
-                guard let self, self.isBoardActive else { return }
-                self.rebuildBoardCanvases(scope: scope)
             }
             .store(in: &cancellables)
         // S2: the border preference repaints the open board at once.
@@ -967,7 +988,7 @@ final class OverlayController {
     /// Read by the self test: the display a capture would target while a
     /// mode is active, and the board a fresh whiteboard opened with.
     var firstCanvasDisplayID: CGDirectDisplayID? { activeCanvases.values.first?.displayID }
-    var activeBoard: WhiteboardPages? { isBoardActive ? boards.values.first : nil }
+    var activeBoard: WhiteboardPages? { isBoardActive ? boardPages : nil }
 
     /// Internal, for the tests: how many entries the global undo history
     /// holds, and what its page-carrying entries name, oldest first — nil for
@@ -1532,12 +1553,17 @@ final class OverlayController {
         for canvas in canvases.values {
             displays[String(canvas.displayID)] = canvas.view.session.persistedStrokes.map(\.persisted)
         }
-        // The boards kept in memory are authoritative over their stored
-        // entries when they exist; a display's board that was never opened
-        // this run keeps whatever was stored for it.
-        var storedBoards = previous?.boards ?? [:]
-        for (displayID, board) in boards {
-            storedBoards[String(displayID)] = board.persistedBoard()
+        // S3: the board is stored ONCE, under one stable key — not one entry
+        // per CGDirectDisplayID. The map is rebuilt from the one board the app
+        // runs: an older build's per-display entries were adopted at restore
+        // time and are dropped here, so the archive never accumulates dead
+        // boards. A run that never opened the board carries the one stored
+        // entry forward untouched.
+        var storedBoards: [String: PersistedBoard] = [:]
+        if let board = boardPages {
+            storedBoards[SessionArchive.boardStorageKey] = board.persistedBoard()
+        } else if let carried = previous?.boards[SessionArchive.boardStorageKey] ?? previous?.boards.values.first {
+            storedBoards[SessionArchive.boardStorageKey] = carried
         }
         sessionStore.save(SessionArchive(displays: displays, boards: storedBoards))
         Diag.log("session saved displays=\(displays.count) boards=\(storedBoards.count)")
@@ -1648,7 +1674,7 @@ final class OverlayController {
         // at the delivery; a board capture that delivered nothing waits
         // for this exit).
         restoreShotSurfaces()
-        Diag.log("board close pages kept=\(boards.count)")
+        Diag.log("board close pages kept=\(boardPages != nil)")
     }
 
     private func rememberFrontmostApplication() {
@@ -1672,7 +1698,13 @@ final class OverlayController {
     /// result must never be transparent or black by accident, and no Screen
     /// Recording permission is needed.
     func capture(displayID: CGDirectDisplayID, area: CGRect?) {
-        if isBoardActive, let canvas = boardCanvases[displayID] {
+        if isBoardActive, let canvas = boardCanvases.values.first {
+            // S5: any capture that lands on the board resolves the board's ONE
+            // canvas, never `boardCanvases[displayID]` for the captured
+            // display — capturing display B while the board sits on A must
+            // reach the board, and the composition stays the board canvas's
+            // own geometry (S5: never distorted). The aimed display id stays
+            // the capture's naming identity for the deliver tail.
             captureBoardMarks(canvas, displayID: displayID, area: area)
             return
         }
@@ -2319,7 +2351,7 @@ final class OverlayController {
         landing: AreaFrameLanding
     ) {
         syncGestureWindowRegistry()
-        guard let canvas = (isBoardActive ? boardCanvases : canvases)[displayID] else { return }
+        guard let canvas = isBoardActive ? boardCanvases.values.first : canvases[displayID] else { return }
         // R5/T3: an OPEN board freezes on its own content — the page's
         // background with its image layer, composed right here (a page
         // composition is the same CG work a board capture already runs on
@@ -2328,7 +2360,7 @@ final class OverlayController {
         // pending state: the drag runs live, the display path's own
         // no-truthful-base contract.
         if isBoardActive {
-            canvas.view.landAreaFrame(boardAreaBase(for: canvas, displayID: displayID))
+            canvas.view.landAreaFrame(boardAreaBase(for: canvas, displayID: canvas.displayID))
             return
         }
         // B11: the armed sweep's own operation answers this ask when one is
@@ -2452,9 +2484,12 @@ final class OverlayController {
         // The base here carries the page colour and NO image layers: the whole
         // stack — marks and captures interleaved — is composed once, in the
         // page's own order, below (T2b/S2).
+        // S5: the composition is the BOARD canvas's own geometry, never the
+        // aimed display's pixel mode — an aim at another display must not
+        // distort the composed page.
         guard let (base, scale) = boardPageComposition(
             for: canvas,
-            displayID: displayID,
+            displayID: canvas.displayID,
             includingImages: false
         ) else {
             Diag.log("board capture failed: background base image")
@@ -3071,19 +3106,16 @@ final class OverlayController {
         )
     }
 
-    /// Orders out every board canvas and builds the set again from scratch.
-    /// The scope preference and display-parameter changes both land here.
-    /// `scope` overrides the stored preference — Combine delivers the new
-    /// value on willSet, before the property itself has changed. The pages
-    /// live in `boards`, keyed by display and shared by identity, so a
-    /// rebuild never loses the marks of the displays that stay — and a
-    /// display that leaves the scope keeps its pages in memory for the
-    /// session (the same rule closing the board follows); nothing is drawn
-    /// away.
-    private func rebuildBoardCanvases(scope: String? = nil) {
+    /// Orders out the board's one canvas and builds it again. Display-
+    /// parameter changes land here. With the scope retired (S4), the board
+    /// always covers ONE display: the one it is already on while that display
+    /// still exists (a rebuild keeps it, L3), the main display after the one
+    /// it sat on vanished (S7, same state, same current page — the pages are
+    /// the one shared board), the pointer's display on a fresh open (S1).
+    private func rebuildBoardCanvases() {
         for canvas in boardCanvases.values { canvas.panel.orderOut(nil) }
         boardCanvases.removeAll()
-        buildBoardCanvases(scope: scope)
+        buildBoardCanvases()
         for canvas in boardCanvases.values {
             canvas.view.syncPreferences()
             canvas.panel.orderFrontRegardless()
@@ -3091,30 +3123,54 @@ final class OverlayController {
         }
         boardCanvasUnderPointer()?.panel.makeKey()
         syncBoardIndicator()
-        Diag.log("board rebuild displays=\(boardCanvases.count) scope=\(scope ?? state.boardScope)")
+        Diag.log("board rebuild displays=\(boardCanvases.count)")
     }
 
+    /// The screen the board's canvas covers: the one it is on now, while that
+    /// display still answers; the pointer's display on a fresh open; the main
+    /// display when both fail (S7 — a vanished display moves the board to
+    /// NSScreen.main, not to nothing).
+    private func boardScreen() -> NSScreen? {
+        if let canvas = boardCanvases.values.first,
+            let existing = NSScreen.screens.first(where: {
+                DisplayCanvas.displayID(of: $0) == canvas.displayID
+            }) {
+            return existing
+        }
+        if isBoardActive { return NSScreen.main ?? NSScreen.screens.first }
+        return screenUnderPointer() ?? NSScreen.main
+    }
     // MARK: - Board canvases
 
+    /// The ONE board's shared pages (S2). The first ask builds and restores
+    /// them; every display that asks for the board afterwards gets the same
+    /// instance — and since exactly one canvas is ever built (S1), the board
+    /// carries its pages across a close and a reopen from any display.
     private func board(for displayID: CGDirectDisplayID) -> WhiteboardPages {
-        if let existing = boards[displayID] { return existing }
+        if let existing = boardPages { return existing }
         // A fresh board starts from the persisted whiteboard defaults: the
         // background is the user's, and the extra pages are created the same way
         // the toolbar's › does, so each one inherits that background.
         // The System choice (T13/S8) is resolved at board-open time, from the
-        // app's effective appearance; the board is cached per display until it
-        // closes, so a system theme change later never repaints an already open
-        // board — it applies to the next board. The scope and the border live
-        // in the same blob's defaults and are read while the board is open.
+        // app's effective appearance; the board is cached until it closes, so a
+        // system theme change later never repaints an already open board — it
+        // applies to the next board. The border lives in the same blob's
+        // defaults and is read while the board is open.
         let defaults = whiteboardDefaults()
         let background = defaults.resolvedBackground(isDarkAppearance: isDarkAppearance())
-        // S11: the pages the app stored for this display earlier in the boot
-        // rebuild exactly as they were — marks, backgrounds, pan, zoom and the
-        // presented page. Only a board that is not already in memory restores;
-        // a live board keeps being authoritative.
-        let stored: PersistedBoard? = sessionPersistenceEnabled
-            ? sessionStore?.load()?.boards[String(displayID)]
-            : nil
+        // S3: the pages the app stored earlier in the boot rebuild exactly as
+        // they were — marks, backgrounds, pan, zoom and the presented page —
+        // from the ONE stable-key entry. An older build's per-display entries
+        // are adopted the first time the board opens (this display's entry
+        // first, any one after that), so nobody loses the board they had; the
+        // adopted entries leave the archive at the next save. Only a board
+        // that is not already in memory restores; a live board keeps being
+        // authoritative.
+        let stored: PersistedBoard? = {
+            guard sessionPersistenceEnabled, let archive = sessionStore?.load() else { return nil }
+            if let current = archive.boards[SessionArchive.boardStorageKey] { return current }
+            return archive.boards[String(displayID)] ?? archive.boards.values.first
+        }()
         let fresh = stored.flatMap { WhiteboardPages(restoring: $0, fallbackBackground: background) }
             ?? WhiteboardPages(background: background)
         if stored == nil {
@@ -3122,61 +3178,81 @@ final class OverlayController {
                 _ = fresh.selectNext()
             }
         }
-        boards[displayID] = fresh
+        boardPages = fresh
         return fresh
     }
 
-    /// `scope` overrides the stored preference for this build only; nil means
-    /// "read the preference", which is what opening the board does.
-    private func buildBoardCanvases(scope: String? = nil) {
-        // S3: the board scope is its own preference — every display, or only
-        // the one under the pointer, the same rule the drawing overlay uses.
-        let effectiveScope = scope ?? state.boardScope
-        let screens: [NSScreen]
-        if effectiveScope == "active", let active = screenUnderPointer() {
-            screens = [active]
-        } else {
-            screens = NSScreen.screens
-        }
-        for screen in screens {
-            guard let displayID = DisplayCanvas.displayID(of: screen),
-                  let canvas = DisplayCanvas(
-                    screen: screen,
-                    state: state,
-                    onEscape: { [weak self] in self?.closeBoard() },
-                    board: board(for: displayID)
-                  ) else { continue }
+    /// Builds the board's ONE canvas, on the display it was called from (S1):
+    /// the screen `boardScreen` answers — the pointer's display at the moment
+    /// the board opens, nowhere else. No other display is dimmed or covered
+    /// by a board canvas.
+    private func buildBoardCanvases() {
+        guard let screen = boardScreen(),
+            let displayID = DisplayCanvas.displayID(of: screen),
+            let canvas = DisplayCanvas(
+                screen: screen,
+                state: state,
+                onEscape: { [weak self] in self?.closeBoard() },
+                board: board(for: displayID)
+            )
+        else { return }
 
-            wireHistoryAndSelection(canvas.view, displayID: displayID)
-            canvas.view.onCaptureRequest = { [weak self] area in
-                self?.capture(displayID: displayID, area: area)
-            }
-            // R5/T3: the board's area drag freezes on the page's own content
-            // through the SAME freeze ask and lifecycle the display canvases
-            // keep — one chrome system everywhere — served by the controller
-            // as a composition of the page (no Screen Recording, no stale
-            // stock: the page cannot change while the drag owns the pointer).
-            canvas.view.onAreaSelectionFrame = { [weak self] in
-                self?.captureAreaFreezeFrame(displayID: displayID, landing: .drag)
-            }
-            // S1: nothing on the board asks for frames or Screen Recording —
-            // a board canvas never gets a live frame source or a display id;
-            // its blur diffs the board's own content.
-            canvas.boardView?.onPageChanged = { [weak self] in
-                self?.syncBoardIndicator(for: displayID)
-            }
-            // Structural page changes (⌘⌫ delete, ⌥← ⌥→ reorder) also feed
-            // the global history: page-carrying entries follow their pages
-            // instead of sliding onto a neighbour's index.
-            canvas.boardView?.onPageStructureChanged = { [weak self] mapping in
-                self?.remapHistoryPages(displayID: displayID, mapping: mapping)
-            }
-            boardCanvases[displayID] = canvas
+        wireHistoryAndSelection(canvas.view, displayID: displayID)
+        canvas.view.onCaptureRequest = { [weak self] area in
+            self?.capture(displayID: displayID, area: area)
         }
+        // R5/T3: the board's area drag freezes on the page's own content
+        // through the SAME freeze ask and lifecycle the display canvases
+        // keep — one chrome system everywhere — served by the controller
+        // as a composition of the page (no Screen Recording, no stale
+        // stock: the page cannot change while the drag owns the pointer).
+        canvas.view.onAreaSelectionFrame = { [weak self] in
+            self?.captureAreaFreezeFrame(displayID: displayID, landing: .drag)
+        }
+        // S1: nothing on the board asks for frames or Screen Recording —
+        // a board canvas never gets a live frame source or a display id;
+        // its blur diffs the board's own content.
+        canvas.boardView?.onPageChanged = { [weak self] in
+            self?.syncBoardIndicator()
+        }
+        // Structural page changes (⌘⌫ delete, ⌥← ⌥→ reorder) also feed
+        // the global history: page-carrying entries follow their pages
+        // instead of sliding onto a neighbour's index.
+        canvas.boardView?.onPageStructureChanged = { [weak self] mapping in
+            self?.remapHistoryPages(displayID: displayID, mapping: mapping)
+        }
+        // S6: entries recorded while the board sat on another display follow
+        // the board onto the display it now covers — undo and redo keep
+        // resolving the canvas they route to.
+        remapBoardHistory(to: displayID)
+        boardCanvases = [displayID: canvas]
         // B6: the board's panels are the gesture chrome while the board holds
         // the screen — and the registry must never hold numbers for panels
         // just replaced (the number can be reused by the window server).
         syncGestureWindowRegistry()
+    }
+
+    /// Moves the board's history entries and page records onto the display id
+    /// its canvas now covers (S6). The shared pages keep the same stroke ids,
+    /// so only the display key changes; routing by the old id could never
+    /// find a canvas again once the board sits elsewhere. Drawing entries
+    /// keyed under the same old display move too but can never apply — the
+    /// owning view's session guard skips them, exactly the staleness case
+    /// the undo loop was already built to walk past.
+    private func remapBoardHistory(to displayID: CGDirectDisplayID) {
+        defer { boardHistoryDisplay = displayID }
+        guard let old = boardHistoryDisplay, old != displayID else { return }
+        historyOrder = historyOrder.map { $0.remappingDisplay(from: old, to: displayID) }
+        redoOrder = redoOrder.map { $0.remappingDisplay(from: old, to: displayID) }
+        guard pageOfMark.contains(where: { $0.key.displayID == old }) else { return }
+        var remapped: [MarkLocation: Int] = [:]
+        for (location, page) in pageOfMark {
+            let key = location.displayID == old
+                ? MarkLocation(displayID: displayID, strokeID: location.strokeID)
+                : location
+            remapped[key] = page
+        }
+        pageOfMark = remapped
     }
 
     /// Keeps one display's entries on the pages they name through a
@@ -3216,11 +3292,11 @@ final class OverlayController {
         redoOrder.removeAll { self.namesMark($0, ofDisplay: displayID, in: deletedIDs) }
     }
 
-    /// The toolbar's ‹ › indicator follows the display the pointer is on, since
-    /// each display has its own pages.
-    private func syncBoardIndicator(for displayID: CGDirectDisplayID? = nil) {
-        let id = displayID ?? boardCanvasUnderPointer()?.displayID ?? boardCanvases.keys.first
-        guard let id, let board = boards[id] else {
+    /// The toolbar's ‹ › indicator follows the one board's pages: there is
+    /// exactly one page set for the whole app (S2), so the display the
+    /// pointer sits on no longer decides which pages are shown.
+    private func syncBoardIndicator() {
+        guard let board = boardPages, !boardCanvases.isEmpty else {
             state.whiteboardPage = nil
             return
         }
@@ -3285,7 +3361,7 @@ final class OverlayController {
         // While the capture owns the palette the indicator is cleared, and the
         // board's own palette gets it back from the model when it returns.
         if ownsBoard {
-            if let displayID = boardCanvasUnderPointer()?.displayID { syncBoardIndicator(for: displayID) }
+            syncBoardIndicator()
         } else {
             state.whiteboardPage = nil
         }
