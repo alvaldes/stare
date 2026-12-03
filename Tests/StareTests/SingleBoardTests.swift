@@ -252,6 +252,66 @@ final class SingleBoardTests: XCTestCase {
             "the capture is not dropped on the floor because it was aimed at another display (S5)")
         XCTAssertTrue(controller.isBoardActive, "and the board stands")
     }
+
+    // MARK: - S1: the board opens on the display under the pointer
+
+    func testTheBoardOpensOnTheDisplayUnderThePointer() throws {
+        try XCTSkipIf(NSScreen.screens.count < 2, "one display: the calling-display rule needs a second one")
+        let controller = makeController()
+        addTeardownBlock {
+            self.dismissCards(controller)
+            if controller.isBoardActive { controller.toggleBoard() }
+        }
+        // The pointer -- not NSScreen.main, the key window's screen -- calls the board.
+        let calling = try XCTUnwrap(NSScreen.screens.last)
+        XCTAssertTrue(warpPointer(to: calling), "the pointer moved to the calling display")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        controller.toggleBoard()
+        let view = try XCTUnwrap(controller.selfTestViews.compactMap { $0 as? WhiteboardView }.first)
+        XCTAssertEqual(
+            try XCTUnwrap(view.window?.screen.flatMap(DisplayCanvas.displayID(of:))),
+            try XCTUnwrap(DisplayCanvas.displayID(of: calling)),
+            "the one canvas covers the display the board was called from (S1, L3)")
+    }
+
+    // MARK: - S1/S7: a rebuild keeps the board on its own display while it is attached
+
+    func testARebuildKeepsTheBoardOnItsOwnDisplay() throws {
+        try XCTSkipIf(NSScreen.screens.count < 2, "one display: moving between displays needs a second one")
+        let controller = makeController()
+        controller.toggleBoard()
+        addTeardownBlock {
+            self.dismissCards(controller)
+            if controller.isBoardActive { controller.toggleBoard() }
+        }
+        let view = try XCTUnwrap(controller.selfTestViews.compactMap { $0 as? WhiteboardView }.first)
+        let before = try XCTUnwrap(view.window?.screen.flatMap(DisplayCanvas.displayID(of:)))
+        controller.screenParametersChanged()  // a display plugged or unplugged elsewhere
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let rebuilt = try XCTUnwrap(controller.selfTestViews.compactMap { $0 as? WhiteboardView }.first)
+        XCTAssertEqual(
+            rebuilt.window?.screen.flatMap(DisplayCanvas.displayID(of:)), before,
+            "a layout change that leaves the board's display attached must not move it (L3)")
+    }
+
+    // MARK: - S3: a save before the board opens keeps every legacy board
+
+    func testASaveBeforeTheBoardOpensKeepsEveryLegacyPerDisplayBoard() throws {
+        func page(_ background: BoardBackground) -> PersistedBoard {
+            PersistedBoard(
+                pages: [PersistedBoardPage(strokes: [], background: background, offset: .zero, zoom: 1)],
+                currentIndex: 0)
+        }
+        let one = page(.white), two = page(.black)
+        let controller = makeController(
+            archive: SessionArchive(bootTime: boot, displays: [:], boards: ["11": one, "22": two]))
+        // A quit (AppDelegate.applicationWillTerminate) or a drawing-mode exit
+        // saves before the owner ever calls the board.
+        controller.saveSession()
+        let saved = try XCTUnwrap(store.archive)
+        XCTAssertEqual(saved.boards["11"], one, "display 11's board is still there for adoption (S3)")
+        XCTAssertEqual(saved.boards["22"], two, "and so is display 22's")
+    }
 }
 
 private extension String {

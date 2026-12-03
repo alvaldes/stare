@@ -1554,16 +1554,23 @@ final class OverlayController {
             displays[String(canvas.displayID)] = canvas.view.session.persistedStrokes.map(\.persisted)
         }
         // S3: the board is stored ONCE, under one stable key — not one entry
-        // per CGDirectDisplayID. The map is rebuilt from the one board the app
-        // runs: an older build's per-display entries were adopted at restore
-        // time and are dropped here, so the archive never accumulates dead
-        // boards. A run that never opened the board carries the one stored
-        // entry forward untouched.
-        var storedBoards: [String: PersistedBoard] = [:]
+        // per CGDirectDisplayID. Once the board is in memory the map is rebuilt
+        // from it, so an older build's per-display entries leave here after the
+        // adoption that read them and the archive never accumulates dead
+        // boards.
+        //
+        // A run that never opened the board carries the WHOLE stored map
+        // forward untouched. It must not be reduced to one entry: this save
+        // runs at quit and at every drawing-mode exit, before the owner may
+        // have called the board at all, and picking one of several legacy
+        // boards here would drop the others — the pages of the display whose
+        // entry lost the pick, gone with no way back. They are adopted (and
+        // only then collapsed) when the board actually opens.
+        let storedBoards: [String: PersistedBoard]
         if let board = boardPages {
-            storedBoards[SessionArchive.boardStorageKey] = board.persistedBoard()
-        } else if let carried = previous?.boards[SessionArchive.boardStorageKey] ?? previous?.boards.values.first {
-            storedBoards[SessionArchive.boardStorageKey] = carried
+            storedBoards = [SessionArchive.boardStorageKey: board.persistedBoard()]
+        } else {
+            storedBoards = previous?.boards ?? [:]
         }
         sessionStore.save(SessionArchive(displays: displays, boards: storedBoards))
         Diag.log("session saved displays=\(displays.count) boards=\(storedBoards.count)")
@@ -1703,8 +1710,9 @@ final class OverlayController {
             // canvas, never `boardCanvases[displayID]` for the captured
             // display — capturing display B while the board sits on A must
             // reach the board, and the composition stays the board canvas's
-            // own geometry (S5: never distorted). The aimed display id stays
-            // the capture's naming identity for the deliver tail.
+            // own geometry (S5: never distorted). The capture is named after
+            // the display the board covers, not the aimed one: the file names
+            // what the page holds, and that page lives on the board's display.
             captureBoardMarks(canvas, displayID: displayID, area: area)
             return
         }
@@ -3113,9 +3121,13 @@ final class OverlayController {
     /// it sat on vanished (S7, same state, same current page — the pages are
     /// the one shared board), the pointer's display on a fresh open (S1).
     private func rebuildBoardCanvases() {
+        // The display the board sits on NOW decides where it rebuilds: the
+        // canvases are ordered out below, so this is the last moment their id
+        // is known.
+        let keeping = boardCanvases.keys.first
         for canvas in boardCanvases.values { canvas.panel.orderOut(nil) }
         boardCanvases.removeAll()
-        buildBoardCanvases()
+        buildBoardCanvases(keeping: keeping)
         for canvas in boardCanvases.values {
             canvas.view.syncPreferences()
             canvas.panel.orderFrontRegardless()
@@ -3126,19 +3138,19 @@ final class OverlayController {
         Diag.log("board rebuild displays=\(boardCanvases.count)")
     }
 
-    /// The screen the board's canvas covers: the one it is on now, while that
-    /// display still answers; the pointer's display on a fresh open; the main
-    /// display when both fail (S7 — a vanished display moves the board to
-    /// NSScreen.main, not to nothing).
-    private func boardScreen() -> NSScreen? {
-        if let canvas = boardCanvases.values.first,
-            let existing = NSScreen.screens.first(where: {
-                DisplayCanvas.displayID(of: $0) == canvas.displayID
-            }) {
-            return existing
+    /// The screen the board's canvas covers. `keeping` is the display the board
+    /// already sits on, passed by a rebuild: it keeps that display while it
+    /// still answers, and only a display that left the layout hands the board
+    /// to the main screen (S7 — moved, never closed, same state and page).
+    /// Without `keeping` the board is opening: the calling display is the one
+    /// under the pointer (S1, L3), never NSScreen.main, which is whatever
+    /// display the key window happens to be on — another app's, usually.
+    private func boardScreen(keeping displayID: CGDirectDisplayID?) -> NSScreen? {
+        guard let displayID else { return screenUnderPointer() ?? NSScreen.main }
+        if let kept = NSScreen.screens.first(where: { DisplayCanvas.displayID(of: $0) == displayID }) {
+            return kept
         }
-        if isBoardActive { return NSScreen.main ?? NSScreen.screens.first }
-        return screenUnderPointer() ?? NSScreen.main
+        return NSScreen.main ?? NSScreen.screens.first
     }
     // MARK: - Board canvases
 
@@ -3161,15 +3173,17 @@ final class OverlayController {
         // S3: the pages the app stored earlier in the boot rebuild exactly as
         // they were — marks, backgrounds, pan, zoom and the presented page —
         // from the ONE stable-key entry. An older build's per-display entries
-        // are adopted the first time the board opens (this display's entry
-        // first, any one after that), so nobody loses the board they had; the
-        // adopted entries leave the archive at the next save. Only a board
-        // that is not already in memory restores; a live board keeps being
-        // authoritative.
+        // are adopted the first time the board opens: this display's entry
+        // first, then the lowest display key, so the pick is the same board
+        // on every launch instead of whichever entry hashes first. The adopted
+        // entries leave the archive at the next save, once the board is in
+        // memory. Only a board that is not already in memory restores; a live
+        // board keeps being authoritative.
         let stored: PersistedBoard? = {
             guard sessionPersistenceEnabled, let archive = sessionStore?.load() else { return nil }
             if let current = archive.boards[SessionArchive.boardStorageKey] { return current }
-            return archive.boards[String(displayID)] ?? archive.boards.values.first
+            if let mine = archive.boards[String(displayID)] { return mine }
+            return archive.boards.keys.sorted().first.flatMap { archive.boards[$0] }
         }()
         let fresh = stored.flatMap { WhiteboardPages(restoring: $0, fallbackBackground: background) }
             ?? WhiteboardPages(background: background)
@@ -3184,10 +3198,10 @@ final class OverlayController {
 
     /// Builds the board's ONE canvas, on the display it was called from (S1):
     /// the screen `boardScreen` answers — the pointer's display at the moment
-    /// the board opens, nowhere else. No other display is dimmed or covered
-    /// by a board canvas.
-    private func buildBoardCanvases() {
-        guard let screen = boardScreen(),
+    /// the board opens, the display it already sits on when a rebuild keeps it.
+    /// No other display is dimmed or covered by a board canvas.
+    private func buildBoardCanvases(keeping kept: CGDirectDisplayID? = nil) {
+        guard let screen = boardScreen(keeping: kept),
             let displayID = DisplayCanvas.displayID(of: screen),
             let canvas = DisplayCanvas(
                 screen: screen,
