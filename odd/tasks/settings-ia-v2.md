@@ -26,8 +26,11 @@ off `main`. Runner: `swift test` + `Scripts/bundle.sh` + `.build/debug/Stare --s
   `saveToFile = (destination == .folder) || saveAfterCapture`,
   `folder = destination's path`, else `CapturePreference.defaultDestinationFolder`. Every delivery path
   (`OverlayController.deliver`, the five-case post-delivery rule, history pick, editor delivery, card save)
-  produces the same pasteboard writes and files as before for each of the 8 v2 combinations. The copy is
-  always the full delivered image, never the backdrop or downscaled rendition (today's rule).
+  produces the same pasteboard writes and files as before for each of the 8 v2 combinations — with ONE
+  owner-approved exception (L5): the card's Save and the editor's save-in-place write into the remembered
+  folder when `saveToFile` is on, where v2 with a clipboard destination fell back to a copy or a Save
+  panel. The copy is always the full delivered image, never the backdrop or downscaled rendition
+  (today's rule).
 - **S5** Capture pane, two columns with rows of equal height (L4: "falta que los card en 2 col esten bien
   dibujados porque no estan simetricos"): row 1 "After a capture" (Copy to clipboard, Save a file + folder
   row with Choose…; turning the last one off is refused with "Keep at least one on, or a capture has nowhere
@@ -109,3 +112,9 @@ T3 + T4; T5; T6 + T7.
   - el what's new mejor poner debajo de la version en una nueva linea. por lo demas efsta listo para escribir
   el plan" → canvas updated (equal-height rows, What's new on its own line); plan written.
 - Next: T1 on `feat/settings-ia-v2`, once the user authorizes implementation.
+- **L5** (owner, 2026-12-04): chose to ACCEPT the new behaviour in the two derived paths the verifier
+  flagged. With a clipboard destination plus save-after in v2, the card's Save and the editor's ⌘S used to
+  copy or open the Save panel; in v3 the migrated preference has `saveToFile = true` with the remembered
+  folder, so both write the file there. Pinned by
+  `testAMigratedClipboardSaveAfterPreferenceSavesIntoTheRememberedFolder`, so the change is deliberate and
+  not a drift a later reader has to guess about.
