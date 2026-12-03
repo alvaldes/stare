@@ -304,12 +304,16 @@ enum ScreenContent {
         // own crosshair, guides and loupe and the drawing session's marks
         // never double-paint (they are composited over the base again).
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        // A capture sees ONE registry snapshot: the read is hoisted above
+        // the filter so a sync that lands while the filter runs can never
+        // make one capture mix two sets of exclusions.
+        let gestureNumbers = currentGestureWindowNumbers
         let ownWindows = content.windows.filter { window in
             excludesOwnWindow(
                 ownerPID: window.owningApplication?.processID,
                 windowNumber: window.windowID,
                 ownPID: ownPID,
-                gestureWindowNumbers: currentGestureWindowNumbers
+                gestureWindowNumbers: gestureNumbers
             )
         }
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
