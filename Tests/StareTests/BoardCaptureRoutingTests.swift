@@ -339,7 +339,6 @@ final class BoardCaptureRoutingTests: XCTestCase {
         try XCTSkipIf(NSScreen.screens.count < 2, "one display: the cross-display route cannot be exercised")
         _ = NSApplication.shared
         let controller = OverlayController(captureService: CaptureService())
-        controller.state.boardScope = "active"   // one board canvas: the other display is board-free
         controller.toggleBoard()
         let view = try XCTUnwrap(controller.selfTestViews.compactMap { $0 as? WhiteboardView }.first)
         addTeardownBlock {
