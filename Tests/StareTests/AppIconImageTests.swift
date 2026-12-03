@@ -267,10 +267,20 @@ final class AppIconImageTests: XCTestCase {
         image.draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
 
+        // The alpha byte read straight from the buffer: `colorAt(x:y:)` builds
+        // an NSColor per pixel, which made each full scan cost about a second.
+        // Same bytes, same row order (row 0 at the top) as `colorAt`.
+        let bytes = try XCTUnwrap(bitmap.bitmapData)
+        let bytesPerRow = bitmap.bytesPerRow
+        let samples = bitmap.samplesPerPixel
+        func alphaAt(x: Int, y: Int) -> CGFloat {
+            CGFloat(bytes[y * bytesPerRow + x * samples + samples - 1]) / 255
+        }
+
         var minX = width, minY = height, maxX = -1, maxY = -1
         for y in 0..<height {
             for x in 0..<width {
-                if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) >= 0.5 {
+                if alphaAt(x: x, y: y) >= 0.5 {
                     minX = min(minX, x); minY = min(minY, y)
                     maxX = max(maxX, x); maxY = max(maxY, y)
                 }
@@ -284,7 +294,7 @@ final class AppIconImageTests: XCTestCase {
             for y in 0..<height {
                 for x in 0..<width {
                     guard !bounds.contains(CGPoint(x: x, y: y)) else { continue }
-                    let alpha = bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+                    let alpha = alphaAt(x: x, y: y)
                     if alpha > 0.05 && alpha < 0.95 { softOutside += 1 }
                 }
             }

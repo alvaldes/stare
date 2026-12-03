@@ -4100,6 +4100,11 @@ final class CaptureEditorCanvas: NSView {
     /// because it carries an Undo link there is something to click.
     static let clearPillSeconds: TimeInterval = 4
 
+    /// The clear pill's lifetime on this canvas: `clearPillSeconds` in the
+    /// app; a test that drives the real expiry shortens it instead of
+    /// waiting the full 4 s.
+    var clearPillDuration: TimeInterval = clearPillSeconds
+
     func clearMarks() {
         let count = session.strokes.count
         guard session.clearForUndo() else { return }
@@ -4107,7 +4112,7 @@ final class CaptureEditorCanvas: NSView {
         publishHistoryAvailability()
         showTransientHint(
             "Cleared \(count) mark\(count == 1 ? "" : "s")",
-            seconds: Self.clearPillSeconds,
+            seconds: clearPillDuration,
             undoLink: true)
         needsDisplay = true
     }

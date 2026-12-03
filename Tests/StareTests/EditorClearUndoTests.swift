@@ -168,6 +168,9 @@ final class EditorClearUndoTests: XCTestCase {
         try drag(editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 190, y: 120))
         let marked = try png(editor.canvas.composedImage())
 
+        // The real expiry path, on a short pill: the 4 s itself is pinned by
+        // the test above, so this one does not wait it out.
+        editor.canvas.clearPillDuration = 0.5
         editor.canvas.clearMarks()
         XCTAssertEqual(
             try png(editor.canvas.composedImage()), pristine,
@@ -181,10 +184,11 @@ final class EditorClearUndoTests: XCTestCase {
 
         // The expiry is the real one the pill schedules — the wait runs the
         // main queue's timer until the hint leaves on its own.
-        let gone = expectation(for: NSPredicate { _, _ in
-            editor.canvas.transientHintMessage == nil
-        }, evaluatedWith: self)
-        wait(for: [gone], timeout: 6)
+        let deadline = Date().addingTimeInterval(6)
+        while editor.canvas.transientHintMessage != nil, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertNil(editor.canvas.transientHintMessage, "the hint expires on its own")
         XCTAssertNil(
             editor.canvas.transientHintLinkRect,
             "the link is dead once the hint expires")

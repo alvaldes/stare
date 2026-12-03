@@ -27,6 +27,14 @@ final class MarkCompositorTests: XCTestCase {
     /// Reads a pixel with the origin at the top-left, which is the space the
     /// overlay draws in.
     private func pixel(_ image: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+        let data = rgba(image)
+        let offset = (y * image.width + x) * 4
+        return (data[offset], data[offset + 1], data[offset + 2])
+    }
+
+    /// The image decoded once into RGBA bytes, row-major from the top. Scans
+    /// that read many pixels decode once here instead of once per pixel.
+    private func rgba(_ image: CGImage) -> [UInt8] {
         var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
         let context = CGContext(
             data: &data,
@@ -38,8 +46,7 @@ final class MarkCompositorTests: XCTestCase {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let offset = (y * image.width + x) * 4
-        return (data[offset], data[offset + 1], data[offset + 2])
+        return data
     }
 
     private func isReddish(_ value: (r: UInt8, g: UInt8, b: UInt8)) -> Bool {
@@ -559,14 +566,15 @@ final class MarkCompositorTests: XCTestCase {
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let result = MarkCompositor.composite(marks: [stroke], over: context.makeImage()!)!
 
+        let data = rgba(result)
         var minX = width
         var maxX = -1
         var minY = height
         var maxY = -1
         for y in 0..<height {
             for x in 0..<width {
-                let p = pixel(result, x: x, y: y)
-                if !(p.r > 240 && p.g > 240 && p.b > 240) {
+                let offset = (y * result.width + x) * 4
+                if !(data[offset] > 240 && data[offset + 1] > 240 && data[offset + 2] > 240) {
                     minX = min(minX, x)
                     maxX = max(maxX, x)
                     minY = min(minY, y)

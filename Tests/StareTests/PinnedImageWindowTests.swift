@@ -42,12 +42,15 @@ final class PinnedImageWindowTests: XCTestCase {
     // run. Waiting spins the run loop, which is what keeps the `NSAnimationContext`
     // fade itself alive, so the call sites below observe end states — the
     // window really gone, the list really emptied — instead of the animation.
+    // Polls every 10 ms: `XCTNSPredicateExpectation` re-evaluates only about
+    // once a second, which made every fade wait cost a full second.
     private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 3) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in condition() },
-            object: nil)
-        expectation.expectationDescription = "the pin's async fade finishes in time"
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return true
     }
 
     private func mouseEvent(_ type: NSEvent.EventType, at point: CGPoint, window: NSWindow?) -> NSEvent {
