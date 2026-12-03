@@ -44,6 +44,11 @@ final class BoardCaptureRoutingTests: XCTestCase {
         addTeardownBlock {
             if controller.isActive { controller.deactivate(restoringFocus: false) }
             if controller.isBoardActive { controller.toggleBoard() }
+            // A capture leaves its corner card up for seconds; dismiss it so
+            // it does not ride over the tests that follow.
+            for card in controller.captureCardsForTesting.openCards {
+                controller.captureCardsForTesting.dismiss(card)
+            }
         }
         return (controller, view)
     }
@@ -360,6 +365,9 @@ final class BoardCaptureRoutingTests: XCTestCase {
         addTeardownBlock {
             if controller.isActive { controller.deactivate(restoringFocus: false) }
             if controller.isBoardActive { controller.toggleBoard() }
+            for card in controller.captureCardsForTesting.openCards {
+                controller.captureCardsForTesting.dismiss(card)
+            }
         }
         let boardID = try XCTUnwrap(DisplayCanvas.displayID(of: try XCTUnwrap(view.window?.screen)))
         let otherID = try XCTUnwrap(NSScreen.screens.compactMap { screen in

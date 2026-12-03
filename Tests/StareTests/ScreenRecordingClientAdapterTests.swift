@@ -113,7 +113,7 @@ final class ScreenRecordingClientAdapterTests: XCTestCase {
     func testSecondRefreshWhileAProbeIsStillInFlightRepeatsTheAnswerWithoutCapturing() {
         let service = FakeProbeCaptureService()
         service.hangsFullSize = true
-        let client = SystemScreenRecordingClient(captureService: service)
+        let client = SystemScreenRecordingClient(captureService: service, probeTimeout: 0.1)
 
         // The first probe hangs on its full-size attempt; the bounded wait
         // expires, so this answers false.

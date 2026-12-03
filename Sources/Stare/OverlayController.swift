@@ -2308,6 +2308,12 @@ final class OverlayController {
             canvas.view.showHint("Screen Recording permission needed · System Settings → Privacy", seconds: 3.5)
             Diag.log("capture denied by the system")
             return nil
+        } catch CaptureError.timedOut {
+            // ScreenCaptureKit never answered within the operation's bound:
+            // nothing was captured, and the user can simply try again.
+            canvas.view.showHint("The screen did not answer in time · try the capture again", seconds: 3.5)
+            Diag.log("capture timed out")
+            return nil
         } catch {
             Diag.log("capture failed: \(error)")
             return nil

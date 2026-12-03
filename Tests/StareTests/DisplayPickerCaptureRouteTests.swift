@@ -73,6 +73,10 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
 
     override func tearDown() {
         if let controller {
+            // A test that leaves the full-screen picker up would leave it over
+            // the whole display for every test after it.
+            controller.displayPickerController?.cancel()
+            controller.cancelAppPickerIfShowing()
             if controller.isActive { controller.deactivate(restoringFocus: false) }
             for card in controller.captureCardsForTesting.openCards {
                 controller.captureCardsForTesting.dismiss(card)

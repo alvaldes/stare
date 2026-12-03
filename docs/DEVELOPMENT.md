@@ -7,9 +7,26 @@ not re-learning. For what Stare does, see the [README](../README.md).
 
 ```sh
 swift build                 # compile
-swift test                  # unit tests, no GUI needed
+swift test                  # every test; about 250 of them put windows on screen
 
 `Scripts/tests/serial-test.sh`            # same, exclusively on this machine
+`Scripts/tests/serial-test.sh --headless` # no window on screen, ~16 s
+`Scripts/tests/screen-audit.sh`           # re-measure which classes show windows
+
+**Headless runs for the inner loop.** `--headless` skips every class listed in
+`Scripts/tests/on-screen-tests.txt` — the classes that order a window onto the
+screen (a test window, the overlay, the board, a picker, a card, the history
+sheet) — and runs the rest: all of StareCoreTests and the UI tests that stay
+offscreen, in about 16 s against about 60 s for the whole suite. The full run
+is still the check before a commit. The list is measured, not maintained by
+hand: `screen-audit.sh` runs the bundle once with `screen-audit.m` injected,
+which records every window ordered onto the screen per test, and rewrites the
+list. Re-run it after adding a class that shows a window.
+
+**Serial, not `--parallel`.** `swift test --parallel` starts one xctest
+process per test: StareCoreTests takes ~15 s that way against ~2 s in series,
+and the UI tests share the pasteboard, key focus and screen, so they fail when
+they overlap.
 
 **Serial runs for shared machines.** Several sessions on one Mac run this
 suite at once; their test windows land on top of each other, and synthesized

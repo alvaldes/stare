@@ -72,10 +72,13 @@ struct FreshCaptureOperation: CaptureOperation {
 /// the arm's detached stock capture and the awaited capture of the result
 /// cross in flight, the second ask cannot take a second snapshot or shoot
 /// the same display again: it waits in line and then reads what the first
-/// call stored. The detached task never touches the lock: the caller that
-/// holds it is parked on the semaphore, so the task is the only writer of
-/// the operation's state during the wait, and the signal makes its writes
-/// visible to the resumed caller.
+/// call stored. The detached task never touches `callLock`. The wait is
+/// bounded by `timeout`: an ask whose capture does not answer in time throws
+/// `CaptureError.timedOut`, cancels its task and marks its call abandoned, so
+/// a capture that lands later stores neither snapshot nor pixels. Because a
+/// timed-out task can outlive its caller, the operation's state is read and
+/// written under `stateLock`, which also makes the task's writes visible to
+/// the resumed caller.
 final class OneSnapshotCapture<Snapshot>: CaptureOperation {
     /// The ONE shareable-content snapshot of this operation (B11 head 1),
     /// taken by the first ask that needs it. A FAILED enumeration leaves it
@@ -90,6 +93,23 @@ final class OneSnapshotCapture<Snapshot>: CaptureOperation {
     /// Serializes the operation's capture calls (see the class comment for
     /// why the lock may be held across the slow path's semaphore wait).
     private let callLock = NSLock()
+    /// Guards `snapshot`, `pixels` and each call's `PendingCall`. Never held
+    /// across an await or a wait: a detached task that outlives its timed-out
+    /// caller still writes through it, so the operation's state stays
+    /// consistent with the asks that come after.
+    private let stateLock = NSLock()
+    /// How long one ask waits on its detached capture. ScreenCaptureKit can
+    /// leave a request unanswered (measured under parallel test load); an
+    /// unbounded wait parks the caller — the main thread — forever.
+    private let timeout: TimeInterval
+
+    /// One ask's rendezvous with its detached capture. `abandoned` is set when
+    /// the ask timed out: whatever the capture produces afterwards is never
+    /// stored as the operation's snapshot or pixels.
+    private final class PendingCall {
+        var outcome: Result<CGImage, Error> = .failure(CaptureError.noImage)
+        var abandoned = false
+    }
 
     private let hasPermission: () -> Bool
     private let enumerate: () async throws -> Snapshot
@@ -103,12 +123,20 @@ final class OneSnapshotCapture<Snapshot>: CaptureOperation {
         hasPermission: @escaping () -> Bool,
         enumerate: @escaping () async throws -> Snapshot,
         shoot: @escaping (CGDirectDisplayID, Snapshot) async throws -> CGImage,
-        onReuse: @escaping (CGDirectDisplayID, CGImage) -> Void = { _, _ in }
+        onReuse: @escaping (CGDirectDisplayID, CGImage) -> Void = { _, _ in },
+        timeout: TimeInterval = 5
     ) {
         self.hasPermission = hasPermission
         self.enumerate = enumerate
         self.shoot = shoot
         self.onReuse = onReuse
+        self.timeout = timeout
+    }
+
+    private func withState<T>(_ body: () throws -> T) rethrows -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return try body()
     }
 
     func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
@@ -123,7 +151,7 @@ final class OneSnapshotCapture<Snapshot>: CaptureOperation {
         // B11 head 2: the pixels this operation already has for this display
         // are this ask's answer. Never a second screenshot of the same
         // display inside one operation.
-        if let reused = pixels[displayID] {
+        if let reused = withState({ pixels[displayID] }) {
             onReuse(displayID, reused)
             return reused
         }
@@ -133,30 +161,45 @@ final class OneSnapshotCapture<Snapshot>: CaptureOperation {
         // thread in between: the caller is the hotkey handler about to hand
         // the pixels to the delivery tail.
         let semaphore = DispatchSemaphore(value: 0)
-        var outcome: Result<CGImage, Error> = .failure(CaptureError.noImage)
-        Task.detached(priority: .userInitiated) { [enumerate, shoot, displayID] in
+        let call = PendingCall()
+        let task = Task.detached(priority: .userInitiated) { [enumerate, shoot, displayID] in
             do {
                 // B11 head 1: ONE snapshot per operation — the first ask that
                 // needs it takes it, and every later use of this operation —
                 // any display, any retry after a failed shot — reads that
                 // same one: no second enumeration inside one operation.
-                if self.snapshot == nil {
-                    self.snapshot = try await enumerate()
+                let snapshot: Snapshot
+                if let held = self.withState({ self.snapshot }) {
+                    snapshot = held
+                } else {
+                    snapshot = try await enumerate()
+                    self.withState {
+                        if !call.abandoned { self.snapshot = snapshot }
+                    }
                 }
-                let image = try await shoot(displayID, self.snapshot!)
+                let image = try await shoot(displayID, snapshot)
                 // A successful shot's pixels are the operation's reused ones;
-                // the cache write lands before the ask's caller is signalled,
-                // and the signal makes it visible to that resumed caller.
-                self.pixels[displayID] = image
-                outcome = .success(image)
+                // the cache write lands before the ask's caller is signalled.
+                // A capture whose ask already timed out stores nothing.
+                self.withState {
+                    if !call.abandoned { self.pixels[displayID] = image }
+                    call.outcome = .success(image)
+                }
             } catch {
-                outcome = .failure(error)
+                self.withState { call.outcome = .failure(error) }
             }
             semaphore.signal()
         }
 
-        semaphore.wait()
-        return try outcome.get()
+        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
+            withState { call.abandoned = true }
+            // Cancellation-aware capture work stops here; work that ignores
+            // it still lands into the abandoned call and stores nothing.
+            task.cancel()
+            Diag.log("capture timed out display=\(displayID) after=\(timeout)s")
+            throw CaptureError.timedOut
+        }
+        return try withState { call.outcome }.get()
     }
 }
 
@@ -164,6 +207,8 @@ enum CaptureError: Error, Equatable {
     case permissionDenied
     case displayUnavailable
     case noImage
+    /// The capture did not answer within the operation's timeout.
+    case timedOut
 }
 
 /// The lookup both capture paths share: fresh shareable content, the requested

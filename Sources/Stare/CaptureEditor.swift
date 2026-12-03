@@ -2473,12 +2473,17 @@ final class CaptureEditorCanvas: NSView {
         Diag.log("editor viewport reset")
     }
 
+    /// Where the pointer is, in screen coordinates: the real pointer in the
+    /// app; a test that must not depend on where the person's mouse happens
+    /// to be sets its own.
+    var pointerScreenLocation: () -> CGPoint = { NSEvent.mouseLocation }
+
     /// The anchor a keyboard zoom uses: the pointer's view point — keys zoom
     /// where the user is looking — falling back to the canvas centre when the
     /// pointer does not sit on this window. The board's rule, verbatim.
     private func pointerAnchor() -> CGPoint {
         guard let window else { return CGPoint(x: bounds.midX, y: bounds.midY) }
-        let location = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let location = window.convertPoint(fromScreen: pointerScreenLocation())
         let anchor = convert(location, from: nil)
         return bounds.contains(anchor) ? anchor : CGPoint(x: bounds.midX, y: bounds.midY)
     }
@@ -3598,13 +3603,18 @@ final class CaptureEditorCanvas: NSView {
         // The crop puts the control away with its drawing (see `draw`), so a
         // click in that corner while the crop is armed is the crop's.
         if !isCropping {
+            // The control's buttons zoom about the canvas centre, never the
+            // pointer: the pointer sits on the button in the corner, and
+            // anchoring there made + then − land back at "Fit" with the
+            // image shifted. Keys and scroll keep the pointer anchor.
             let zoomControl = zoomControlRects
+            let centre = CGPoint(x: bounds.midX, y: bounds.midY)
             if zoomControl.minus.contains(point) {
-                zoomOut()
+                applyZoom(1 / EditorViewport.zoomStep, anchoredAt: centre)
                 return
             }
             if zoomControl.plus.contains(point) {
-                zoomIn()
+                applyZoom(EditorViewport.zoomStep, anchoredAt: centre)
                 return
             }
             if zoomControl.label.contains(point) {
@@ -4597,6 +4607,11 @@ final class CaptureEditorCanvas: NSView {
     /// because it carries an Undo link there is something to click.
     static let clearPillSeconds: TimeInterval = 4
 
+    /// The clear pill's lifetime on this canvas: `clearPillSeconds` in the
+    /// app; a test that drives the real expiry shortens it instead of
+    /// waiting the full 4 s.
+    var clearPillDuration: TimeInterval = clearPillSeconds
+
     func clearMarks() {
         let count = session.strokes.count
         guard session.clearForUndo() else { return }
@@ -4604,7 +4619,7 @@ final class CaptureEditorCanvas: NSView {
         publishHistoryAvailability()
         showTransientHint(
             "Cleared \(count) mark\(count == 1 ? "" : "s")",
-            seconds: Self.clearPillSeconds,
+            seconds: clearPillDuration,
             undoLink: true)
         needsDisplay = true
     }

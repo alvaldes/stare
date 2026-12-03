@@ -1,6 +1,8 @@
 import AppKit
 import XCTest
 
+@testable import Stare
+
 // MARK: - Leave-as-found hooks for the process's live AppKit state
 
 /// The leave-as-found hooks the hooked classes share (round four, the
@@ -83,13 +85,23 @@ enum TestWindowBackstop {
     /// vanishes from the table by itself.
     static func register(_ window: NSWindow) {
         live.add(window)
-        if !observing {
-            observing = true
-            // This SDK's XCTest renamed the registration pair: the method is
-            // `addTestObserver(_:)` (the classic `addObserver(_:)` spelling
-            // now resolves to NSObject's KVO and fails to compile).
-            XCTestObservationCenter.shared.addTestObserver(observer)
-        }
+        startObserving()
+    }
+
+    /// Whether the after-test sweep is installed (read by its own test).
+    static var isObserving: Bool { observing }
+
+    /// Installs the after-test sweep once. Called when the bundle builds its
+    /// suite (see `TestWindowBackstopInstaller`), so the transient-surface
+    /// sweep runs from the first test on — not only after some test happened
+    /// to show a window of its own.
+    static func startObserving() {
+        guard !observing else { return }
+        observing = true
+        // This SDK's XCTest renamed the registration pair: the method is
+        // `addTestObserver(_:)` (the classic `addObserver(_:)` spelling
+        // now resolves to NSObject's KVO and fails to compile).
+        XCTestObservationCenter.shared.addTestObserver(observer)
     }
 
     /// The after-test sweep: order out every registered window that is
@@ -99,6 +111,22 @@ enum TestWindowBackstop {
         for window in live.allObjects where window.isVisible {
             window.orderOut(nil)
         }
+        // The app's own transient surfaces never pass through `register`: the
+        // product code builds them. A test that leaves one up (a capture's
+        // corner card, the history sheet, a full-screen picker) used to leave
+        // it over the screen for hundreds of tests after it.
+        for window in NSApp?.windows ?? [] where window.isVisible && isTransientSurface(window) {
+            window.orderOut(nil)
+        }
+    }
+
+    /// The product surfaces that only live while a gesture or a capture runs:
+    /// none of them may outlive the test that opened it.
+    private static func isTransientSurface(_ window: NSWindow) -> Bool {
+        window is CaptureCard
+            || window is CaptureHistoryPanel
+            || window is DisplayPickerWindow
+            || window is AppPickerWindow
     }
 
     private final class BackstopObserver: NSObject, XCTestObservation {
@@ -118,6 +146,22 @@ enum TestWindowBackstop {
                 }
             }
         }
+    }
+}
+
+/// Installs `TestWindowBackstop` when the bundle builds its suite: XCTest asks
+/// every test class for its `defaultTestSuite` before the first test runs, so
+/// this is the earliest hook a SwiftPM test bundle has (it has no principal
+/// class of its own).
+final class TestWindowBackstopInstaller: XCTestCase {
+    override class var defaultTestSuite: XCTestSuite {
+        MainActor.assumeIsolated { TestWindowBackstop.startObserving() }
+        return super.defaultTestSuite
+    }
+
+    @MainActor
+    func testTheBackstopSweepIsInstalledBeforeAnyTestRuns() {
+        XCTAssertTrue(TestWindowBackstop.isObserving)
     }
 }
 

@@ -68,8 +68,13 @@ final class SystemScreenRecordingClient: ScreenRecordingClient, @unchecked Senda
 
     /// Reuses the app's own capture service, so the probe cannot drift from
     /// what capturing actually does.
-    init(captureService: any ProbeCaptureService) {
+    /// How long one probe attempt waits: `ProbeCaptureSize.timeout` in the
+    /// app; tests that drive a hung capture shorten it.
+    private let probeTimeout: TimeInterval
+
+    init(captureService: any ProbeCaptureService, probeTimeout: TimeInterval = ProbeCaptureSize.timeout) {
         self.captureService = captureService
+        self.probeTimeout = probeTimeout
     }
 
     func preflight() -> Bool {
@@ -128,7 +133,8 @@ final class SystemScreenRecordingClient: ScreenRecordingClient, @unchecked Senda
             let failure = Self.capture(
                 displayID: displayID,
                 downscale: downscale,
-                using: captureService
+                using: captureService,
+                timeout: probeTimeout
             ) { error in
                 // This capture ended after the wait stopped waiting for it —
                 // or is confirming an answer this pass already recorded. Only
@@ -166,7 +172,7 @@ final class SystemScreenRecordingClient: ScreenRecordingClient, @unchecked Senda
     }
 
     /// One capture attempt, blocked on until it finishes or until
-    /// `ProbeCaptureSize.timeout` runs out: `captureDisplay` is async and
+    /// `timeout` (`ProbeCaptureSize.timeout` in the app) runs out: `captureDisplay` is async and
     /// `ScreenRecordingClient` is not, so a detached task does the work and this
     /// thread waits, exactly like the synchronous capture path. The main thread
     /// has nothing else to do in between — the caller is the permission model's
@@ -185,6 +191,7 @@ final class SystemScreenRecordingClient: ScreenRecordingClient, @unchecked Senda
         displayID: CGDirectDisplayID,
         downscale: CGFloat,
         using captureService: any ProbeCaptureService,
+        timeout: TimeInterval,
         onCompletion: @escaping (Error?) -> Void
     ) -> Error? {
         let semaphore = DispatchSemaphore(value: 0)
@@ -204,7 +211,7 @@ final class SystemScreenRecordingClient: ScreenRecordingClient, @unchecked Senda
             }
         }
 
-        if semaphore.wait(timeout: .now() + ProbeCaptureSize.timeout) == .timedOut {
+        if semaphore.wait(timeout: .now() + timeout) == .timedOut {
             return ProbeTimeout()
         }
         return failure
