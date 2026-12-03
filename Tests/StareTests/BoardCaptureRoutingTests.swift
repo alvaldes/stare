@@ -256,43 +256,22 @@ final class BoardCaptureRoutingTests: XCTestCase {
 
     // MARK: - Nothing changes without a board (S2, S3)    // MARK: - Nothing changes without a board (S2, S3)
 
-    /// The routing rule the delivery consults: with no board open the capture
-    /// takes exactly the path it always took, and the board only takes it when
-    /// it is open AND has a view to paste into — the same guard the history
-    /// pick has kept since T2b.
-    func testTheBoardTakesACaptureOnlyWhileItIsOpenWithAView() {
+    /// The capture no longer lands on the board by itself (owner's call,
+    /// 2026-12-02): what puts a picture on a page is an explicit act. A history
+    /// pick is still that act while the board is open.
+    func testAHistoryPickStillLandsOnTheBoardWhileACaptureDoesNot() {
         XCTAssertEqual(
-            CaptureBoardRoute.route(isBoardActive: false, hasBoardView: true), .preferenceOnly,
-            "scenario one — no board open: today's delivery, untouched"
+            HistoryPickDestination.destination(isBoardActive: true, hasBoardView: true), .whiteboardPage,
+            "picking a capture from the history is the user asking for it"
         )
         XCTAssertEqual(
-            CaptureBoardRoute.route(isBoardActive: true, hasBoardView: false), .preferenceOnly,
+            HistoryPickDestination.destination(isBoardActive: false, hasBoardView: true), .clipboard,
+            "no board open: the pick goes to the clipboard, as before"
+        )
+        XCTAssertEqual(
+            HistoryPickDestination.destination(isBoardActive: true, hasBoardView: false), .clipboard,
             "a board still being rebuilt has nothing to paste into"
         )
-        XCTAssertEqual(
-            CaptureBoardRoute.route(isBoardActive: true, hasBoardView: true), .boardPage,
-            "scenario two — one open board takes the capture, alongside today's delivery"
-        )
-        // Scenario three, several boards: the capture goes to the canvas the
-        // pointer is on. That choice is `boardCanvasUnderPointer`'s, not this
-        // rule's — this rule only answers whether a board takes the picture at
-        // all, and it answers the same for one board or five. A history pick is
-        // the fourth route and keeps its own rule, which must agree with this
-        // one state by state.
-        for isBoardActive in [true, false] {
-            for hasBoardView in [true, false] {
-                let capture = CaptureBoardRoute.route(
-                    isBoardActive: isBoardActive, hasBoardView: hasBoardView
-                )
-                let pick = HistoryPickDestination.destination(
-                    isBoardActive: isBoardActive, hasBoardView: hasBoardView
-                )
-                XCTAssertEqual(
-                    capture == .boardPage, pick == .whiteboardPage,
-                    "a capture and a history pick must agree about when a board takes the picture"
-                )
-            }
-        }
     }
 
     // MARK: - Event plumbing for the mark the board has to keep
@@ -349,8 +328,9 @@ final class BoardCaptureRoutingTests: XCTestCase {
         view.mouseUp(with: up)
     }
 
-    // S1/S2: the owner's request, end to end, from the display that does NOT hold the board.
-    func testP1ACaptureFromAnotherDisplayLandsOnTheOpenBoardPage() throws {
+    // S1/S2 as the owner re-set them (2026-12-02): a capture from the display that does NOT
+    // hold the board leaves the board alone — nothing lands on the page unasked.
+    func testP1ACaptureFromAnotherDisplayLeavesTheBoardPageAlone() throws {
         try XCTSkipIf(NSScreen.screens.count < 2, "one display: the cross-display route cannot be exercised")
         _ = NSApplication.shared
         let controller = OverlayController(captureService: CaptureService())
@@ -370,11 +350,16 @@ final class BoardCaptureRoutingTests: XCTestCase {
         controller.activate()
         XCTAssertTrue(controller.isBoardActive, "S1: entering the capture must not close the board")
         controller.capture(displayID: otherID, area: nil)
-        let deadline = Date().addingTimeInterval(10)
-        while Date() < deadline, view.board.currentPage.images.isEmpty {
+        // The same window the old expectation had, so an insert that DID happen
+        // is caught instead of racing the test.
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
-        XCTAssertFalse(view.board.currentPage.images.isEmpty, "S1: the capture is on the page, as insertable content")
+        XCTAssertTrue(
+            view.board.currentPage.images.isEmpty,
+            "the capture is not insertable content: nothing lands on the page unasked"
+        )
         XCTAssertEqual(view.board.currentIndex, page, "S2: still the page the user was looking at")
         XCTAssertEqual(view.board.count, pages, "S2: the board was not replaced")
         XCTAssertTrue(controller.isBoardActive, "S1: the board is still open after the capture")

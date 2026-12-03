@@ -2308,15 +2308,10 @@ final class OverlayController {
         // the History pane remembers and reopens.
         history.record(result, at: date)
         cards.show(result, on: screen(for: displayID), delivery: delivery)
-        // B3/T3: an open board takes the capture as insertable content, on the
-        // page the user is looking at. Everything above — the session history,
-        // the card, the pasteboard or the folder — happens as it always did.
-        if CaptureBoardRoute.route(
-            isBoardActive: isBoardActive,
-            hasBoardView: boardCanvasUnderPointer()?.boardView != nil
-        ) == .boardPage {
-            boardCanvasUnderPointer()?.boardView?.pasteImage(result)
-        }
+        // A capture no longer lands on the board by itself: the owner asked for the
+        // insert to be his decision, so what the session produces is the capture —
+        // history, card, pasteboard or folder — and putting it on a page is an
+        // explicit act (⌘V, or picking it from the history while the board is open).
         // A capture ends the drawing mode (owner's call): the result is what was
         // asked for, so the overlay gives way instead of staying over the card it
         // just produced. Every capture path — display, area and window — delivers

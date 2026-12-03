@@ -218,21 +218,3 @@ public enum HistoryPickDestination: Equatable, Sendable {
     }
 }
 
-/// Where a CAPTURE goes while a board is open (B3/S1): on top of everything the
-/// delivery already does — the session history, the card, the pasteboard or the
-/// folder the preference chose — an open board also takes the capture as
-/// insertable content on the page the user is looking at.
-///
-/// The rule is deliberately the same one the history pick keeps: the board only
-/// takes a picture while it is open AND has a view to paste into, so a capture
-/// taken while the board is being rebuilt falls back to today's delivery
-/// instead of being dropped. Nothing is exchanged for the board: the delivery
-/// the user already had keeps happening.
-public enum CaptureBoardRoute: Equatable, Sendable {
-    case boardPage
-    case preferenceOnly
-
-    public static func route(isBoardActive: Bool, hasBoardView: Bool) -> CaptureBoardRoute {
-        isBoardActive && hasBoardView ? .boardPage : .preferenceOnly
-    }
-}
