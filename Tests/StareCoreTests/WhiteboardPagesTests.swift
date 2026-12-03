@@ -916,6 +916,50 @@ final class WhiteboardPagesTests: XCTestCase {
         XCTAssertFalse(board.movePageImage(onLayer: -1, by: CGSize(width: 1, height: 1), clampedTo: view))
     }
 
+    // A group move: ONE travel for every named layer, so the arrangement the
+    // captures were dragged as never squeezes — the group stops as one at the
+    // edge instead of the member nearest to it staying behind.
+    func testMovePageImagesAppliesOneTravelToEveryMemberAndStopsTheGroupAtTheEdge() throws {
+        let board = WhiteboardPages()
+        let visible = CGRect(x: 0, y: 0, width: 800, height: 600)
+        // Two captures parked apart, the second near the right edge, so the
+        // requested travel cannot be taken whole.
+        _ = try XCTUnwrap(board.paste(solidImage(100, 80, 1, 0, 0), inView: visible))
+        _ = try XCTUnwrap(board.paste(solidImage(100, 80, 0, 1, 0), inView: visible))
+        XCTAssertTrue(board.placePageImage(
+            onLayer: 1, at: CGRect(x: 600, y: 200, width: 100, height: 80), clampedTo: visible
+        ))
+        let starts = board.currentPage.images.map(\.rect)
+        let requested = CGSize(width: 300, height: 0)
+
+        XCTAssertTrue(board.movePageImages(at: [0, 1], from: starts, by: requested, clampedTo: visible))
+
+        let after = board.currentPage.images.map(\.rect)
+        let landing = CanvasComposition.clampedPlacement(
+            starts[1].offsetBy(dx: requested.width, dy: 0), in: visible
+        )
+        let allowed = landing.minX - starts[1].minX
+        XCTAssertLessThan(allowed, requested.width, "the edge stopped the member that reached it")
+        XCTAssertEqual(after[0].minX - starts[0].minX, allowed, accuracy: 0.01, "the group takes ONE travel")
+        XCTAssertEqual(after[1].minX - starts[1].minX, allowed, accuracy: 0.01)
+        XCTAssertEqual(
+            after[0].minX - after[1].minX, starts[0].minX - starts[1].minX, accuracy: 0.01,
+            "the arrangement is never squeezed against the edge"
+        )
+        XCTAssertEqual(after[0].minY, starts[0].minY, accuracy: 0.01, "the other axis is untouched")
+        XCTAssertEqual(after[1].minY, starts[1].minY, accuracy: 0.01)
+
+        XCTAssertFalse(
+            board.movePageImages(at: [0], from: [], by: requested, clampedTo: visible),
+            "starts that do not answer the indices are refused"
+        )
+        XCTAssertFalse(
+            board.movePageImages(at: [7], from: [starts[0]], by: requested, clampedTo: visible),
+            "no such layer, nothing moves"
+        )
+        XCTAssertFalse(board.movePageImages(at: [], from: [], by: requested, clampedTo: visible))
+    }
+
     func testPlacePageImageClampsTheResizeIntoTheVisibleRect() {
         let board = WhiteboardPages()
         let visible = CGRect(x: 0, y: 0, width: 800, height: 600)

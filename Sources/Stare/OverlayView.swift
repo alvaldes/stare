@@ -1429,6 +1429,94 @@ class OverlayView: NSView {
         Diag.log("transform \(preview.tool.rawValue) rotation=\(preview.rotation)")
     }
 
+    // MARK: - The board's mixed group move (T2)
+
+    /// Arms the marks' half of the board's MIXED move (T2/S3): a selection
+    /// holding marks AND captures moves as one drag. The board's gesture owns
+    /// the history entry (`.boardMove`, T3), so the marks' own journal
+    /// reports (`noteBatchCommitted`, `onTransform`) must stay out of this
+    /// path — the move previews run through the existing drag state and the
+    /// commit is taken without journalling (see
+    /// `finishMovingSelectedMarksWithoutHistory`).
+    ///
+    /// Takes the untouched snapshot of EVERY selected mark into
+    /// `groupOriginals` — a single selected mark included, which the ordinary
+    /// 2+ group-move path leaves empty — and arms `.move` through the same
+    /// `startSelectionDrag(_:on:at:)` every selection drag arms through, so
+    /// the preview drawing needs no new code.
+    @discardableResult
+    func beginMovingSelectedMarks(at pagePoint: CGPoint) -> Bool {
+        guard !selectedMarkIDs.isEmpty,
+            let primary = session.strokes.first(where: { $0.id == selectedMarkIDs[0] })
+        else { return false }
+        startSelectionDrag(.body, on: primary, at: pagePoint)
+        // `startSelectionDrag` snapshots the mark selection for the 2+ path;
+        // the mixed move includes a lone selected mark as its whole group.
+        groupOriginals = selectedMarkIDs.compactMap { id in
+            session.strokes.first(where: { $0.id == id })
+        }
+        return true
+    }
+
+    /// One preview frame of the marks' half of the mixed move (T2): the same
+    /// preview the ordinary group move shows, with the shape always kept —
+    /// a move deforms nothing.
+    func updateMovingSelectedMarks(to pagePoint: CGPoint) {
+        updateSelectionPreview(at: pagePoint, keepingShape: false)
+    }
+
+    /// Ends the marks' half of the mixed move WITHOUT reporting it to the
+    /// global history (T2/T3): the same tail `commitSelectionDrag` runs for a
+    /// group — `session.replaceBatch`, `committedBounds`,
+    /// `noteBlurInterestChanged`, `noteSessionChanged` — but there is no
+    /// `noteBatchCommitted` and no `onTransform`, because the board's gesture
+    /// owns the ONE `.boardMove` history entry that restores both kinds.
+    /// Returns the applied previews (empty when nothing moved), and clears
+    /// the drag state exactly like the ordinary commit does.
+    @discardableResult
+    func finishMovingSelectedMarksWithoutHistory() -> [Stroke] {
+        let group = groupOriginals
+        let previews = groupPreviews
+        defer {
+            selectionDrag = nil
+            selectionOriginal = nil
+            selectionPreview = nil
+            groupOriginals = []
+            groupPreviews = []
+            needsDisplay = true
+        }
+        guard !group.isEmpty, previews.count == group.count, previews != group,
+            session.replaceBatch(previews)
+        else { return [] }
+        for stroke in previews {
+            committedBounds[stroke.id] = stroke.displayBounds
+        }
+        noteBlurInterestChanged()
+        noteSessionChanged()
+        Diag.log("mixed move batch count=\(previews.count)")
+        return previews
+    }
+
+    /// Whether a press at the page-space point lands inside the BODY of a
+    /// selected mark rather than on one of its handles (T2/S5): the grip rule
+    /// lives in this one place, sharing the very `MarkSelection`, handle size
+    /// and rotation-knob offset `beginSelection` resolves presses with, so a
+    /// press on a handle always edits one mark and is never grouped travel.
+    /// A press that neither handle nor box names is answered `true` — the
+    /// caller has already resolved the press on the mark, so its ink reach is
+    /// the body as far as the gesture is concerned.
+    func pressGrabsSelectedMarkBody(at pagePoint: CGPoint) -> Bool {
+        guard let primaryID = selectedMarkID,
+            let stroke = session.strokes.first(where: { $0.id == primaryID })
+        else { return false }
+        let handle = MarkSelection(stroke: stroke).handle(
+            at: pagePoint,
+            handleSize: selectionHandleSize,
+            rotationHandleOffset: selectionRotationHandleOffset
+        )
+        return handle == nil || handle == .body
+    }
+
     /// Applies the mark's rotation about its anchor to a branch that draws its
     /// own geometry, the same rule the capture compositor uses.
     private func withMarkRotation(_ stroke: Stroke, in context: CGContext, _ body: () -> Void) {

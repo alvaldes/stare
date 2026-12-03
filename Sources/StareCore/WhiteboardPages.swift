@@ -757,6 +757,79 @@ public final class WhiteboardPages {
         return editPageImage(onLayer: index, to: destination, clampedTo: visible)
     }
 
+    /// Moves EVERY named image layer of the current page's stack by ONE travel —
+    /// a drag on a selection of several captures, the image stack's share of the
+    /// group move the marks already had (T6b/S8). `starts` are the placements
+    /// the drag began from, parallel to `indices`: the move is applied as a
+    /// travel from those frozen rects, so every drag event lands one answer
+    /// instead of re-adding the whole travel to an already-moved layer.
+    ///
+    /// The travel is clamped so that NO member leaves `visible`: the group stops
+    /// as ONE at the edge, the way it travels as one. Clamping each layer on its
+    /// own would squeeze the arrangement instead — the member nearest the edge
+    /// would stay put while the rest kept travelling.
+    ///
+    /// Returns whether any layer moved.
+    @discardableResult
+    public func movePageImages(
+        at indices: [Int], from starts: [CGRect], by travel: CGSize, clampedTo visible: CGRect
+    ) -> Bool {
+        guard !indices.isEmpty, indices.count == starts.count else { return false }
+        let members = zip(indices, starts).compactMap { index, start in
+            imageLayer(at: index).map { (index: index, start: start, rotation: $0.rotation) }
+        }
+        guard members.count == indices.count else { return false }
+        let allowed = allowedGroupTravel(at: indices, from: starts, by: travel, clampedTo: visible)
+        var moved = false
+        for member in members {
+            let destination = member.start.offsetBy(dx: allowed.width, dy: allowed.height)
+            if placePageImage(onLayer: member.index, at: destination, clampedTo: visible) {
+                moved = true
+            }
+        }
+        return moved
+    }
+
+    /// The largest travel EVERY member of a group can take together (T1, the
+    /// board's mixed move shares it): the app's own placement clamp answers
+    /// per member along each axis — translation is separable — and the group
+    /// keeps the smallest answer in the direction the drag is going. The
+    /// marks that travel with the captures take this same answer, so the
+    /// whole mixed group stops as ONE at the page edge (S6) instead of
+    /// taking its placement clamps on its own and drifting apart.
+    ///
+    /// A group the stack cannot fully name — a `starts`/`indices` count
+    /// mismatch, or an index the stack does not hold — answers `travel`
+    /// unchanged, exactly the way `movePageImages` refuses such moves.
+    public func allowedGroupTravel(
+        at indices: [Int], from starts: [CGRect], by travel: CGSize, clampedTo visible: CGRect
+    ) -> CGSize {
+        guard indices.count == starts.count else { return travel }
+        let members = zip(indices, starts).compactMap { index, start in
+            imageLayer(at: index).map { (index: index, start: start, rotation: $0.rotation) }
+        }
+        guard members.count == indices.count else { return travel }
+        var allowed = travel
+        for member in members {
+            let landing = CanvasComposition.clampedPlacement(
+                member.start.offsetBy(dx: travel.width, dy: travel.height),
+                rotation: member.rotation,
+                in: visible
+            )
+            let taken = CGPoint(
+                x: landing.minX - member.start.minX,
+                y: landing.minY - member.start.minY
+            )
+            allowed.width = travel.width >= 0
+                ? min(allowed.width, taken.x)
+                : max(allowed.width, taken.x)
+            allowed.height = travel.height >= 0
+                ? min(allowed.height, taken.y)
+                : max(allowed.height, taken.y)
+        }
+        return allowed
+    }
+
     /// Replaces the current page's TOPMOST image layer's placement outright —
     /// a corner resize drag's live application, or a move's destination —
     /// clamped into `visible` by the same clamp a paste uses. Returns whether
