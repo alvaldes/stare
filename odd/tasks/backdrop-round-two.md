@@ -119,3 +119,7 @@ Lectura:
 - **El ancho**: es el mismo defecto que tuvieron las cards de wallpaper (R2/B1) — los swatches del tipo `blurredCapture` son una `Image` con `scaledToFill()` y sólo se les fija el alto, así que desbordan su celda. Se arregla con la misma métrica cuadrada (ancho y alto de la celda) que B1 aplicó a los wallpapers.
 - **El interruptor**: hoy reemplaza el fondo entero por la captura difuminada, sea cual sea la muestra elegida. El dueño quiere que **no** aplique a `Blurred` (que ya es un blur) y sí al resto — degradado, wallpaper y colores. Falta decidir si "funcionar para el resto" significa difuminar la muestra elegida (mi lectura) o sólo habilitarse cuando la muestra no es un blur. Decision registrada abajo cuando la conteste.
 
+L13. Decisión del dueño sobre el interruptor (opción elegida: **"Difumina la muestra que elegí"**): con un degradado, un wallpaper o un color elegido, prender "Blur background" **difumina esa misma muestra** detrás de la captura. Con `Blurred` elegido el interruptor **no se muestra**, porque esa sección ya es blur. Cambia el comportamiento que entregó B5, que reemplazaba el fondo por la captura difuminada sin importar la muestra.
+
+Y el otro detalle de L12 entra en la misma unidad: los swatches de `Blurred` son imágenes y desbordan su celda — se les aplica la métrica cuadrada que B1 ya usó para los wallpapers.
+
