@@ -127,7 +127,22 @@ final class CaptureIncludesOwnWindowsTests: XCTestCase {
         let overlayHelper = self.titledWindow(
             frame: CGRect(origin: CGPoint(x: base.minX + 260, y: base.minY), size: CGSize(width: 220, height: 150)),
             title: nil, backing: overlayColour)
-        defer { settingsHelper.orderOut(nil); overlayHelper.orderOut(nil) }
+        defer {
+            settingsHelper.orderOut(nil)
+            overlayHelper.orderOut(nil)
+            // B6: the registry is process-wide, so a test that arms it must
+            // disarm it — the next capture in this process must not inherit a
+            // stale gesture.
+            ScreenContent.setGestureWindowNumbers([])
+        }
+        // B6: the overlay's exclusion used to be implicit (every window of our
+        // own process was left out, and only Settings rode in by title). The
+        // owner's decision makes Stare photograph like any other app, so the ONE
+        // thing still kept out is the capture gesture's own surface — declared
+        // here by the same registry the controller syncs at every capture seam.
+        // Without this line the helper would be captured like the editor is,
+        // which is the new rule working, not a defect.
+        ScreenContent.setGestureWindowNumbers([CGWindowID(overlayHelper.windowNumber)])
 
         // The capture is of the display the probe windows sit on — the
         // primary screen, the same one `PrimaryScreenTestWindow` parked them

@@ -1401,6 +1401,8 @@ final class OverlayController {
             canvas.panel.orderOut(nil)
         }
         boardCanvases.removeAll()
+        // B6: see `syncGestureWindowRegistry`.
+        syncGestureWindowRegistry()
         // S11: the pages survive the board closing — they already stayed in
         // memory for the session, and the persisted switch keeps them across
         // app launches, stored here at the mode exit.
@@ -1602,10 +1604,11 @@ final class OverlayController {
         }
         Diag.log("capture timing pixels=\(Self.timing(since: pressStarted))")
         // B11 (T12): the pixels exist. The click's picker — still shown, and
-        // never in those pixels either way (`ScreenContent.excludesOwnWindow`)
-        // leaves NOW, before anything is delivered: the card can never show
-        // under it. The mark says how much of the press's remaining wait was
-        // this close, so the next L4  measurement attributes it.
+        // kept out of the pixels by the gesture-surface registry beyond the
+        // capture seam synced the picker's panels into — leaves NOW, before
+        // anything is delivered: the card can never show under it. The mark
+        // says how much of the press's remaining wait was this close, so the
+        // next L4 measurement attributes it.
         let closeStarted = Date()
         if runPickerCloseInFlight() {
             Diag.log("capture timing picker-close=\(Self.timing(since: pressStarted)) cost=\(Self.timing(since: closeStarted))")
@@ -1673,11 +1676,12 @@ final class OverlayController {
     /// B11 (T12): the close step of the picker that launched the capture in
     /// flight. The old rule closed BOTH pickers' panels first, synchronously,
     /// on every delivering click — the picker's belt over its own window
-    /// exclusion (`ScreenContent.excludesOwnWindow` already keeps every
-    /// Stare-owned pixel out of the shot) — and that belt spent the press's
-    /// first round trips ordering windows out before a pixel was even asked
-    /// for (L5: the close itself measures single-digit milliseconds). The new
-    /// order is: the pixels, the
+    /// exclusion (B6 since: the capture's own-window exclusion is gone — every
+    /// Stare window rides in — and the picker stays out of its own pixels
+    /// because the capture seam syncs its panels into the gesture-surface
+    /// registry) — and that belt spent the press's first round trips ordering
+    /// windows out before a pixel was even asked for (L5: the close itself
+    /// measures single-digit milliseconds). The new order is: the pixels, the
     /// close, the delivery — so, instead of closing inside the picker, the
     /// pickers' `onSelect` arms this closure and the capture seam runs it
     /// once the pixels exist (or outright, when the capture is refused and
@@ -1735,11 +1739,14 @@ final class OverlayController {
             displayIDs: ordered.map(\.displayID),
             onSelect: { [weak self] displayID in
                 // B11 (T12): the click captures FIRST now. The picker's panels
-                // are Stare's own windows and the capture already excludes
-                // them by PID (`ScreenContent.excludesOwnWindow`), so the old
-                // close-FIRST rule — the picker's belt over its own exclusion
-                // — waited on both panels' synchronous `orderOut` before a
-                // pixel was asked for. Pixels first: the picker stays up
+                // are Stare's own windows and the capture still excludes
+                // them — by the gesture-surface registry the capture seam
+                // syncs (`syncGestureWindowRegistry`), so the B6 rule
+                // (all own windows included) carves the gesture's own UI
+                // out — so the old close-FIRST rule — the picker's belt over
+                // its own exclusion — waited on both panels' synchronous
+                // `orderOut` before a pixel was asked for. Pixels first: the
+                // picker stays up
                 // (harmless — it is out of the pixels) while the capture runs,
                 // and the close moves into `captureFullDisplay`, between the
                 // pixels and the delivery, so the card never shows under it.
@@ -1809,10 +1816,11 @@ final class OverlayController {
     /// when the display picker is showing, for the display picker's own
     /// mirror-guard reason. On a delivering click the picker's panels stay
     /// up while the pixels are taken (B11 (T12): they are Stare's own
-    /// windows, excluded from the pixels by
-    /// `ScreenContent.excludesOwnWindow`, so the old close-FIRST wait bought
-    /// nothing) and the close runs inside `captureChosenWindow`, between the
-    /// pixels and the delivery — the card never shows under the picker.
+    /// windows, excluded from the pixels because the capture seam syncs
+    /// them into the gesture-surface registry (`syncGestureWindowRegistry`),
+    /// so the old close-FIRST wait bought nothing) and the close runs inside
+    /// `captureChosenWindow`, between the pixels and the delivery — the card
+    /// never shows under the picker.
     private func presentAppPicker() {
         guard !isAnyOverlaySurfaceActive else {
             Diag.log("app picker skipped: an overlay surface is already showing")
@@ -1893,11 +1901,12 @@ final class OverlayController {
     /// T4 (capture-hotkeys S3): the app picker's one delivery seam. The
     /// picker's panels are still up while this runs (B11 (T12): the click
     /// asks for the pixels FIRST — the panels are Stare's own windows, and
-    /// it is the own-window exclusion (`ScreenContent.excludesOwnWindow`),
-    /// in force for every capture, that keeps them out of the pixels, not
-    /// the close). The close runs HERE, once the pixels exist and before
-    /// anything is delivered — the card never shows under the picker — and
-    /// a refusal closes with it, so no refusal leaves a picker floating.
+    /// it is the gesture-surface registry (`syncGestureWindowRegistry`, run
+    /// at the capture seam the pixels are taken through) that keeps them
+    /// out of the pixels, not the close). The close runs HERE, once the
+    /// pixels exist and before anything is delivered — the card never shows
+    /// under the picker — and a refusal closes with it, so no refusal leaves
+    /// a picker floating.
     /// The app picker is not an overlay surface, so nothing here is blocked
     /// by `isAnyOverlaySurfaceActive` while the picker is up.
     ///
@@ -2032,6 +2041,7 @@ final class OverlayController {
         displayID: CGDirectDisplayID,
         landing: AreaFrameLanding
     ) {
+        syncGestureWindowRegistry()
         guard let canvas = (isBoardActive ? boardCanvases : canvases)[displayID] else { return }
         // R5/T3: an OPEN board freezes on its own content — the page's
         // background with its image layer, composed right here (a page
@@ -2074,6 +2084,13 @@ final class OverlayController {
         frozenBase: CGImage? = nil,
         operation: CaptureOperation? = nil
     ) -> CGImage? {
+        // B11 (T12): the panel fact stays fresh at every capture seam. B6 — the
+        // gesture's own windows are excluded from the pixels, and everything
+        // else of Stare (B6: the owner's L2 decision) rides in, so the
+        // panels of the gesture's own picker (if this capture runs under one)
+        // land in the registry BEFORE the pixels are asked for.
+        syncGestureWindowRegistry()
+
         // Never interrupt a session with a system prompt: the permission is asked
         // for when the app starts, and here we only say what is missing.
         guard captureService.hasPermission else {
@@ -2519,7 +2536,15 @@ final class OverlayController {
             // stops its timer on its own.
             canvas.view.displayID = displayID
             canvas.view.liveFrameSource = liveFrames
-            canvas.view.onBlurMarksChanged = { [weak self] in self?.liveFrames.wake() }
+            canvas.view.onBlurMarksChanged = { [weak self] in
+                // B6: the blur frames read the same filter the capture runs,
+                // so the registry must say what the canvases are before the
+                // frame source starts fetching — the canvases stay out of the
+                // pixels the blur mark blurs, exactly the contract the whole
+                // display capture keeps (one compositing, never two).
+                self?.syncGestureWindowRegistry()
+                self?.liveFrames.wake()
+            }
             // The area drag's frozen frame (S11/T2b slice A): the drag asks
             // for one capture of this display only when no stocked frame
             // exists. The board's canvases ask for the page's own composed
@@ -2654,6 +2679,10 @@ final class OverlayController {
     /// same display again; a drawing session's arm is not one gesture, there
     /// the operation ends with the sweep.
     private func armCanvasesStocks(keepsForGestureSession: Bool) {
+        // B6: the stock's pixels are later reused as the area drag's frozen
+        // base — synced HERE too, so the canvases being armed never photograph
+        // their own chrome (lines included) in the frame the loupe magnifies.
+        syncGestureWindowRegistry()
         let operation = captureService.beginCaptureOperation()
         if keepsForGestureSession {
             areaStockOperation = operation
@@ -2673,6 +2702,31 @@ final class OverlayController {
         for canvas in canvases.values { canvas.panel.orderOut(nil) }
         canvases.removeAll()
         liveFrames.stop()
+        // B6: the gesture's panels are gone — the registry must say so, or a
+        // later capture keeps excluding numbers whose windows are finished
+        // (the window server can reuse a number for a content window).
+        syncGestureWindowRegistry()
+    }
+
+    /// B6: the gesture-surface window numbers the capture service excludes,
+    /// synced from the app's live window list. Run on the main thread, at
+    /// every capture seam (the pixels are asked for right after) and at every
+    /// gesture lifecycle change — so the rule "everything of Stare rides in
+    /// EXCEPT the overlay that IS the gesture in progress" is fresh exactly
+    /// when it is read, never a stale snapshot: the sweep re-derives the
+    /// numbers every time, so a number the window server reuses for a
+    /// content window can never inherit a previous gesture's exclusion.
+    /// It covers the drawing overlays' panels and the board's (both the
+    /// `OverlayWindow` canvases keep), and the pickers and the
+    /// text-recognition surface and its pill at the seams that run under
+    /// them — the display picker's own pixels stay out of the capture its
+    /// click runs (the panels are up at that moment), and no later capture
+    /// inherits their exclusion because the next entry re-syncs from the
+    /// live list.
+    private func syncGestureWindowRegistry() {
+        ScreenContent.setGestureWindowNumbers(
+            ScreenContent.gestureWindowNumbers(in: NSApp.windows)
+        )
     }
 
     /// Orders out every board canvas and builds the set again from scratch.
@@ -2777,6 +2831,10 @@ final class OverlayController {
             }
             boardCanvases[displayID] = canvas
         }
+        // B6: the board's panels are the gesture chrome while the board holds
+        // the screen — and the registry must never hold numbers for panels
+        // just replaced (the number can be reused by the window server).
+        syncGestureWindowRegistry()
     }
 
     /// Keeps one display's entries on the pages they name through a
