@@ -76,6 +76,15 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     /// so every earlier blob loads with the shipped thumbnail size.
     public var history: HistoryPreference = HistoryPreference()
 
+    /// The capture card's persisted placement (S1-S5): which corner the
+    /// stack hangs from, which display it first appears on — a chosen one
+    /// stored BY ITS UUID — and what (if anything) it follows. Appended at
+    /// the END for the same reason `history` is; a blob written before it
+    /// existed decodes with it at `.standard`, today's placement, and an
+    /// unknown value inside it falls back per field instead of failing the
+    /// whole document.
+    public var card: CardPreference
+
     /// The preferences a fresh install gets, matching the look the app ships
     /// today.
     public static let standard = AppPreferences()
@@ -95,7 +104,12 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         updates: UpdateSchedulePreference = .standard,
         hasCompletedOnboarding: Bool = false,
         // The shipped default (B2): a fresh install redacts with the pixelate.
-        redactionStyle: RedactionStyle = .randomizedPixelate
+        redactionStyle: RedactionStyle = .randomizedPixelate,
+        // The capture card's placement (S1-S5): corner, display (a UUID
+        // choice) and the optional follow rule. Appended LAST for the same
+        // reason `history` is, so an older blob decodes with it at its
+        // default — today's placement.
+        card: CardPreference = .standard
     ) {
         self.pointer = pointer
         self.general = general
@@ -108,6 +122,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.updates = updates
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.redactionStyle = redactionStyle
+        self.card = card
     }
 
     /// Loads preferences from `store`. A corrupt or absent blob falls back to
@@ -120,7 +135,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case pointer, general, toolShortcuts, hotkeys, tool, ink, capture, whiteboard, updates, hasCompletedOnboarding, redactionStyle, history
+        case pointer, general, toolShortcuts, hotkeys, tool, ink, capture, whiteboard, updates, hasCompletedOnboarding, redactionStyle, history, card
     }
 
     /// Lenient decoding: a missing or undecodable field falls back to its
@@ -156,6 +171,9 @@ public struct AppPreferences: Codable, Equatable, Sendable {
             .flatMap(RedactionStyle.init(rawValue:))
             .map { $0 == .blur ? .randomizedPixelate : $0 } ?? .randomizedPixelate
         self.history = (try? container.decode(HistoryPreference.self, forKey: .history)) ?? .standard
+        // Card placement (S1-S5): appended last, decoded leniently through
+        // the preference's own per-field fallbacks.
+        self.card = (try? container.decode(CardPreference.self, forKey: .card)) ?? .standard
     }
 
     /// Encodes the preferences as JSON under the versioned key. `tool` and
@@ -176,6 +194,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         try container.encode(hasCompletedOnboarding, forKey: .hasCompletedOnboarding)
         try container.encode(redactionStyle.rawValue, forKey: .redactionStyle)
         try container.encode(history, forKey: .history)
+        try container.encode(card, forKey: .card)
     }
 
     /// Encodes the preferences as JSON under the versioned key. Legacy keys

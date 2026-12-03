@@ -960,31 +960,9 @@ final class CaptureCardPrimaryButton: NSButton {
     }
 }
 
-/// Where the cards stand on a display: the pure part of the controller, so the
-/// stacking rule is pinned without a window.
-enum CaptureCardLayout {
-    /// Gap the stack keeps from the visible frame's corner.
-    static let margin: CGFloat = 20
-    /// Gap between stacked cards.
-    static let gap: CGFloat = 10
-
-    /// The origin for a card of `cardSize` in the bottom-right corner of
-    /// `visibleFrame`, above `stackedHeight` points of cards already stacked
-    /// there. The stack is packed: cards kept open keep their slot in it (they only
-    /// stop counting for the cap and never dismiss themselves), so a card that
-    /// outlives the ones under it drops into the free slot instead of hanging
-    /// where the stack had grown to (S1, owner's second pass).
-    static func nextOrigin(
-        visibleFrame: CGRect,
-        cardSize: CGSize,
-        stackedHeight: CGFloat
-    ) -> CGPoint {
-        CGPoint(
-            x: (visibleFrame.maxX - cardSize.width - margin).rounded(),
-            y: (visibleFrame.minY + margin + stackedHeight).rounded()
-        )
-    }
-}
+// `CaptureCardLayout` and the whole card placement it serves have moved to
+// `StareCore/CardPreference.swift` (S1/S2): the corner is a parameter of the
+// layout rule and the display is stored as a UUID-choice.
 
 /// Keeps capture cards stacked in the corner of the display they came from, and
 /// keeps every one kept open exactly where it is (S1).
@@ -1011,6 +989,23 @@ final class CaptureCardController {
     private(set) var cards: [CaptureCard] = []
     /// Read by tests, which close the cards they open.
     var openCards: [CaptureCard] { cards }
+
+    /// T2/S2: the placement the stack answers to — the corner (S1), the
+    /// display (resolved by UUID here, in ONE place, never at each call
+    /// site) and the follow rule (S4/S5). Settings writes it through
+    /// `apply(preference:)`; the follow observers answer through
+    /// `reposition(preference:)`.
+    private(set) var placement = CardPreference.standard
+
+    /// T2/S2: the display every card was captured on, remembered per card so
+    /// the `.captured` choice keeps each card on the screen its capture came
+    /// from (today's behaviour, still offered). Dropped with the card.
+    private var capturedScreens: [ObjectIdentifier: NSScreen] = [:]
+
+    /// T3/S5: the display the follow rule resolves to right now, read as a
+    /// seam so the tests can drive a follow without moving a pointer or
+    /// activating an app. Nil keeps the production answer.
+    var followTargetForTesting: ((CardFollow) -> NSScreen?)?
 
     /// R6b: the cards hidden for the capture's duration, remembered so the
     /// restore brings back exactly the ones that were visible — never a card
@@ -1079,7 +1074,10 @@ final class CaptureCardController {
             onShowInFinder: { [weak self] url in self?.onShowInFinder?(url) }
         )
         cards.append(card)
+        // T2/S2: the `.captured` choice needs each card's captured display.
+        capturedScreens[ObjectIdentifier(card)] = screen
         evictOverflow()
+        updatePointerFollow()
         repack(preferredScreen: screen)
         card.orderFrontRegardless()
     }
@@ -1089,7 +1087,9 @@ final class CaptureCardController {
     /// per disappearance and the remaining cards close the gap (S1).
     func dismiss(_ card: CaptureCard) {
         cards.removeAll { $0 === card }
+        capturedScreens[ObjectIdentifier(card)] = nil
         card.close()
+        updatePointerFollow()
         repack(preferredScreen: nil)
     }
 
@@ -1106,30 +1106,188 @@ final class CaptureCardController {
                 continue
             }
             cards.remove(at: index)
+            capturedScreens[ObjectIdentifier(candidate)] = nil
             candidate.close()
             unpinned -= 1
         }
     }
 
-    /// Lays the whole stack out again, oldest at the bottom: each display gets
-    /// its own column, so a card on a second screen never counts for the stack
-    /// on the first. `preferredScreen` only decides where a card that is not on
-    /// a display yet belongs.
-    private func repack(preferredScreen: NSScreen?) {
-        var stackedHeight: [ObjectIdentifier: CGFloat] = [:]
+    /// T3/S5: the pointer rule's own clock. A local event monitor cannot serve
+    /// it: the overlay installs one only while it is up, and a capture puts the
+    /// card on screen and then deactivates, so the monitor that used to feed the
+    /// pointer rule was gone exactly when a card exists. This timer belongs to
+    /// the STACK, runs only while a card is up under the `.pointer` rule, reads
+    /// the pointer without any permission, and asks `pointerMoved` at human
+    /// speed — a crossing between displays is answered once.
+    private var pointerFollowTimer: Timer?
+
+    /// Starts or stops the pointer clock to match the stack's state: a card up
+    /// and the `.pointer` rule on. Every membership change and every settings
+    /// change lands here, so the timer's life is the rule's life.
+    private func updatePointerFollow() {
+        let wanted = placement.follow == .pointer && !cards.isEmpty
+        if wanted, pointerFollowTimer == nil {
+            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pointerMoved(to: NSEvent.mouseLocation)
+                }
+            }
+            // `.common` so a drag or a resize does not freeze it.
+            RunLoop.main.add(timer, forMode: .common)
+            pointerFollowTimer = timer
+        } else if !wanted {
+            pointerFollowTimer?.invalidate()
+            pointerFollowTimer = nil
+        }
+    }
+
+    /// Stops the clock for good — the controller's own teardown path, so a card
+    /// stack the owner never sees again cannot keep a timer alive.
+    func stopPointerFollow() {
+        pointerFollowTimer?.invalidate()
+        pointerFollowTimer = nil
+    }
+
+    /// T2/S2: a settings change (the Capture pane's rows) — the whole stack
+    /// answers with one repack: same cards, order and follow rule kept, the
+    /// chosen corner and display taking effect at once.
+    func apply(preference: CardPreference) {
+        placement = preference
+        updatePointerFollow()
+        repack(preferredScreen: nil)
+    }
+
+    /// T3/S4/S5: the follow observer's road. Resolves the display the follow
+    /// rule names right now — focus: the moving app's window; pointer: the
+    /// display under the pointer — and moves the whole stack onto it by ONE
+    /// repack: same cards, order and corner kept, never re-created (L5).
+    /// A rule that resolves to the screen the stack already stands on does
+    /// nothing — no Origin churn, no flicker. Called by the overlay's
+    /// observers while cards are up; a `.none` rule answers the same nothing.
+    func reposition(preference: CardPreference) {
+        placement = preference
+        guard !cards.isEmpty, preference.follow != .none else { return }
+        guard let target = (followTargetForTesting ?? Self.followTarget)(preference.follow) else { return }
+        // S4: the whole stack travels. The guard refuses only the case where
+        // EVERY card already stands on the target — one card that happens to be
+        // there before the rest are not is exactly the straddling stack the
+        // owner asked to move.
+        guard !cards.allSatisfy({ $0.screen == target }) else { return }
+        repack(preferredScreen: nil, forced: target)
+    }
+
+    /// T3/S5: the pointer rule's own road, so it does not depend on a monitor
+    /// that only lives while the overlay is up. The stack answers a move that
+    /// crosses onto another display with ONE repack; a move inside the display
+    /// the stack already stands on, and a rule that is not `.pointer`, do
+    /// nothing.
+    func pointerMoved(to point: CGPoint) {
+        guard !cards.isEmpty, placement.follow == .pointer else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+        guard !cards.allSatisfy({ $0.screen == screen }) else { return }
+        repack(preferredScreen: nil, forced: screen)
+    }
+
+    /// T3/S5: where a follow rule points right now in production. Focus
+    /// reads the active application's own on-screen window through the
+    /// permission-free window list (the same answer the capture target and
+    /// the focused-window capture read); pointer reads the display the
+    /// pointer is over. An unresolvable rule means "nothing to answer".
+    static func followTarget(for follow: CardFollow) -> NSScreen? {
+        switch follow {
+        case .none:
+            return nil
+        case .focus:
+            guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+            return FrontWindowLocator.frontmostWindowScreen(ownerPID: app.processIdentifier)
+        case .pointer:
+            let location = NSEvent.mouseLocation
+            return NSScreen.screens.first { $0.frame.contains(location) }
+        }
+    }
+
+    /// T2/S7: the display resolution order as data, so the tests pin it
+    /// without a window: a chosen display when attached → the display the
+    /// capture came from for `.captured` → the Mac's own main display as
+    /// every fallback (S3).
+    static func resolve(choice: CardDisplay, attached: [NSScreen], captured: NSScreen?) -> NSScreen? {
+        switch choice {
+        case .main:
+            return attached.first
+        case .captured:
+            return captured ?? attached.first
+        case .chosen(let stored):
+            return attached.first { uuid(of: $0) == stored } ?? attached.first
+        }
+    }
+
+    /// S2/S3: a display is identified by its UUID (`CGDisplayCreateUUIDFrom
+    /// DisplayID`), never by name or index — the identity survives
+    /// reconnection, rearrangement and a rename.
+    static func uuid(of screen: NSScreen) -> String {
+        guard let displayID = DisplayCanvas.displayID(of: screen),
+            let cfuuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue()
+        else { return "" }
+        return CFUUIDCreateString(nil, cfuuid) as String
+    }
+
+    /// T4/S2: the attached displays as the Settings list shows them: the
+    /// UUID the blob stores and the `localizedName` it shows.
+    static func attachedDisplayOptions() -> [CardDisplayOption] {
+        NSScreen.screens.map { CardDisplayOption(uuid: uuid(of: $0), name: $0.localizedName) }
+    }
+
+    /// Lays the whole stack out again, oldest at the bottom. Column by
+    /// column: each display (and its corner, S1) gets its own stack, so a
+    /// card on a second screen never counts for the stack on the first.
+    /// `preferredScreen` only decides where a card whose display resolution
+    /// needs it belongs; `forced` is the follow rule's target (T3), which
+    /// overrides every per-card resolution the whole stack moves with it.
+    private func repack(preferredScreen: NSScreen?, forced: NSScreen? = nil) {
+        var columns: [ObjectIdentifier: (screen: NSScreen, cards: [CaptureCard])] = [:]
         for card in cards {
-            let screen = card.screen ?? preferredScreen ?? NSScreen.main
+            let screen = forced ?? targetScreen(for: card, preferredScreen: preferredScreen)
             guard let screen else { continue }
             let key = ObjectIdentifier(screen)
-            let height = stackedHeight[key] ?? 0
-            card.setFrameOrigin(
-                CaptureCardLayout.nextOrigin(
-                    visibleFrame: screen.visibleFrame,
-                    cardSize: card.frame.size,
-                    stackedHeight: height
-                )
-            )
-            stackedHeight[key] = height + card.frame.size.height + CaptureCardLayout.gap
+            if columns[key] == nil { columns[key] = (screen, []) }
+            columns[key]!.cards.append(card)
         }
+        for (_, column) in columns {
+            let origins = CaptureCardLayout.origins(
+                sizes: column.cards.map(\.frame.size),
+                visibleFrame: column.screen.visibleFrame,
+                corner: placement.corner
+            )
+            for (card, origin) in zip(column.cards, origins) {
+                card.setFrameOrigin(origin)
+            }
+        }
+    }
+
+    /// T2/T3: the display one card belongs to, resolved in ONE place from the
+    /// placement — never in each call site. An active follow rule (S4/S5)
+    /// governs the whole stack first, so a card's dismissal or a settings
+    /// change never snaps it back to the display choice; when the rule
+    /// cannot resolve right now (no pointer display, app with no window) or
+    /// is `.none`, the display choice settles it: the chosen display, the
+    /// display the card was captured on, or the Mac's own main display (S3).
+    private func targetScreen(for card: CaptureCard, preferredScreen: NSScreen?) -> NSScreen? {
+        if let follow = (followTargetForTesting ?? Self.followTarget)(placement.follow) {
+            return follow
+        }
+        // S4: a follow rule that cannot answer right now (an app with no
+        // on-screen window, a pointer between displays) leaves the stack where
+        // it is. Falling through to the display choice here would yank a followed
+        // stack back to the main display on every dismissal and back again when
+        // the rule resolved — the snap the owner would see as a flicker.
+        if placement.follow != .none, let here = card.screen ?? cards.first?.screen {
+            return here
+        }
+        return Self.resolve(
+            choice: placement.display,
+            attached: NSScreen.screens,
+            captured: capturedScreens[ObjectIdentifier(card)] ?? preferredScreen
+        )
     }
 }

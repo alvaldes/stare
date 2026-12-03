@@ -1713,6 +1713,7 @@ struct CapturePane: View {
             // every card sits at its own height.
             VStack(spacing: SettingsMetrics.cardSpacing) {
                 destinationCard
+                cardPlacementCard
                 areaChromeCard
                 formatCard
                 fileNameCard
@@ -1773,6 +1774,103 @@ struct CapturePane: View {
                     .accessibilityIdentifier("capture.saveAfterCapture")
             )
         }
+    }
+
+    /// The capture card's placement (S1-S3, S5): the corner the stack hangs
+    /// from, the display it first appears on (chosen by UUID, shown by
+    /// name) and what — if anything — it follows. One card, three rows, in
+    /// the Capture pane; each write is the model's own persist.
+    private var cardPlacementCard: some View {
+        SettingsCard(title: "Card placement", symbol: "rectangle.stack") {
+            SettingRow(
+                title: "Corner",
+                detail: "Where the stack hangs: it moves with the edge as one.",
+                content: Picker("", selection: cornerSelection) {
+                    ForEach(CardCorner.allCases, id: \.self) { corner in
+                        Text(corner.title).tag(corner)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 180, alignment: .trailing)
+            )
+            SettingRow(
+                title: "Display",
+                detail: "Where a new capture's card appears; a chosen display is remembered by its internal identifier, so the pick survives a rename or a reconnect.",
+                content: Picker("", selection: displaySelection) {
+                    Text("Main display").tag("main")
+                    Text("The capture's display").tag("captured")
+                    ForEach(attachedDisplayOptions, id: \.uuid) { option in
+                        Text(option.name).tag(option.uuid)
+                    }
+                    // A chosen display that is NOT attached keeps its tag, so
+                    // it is still one honest selection the picker can show
+                    // while the fallback legend below says what really holds.
+                    if case .chosen(let missing) = model.card.display,
+                       !attachedDisplayOptions.contains(where: { $0.uuid == missing }) {
+                        Text("A display that is not attached").tag(missing)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 180, alignment: .trailing)
+            )
+            if case .missing = model.card.displayRowState(in: attachedDisplayOptions) {
+                Text(
+                    "The chosen display is not attached; the stack falls back to the Mac's own main "
+                        + "display until it reconnects."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            SettingRow(
+                title: "Follow",
+                detail: "Optional: the stack moves to the display of the focused app, or to the display under the pointer, keeping its order and corner.",
+                content: Picker("", selection: followSelection) {
+                    ForEach(CardFollow.allCases, id: \.self) { follow in
+                        Text(follow.title).tag(follow)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 180, alignment: .trailing)
+            )
+        }
+    }
+
+    /// The attached displays as the row lists them: UUID for the picker's
+    /// tag, name for the menu item — never stored by name (S2).
+    private var attachedDisplayOptions: [CardDisplayOption] {
+        CaptureCardController.attachedDisplayOptions()
+    }
+
+    /// The corner row's binding into the placement mirror.
+    private var cornerSelection: Binding<CardCorner> {
+        Binding(get: { model.card.corner }, set: { model.card.corner = $0 })
+    }
+
+    /// The follow row's binding into the placement mirror.
+    private var followSelection: Binding<CardFollow> {
+        Binding(get: { model.card.follow }, set: { model.card.follow = $0 })
+    }
+
+    /// The display row's selection as plain strings; a tag no menu item
+    /// carries still reads back through the getter, so a stored UUID for a
+    /// missing display never disappears from the picker.
+    private var displaySelection: Binding<String> {
+        Binding(
+            get: {
+                switch model.card.display {
+                case .main: "main"
+                case .captured: "captured"
+                case .chosen(let uuid): uuid
+                }
+            },
+            set: { value in
+                switch value {
+                case "main": model.card.display = .main
+                case "captured": model.card.display = .captured
+                case let uuid: model.card.display = .chosen(uuid: uuid)
+                }
+            }
+        )
     }
 
     /// Area drag chrome (S1/S2): the magnifier and the dotted edge guides,

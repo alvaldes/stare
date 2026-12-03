@@ -574,6 +574,16 @@ final class OverlayController {
             name: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil
         )
+        // T3/S4: the focus-follow observer is app activation — NSWorkspace
+        // fires whenever the owner moves to another app, anywhere, while the
+        // (possibly already-up) cards answer only when the follow rule says
+        // so and there is a stack to move.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(activeApplicationChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
 
         // The armed frame and the numbered badges follow the current ink, so a
         // change has to repaint even when nothing else moved.
@@ -607,6 +617,17 @@ final class OverlayController {
             preferences?.$persistsSession.sink { [weak self] persists in
                 guard let self, !persists else { return }
                 MainActor.assumeIsolated { self.sessionStore?.drop() }
+            }
+            .store(in: &cancellables)
+        }
+        // T2-T4: the Capture pane's card rows answer the open stack at once —
+        // a corner, display or follow change is ONE repack of the same cards,
+        // never a rebuild. The subscription also fires once at launch, so
+        // the stack is born on the placed side (laid out on the first `show`).
+        MainActor.assumeIsolated {
+            preferences?.$card.sink { [weak self] placement in
+                guard let self else { return }
+                self.cards.apply(preference: placement)
             }
             .store(in: &cancellables)
         }
@@ -2898,6 +2919,25 @@ final class OverlayController {
         toolbar?.orderFrontRegardless()
         (isBoardActive ? boardCanvasUnderPointer() : canvasUnderPointer())?.panel.makeKey()
         NSCursor.crosshair.set()
+    }
+
+    /// T3/S4: the focus rule's one answering observer — NSWorkspace says the
+    /// owner moved to a (possibly different) app. Only a stack that exists,
+    /// has a visible card, and belongs to a follow-on rule answers; the
+    /// resolution itself lives in the controller (`FrontWindowLocator` reads
+    /// the moving app's own window list entry), never here.
+    @objc func activeApplicationChanged(_ notification: Notification) {
+        let placement = cardPlacement()
+        guard placement.follow == .focus, cards.openCards.contains(where: \.isVisible) else { return }
+        cards.reposition(preference: placement)
+    }
+
+    /// T1-T3: the card placement preference as this controller reads it on
+    /// every follow answer. Detached harness paths (no preferences model,
+    /// `SelfTest`) stay at the shipped default, today's behaviour.
+    private func cardPlacement() -> CardPreference {
+        guard let preferences else { return .standard }
+        return MainActor.assumeIsolated { preferences.card }
     }
 
     private func buildCanvases(forceAllScreens: Bool = false) {

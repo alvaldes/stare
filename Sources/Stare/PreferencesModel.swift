@@ -119,6 +119,14 @@ final class PreferencesModel: ObservableObject {
     @Published var history: HistoryPreference {
         didSet { persist() }
     }
+    /// Mirror of the capture card's placement (S1-S5): the corner the stack
+    /// hangs from, the display it first appears on (a chosen one stored by
+    /// its UUID) and the follow rule. The Settings rows rebind the fields
+    /// and the overlay's controllers read the live value here; writing it
+    /// persists the whole blob.
+    @Published var card: CardPreference {
+        didSet { persist() }
+    }
     /// Mirror of when the last update check succeeded (T10/S6): nil until one
     /// does, stamped by `noteUpdateCheck` — and seedable when a test harness
     /// runs detached on an in-memory store; never guessed in production.
@@ -163,6 +171,7 @@ final class PreferencesModel: ObservableObject {
         self.updateLastCheck = loaded.updates.lastCheck
         self.redactionStyle = loaded.redactionStyle
         self.history = loaded.history
+        self.card = loaded.card
     }
 
     /// Writes the one blob from the mirrors. Everything else keeps reading
@@ -190,6 +199,7 @@ final class PreferencesModel: ObservableObject {
         preferences.updates = UpdateSchedulePreference(schedule: updateSchedule, lastCheck: updateLastCheck)
         preferences.redactionStyle = redactionStyle
         preferences.history = history
+        preferences.card = card
         preferences.save(to: store)
     }
 
