@@ -217,7 +217,8 @@ final class AppPreferencesTests: XCTestCase {
         let store = InMemoryPreferenceStore()
         var saved = AppPreferences.standard
         saved.capture.format = .jpeg
-        saved.capture.destination = .folder(path: "/Users/al/Pictures/Stare")
+        saved.capture.saveToFile = true
+        saved.capture.folder = "/Users/al/Pictures/Stare"
         saved.capture.fileNamePrefix = "Shots"
         saved.whiteboard.background = .black
         saved.whiteboard.pagesOnOpen = 5
@@ -298,7 +299,8 @@ final class AppPreferencesTests: XCTestCase {
         original.pointer.preset = .dot
         original.pointer.size = 44
         original.capture.fileNamePrefix = "Shots"
-        original.capture.destination = .folder(path: "/Users/al/Pictures/Stare")
+        original.capture.saveToFile = true
+        original.capture.folder = "/Users/al/Pictures/Stare"
         original.capture.downscaleMode = .maxWidth
         original.capture.maxSaveWidth = 900
         original.capture.backdropShadow = true
@@ -310,7 +312,15 @@ final class AppPreferencesTests: XCTestCase {
             try JSONSerialization.jsonObject(with: try JSONEncoder().encode(original)) as? [String: Any]
         )
         var capture = try XCTUnwrap(object["capture"] as? [String: Any])
-        capture.removeValue(forKey: "version") // the pre-versioning document
+        // The pre-versioning capture document of the v2 era: no `version`,
+        // and the v2 delivery shape (`destination`) instead of the v3 keys —
+        // the v3 keys did not exist yet, and the destination-era shape is
+        // what the S4 migration reads.
+        capture.removeValue(forKey: "version")
+        for key in ["copyToClipboard", "saveToFile", "folder"] {
+            capture.removeValue(forKey: key)
+        }
+        capture["destination"] = ["folder": "/Users/al/Pictures/Stare"]
         object["capture"] = capture
 
         let decoded = try JSONDecoder().decode(

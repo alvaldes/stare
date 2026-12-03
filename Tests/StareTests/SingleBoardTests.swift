@@ -38,7 +38,7 @@ final class SingleBoardTests: XCTestCase {
         _ = NSApplication.shared
         store = Store()
         prefs = PreferencesModel(store: InMemoryPreferenceStore())
-        prefs.capture.destination = CaptureDestination.clipboard
+        prefs.capture = CapturePreference(destination: .clipboard)
         pasteboard = NSPasteboard(name: .init("stare.tests.single-board"))
         pasteboard.clearContents()
     }

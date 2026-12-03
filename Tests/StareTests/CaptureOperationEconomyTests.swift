@@ -164,7 +164,7 @@ final class CaptureOperationEconomyTests: XCTestCase {
         board = NSPasteboard(name: .init("stare.tests.capture-operation-economy"))
         board.clearContents()
         let preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         controller = OverlayController(
             captureService: fake,
             preferences: preferences,

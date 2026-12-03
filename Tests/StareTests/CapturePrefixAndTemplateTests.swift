@@ -178,10 +178,11 @@ final class CapturePrefixAndTemplateTests: XCTestCase {
         let rendered = try Self.render(model: model, template: "{date}")
         let request = rendered.pane.destinationSelection
         request.wrappedValue = 1
+        XCTAssertTrue(model.capture.saveToFile, "the picker's folder choice is the v3 save")
         XCTAssertEqual(
-            model.capture.destination,
-            .folder(path: CapturePreference.defaultDestinationFolder),
-            "S4 leftover: the folder copy must not contradict the default — a fresh install writes into \(CapturePreference.defaultDestinationFolder)"
+            model.capture.folder,
+            CapturePreference.defaultDestinationFolder,
+            "S4 leftover: the folder row must not contradict the default — a fresh install writes into \(CapturePreference.defaultDestinationFolder)"
         )
     }
 }

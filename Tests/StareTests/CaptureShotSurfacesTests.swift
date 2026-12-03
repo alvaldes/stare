@@ -49,7 +49,7 @@ final class CaptureShotSurfacesTests: XCTestCase {
         board = NSPasteboard(name: .init("stare.tests.shot-surfaces"))
         board.clearContents()
         let preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         controller = OverlayController(
             captureService: fake,
             preferences: preferences,

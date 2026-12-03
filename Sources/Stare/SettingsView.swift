@@ -1735,10 +1735,10 @@ struct CapturePane: View {
                 .labelsHidden()
                 .frame(width: 180, alignment: .trailing)
             )
-            if case .folder(let path) = model.capture.destination {
+            if model.capture.saveToFile {
                 SettingRow(
                     title: "Folder",
-                    detail: path,
+                    detail: model.capture.folder,
                     content: Button("Choose…") { chooseFolder() }
                 )
                 Text(
@@ -1762,14 +1762,14 @@ struct CapturePane: View {
             SettingRow(
                 title: "Copy to Clipboard After Capture",
                 detail: "Copies the capture to the clipboard as well as the folder above, so it stays ready to paste.",
-                content: Toggle("", isOn: $model.capture.copyAfterCapture)
+                content: Toggle("", isOn: $model.capture.copyToClipboard)
                     .labelsHidden()
                     .accessibilityIdentifier("capture.copyAfterCapture")
             )
             SettingRow(
                 title: "Download After Capture",
                 detail: "Also downloads a file for every capture. With a folder destination the delivery already saves it there; otherwise the fresh-install folder is used.",
-                content: Toggle("", isOn: $model.capture.saveAfterCapture)
+                content: Toggle("", isOn: $model.capture.saveToFile)
                     .labelsHidden()
                     .accessibilityIdentifier("capture.saveAfterCapture")
             )
@@ -2183,44 +2183,44 @@ struct CapturePane: View {
     }
 
     private var isClipboard: Bool {
-        if case .folder = model.capture.destination { return false }
-        return true
+        !model.capture.saveToFile
     }
 
-    /// `CaptureDestination` is a value with an associated path, not a picker
-    /// tag, so the picker speaks in indices and the set branch carries a path.
-    /// Internal so the tests drive the very binding the picker writes with
-    /// (S4's leftover): the folder prefill must be the destination a fresh
-    /// install really writes into, never the folder an earlier build baked in.
+    /// The remembered folder is a path string, not a picker tag, so the
+    /// picker speaks in indices; "folder" is exactly `saveToFile` (v3
+    /// S4/IA). Internal so the tests drive the very binding the picker
+    /// writes with (S4's leftover): the folder row must be the destination a
+    /// fresh install really writes into, never the folder an earlier build
+    /// baked in.
     var destinationSelection: Binding<Int> {
         Binding(
             get: {
-                if case .folder = model.capture.destination { return 1 }
-                return 0
+                model.capture.saveToFile ? 1 : 0
             },
             set: { newValue in
                 if newValue == 1 {
-                    let path: String
-                    if case .folder(let existing) = model.capture.destination {
-                        path = existing
-                    } else {
-                        // A fresh prefill is the folder a fresh install
-                        // really writes into (S6), never the `~/Documents`
-                        // an earlier build shipped — the pane never states
-                        // a folder the app does not use.
-                        path = CapturePreference.defaultDestinationFolder
+                    // The remembered folder stays what it holds; a copy-only
+                    // preference prefilling it gets the folder a fresh
+                    // install really writes into (S6), never the `~/Documents`
+                    // an earlier build shipped — the pane never states a
+                    // folder the app does not use.
+                    if !model.capture.isUsableFolder {
+                        model.capture.folder = CapturePreference.defaultDestinationFolder
                     }
-                    model.capture.destination = .folder(path: path)
+                    model.capture.saveToFile = true
                 } else {
-                    model.capture.destination = .clipboard
+                    // A clipboard choice copies: the v2 shape copied with the
+                    // destination alone, and the guard keeps at least one
+                    // delivery on anyway.
+                    model.capture.copyToClipboard = true
+                    model.capture.saveToFile = false
                 }
             }
         )
     }
 
     private var folderPath: String {
-        if case .folder(let path) = model.capture.destination { return path }
-        return CapturePreference.defaultDestinationFolder
+        model.capture.folder
     }
 
     private func chooseFolder() {
@@ -2231,7 +2231,7 @@ struct CapturePane: View {
         panel.directoryURL = URL(fileURLWithPath: (folderPath as NSString).expandingTildeInPath, isDirectory: true)
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            model.capture.destination = .folder(path: url.path)
+            model.capture.folder = url.path
         }
     }
 

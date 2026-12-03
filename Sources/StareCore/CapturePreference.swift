@@ -26,10 +26,11 @@ public enum CaptureFormat: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Where a capture goes. `.clipboard` reproduces today's behaviour (both
-/// `CaptureEditor` and the overlay write PNG/TIFF onto the pasteboard) and is
-/// the default; `.folder` writes the capture as a file into an absolute or
-/// home-anchored directory instead.
+/// Where a capture went. `.clipboard` reproduced the clipboard behaviour and
+/// `.folder` the file write; since the v3 shape (S4/IA) this value is only
+/// read out of a stored v2 blob during migration and accepted as the legacy
+/// `destination:` parameter of `CapturePreference.init` — this build itself
+/// writes only the v3 fields (`copyToClipboard`, `saveToFile`, `folder`).
 public enum CaptureDestination: Codable, Equatable, Sendable {
     /// Copy the capture to the pasteboard — today's behaviour.
     case clipboard
@@ -109,8 +110,44 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// Image format the capture is written in; default `.png`.
     public var format: CaptureFormat
 
-    /// Where the capture goes; default `.clipboard`, today's behaviour.
-    public var destination: CaptureDestination
+    /// Copy the delivered capture onto the pasteboard (S4/IA): together
+    /// with `saveToFile` the whole delivery decision the funnel serves.
+    /// Default OFF — the v2 fresh default (`destination = .folder(Downloads)`,
+    /// both after-capture options off) copied nothing, and so does this. The
+    /// `didSet` guard keeps at least one delivery on, so a preference can
+    /// never hold a value that leaves a capture with nowhere to go.
+    public var copyToClipboard: Bool {
+        didSet { if !(copyToClipboard || saveToFile) { copyToClipboard = true } }
+    }
+
+    /// Write the delivered capture as a file into `folder` (S4/IA). Default
+    /// ON — the v2 fresh shape saved `~/Downloads`, and this reproduces it
+    /// byte for byte. The same `didSet` guard: never both flags off.
+    public var saveToFile: Bool {
+        didSet { if !(copyToClipboard || saveToFile) { saveToFile = true } }
+    }
+
+    /// The ONE remembered folder path captures are written into when
+    /// `saveToFile` is on. Kept as stored — never rewritten, so a stored
+    /// path never silently moves somewhere else (S6's stored-destination
+    /// rule). An unusable path fails at write time and the delivery copies
+    /// instead: a capture is never lost.
+    public var folder: String {
+        didSet { folder = Self.sanitisedFolder(folder) }
+    }
+
+    /// The remembered folder names a capture directory: non-empty and rooted
+    /// at an absolute path or the home shortcut. A relative path would
+    /// silently move with the process's working directory, so it is unusable.
+    public var isUsableFolder: Bool {
+        let trimmed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && (trimmed.hasPrefix("/") || trimmed.hasPrefix("~"))
+    }
+
+    /// The stored folder path, trimmed; nothing else is ever rewritten.
+    static func sanitisedFolder(_ folder: String) -> String {
+        folder.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     /// First part of generated capture file names, always from the safe
     /// character set; default `"Stare"`.
@@ -150,19 +187,31 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// version — is the only kind the one-time migration may move. Whatever
     /// this build saves is stamped `currentVersion` and never looked at
     /// again, so an explicitly cleared template survives every later load.
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
-    /// Whether this stored document may still be migrated (S8), on the
-    /// toolbar's pattern (S3, `ToolbarToolLayout.mayMigrate`): a document
-    /// that carries **no** version at all predates stamping and may move;
-    /// a version that exists but cannot be read as an integer is a document
-    /// this build does not understand, and reading it as 0 would re-run the
-    /// migration on a choice the user made — so it is treated as current,
-    /// never as pre-change. A readable older version still migrates.
-    private static func mayMigrate(_ container: KeyedDecodingContainer<CodingKeys>) -> Bool {
-        guard container.contains(.version) else { return true }
+    /// The last shape version the delivery was a `destination` plus the two
+    /// after-capture flags (S4/IA). The delivery migration moves every
+    /// readable document below it; one whose version cannot be read counts
+    /// as current (the toolbar's garbled-version rule) and never moves.
+    private static let deliveryMigrationBase = 2
+
+    /// Whether the stored document may still be migrated below `limit` (S8,
+    /// on the toolbar's pattern S3, `ToolbarToolLayout.mayMigrate`): a
+    /// document that carries **no** version at all predates stamping and may
+    /// move; a version that exists but cannot be read as an integer is a
+    /// document this build does not understand, and reading it as 0 would
+    /// re-run the migration on a choice the user made — so it is treated as
+    /// current, never as pre-change. A readable version below `limit` still
+    /// migrates. Two migrations share the gate at different limits: the
+    /// TEMPLATE migration stops at `deliveryMigrationBase` (the version
+    /// numbering began with it), the DELIVERY migration stops at
+    /// `currentVersion` (it adds the first v3 fields).
+    private static func mayMigrate(
+        _ container: KeyedDecodingContainer<CodingKeys>, below limit: Int
+    ) -> Bool {
+        if !container.contains(.version) { return true }
         guard let version = try? container.decode(Int.self, forKey: .version) else { return false }
-        return version < currentVersion
+        return version < limit
     }
 
     /// Whether the stored template bytes are exactly the old shipped default
@@ -315,41 +364,47 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// edges out to the display's edges (S1). Default ON (S2).
     public var showAreaGuides: Bool
 
-    /// Copy the capture to the clipboard after every delivery (B9/S1):
-    /// matters only when the delivery saved a file (a folder destination),
-    /// where `deliver` writes the file and leaves the pasteboard alone —
-    /// the option then copies the COMPLETE delivered image, never a
-    /// downscaled save rendition. Appended at the end of the document, so an
-    /// older blob decodes with it at its default. Default OFF (S1) — today's
-    /// behaviour.
-    public var copyAfterCapture: Bool
-
-    /// Also download (write a file for) every delivered capture (B9/S1):
-    /// matters only when the delivery did not already write one (a
-    /// clipboard or unusable destination) — there the capture is written
-    /// into the fresh-install default folder, and a failed write falls back
-    /// to the pasteboard so a capture is never lost. Appended last, decoded
-    /// at its default by an older blob. Default OFF (S1).
-    public var saveAfterCapture: Bool
-
-    /// Where captures land on a fresh install (S6): the folder destination's
-    /// fresh path, stored as the home shortcut and expanded at write time —
-    /// Settings offers it when the user first switches to a folder, and a
-    /// fresh `CapturePreference` starts there. A stored preference keeps
-    /// whatever destination it holds; nothing migrates.
+    /// Where captures land on a fresh install (S6): the folder the fresh
+    /// document writes into, stored as the home shortcut and expanded at
+    /// write time — Settings offers it when the user first turns the save
+    /// on, and a fresh `CapturePreference` starts there. A stored preference
+    /// keeps whatever folder it holds; nothing migrates.
     public static let defaultDestinationFolder = "~/Downloads"
 
-    /// The capture preferences a fresh install gets, matching today's
-    /// clipboard behaviour.
+    /// The capture preferences a fresh install gets: a PNG written into
+    /// `~/Downloads`, the v2 fresh default's delivery byte for byte.
     public static let standard = CapturePreference()
 
-    /// Creates capture preferences, sanitising the prefix and the template
-    /// and degrading an unusable folder destination to the clipboard. The
-    /// fresh destination is the Downloads folder (S6); a stored document's
-    /// destination decodes from the blob and is never migrated.
+    /// Creates capture preferences, sanitising the prefix and the template.
+    ///
+    /// The v3 parameters are the delivery decisions themselves:
+    /// `copyToClipboard` (default OFF), `saveToFile` (default ON, the fresh
+    /// install saves into `~/Downloads` S6) and `folder` (default
+    /// `defaultDestinationFolder`). At least one of copy/save is always
+    /// stored on (S4/IA).
+    ///
+    /// The LEGACY parameters — `destination`, `copyAfterCapture`,
+    /// `saveAfterCapture` — exist so every call site the v2 shape served
+    /// keeps compiling and keeps behaving as it did: a non-nil `destination`
+    /// maps through the migration formula verbatim
+    /// (`copyToClipboard = (destination == .clipboard) || copyAfterCapture`,
+    /// `saveToFile = (destination == .folder) || saveAfterCapture`,
+    /// `folder = the destination's path, else
+    /// `defaultDestinationFolder`), and an unusable folder destination
+    /// degrades to the clipboard EXACTLY as the v2 init did before the
+    /// mapping. The v3 parameters are ignored while the legacy shape is
+    /// given, so one shape decides and there is never a blend.
     public init(
         format: CaptureFormat = .png,
-        destination: CaptureDestination = .folder(path: defaultDestinationFolder),
+        // The legacy v2 delivery shape (S4/IA): nil lets the v3 parameters
+        // decide; non-nil maps through the migration formula verbatim.
+        destination: CaptureDestination? = nil,
+        // The v3 delivery decision (S4/IA): two booleans, one folder. The
+        // fresh shape is the v2 fresh delivery: a file written into
+        // `~/Downloads`, no copy on the pasteboard.
+        copyToClipboard: Bool? = nil,
+        saveToFile: Bool? = nil,
+        folder: String? = nil,
         fileNamePrefix: String = defaultPrefix,
         downscaleMode: CaptureDownscale.Mode = .off,
         maxSaveWidth: Int = defaultMaxSaveWidth,
@@ -365,8 +420,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         backdropPresets: [CaptureBackdropPreset] = [],
         showAreaLoupe: Bool = true,
         showAreaGuides: Bool = true,
-        copyAfterCapture: Bool = false,
-        saveAfterCapture: Bool = false,
+        // The legacy after-capture flags (B9/S1), read ONLY with `destination`.
+        copyAfterCapture: Bool? = nil,
+        saveAfterCapture: Bool? = nil,
         // B4/R1, appended last: the shadow's three geometry dials. Their
         // defaults are the shipped shadow's look, so a preference whose
         // dials were never moved composes exactly what every earlier build
@@ -379,7 +435,38 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         backdropBackgroundBlur: Bool = false
     ) {
         self.format = format
-        self.destination = destination.isUsablePath ? destination : .clipboard
+        // The delivery decision (S4/IA): the legacy `destination:`
+        // compatibility shape maps v2's `destination` + flags into the new
+        // fields through the migration formula — the same formula the
+        // decoder runs on a stored v2 blob, so a constructed preference and
+        // its re-encoded blob always deliver identically. An unusable legacy
+        // folder degrades to the clipboard first, exactly as the v2 init did
+        // (`destination.isUsablePath ? destination : .clipboard`).
+        if let destination {
+            let legacy = destination.isUsablePath ? destination : .clipboard
+            switch legacy {
+            case .clipboard:
+                // copyToClipboard = (destination == .clipboard) || copyAfterCapture:
+                self.copyToClipboard = true || (copyAfterCapture ?? false)
+                self.saveToFile = saveAfterCapture ?? false
+                self.folder = Self.defaultDestinationFolder
+            case .folder(let path):
+                self.copyToClipboard = copyAfterCapture ?? false
+                self.saveToFile = true
+                self.folder = Self.sanitisedFolder(path)
+            }
+        } else {
+            self.copyToClipboard = copyToClipboard ?? false
+            self.saveToFile = saveToFile ?? true
+            self.folder = Self.sanitisedFolder(folder ?? Self.defaultDestinationFolder)
+        }
+        // S4's invariant holds on EVERY path, the constructor included: a
+        // capture must have somewhere to go, and a caller that asks for
+        // neither gets the file — the same rule the decoder and the panes
+        // apply. Assignments in an initialiser do not run the `didSet`s, so
+        // without this line two `false`s produced a preference that delivered
+        // nothing at all.
+        if !self.copyToClipboard && !self.saveToFile { self.saveToFile = true }
         self.fileNamePrefix = Self.sanitisedPrefix(fileNamePrefix)
         self.downscaleMode = downscaleMode
         self.maxSaveWidth = Self.clampedSaveWidth(maxSaveWidth)
@@ -395,8 +482,6 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropPresets = backdropPresets
         self.showAreaLoupe = showAreaLoupe
         self.showAreaGuides = showAreaGuides
-        self.copyAfterCapture = copyAfterCapture
-        self.saveAfterCapture = saveAfterCapture
         self.backdropShadowAngle = CaptureBackdrop.clampedShadowAngle(backdropShadowAngle)
         self.backdropShadowDistance = CaptureBackdrop.clampedShadowDistance(backdropShadowDistance)
         self.backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion)
@@ -409,7 +494,13 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.currentVersion, forKey: .version)
         try container.encode(format, forKey: .format)
-        try container.encode(destination, forKey: .destination)
+        // The v3 delivery fields (S4/IA): the pasteboard copy, the file
+        // write and the ONE remembered folder. The v2 keys (`destination`,
+        // `copyAfterCapture`, `saveAfterCapture`) are never written again —
+        // a v3 blob names no destination this build never chose.
+        try container.encode(copyToClipboard, forKey: .copyToClipboard)
+        try container.encode(saveToFile, forKey: .saveToFile)
+        try container.encode(folder, forKey: .folder)
         try container.encode(fileNamePrefix, forKey: .fileNamePrefix)
         try container.encode(downscaleMode, forKey: .downscaleMode)
         try container.encode(maxSaveWidth, forKey: .maxSaveWidth)
@@ -425,8 +516,6 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         try container.encode(backdropPresets, forKey: .backdropPresets)
         try container.encode(showAreaLoupe, forKey: .showAreaLoupe)
         try container.encode(showAreaGuides, forKey: .showAreaGuides)
-        try container.encode(copyAfterCapture, forKey: .copyAfterCapture)
-        try container.encode(saveAfterCapture, forKey: .saveAfterCapture)
         // B4/R1, appended last like every other generational field.
         try container.encode(backdropShadowAngle, forKey: .backdropShadowAngle)
         try container.encode(backdropShadowDistance, forKey: .backdropShadowDistance)
@@ -436,7 +525,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case format, destination, fileNamePrefix
+        // The v3 delivery fields (S4/IA) sit at the head of the document
+        // beside the format: written by this build from v3 on.
+        case format, copyToClipboard, saveToFile, folder, fileNamePrefix
         // The downscale settings sit at the end of the document (T7/S14), so
         // an older blob decodes with them at their defaults.
         case downscaleMode, maxSaveWidth
@@ -457,10 +548,10 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // The drag's chrome switches (S1/S2) sit after the backdrop, appended
         // all the same — an older blob decodes with both at their ON default.
         case showAreaLoupe, showAreaGuides
-        // The after-capture options (B9/S1) sit after the chrome switches,
-        // appended all the same — an older blob decodes with both at their
-        // default OFF, never read on by accident.
-        case copyAfterCapture, saveAfterCapture
+        // The v2 delivery keys (S4/IA): NOT written by this build anymore —
+        // they are read only when a stored v2 blob migrates, and keeping the
+        // cases is what lets the migrating decoder name them.
+        case destination, copyAfterCapture, saveAfterCapture
         // The shadow's geometry dials (B4/R1) sit after those, appended all
         // the same — an older blob decodes them at the shipped shadow's look.
         case backdropShadowAngle, backdropShadowDistance, backdropShadowDiffusion
@@ -469,25 +560,77 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         case backdropBackgroundBlur
     }
 
-    /// Lenient decoding: an unknown format falls back to `.png`, an unusable
-    /// destination to `.clipboard`, and an empty or unsafe prefix to
-    /// `"Stare"` — every other field of the document still decodes. A stored
-    /// document that predates the version stamp (no `version` key, or a
-    /// readable older one) carries the old shipped default `""` as its
-    /// template, and that default is migrated once to the shipped
-    /// `defaultFileNameTemplate` (S8), so the template default reaches the
-    /// installs that stored `""` before it existed. A template that reads as
-    /// anything else — a custom template, or a value a hand edit mangled — is
-    /// not one this build can prove was the shipped default, so it stays and
-    /// the lenient sanitising decides what it means, as always. At or beyond
-    /// `currentVersion` nothing moves: an explicitly empty template is the
-    /// cleared choice, never the old default.
+    /// Lenient decoding. The v3 fields are read leniently like every other
+    /// one; at least one of copy/save is always stored ON (S4/IA), so a
+    /// mangled delivery field degrades to the fresh shape and still leaves a
+    /// capture somewhere to go.
+    ///
+    /// A stored document at or beyond `currentVersion` reads the v3 delivery
+    /// fields and never moves. A readable document below `deliveryMigrationBase` —
+    /// including a document with no `version` key at all — carries the v2
+    /// delivery shape, and it migrates ONCE through the S4 formula, with
+    /// today's behaviour preserved:
+    ///
+    ///     copyToClipboard = (destination == .clipboard) || copyAfterCapture
+    ///     saveToFile      = (destination == .folder) || saveAfterCapture
+    ///     folder          = the destination's path, else defaultDestinationFolder
+    ///
+    /// A stored v2 blob whose version is unreadable counts as current (the
+    /// toolbar's garbled-version rule): the v3 fields are read and nothing
+    /// migrates, so the migration never re-runs on a choice the user made.
+    ///
+    /// An unknown format falls back to `.png`, an unusable legacy destination
+    /// to the clipboard, and an empty or unsafe prefix to `"Stare"` — every
+    /// other field of the document still decodes. A stored document that
+    /// predates the template stamp (no `version` key, or a readable older
+    /// one) carries the old shipped default `""` as its template, and that
+    /// default is migrated once to the shipped `defaultFileNameTemplate`
+    /// (S8), so the template default reaches the installs that stored `""`
+    /// before it existed. A template that reads as anything else — a custom
+    /// template, or a value a hand edit mangled — is not one this build can
+    /// prove was the shipped default, so it stays and the lenient
+    /// sanitising decides what it means, as always. At the template's own
+    /// base (`deliveryMigrationBase`) nothing moves: an explicitly empty
+    /// template is the cleared choice, never the old default.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let migrates = Self.mayMigrate(container)
+        let migratesTemplate = Self.mayMigrate(container, below: Self.deliveryMigrationBase)
+        let migratesDelivery = Self.mayMigrate(container, below: Self.currentVersion)
         let rawFormat = try? container.decode(String.self, forKey: .format)
         self.format = rawFormat.flatMap(CaptureFormat.init(rawValue:)) ?? .png
-        self.destination = (try? container.decode(CaptureDestination.self, forKey: .destination)) ?? CaptureDestination.storedFallback
+        // The delivery decision (S4/IA). A migrating document maps its v2
+        // `destination` and flags; anything current reads the v3 fields and
+        // defaults onto the fresh shape, which always has somewhere to go.
+        if migratesDelivery {
+            let delivered =
+                (try? container.decode(CaptureDestination.self, forKey: .destination))
+                ?? CaptureDestination.storedFallback
+            let rawCopyAfter = (try? container.decode(Bool.self, forKey: .copyAfterCapture)) ?? false
+            let rawSaveAfter = (try? container.decode(Bool.self, forKey: .saveAfterCapture)) ?? false
+            switch delivered {
+            case .clipboard:
+                // copyToClipboard = (dest == .clipboard) || copyAfterCapture,
+                // and the clipboard clauses the OR's first term.
+                self.copyToClipboard = true
+                self.saveToFile = rawSaveAfter
+                self.folder = Self.defaultDestinationFolder
+            case .folder(let path):
+                self.copyToClipboard = rawCopyAfter
+                // saveToFile = (dest == .folder) || saveAfterCapture,
+                // and the folder destination settles the first term.
+                self.saveToFile = true
+                self.folder = Self.sanitisedFolder(path)
+            }
+        } else {
+            self.copyToClipboard = (try? container.decode(Bool.self, forKey: .copyToClipboard)) ?? false
+            self.saveToFile = (try? container.decode(Bool.self, forKey: .saveToFile)) ?? true
+            self.folder = Self.sanitisedFolder(
+                (try? container.decode(String.self, forKey: .folder)) ?? Self.defaultDestinationFolder)
+        }
+        // Encode and assignment guards can never store both flags off — but
+        // a hand-edited v3 blob can, and decode is no didSet: the invariant
+        // is re-asserted here so a capture always has somewhere to go.
+        if !(self.copyToClipboard || self.saveToFile) { self.copyToClipboard = true }
         let rawPrefix = try? container.decode(String.self, forKey: .fileNamePrefix)
         self.fileNamePrefix = Self.sanitisedPrefix(rawPrefix)
         self.downscaleMode =
@@ -496,7 +639,7 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.maxSaveWidth = Self.clampedSaveWidth(rawMaxSaveWidth ?? Self.defaultMaxSaveWidth)
         let rawTemplate = try? container.decode(String.self, forKey: .fileNameTemplate)
         self.fileNameTemplate = Self.sanitisedTemplate(rawTemplate)
-        if migrates, Self.storedTheOldDefault(rawTemplate) {
+        if migratesTemplate, Self.storedTheOldDefault(rawTemplate) {
             self.fileNameTemplate = Self.defaultFileNameTemplate
         }
         let rawBackdropPadding = try? container.decode(Int.self, forKey: .backdropPadding)
@@ -521,8 +664,6 @@ public struct CapturePreference: Codable, Equatable, Sendable {
             (try? container.decode([CaptureBackdropPreset].self, forKey: .backdropPresets)) ?? []
         self.showAreaLoupe = (try? container.decode(Bool.self, forKey: .showAreaLoupe)) ?? true
         self.showAreaGuides = (try? container.decode(Bool.self, forKey: .showAreaGuides)) ?? true
-        self.copyAfterCapture = (try? container.decode(Bool.self, forKey: .copyAfterCapture)) ?? false
-        self.saveAfterCapture = (try? container.decode(Bool.self, forKey: .saveAfterCapture)) ?? false
         // The three shadow-geometry dials (B4/R1), appended after everything
         // else: an older blob decodes them at the shipped shadow's look,
         // which is exactly what the build without the dials composed with.

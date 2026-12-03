@@ -47,7 +47,7 @@ final class HotkeyHandlerMapTests: XCTestCase {
         board = NSPasteboard(name: .init("stare.tests.hotkey-handler-map"))
         board.clearContents()
         let preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         controller = OverlayController(
             captureService: fake,
             preferences: preferences,

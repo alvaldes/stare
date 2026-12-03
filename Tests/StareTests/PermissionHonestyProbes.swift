@@ -191,7 +191,7 @@ final class PermissionHonestyProbes: XCTestCase {
         permission: ScreenRecordingPermission
     ) -> OverlayController {
         let preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         let controller = OverlayController(
             captureService: captureService,
             preferences: preferences,

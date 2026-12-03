@@ -91,8 +91,9 @@ final class PreferencesModel: ObservableObject {
     @Published var hotkeys: HotkeyBindings {
         didSet { persist() }
     }
-    /// Mirror of the capture settings (T11/S6): format, destination and file
-    /// name prefix; the overlay's capture tail reads them at capture time.
+    /// Mirror of the capture settings (T11/S6; v3 delivery shape S4/IA):
+    /// format and the copy/save/folder delivery decision; the overlay's
+    /// capture tail reads them at capture time.
     @Published var capture: CapturePreference {
         didSet { persist() }
     }

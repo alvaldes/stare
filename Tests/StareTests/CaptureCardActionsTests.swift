@@ -377,7 +377,8 @@ final class CaptureCardActionsTests: XCTestCase {
         let folder = tempFolder("stare-card-save")
         defer { try? FileManager.default.removeItem(at: folder) }
         let model = PreferencesModel(store: InMemoryPreferenceStore())
-        model.capture.destination = .folder(path: folder.path)
+        model.capture.saveToFile = true
+        model.capture.folder = folder.path
         let controller = OverlayController(
             captureService: CaptureService(),
             preferences: model,
@@ -395,7 +396,7 @@ final class CaptureCardActionsTests: XCTestCase {
         saveControl.performClick(nil)
 
         let contents = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        let files = try XCTUnwrap(contents, "the save must reach the capture destination's folder")
+        let files = try XCTUnwrap(contents, "the save must reach the remembered capture folder")
         XCTAssertEqual(files.count, 1)
         let written = try XCTUnwrap(files.first)
         XCTAssertTrue(written.lastPathComponent.hasPrefix("Stare-"), "the name follows the app's own prefix")
@@ -411,10 +412,10 @@ final class CaptureCardActionsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: written), expected)
     }
 
-    /// A clipboard destination cannot take the file write: the save then rides
+    /// A copy-only preference cannot take the file write: the save then rides
     /// the delivery path's own rule — the capture lands on the clipboard
-    /// instead of being lost, exactly what `deliver` does for that destination.
-    func testThePrimarySaveOnAClipboardDestinationRidesTheDeliveryFailureFallback() throws {
+    /// instead of being lost, exactly what `deliver` does for that delivery.
+    func testThePrimarySaveOnACopyOnlyPreferenceRidesTheDeliveryFailureFallback() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "no screen: a card needs one")
         let controller = OverlayController(
             captureService: CaptureService(),

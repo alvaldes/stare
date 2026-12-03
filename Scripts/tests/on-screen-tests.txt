@@ -23,6 +23,7 @@ CaptureCardActionsTests
 CaptureCardCursorTests
 CaptureCardTests
 CaptureCropFrameTests
+CaptureDeliveryV3CombinationTests
 CaptureEditorBackdropTests
 CaptureEditorBlurToolTests
 CaptureEditorCursorChromeTests
@@ -45,6 +46,7 @@ CapturePrefixAndTemplateTests
 CaptureShotSurfacesTests
 CaptureSpotlightShapeTests
 CardCursorRoutingTests
+CardPlacementTests
 DisplayPickerCaptureRouteTests
 EditorReduceMotionTests
 EditorSaveInPlaceTests

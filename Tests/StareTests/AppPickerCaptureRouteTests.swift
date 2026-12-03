@@ -66,7 +66,7 @@ final class AppPickerCaptureRouteTests: XCTestCase {
         board = NSPasteboard(name: .init("stare.tests.app-picker-route"))
         board.clearContents()
         preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         controller = OverlayController(
             captureService: fake,
             preferences: preferences,

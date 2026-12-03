@@ -37,8 +37,9 @@ enum CaptureEditorSaveTarget: Equatable {
     /// entry or a second file.
     case historyEntry(UUID)
     /// A delivered capture (the card's click, a history's reopen): Save
-    /// takes the folder save a capture would take when a folder destination
-    /// is configured; a clipboard destination has nothing to overwrite, so
+    /// takes the folder save a capture would take when the preference
+    /// remembers one (v3 S4/IA: `saveToFile` and a usable `folder`); a
+    /// copy-only preference has nothing to overwrite, so
     /// the save falls back to the Save As panel and the button never lies.
     case capture
 }
@@ -1017,12 +1018,10 @@ final class CaptureEditorContent: NSView {
             noteSaved()
             return .savedHistoryEntry
         case .capture:
-            guard case .folder(let path) = capture.destination,
-                capture.destination.isUsablePath
-            else {
-                // Nothing to overwrite (a clipboard destination, a foreign
-                // image with no path): the Save As panel takes it, so the
-                // button never lies.
+            guard capture.saveToFile, capture.isUsableFolder else {
+                // Nothing to overwrite (a copy-only preference, or a
+                // foreign image with no usable path): the Save As panel
+                // takes it, so the button never lies.
                 launchSaveAsPanel()
                 return .savePanelRequested
             }
@@ -1035,7 +1034,7 @@ final class CaptureEditorContent: NSView {
             // pixels, or resampling pixels the user arranged live in the
             // editor, would silently lie about what the surface shows.
             let folder = URL(
-                fileURLWithPath: (path as NSString).expandingTildeInPath,
+                fileURLWithPath: capture.folder,
                 isDirectory: true)
             let url = folder.appendingPathComponent(
                 promisedName ?? CaptureEditorCanvas.savePanelFileName(

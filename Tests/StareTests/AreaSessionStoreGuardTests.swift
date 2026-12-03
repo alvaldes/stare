@@ -45,7 +45,7 @@ final class AreaSessionStoreGuardTests: XCTestCase {
         fake = FakeCapture()
         fake.image = solid(width: 20, height: 10)
         prefs = PreferencesModel(store: InMemoryPreferenceStore())
-        prefs.capture.destination = CaptureDestination.clipboard
+        prefs.capture = CapturePreference(destination: .clipboard)
         store = Store()
         board = NSPasteboard(name: .init("stare.tests.area-session-guard"))
         board.clearContents()

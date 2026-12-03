@@ -2628,13 +2628,24 @@ final class OverlayController {
     }
 
     /// The shared capture tail: crop to the requested area, then put the
-    /// result where the persisted capture preference says (T11/S6). The
-    /// clipboard destination keeps today's behaviour exactly — PNG and TIFF
-    /// on the pasteboard — and a folder destination writes the file named by
-    /// `CapturePreference.fileName(at:)` in the chosen format, saying where
-    /// it went in the in-overlay pill; if the write fails the capture falls
-    /// back to the clipboard instead of being lost (S5: the name and the
-    /// editor handoff both take the identity resolved below, one place).
+    /// result where the persisted capture preference says (T11/S6; the v3
+    /// shape S4/IA rides `copyToClipboard` + `saveToFile` + the ONE
+    /// remembered `folder`). The pasteboard copy is today's behaviour
+    /// exactly — PNG and TIFF on the pasteboard — and a file write goes into
+    /// the remembered folder, named by `CapturePreference.fileName(at:)` in
+    /// the chosen format, saying where it went in the in-overlay pill; a
+    /// failed or refused write falls back to the clipboard instead of
+    /// losing the capture (S5: the name and the editor handoff both take the
+    /// identity resolved below, one place).
+    ///
+    /// The v3 fields fold the old five-case post-delivery rule into this
+    /// one site (see the derived table below the legacy note): the copy the
+    /// rule's case 1 made after a file delivery is exactly
+    /// `copyToClipboard && savedFile != nil`, and the fallback file the
+    /// rule's case 4 wrote for a clipboard+save preference is exactly a
+    /// `saveToFile` preference whose folder is the fresh-install default
+    /// — the same folder the old fallback
+    /// (`saveAfterCaptureFallbackFolder`) wrote into.
     private func deliver(_ composed: CGImage, area: CGRect?, canvas: DisplayCanvas, displayID: CGDirectDisplayID) {
         let scale = CGFloat(composed.width) / max(canvas.panel.frame.width, 1)
         let result: CGImage
@@ -2678,10 +2689,41 @@ final class OverlayController {
         let deliveredEntry = captureHistoryStore.add(result, date: date)
         // What this delivery did with the capture, so the card offers what is
         // left (card redesign S3): the clipboard write and the file it wrote.
+        //
+        // The v3 delivery decision (S4/IA), with each of the eight v2
+        // combinations and the legacy five-case rule it maps to:
+        //
+        //  destination .folder(p), flags off         -> saveToFile on, folder p:
+        //     the file write, no pasteboard (rule 3 = nothing, rule 5).
+        //  destination .folder(p), copy on           -> saveToFile on, copy on:
+        //     the file write, THEN the FULL delivered image copied — never a
+        //     downscaled save rendition (rule 1; the same `copy(_:to:)` the
+        //     delivery, the history pick and the card's copy control answer
+        //     through).
+        //  destination .folder(p), save on           -> same as flags off: the
+        //     file already went there; a second write is refused (rule 3).
+        //  destination .clipboard, flags off         -> copyToClipboard on:
+        //     the pasteboard copy (rule 2 = nothing extra, rule 5).
+        //  destination .clipboard, save on           -> saveToFile stays on and
+        //     the folder is the fresh-install default: one file written into
+        //     the same folder the rule's case 4 pointed at (the migrated
+        //     preference carries that folder itself now), plus the copy.
+        //
+        // No user-facing hints beyond `deliver`'s own three below.
         var delivery = CaptureCardDelivery(copied: false, savedFile: nil)
-        if case .folder = preference.destination, preference.destination.isUsablePath {
+        // The one folder a preference carrying the fresh-install default
+        // writes into. In the v2 shape the post-delivery rule resolved its
+        // fallback file here; in the v3 shape the migrating preference
+        // carries that folder itself, and the seam remains the tests' way
+        // of keeping the real `~/Downloads` out of the suite.
+        var resolved = preference
+        if resolved.folder == CapturePreference.defaultDestinationFolder {
+            resolved.folder = saveAfterCaptureFallbackFolder
+        }
+        let savesFile = preference.saveToFile && resolved.isUsableFolder
+        if savesFile {
             if let url = CaptureFile.write(
-                result, preference: preference, date: date, scale: scale,
+                result, preference: resolved, date: date, scale: scale,
                 app: appName, displayName: displayName
             ) {
                 delivery.savedFile = url
@@ -2699,10 +2741,15 @@ final class OverlayController {
             canvas.view.showHint("Capture copied to the clipboard", seconds: 2.2)
             Diag.log("capture copied \(result.width)x\(result.height) marks=\(canvas.view.session.strokes.count)")
         }
-        delivery = applyCapturePreferences(
-            result, preference: preference, date: date, scale: scale, app: appName, displayName: displayName,
-            delivered: delivery
-        )
+        // The copy the v3 fields ask for beside the file: the FULL delivered
+        // image, the same `copy(_:to:)` every other pasteboard write rides.
+        // Once per delivery — a failed file write already copied, and a
+        // second clearContents would re-declare the same bytes needlessly.
+        if preference.copyToClipboard, !delivery.copied {
+            copy(result, to: pasteboard)
+            delivery.copied = true
+            Diag.log("copied the full delivered image \(result.width)x\(result.height) beside the file")
+        }
         // The session history (T3/S12): the composed capture as delivered —
         // the image the card shows and would open in the editor — is what
         // the History pane remembers and reopens.
@@ -2749,9 +2796,11 @@ final class OverlayController {
     /// general pasteboard claimed until a session nobody will ever end.
     var pasteboard: NSPasteboard = .general
 
-    /// The folder `saveAfterCapture` (B9/S1) writes into when the capture
-    /// preference names no usable folder: the app's own fresh-install default
-    /// (`CapturePreference.defaultDestinationFolder`). A stored property on
+    /// The folder `saveAfterCapture` (B9/S1) resolved for a
+    /// clipboard-destination preference in the v2 shape; since the v3 shape
+    /// (S4/IA) the folder a preference carrying the fresh-install default
+    /// (`folder == defaultDestinationFolder`) writes into in `deliver` —
+    /// `CapturePreference.defaultDestinationFolder`. A stored property on
     /// the seam's pattern of `pasteboard`: the tests point it at a temp
     /// directory so the suite never writes into the user's real Downloads.
     var saveAfterCaptureFallbackFolder: String = CapturePreference.defaultDestinationFolder
@@ -3838,88 +3887,3 @@ final class DisplayCanvas {
     }
 }
 
-// MARK: - The after-capture preferences (B9/S1-S3)
-
-/// The two "after capture" preferences (B9/S1-S3), applied at the tail of
-/// `OverlayController.deliver` — one call there, and every rule below, so the
-/// merge into the delivery funnel stays a one-line diff and the class's own
-/// seams (`copy(_:to:)` above all) keep their visibility.
-///
-/// The five-case rule, derived ONLY from the values the call passes (the
-/// function needs no extra state from `deliver`):
-/// 1. `copyAfterCapture` on and the delivery saved a file (a usable folder
-///    destination): copy the FULL delivered image to the pasteboard — the
-///    one thing the delivery did not do. Never a downscaled save rendition
-///    (S3); the same `copy(_:to:)` the delivery, the history pick and the
-///    card's copy control answer through.
-/// 2. `copyAfterCapture` on and the delivery already copied (no usable
-///    folder destination, and no failed save fell back): nothing — a second
-///    `clearContents` would re-declare the same bytes needlessly.
-/// 3. `saveAfterCapture` on and the delivery already wrote the file (a
-///    usable folder destination): nothing — a second write would produce a
-///    second file for one capture.
-/// 4. `saveAfterCapture` on and the delivery wrote no file: write one into
-///    the resolved destination — the preference's folder when usable, the
-///    controller's `saveAfterCaptureFallbackFolder` otherwise — through
-///    `CaptureFile.write` with every other preference (format, template,
-///    backdrop, downscale) unchanged; a nil write falls back to the
-///    pasteboard exactly like `saveFromCard` does, so a capture is never
-///    lost.
-/// 5. Both off: return immediately, and delivery behaves exactly as today
-///    (S3).
-///
-/// No user-facing hints here — `deliver` already shows its own.
-extension OverlayController {
-    /// Applies the "after capture" preferences to one delivered capture.
-    /// `deliveredSaved` mirrors the condition `deliver` itself uses to write
-    /// a file (`case .folder = preference.destination` and
-    /// `isUsablePath`), so the two parties can never disagree about who
-    /// wrote or copied. It answers `delivered` — what the delivery itself did —
-    /// with this step's own copy and file added, for the capture card.
-    @discardableResult
-    func applyCapturePreferences(
-        _ image: CGImage,
-        preference: CapturePreference,
-        date: Date,
-        scale: CGFloat,
-        app: String?,
-        displayName: String?,
-        delivered delivery: CaptureCardDelivery = CaptureCardDelivery(copied: false, savedFile: nil)
-    ) -> CaptureCardDelivery {
-        var delivery = delivery
-        let delivered = preference.destination
-        let deliveredSaved: Bool
-        if case .folder = delivered {
-            deliveredSaved = delivered.isUsablePath
-        } else {
-            deliveredSaved = false
-        }
-        guard preference.copyAfterCapture || preference.saveAfterCapture else {
-            return delivery
-        }
-        if preference.saveAfterCapture, !deliveredSaved {
-            // Only reachable when the delivery wrote nothing, so the preference
-            // names no usable folder here: the fallback IS the resolved
-            // destination.
-            var resolved = preference
-            resolved.destination = .folder(path: saveAfterCaptureFallbackFolder)
-            if let url = CaptureFile.write(
-                image, preference: resolved, date: date, scale: scale,
-                app: app, displayName: displayName
-            ) {
-                delivery.savedFile = url
-                Diag.log("saved after capture \(image.width)x\(image.height) file=\(url.lastPathComponent)")
-            } else {
-                copy(image, to: pasteboard)
-                delivery.copied = true
-                Diag.log("save after capture failed; copied \(image.width)x\(image.height) to the clipboard")
-            }
-        }
-        if preference.copyAfterCapture, deliveredSaved {
-            copy(image, to: pasteboard)
-            delivery.copied = true
-            Diag.log("copied after capture \(image.width)x\(image.height)")
-        }
-        return delivery
-    }
-}

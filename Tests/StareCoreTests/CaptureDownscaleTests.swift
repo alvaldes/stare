@@ -221,12 +221,13 @@ final class CaptureDownscaleTests: XCTestCase {
         XCTAssertEqual(rep.pixelsHigh, 5)
     }
 
-    func testWriteIgnoresAnUnusableDestinationExactlyAsBefore() {
+    func testWriteIgnoresACopyOnlyPreferenceExactlyAsBefore() {
         var preference = preference(mode: .maxWidth, maxSaveWidth: 20)
-        preference.destination = .clipboard
+        preference.copyToClipboard = true
+        preference.saveToFile = false
         XCTAssertNil(
             CaptureFile.write(sampleImage, preference: preference, date: Date()),
-            "the clipboard destination is not a file write, unchanged"
+            "a copy-only delivery is not a file write, unchanged"
         )
     }
 

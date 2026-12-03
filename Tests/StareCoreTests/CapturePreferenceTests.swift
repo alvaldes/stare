@@ -37,18 +37,14 @@ final class CapturePreferenceTests: XCTestCase {
 
     // MARK: Defaults reproduce today's behaviour (S6/S7)
 
-    /// S6 canary — re-derived once in S6 (L4): the fresh install's capture
-    /// destination used to be the clipboard ("PNG written to the clipboard",
-    /// the file header's old reading); the owner moved the fresh default to
-    /// the Downloads folder with "nota default folder de las capturas
-    /// ~/Downloads". The rest of the fresh document is unchanged, and a
-    /// stored document keeps whatever destination it holds (the no-migration
-    /// rule — see the missing-destination canary below).
+    /// S6 canary — re-derived once in S6 (L4) and again by S4/IA (T1): the
+    /// fresh install's capture delivery is a file written into the Downloads
+    /// folder, with NO pasteboard copy — the v2 fresh default's delivery
+    /// byte for byte. The rest of the fresh document is unchanged.
     func testStandardIsPngToTheFreshInstallFolderWithStarePrefix() {
         XCTAssertEqual(CapturePreference.standard.format, .png)
-        XCTAssertEqual(
-            CapturePreference.standard.destination,
-            .folder(path: CapturePreference.defaultDestinationFolder))
+        XCTAssertFalse(CapturePreference.standard.copyToClipboard, "the fresh default copies nothing")
+        XCTAssertTrue(CapturePreference.standard.saveToFile, "the fresh default saves")
         XCTAssertEqual(CapturePreference.defaultDestinationFolder, "~/Downloads")
         XCTAssertEqual(CapturePreference.standard.fileNamePrefix, "Stare")
         XCTAssertEqual(CapturePreference.standard, CapturePreference())
@@ -130,29 +126,37 @@ final class CapturePreferenceTests: XCTestCase {
         XCTAssertEqual(prefs.fileNamePrefix, "Boards")
     }
 
-    // MARK: Destination
+    // MARK: The remembered folder (v3 S4/IA)
 
     func testUsableFolderPathsSurvive() {
         XCTAssertEqual(
-            CapturePreference(format: .png, destination: .folder(path: "~/Pictures/Screenshots"), fileNamePrefix: "Stare").destination,
-            .folder(path: "~/Pictures/Screenshots")
+            CapturePreference(format: .png, destination: .folder(path: "~/Pictures/Screenshots"), fileNamePrefix: "Stare").folder,
+            "~/Pictures/Screenshots"
         )
         XCTAssertEqual(
-            CapturePreference(format: .png, destination: .folder(path: "/tmp/shots"), fileNamePrefix: "Stare").destination,
-            .folder(path: "/tmp/shots")
+            CapturePreference(format: .png, destination: .folder(path: "/tmp/shots"), fileNamePrefix: "Stare").folder,
+            "/tmp/shots"
         )
+        XCTAssertTrue(
+            CapturePreference(format: .png, destination: .folder(path: "~/Pictures/Screenshots")).isUsableFolder)
     }
 
+    /// The v2 init degraded an unusable folder destination to the
+    /// clipboard; the legacy parameter keeps that exactly — the copy stays
+    /// on, the save goes off, and the fresh-install folder is the one
+    /// remembered.
     func testUnusableDestinationFallsBackToClipboard() {
-        func destination(_ path: String) -> CaptureDestination {
-            CapturePreference(format: .png, destination: .folder(path: path), fileNamePrefix: "Stare").destination
+        func delivery(_ path: String) -> CapturePreference {
+            CapturePreference(format: .png, destination: .folder(path: path), fileNamePrefix: "Stare")
         }
-        XCTAssertEqual(destination(""), .clipboard)
-        XCTAssertEqual(destination("   "), .clipboard)
-        // A relative path has no meaning for capture output: it must resolve
-        // from an absolute root or the home directory.
-        XCTAssertEqual(destination("relative/shots"), .clipboard)
-        XCTAssertEqual(destination("Downloads"), .clipboard)
+        for unusable in ["", "   ", "relative/shots", "Downloads"] {
+            let preference = delivery(unusable)
+            XCTAssertTrue(preference.copyToClipboard, "\(unusable) must copy today; v2 degraded to the clipboard")
+            XCTAssertFalse(preference.saveToFile, "\(unusable) must not save today; v2 degraded to the clipboard")
+            XCTAssertEqual(
+                preference.folder, CapturePreference.defaultDestinationFolder,
+                "a degraded destination remembers the fresh-install folder")
+        }
     }
 
     // MARK: Lenient decoding
@@ -162,7 +166,8 @@ final class CapturePreferenceTests: XCTestCase {
             #"{"format":"heic","destination":{"folder":"/tmp/shots"},"fileNamePrefix":"Shots"}"#
         )
         XCTAssertEqual(decoded.format, .png)
-        XCTAssertEqual(decoded.destination, .folder(path: "/tmp/shots"))
+        XCTAssertTrue(decoded.saveToFile, "the stored folder destination still saves")
+        XCTAssertEqual(decoded.folder, "/tmp/shots")
         XCTAssertEqual(decoded.fileNamePrefix, "Shots")
     }
 
@@ -171,7 +176,9 @@ final class CapturePreferenceTests: XCTestCase {
             #"{"format":"jpeg","destination":{"folder":"   "},"fileNamePrefix":"Shots"}"#
         )
         XCTAssertEqual(decoded.format, .jpeg)
-        XCTAssertEqual(decoded.destination, .clipboard)
+        XCTAssertTrue(decoded.copyToClipboard, "a degraded v2 destination is the clipboard, which copies")
+        XCTAssertFalse(decoded.saveToFile)
+        XCTAssertEqual(decoded.folder, CapturePreference.defaultDestinationFolder)
         XCTAssertEqual(decoded.fileNamePrefix, "Shots")
     }
 
@@ -180,7 +187,8 @@ final class CapturePreferenceTests: XCTestCase {
             #"{"format":"jpeg","destination":{"clipboard":true},"fileNamePrefix":"a/b"}"#
         )
         XCTAssertEqual(decoded.format, .jpeg)
-        XCTAssertEqual(decoded.destination, .clipboard)
+        XCTAssertTrue(decoded.copyToClipboard, "the stored clipboard destination copies")
+        XCTAssertFalse(decoded.saveToFile)
         XCTAssertEqual(decoded.fileNamePrefix, "Stare")
     }
 
@@ -189,35 +197,39 @@ final class CapturePreferenceTests: XCTestCase {
         // without a `version` key the document predates version stamping, so
         // `{}` is a pre-change document whose missing template field is the
         // old shipped default `""`. The migration moves it to the shipped
-        // template. And the S6 no-migration rule holds here too: the missing
-        // `destination` key keeps the era's clipboard default — a document
-        // predating the destination field is not a fresh install, and the
-        // fresh default must not reach back and move it — so the decode no
-        // longer equals the fresh standard document, whose destination is
-        // the Downloads folder.
+        // template. And the S6 no-migration rule holds through the v3 shape
+        // too: the missing `destination` key keeps the era's clipboard
+        // default, migrated — copy on, save off, the fresh-install folder
+        // remembered — so the decode differs from the fresh standard
+        // document, whose save is on.
         let stored = CapturePreference(format: .png, destination: .clipboard, fileNamePrefix: "Stare")
         XCTAssertEqual(try decode(#"{}"#), stored)
         XCTAssertNotEqual(
             try decode(#"{}"#), CapturePreference.standard,
             "a stored document without a destination is not migrated to the fresh default")
         XCTAssertEqual(try decode(#"{"version":2}"#).fileNameTemplate, "")
-        XCTAssertEqual(try decode(#"{"version":2}"#).destination, .clipboard)
+        XCTAssertTrue(try decode(#"{"version":2}"#).copyToClipboard)
+        XCTAssertFalse(try decode(#"{"version":2}"#).saveToFile)
+        XCTAssertEqual(try decode(#"{"version":2}"#).folder, CapturePreference.defaultDestinationFolder)
     }
 
-    // MARK: Stored destinations are never migrated (S6)
+    // MARK: Stored destinations are never migrated (S6, through the v3 shape)
 
     /// Stored preferences keep whatever folder they hold: a stored folder
-    /// path decodes untouched, and a stored clipboard choice stays on the
-    /// clipboard — the fresh-install default never reaches back into them.
+    /// path decodes untouched into the ONE remembered folder, and a stored
+    /// clipboard choice stays copy-only — the fresh-install default never reaches back into them.
     func testAStoredDestinationIsKeptExactlyAsItHolds() throws {
         let stored = try decode(
             #"{"format":"png","destination":{"folder":"/Users/al/Pictures/Stare"},"fileNamePrefix":"Stare"}"#)
-        XCTAssertEqual(stored.destination, .folder(path: "/Users/al/Pictures/Stare"))
-        XCTAssertEqual(try decode(Self.oldStoredCapture).destination, .clipboard)
+        XCTAssertEqual(stored.folder, "/Users/al/Pictures/Stare")
+        XCTAssertTrue(stored.saveToFile)
+        XCTAssertFalse(stored.copyToClipboard)
+        XCTAssertEqual(try decode(Self.oldStoredCapture).copyToClipboard, true)
+        XCTAssertFalse(try decode(Self.oldStoredCapture).saveToFile)
         XCTAssertEqual(
             try decode(#"{"format":"png","destination":{"folder":"~/Pictures/Stare"},"fileNamePrefix":"Stare"}"#)
-                .destination,
-            .folder(path: "~/Pictures/Stare"),
+                .folder,
+            "~/Pictures/Stare",
             "even a home-anchored path identical in meaning is kept as stored, never rewritten")
     }
 
@@ -381,7 +393,8 @@ final class CapturePreferenceTests: XCTestCase {
             #"{"format":"jpeg","destination":{"folder":"/tmp/shots"},"fileNamePrefix":"Shots"}"#
         )
         XCTAssertEqual(decoded.format, .jpeg)
-        XCTAssertEqual(decoded.destination, .folder(path: "/tmp/shots"))
+        XCTAssertTrue(decoded.saveToFile)
+        XCTAssertEqual(decoded.folder, "/tmp/shots")
         XCTAssertEqual(decoded.fileNamePrefix, "Shots")
         XCTAssertEqual(decoded.downscaleMode, .off)
         XCTAssertEqual(decoded.maxSaveWidth, CapturePreference.defaultMaxSaveWidth)
@@ -419,11 +432,12 @@ final class CapturePreferenceTests: XCTestCase {
     }
 
     /// The append-only discipline is a promise about the DISK, not just the
-    /// protocol: the new chrome switches sit after the backdrop fields, and
-    /// no version bump happened — bumping would re-arm the S8 migration for
-    /// every stored blob.
-    func testAreaChromeIsAppendedWithoutBumpingTheVersion() throws {
-        XCTAssertEqual(CapturePreference.currentVersion, 2, "no version bump without a real migration")
+    /// protocol. S4/IA performed this round's one allowed bump, because the
+    /// delivery shape changed and a migration must run: the version is 3,
+    /// the chrome switches still sit after the backdrop fields, and the v2
+    /// delivery keys are never written again.
+    func testAreaChromeIsAppendedWithoutLosingItsDiscipline() throws {
+        XCTAssertEqual(CapturePreference.currentVersion, 3, "the v3 delivery shape is the stamped version")
         // The blob carries the switches; the decode-both-ON test above is the
         // user-facing half of the append-only discipline (a blob written
         // before the fields existed still decodes whole).
@@ -431,9 +445,12 @@ final class CapturePreferenceTests: XCTestCase {
         off.showAreaLoupe = false
         let object = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: try JSONEncoder().encode(off)) as? [String: Any])
-        XCTAssertEqual(object["version"] as? Int, 2)
+        XCTAssertEqual(object["version"] as? Int, 3)
         XCTAssertEqual(object["showAreaLoupe"] as? Bool, false)
         XCTAssertEqual(object["showAreaGuides"] as? Bool, true)
+        XCTAssertNil(object["destination"], "the v2 destination key is gone")
+        XCTAssertNil(object["copyAfterCapture"])
+        XCTAssertNil(object["saveAfterCapture"])
     }
 
     /// Both switches round-trip through JSON.
@@ -471,21 +488,23 @@ final class CapturePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.showAreaGuides, true)
     }
 
-    // MARK: Copy and save after capture (B9/S1) — off by default, everywhere
+    // MARK: The v3 delivery decision (S4/IA) — every document has somewhere to go
 
-    /// S1: both new options start off on a fresh install — a capture behaves
-    /// exactly as today until the user turns one on.
-    func testFreshPreferenceHasBothAfterCaptureOptionsOff() {
-        XCTAssertEqual(CapturePreference().copyAfterCapture, false)
-        XCTAssertEqual(CapturePreference().saveAfterCapture, false)
-        XCTAssertEqual(CapturePreference.standard.copyAfterCapture, false)
-        XCTAssertEqual(CapturePreference.standard.saveAfterCapture, false)
+    /// The fresh default copies nothing and saves: the v2 fresh delivery
+    /// (destination = .folder(Downloads), both after-capture options off).
+    func testFreshPreferenceCopiesNothingAndSavesIntoDownloads() {
+        XCTAssertEqual(CapturePreference().copyToClipboard, false)
+        XCTAssertEqual(CapturePreference().saveToFile, true)
+        XCTAssertEqual(CapturePreference().folder, CapturePreference.defaultDestinationFolder)
+        XCTAssertEqual(CapturePreference.standard.copyToClipboard, false)
+        XCTAssertEqual(CapturePreference.standard.saveToFile, true)
     }
 
-    /// S1: a stored blob written before these fields existed decodes with
-    /// BOTH OFF — a preference that did not exist is never read as on by
-    /// accident, whichever destination the blob carries.
-    func testAStoredBlobWithoutTheAfterCaptureFieldsDecodesBothOff() throws {
+    /// A stored v2 blob written before the delivery flags existed migrates
+    /// with both flags OFF — a preference that did not exist is never read
+    /// as on by accident — while the destination keeps its own delivery:
+    /// the clipboard blob saves nothing and the folder blob copies nothing.
+    func testAStoredBlobWithoutTheAfterCaptureFieldsMigratesWithBothFlagsOff() throws {
         for (name, destination) in [("clipboard", "{\"clipboard\":true}"), ("folder", "{\"folder\":\"/Users/al/Pictures/Stare\"}")] {
             let decoded = try decode(
                 "{\"format\":\"png\",\"destination\":\(destination),\"fileNamePrefix\":\"Stare\"," +
@@ -493,32 +512,33 @@ final class CapturePreferenceTests: XCTestCase {
                 "\"backdropPadding\":0,\"backdropCornerRadius\":0,\"backdropShadow\":false," +
                 "\"showAreaLoupe\":true,\"showAreaGuides\":true}"
             )
-            XCTAssertEqual(decoded.copyAfterCapture, false, "\(name) blob must read the option off")
-            XCTAssertEqual(decoded.saveAfterCapture, false, "\(name) blob must read the option off")
+            XCTAssertEqual(decoded.copyToClipboard, name == "clipboard", "\(name) blob must keep its destination's own copy")
+            XCTAssertEqual(decoded.saveToFile, name == "folder", "\(name) blob must keep its destination's own save")
         }
-        // Garbage values for the new fields are not inherited truths either:
-        // the lenient idiom never reads them as ON.
+        // Garbage values for the v2 flags are not inherited truths either:
+        // the lenient idiom never reads them as ON before the formula runs.
         let garbage = try decode(
             #"{"format":"png","destination":{"clipboard":true},"copyAfterCapture":"yes","saveAfterCapture":1}"#
         )
-        XCTAssertEqual(garbage.copyAfterCapture, false)
-        XCTAssertEqual(garbage.saveAfterCapture, false)
+        XCTAssertTrue(garbage.copyToClipboard, "the clipboard destination alone forces the copy on")
+        XCTAssertFalse(garbage.saveToFile)
     }
 
-    /// S1: a deliberate ON choice survives a save cycle, each option alone.
-    func testAfterCaptureOptionsRoundTripThroughJSON() throws {
+    /// A deliberate v3 choice survives a save cycle, each delivery alone.
+    func testDeliveryChoicesRoundTripThroughJSON() throws {
         var copied = CapturePreference.standard
-        copied.copyAfterCapture = true
+        copied.copyToClipboard = true
         let copiedData = try JSONEncoder().encode(copied)
         let copiedBack = try JSONDecoder().decode(CapturePreference.self, from: copiedData)
-        XCTAssertEqual(copiedBack.copyAfterCapture, true)
-        XCTAssertEqual(copiedBack.saveAfterCapture, false)
+        XCTAssertEqual(copiedBack.copyToClipboard, true)
+        XCTAssertEqual(copiedBack.saveToFile, true, "the fresh save choice is untouched")
 
-        var saved = CapturePreference.standard
-        saved.saveAfterCapture = true
-        let savedData = try JSONEncoder().encode(saved)
+        var savedOnly = CapturePreference.standard
+        savedOnly.copyToClipboard = true
+        savedOnly.saveToFile = false
+        let savedData = try JSONEncoder().encode(savedOnly)
         let savedBack = try JSONDecoder().decode(CapturePreference.self, from: savedData)
-        XCTAssertEqual(savedBack.copyAfterCapture, false)
-        XCTAssertEqual(savedBack.saveAfterCapture, true)
+        XCTAssertEqual(savedBack.copyToClipboard, true, "the invariant: the copy still carries the delivery")
+        XCTAssertEqual(savedBack.saveToFile, false, "the deliberate save choice is kept")
     }
 }

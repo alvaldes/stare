@@ -61,7 +61,7 @@ final class DisplayPickerCaptureRouteTests: XCTestCase {
         board = NSPasteboard(name: .init("stare.tests.display-picker-route"))
         board.clearContents()
         let preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         controller = OverlayController(
             captureService: fake,
             preferences: preferences,

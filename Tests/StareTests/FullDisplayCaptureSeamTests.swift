@@ -46,7 +46,7 @@ final class FullDisplayCaptureSeamTests: XCTestCase {
         // install's Downloads folder, and a delivery there would write files
         // instead of touching the board these assertions read.
         let preferences = PreferencesModel(store: InMemoryPreferenceStore())
-        preferences.capture.destination = CaptureDestination.clipboard
+        preferences.capture = CapturePreference(destination: .clipboard)
         controller = OverlayController(
             captureService: fake,
             preferences: preferences,

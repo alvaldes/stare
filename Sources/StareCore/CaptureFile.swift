@@ -1,8 +1,9 @@
 import AppKit
 import Foundation
 
-/// The folder destination's writer (T11/S6; T7/S14 adds save-time
-/// downscaling): the capture goes into the chosen folder, named by
+/// The file writer (T11/S6; T7/S14 adds save-time
+/// downscaling; the v3 shape S4/IA names the remembered `folder`): the
+/// capture goes into the preference's remembered folder, named by
 /// `CapturePreference.fileName(at:)` in the chosen format, optionally scaled
 /// down first per the persisted preference. Downscaling applies to the file
 /// write only — the pasteboard path (`CaptureFile.data` and the caller's own
@@ -36,9 +37,11 @@ public enum CaptureFile {
         app: String? = nil,
         displayName: String? = nil
     ) -> URL? {
-        guard case .folder(let path) = preference.destination,
-            preference.destination.isUsablePath
-        else { return nil }
+        // S4/IA: the write happens only when the preference still wants one
+        // (saveToFile) and the remembered folder can name a directory; both
+        // else nil, and the caller decides the fallback (usually the
+        // pasteboard, so a capture is never lost).
+        guard preference.saveToFile, preference.isUsableFolder else { return nil }
         // Backdrop first, at full resolution: the padding is composed around
         // the capture before anything resamples, so one downscale resamples
         // capture and padding together and the padding never smears on its
@@ -60,7 +63,7 @@ public enum CaptureFile {
             saved = CaptureBackdrop.flattened(saved) ?? saved
         }
         guard let data = data(for: saved, format: preference.format) else { return nil }
-        let folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        let folder = URL(fileURLWithPath: preference.folder, isDirectory: true)
         let name = preference.fileName(at: date, calendar: calendar, app: app, display: displayName)
         let url = folder.appendingPathComponent(name)
         do {

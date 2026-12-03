@@ -888,7 +888,8 @@ final class EditorClosePromptTests: XCTestCase {
         // itself: what the test pins is the WINDOW's answer to "only asked,
         // never confirmed".
         var preference = CapturePreference.standard
-        preference.destination = .clipboard
+        preference.copyToClipboard = true
+        preference.saveToFile = false
         let window = makeEditorWindow(image: solid(40, 20), capture: preference) { tail += 1 }
         defer { window.close() }
         let content = try XCTUnwrap(window.editorContent)

@@ -244,13 +244,13 @@ final class EditorSaveInPlaceTests: XCTestCase {
             image: solid(40, 20),
             capture: CapturePreference(format: .png, destination: .clipboard),
             redactionStyle: .blur)
-        // A clipboard destination has nothing on disk to overwrite.
+        // A copy-only preference has nothing on disk to overwrite.
         var asked: [CapturePreference] = []
         content.presentSaveAsPanel = { asked.append($0) }
 
         XCTAssertEqual(content.saveInPlace(), .savePanelRequested, "the fallback is the Save As panel")
         XCTAssertEqual(asked.count, 1)
-        XCTAssertEqual(asked.first?.destination, .clipboard, "the panel runs with the live preference")
+        XCTAssertEqual(asked.first?.saveToFile, false, "the panel runs, copy-only")
         XCTAssertNil(content.canvas.transientHintMessage, "the panel is the feedback; no false success hint")
     }
 
