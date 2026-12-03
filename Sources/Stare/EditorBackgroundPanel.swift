@@ -141,6 +141,11 @@ struct EditorBackgroundControl: View {
                 }
                 .padding(.bottom, 2)
             }
+            // R5: a scroll view brings its own fill, so the categories sat on a
+            // different tone than the dials under them. Hiding it leaves ONE
+            // background for the whole panel, and the explicit fill below makes
+            // that true by construction rather than by luck of the material.
+            .scrollContentBackground(.hidden)
             .frame(maxHeight: 320)
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
@@ -150,6 +155,7 @@ struct EditorBackgroundControl: View {
         }
         .padding(14)
         .frame(width: Self.panelWidth)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     // MARK: The presets row and None
@@ -328,6 +334,11 @@ struct EditorBackgroundControl: View {
     private func wallpaperButton(_ path: String) -> some View {
         let selected = state.backdropBackground.kind == .wallpaper
             && state.backdropBackground.path == path
+        // R2: ONE cell metric for the whole panel. The thumbnail used to fix
+        // only its height, so `scaledToFill` was free to grow the width past the
+        // grid's cell and the clip cut the overflow against the enlarged frame —
+        // the squashed rectangle the owner photographed.
+        let cell = swatchSize(columns: 5)
         return Button {
             state.backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: path)
         } label: {
@@ -341,7 +352,7 @@ struct EditorBackgroundControl: View {
                         .fill(Color.secondary.opacity(0.2))
                 }
             }
-            .frame(height: swatchSize(columns: 5))
+            .frame(width: cell, height: cell)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay(
                 RoundedRectangle(cornerRadius: 5)
@@ -362,7 +373,7 @@ struct EditorBackgroundControl: View {
                     style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                 )
                 .overlay(Image(systemName: "plus").font(.system(size: 11)).foregroundStyle(.secondary))
-                .frame(height: swatchSize(columns: 5))
+                .frame(width: swatchSize(columns: 5), height: swatchSize(columns: 5))
         }
         .buttonStyle(.plain)
         .help("Add a wallpaper")
@@ -450,6 +461,12 @@ struct EditorBackgroundControl: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.message = "Choose a wallpaper for this capture's background"
+        // R3: the first click has to open it. This action runs from a popover on
+        // a window that is not key, and a modal begun from there spends the
+        // press bringing Stare to the front — the panel then appears behind the
+        // popover and reads as "it did not open". Activating first is what makes
+        // the first click count; nothing else about the panel changes.
+        NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         state.addBackdropWallpaper(path: url.path)
     }
