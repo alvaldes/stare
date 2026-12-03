@@ -33,12 +33,21 @@ public enum CaptureBackdrop {
     /// The canvas margin reserved to the shadow when it is on (R20): derived
     /// from the shadow it reserves for — the blur plus the larger distance
     /// the offset shifts it on either axis — so the halo can never clip
-    /// against the canvas edge, whatever the fixed style is tuned to. The
-    /// shadow has no dial of its own: it is cheap and looks one way. Both
-    /// the layout and the legacy path read this one value.
+    /// against the canvas edge. B4/R1 generalises it to the shadow's THREE
+    /// dials: the shadow's own angle, distance and diffusion now decide it
+    /// (`shadowCanvasMargin(offset:diffusion:)`), and this stored-look read
+    /// is what the legacy fixed path keeps compositing — the value a style
+    /// whose dials were never moved already reserves.
     static var shadowCanvasMargin: Int {
-        let blur = shadowBlur.rounded(.up)
-        let reach = max(abs(shadowOffset.width), abs(shadowOffset.height)).rounded(.up)
+        shadowCanvasMargin(offset: shadowOffset, diffusion: shadowBlur)
+    }
+
+    /// The reserve ONE shadow geometry needs: ceil(diffusion + the larger
+    /// reach the offset shifts the halo by). Derived, never a constant — a
+    /// pulled dial reserves its own room (R20's rule, B4/R1's scope).
+    static func shadowCanvasMargin(offset: CGSize, diffusion: CGFloat) -> Int {
+        let blur = diffusion.rounded(.up)
+        let reach = max(abs(offset.width), abs(offset.height)).rounded(.up)
         return Int(ceil(blur + reach))
     }
 
@@ -48,11 +57,77 @@ public enum CaptureBackdrop {
     /// here, so both uses stay the same.
     static let baseColour = CGColor(gray: 0, alpha: 1)
 
-    /// The fixed shadow style: a 12-point blur with a slight downward offset
-    /// at 40% black. Constants, not preferences — S18 asks for a backdrop,
-    /// not a shadow editor.
+    /// The fixed shadow style: a 12-point blur with a slight upward offset
+    /// at 40% black. Constants, not preferences — the LEGACY composition
+    /// path's own look. B4/R1 adds the three dials on the style path; the
+    /// defaults the dials decode from are these numbers restated as the
+    /// `shippedShadow…` constants below, so an old blob keeps composing this
+    /// exact shadow.
     static let shadowBlur: CGFloat = 12
     static let shadowOffset = CGSize(width: 0, height: -6)
+
+    /// The shipped shadow's geometry as the three B4/R1 dials decode to when
+    /// a blob carries none (and what a fresh style starts on): thrown
+    /// downward, distance 6, blur 12 — exactly the fixed look above (the
+    /// fixed offset's −6 height is a shadow BELOW the capture, measured in
+    /// the composed pixels).
+    public static let shippedShadowAngle = 180.0
+    public static let shippedShadowDistance = 6.0
+    public static let shippedShadowDiffusion = 12.0
+
+    /// The largest Distance and Diffusion a dial may ask for, in pixels.
+    /// Same budgets as the style's other dials: a clamp, not a feature.
+    public static let maxShadowDistance = 32.0
+    public static let maxShadowDiffusion = 48.0
+
+    /// The shadow's offset derived from its angle and distance. The angle
+    /// is a COMPASS BEARING for the direction the shadow is thrown: 0
+    /// throws it up, 90 right, 180 DOWN — the shipped look — and 270 left.
+    /// CoreGraphics's y grows upward in the composition, so the downward
+    /// bearing is the negative height the fixed offset carried. Whole-degree
+    /// axis angles snap to exact components: the shipped offset width IS
+    /// zero, and the default style must keep composing byte for byte what
+    /// the constants composed.
+    public static func shadowOffset(angle: Double, distance: Double) -> CGSize {
+        let radians = angle * .pi / 180
+        return CGSize(
+            width: CGFloat(distance * snappedAxisComponent(sin(radians))),
+            height: CGFloat(distance * snappedAxisComponent(cos(radians))))
+    }
+
+    /// A near-zero trig value is exactly zero; the near-±1 ones exactly ±1.
+    private static func snappedAxisComponent(_ value: Double) -> Double {
+        let magnitude = abs(value)
+        if magnitude < 1e-6 { return 0 }
+        if abs(magnitude - 1) < 1e-6 { return value < 0 ? -1 : 1 }
+        return value
+    }
+
+    /// The stored Angle dial clamped into `0...360`: a negative degrades to
+    /// 0 (thrown up), a giant to 360 (up, the long way), and a non-finite
+    /// one to the shipped angle the blob decoded without. A non-finite
+    /// magnitude has no honest end except its rest, so like the strength it
+    /// degrades to the look nobody moved.
+    public static func clampedShadowAngle(_ angle: Double) -> Double {
+        guard angle.isFinite else { return shippedShadowAngle }
+        return max(0, min(360, angle))
+    }
+
+    /// The stored Distance dial clamped into `0...maxShadowDistance`, with
+    /// the same degrade-don't-break rule as the padding: a number past the
+    /// end lands on the maximum, and only a non-a-number (no honest end)
+    /// degrades to off.
+    public static func clampedShadowDistance(_ distance: Double) -> Double {
+        guard !distance.isNaN else { return 0 }
+        return max(0, min(maxShadowDistance, distance))
+    }
+
+    /// The stored Diffusion dial clamped into `0...maxShadowDiffusion`;
+    /// zero is a hard shadow.
+    public static func clampedShadowDiffusion(_ diffusion: Double) -> Double {
+        guard !diffusion.isNaN else { return 0 }
+        return max(0, min(maxShadowDiffusion, diffusion))
+    }
 
     /// The shadow parameters a PREVIEW context needs: read the context's own
     /// transform so a bent (composed) context — the one a preview's halo
@@ -195,7 +270,11 @@ public enum CaptureBackdrop {
         style: CaptureBackdropStyle
     ) -> CaptureBackdropLayout {
         let style = style.clamped
-        let margin = style.shadowStrength > 0 ? shadowCanvasMargin : 0
+        let margin = style.shadowStrength > 0
+            ? shadowCanvasMargin(
+                offset: shadowOffset(angle: style.shadowAngle, distance: style.shadowDistance),
+                diffusion: CGFloat(style.shadowDiffusion))
+            : 0
         // R21: the inset is the frame's inner thickness — it applies to all
         // four sides alike, so the capture is inset from every edge of the
         // frame equally and nothing reads as "bottom space". The old
@@ -304,6 +383,9 @@ public enum CaptureBackdrop {
                 over: canvas,
                 overBackground: painted,
                 strength: style.shadowStrength,
+                angle: style.shadowAngle,
+                distance: style.shadowDistance,
+                diffusion: style.shadowDiffusion,
                 context: context,
                 pixelWidth: bent ? width : nil,
                 pixelHeight: bent ? height : nil
@@ -413,6 +495,9 @@ public enum CaptureBackdrop {
         over canvas: CGRect,
         overBackground: Bool,
         strength: Double,
+        angle: Double,
+        distance: Double,
+        diffusion: Double,
         context: CGContext,
         pixelWidth: Int? = nil,
         pixelHeight: Int? = nil
@@ -428,13 +513,19 @@ public enum CaptureBackdrop {
         let layerHeight = pixelHeight ?? Int(canvas.height)
         let alpha = CGFloat(shadowAlpha) * CGFloat(strength)
         let colour = CGColor(red: 0, green: 0, blue: 0, alpha: alpha)
+        // B4/R1: the offset and the blur are the dials' — angle and distance
+        // derive the offset, diffusion IS the blur radius. At the dials'
+        // defaults these are exactly the fixed constants, so every style
+        // without the new fields composes what it always composed.
+        let offset = shadowOffset(angle: angle, distance: distance)
+        let blur = CGFloat(diffusion)
         guard overBackground else {
             context.saveGState()
             context.setShadow(
                 offset: scaledShadowOffset(
-                    deviceOffset: shadowOffset, blur: shadowBlur, context: context).offset,
+                    deviceOffset: offset, blur: blur, context: context).offset,
                 blur: scaledShadowOffset(
-                    deviceOffset: shadowOffset, blur: shadowBlur, context: context).blur,
+                    deviceOffset: offset, blur: blur, context: context).blur,
                 color: colour)
             context.addPath(path)
             context.setFillColor(baseColour)
@@ -474,8 +565,8 @@ public enum CaptureBackdrop {
         // one the factor is identity and the shadow is typed at its usual
         // full-resolution constants.
         scratch.setShadow(
-            offset: CGSize(width: shadowOffset.width * factorX, height: shadowOffset.height * factorY),
-            blur: shadowBlur * ((factorX + factorY) / 2),
+            offset: CGSize(width: offset.width * factorX, height: offset.height * factorY),
+            blur: blur * ((factorX + factorY) / 2),
             color: colour)
         scratch.addPath(path)
         scratch.setFillColor(baseColour)

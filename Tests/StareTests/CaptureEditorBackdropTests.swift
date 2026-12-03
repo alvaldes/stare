@@ -191,6 +191,33 @@ final class CaptureEditorBackdropTests: XCTestCase {
         XCTAssertEqual(state.backdropCornerRadius, 0)
         state.backdropCornerRadius = 9_999
         XCTAssertEqual(state.backdropCornerRadius, CaptureBackdrop.maxCornerRadius)
+        state.backdropShadowAngle = -7
+        XCTAssertEqual(state.backdropShadowAngle, 0, "the angle clamps like the rest")
+        state.backdropShadowAngle = 400
+        XCTAssertEqual(state.backdropShadowAngle, 360)
+        state.backdropShadowDistance = -2
+        XCTAssertEqual(state.backdropShadowDistance, 0)
+        state.backdropShadowDistance = 900
+        XCTAssertEqual(state.backdropShadowDistance, CaptureBackdrop.maxShadowDistance)
+        state.backdropShadowDiffusion = -1
+        XCTAssertEqual(state.backdropShadowDiffusion, 0)
+        state.backdropShadowDiffusion = 900
+        XCTAssertEqual(state.backdropShadowDiffusion, CaptureBackdrop.maxShadowDiffusion)
+    }
+
+    /// B4/R1: the three geometry dials seed from the stored default like the
+    /// strength dial already does.
+    func testTheShadowGeometrySeedsFromTheStoredDefault() {
+        let model = PreferencesModel(store: InMemoryPreferenceStore())
+        model.capture.backdropShadowAngle = 225
+        model.capture.backdropShadowDistance = 16
+        model.capture.backdropShadowDiffusion = 9
+
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+
+        XCTAssertEqual(content.canvas.state?.backdropShadowAngle, 225, "the direction seeds")
+        XCTAssertEqual(content.canvas.state?.backdropShadowDistance, 16, "so does the distance")
+        XCTAssertEqual(content.canvas.state?.backdropShadowDiffusion, 9, "and the diffusion")
     }
 
     // MARK: - The background applies live (T5/S5)
@@ -523,6 +550,19 @@ extension CaptureEditorBackdropTests {
             state.backdropStyle.shadowStrength, 0,
             "flipping the switch alone cannot invent a strength the dial left at zero"
         )
+        // B4/R1: the geometry dials are not the switch either — moving one
+        // alone still composes no shadow while the strength dial sits at its
+        // rest, exactly one dial decides the shadow is on.
+        state.backdropShadow = false
+        state.backdropShadowAngle = 180
+        state.backdropShadowDistance = 10
+        state.backdropShadowDiffusion = 20
+        XCTAssertFalse(
+            state.backdropShadow,
+            "moving a geometry dial alone never turns the shadow on")
+        XCTAssertEqual(
+            state.backdropStyle.shadowStrength, 0,
+            "and nothing composes: the strength's zero is the shadow's off")
     }
 
     /// Auto-balance is the Inset's only companion, and the editor composes the
@@ -665,6 +705,9 @@ extension CaptureEditorBackdropTests {
         state.backdropAutoBalance = true
         state.backdropCornerRadius = 18
         state.backdropShadowStrength = 0.6
+        state.backdropShadowAngle = 225
+        state.backdropShadowDistance = 16
+        state.backdropShadowDiffusion = 9
         let saved = state.saveBackdropPreset()
 
         state.backdropBackground = .none
@@ -673,6 +716,9 @@ extension CaptureEditorBackdropTests {
         state.backdropAutoBalance = false
         state.backdropCornerRadius = 0
         state.backdropShadowStrength = 0
+        state.backdropShadowAngle = 0
+        state.backdropShadowDistance = 0
+        state.backdropShadowDiffusion = 0
 
         state.applyBackdropPreset(saved)
 
@@ -683,6 +729,9 @@ extension CaptureEditorBackdropTests {
         XCTAssertEqual(state.backdropCornerRadius, 18, "the corners")
         XCTAssertEqual(state.backdropShadowStrength, 0.6, "and the shadow, which is back on")
         XCTAssertTrue(state.backdropShadow, "with its switch")
+        XCTAssertEqual(state.backdropShadowAngle, 225, "with its direction (B4/R1)")
+        XCTAssertEqual(state.backdropShadowDistance, 16, "its distance (B4/R1)")
+        XCTAssertEqual(state.backdropShadowDiffusion, 9, "its diffusion (B4/R1)")
     }
 
     /// Two presets saved one after the other are two entries a person can

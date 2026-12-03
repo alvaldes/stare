@@ -100,13 +100,31 @@ enum EditorBackgroundPanelSpec {
         title: "Shadow", field: \.backdropShadowStrength,
         limits: 0...1, showsValue: false
     )
+    /// B4/R1: the shadow's three geometry dials. Angle counts degrees
+    /// counterclockwise from due east (90 is the shipped straight-up
+    /// shadow), Distance is the halo's reach in pixels, Diffusion its blur
+    /// radius — the same three numbers the composition draws from.
+    static let shadowAngle = Dial.fractional(
+        title: "Angle", field: \.backdropShadowAngle,
+        limits: 0...360, showsValue: false
+    )
+    static let shadowDistance = Dial.fractional(
+        title: "Distance", field: \.backdropShadowDistance,
+        limits: 0...Double(CaptureBackdrop.maxShadowDistance), showsValue: false
+    )
+    static let shadowDiffusion = Dial.fractional(
+        title: "Diffusion", field: \.backdropShadowDiffusion,
+        limits: 0...Double(CaptureBackdrop.maxShadowDiffusion), showsValue: false
+    )
     static let corners = Dial.integral(
         title: "Corners", field: \.backdropCornerRadius,
         limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false
     )
 
     /// All of them, drawn order.
-    static let dials: [Dial] = [padding, inset, shadow, corners]
+    static let dials: [Dial] = [
+        padding, inset, shadow, shadowAngle, shadowDistance, shadowDiffusion, corners,
+    ]
 }
 
 /// The capture's background tool (T2/S2, T4/S1-S4): the reference's panel,
@@ -175,13 +193,12 @@ struct EditorBackgroundControl: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text("Presets…")
-                        .font(.system(size: 11))
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                }
+                // B4/R1: the label is the text alone. The custom chevron is
+                // gone — .borderlessButton draws its own indicator, and the
+                // hand-added one drew doubled on top of it and squeezed the
+                // label (the owner's screenshot).
+                Text("Presets…")
+                    .font(.system(size: 11))
             }
             .menuStyle(.borderlessButton)
             .frame(maxWidth: .infinity)
@@ -393,10 +410,26 @@ struct EditorBackgroundControl: View {
                     .frame(width: 92)
                 Spacer(minLength: 0)
             }
+            // B4/R1: Shadow and Corners get their own rows — they shared one
+            // crowded row whose labels misaligned and whose tracks overlapped
+            // (the owner's screenshot). The shadow's Angle and Distance
+            // dials lean on each other, so they share a second dial row at
+            // the same fixed width; Diffusion and Corners each keep a row
+            // of their own. No row collides.
+            labeledDial(EditorBackgroundPanelSpec.shadow)
             HStack(alignment: .bottom, spacing: 14) {
-                labeledDial(EditorBackgroundPanelSpec.shadow)
-                labeledDial(EditorBackgroundPanelSpec.corners)
+                labeledDial(EditorBackgroundPanelSpec.shadowAngle)
+                    .frame(width: 92)
+                labeledDial(EditorBackgroundPanelSpec.shadowDistance)
+                    .frame(width: 92)
+                Spacer(minLength: 0)
             }
+            HStack(alignment: .bottom, spacing: 14) {
+                labeledDial(EditorBackgroundPanelSpec.shadowDiffusion)
+                    .frame(width: 92)
+                Spacer(minLength: 0)
+            }
+            labeledDial(EditorBackgroundPanelSpec.corners)
         }
     }
 

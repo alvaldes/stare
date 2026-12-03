@@ -67,6 +67,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         preference.backdropCornerRadius = 20
         preference.backdropShadow = true
         preference.backdropShadowStrength = 0.5
+        preference.backdropShadowAngle = 210
+        preference.backdropShadowDistance = 14
+        preference.backdropShadowDiffusion = 8
 
         let data = try JSONEncoder().encode(preference)
         let decoded = try JSONDecoder().decode(CapturePreference.self, from: data)
@@ -80,6 +83,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.backdropStyle.inset, 8)
         XCTAssertTrue(decoded.backdropStyle.autoBalance)
         XCTAssertEqual(decoded.backdropStyle.shadowStrength, 0.5)
+        XCTAssertEqual(decoded.backdropStyle.shadowAngle, 210, "the shadow's direction (B4/R1)")
+        XCTAssertEqual(decoded.backdropStyle.shadowDistance, 14, "the shadow's distance (B4/R1)")
+        XCTAssertEqual(decoded.backdropStyle.shadowDiffusion, 8, "the shadow's diffusion (B4/R1)")
     }
 
     /// The style the preference hands the renderer is the one the stored
@@ -94,6 +100,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         preference.backdropCornerRadius = 10
         preference.backdropShadow = false
         preference.backdropShadowStrength = 0.75
+        preference.backdropShadowAngle = 210
+        preference.backdropShadowDistance = 14
+        preference.backdropShadowDiffusion = 8
 
         XCTAssertEqual(
             preference.backdropStyle,
@@ -103,9 +112,13 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
                 inset: 6,
                 autoBalance: true,
                 cornerRadius: 10,
-                shadowStrength: 0
+                shadowStrength: 0,
+                shadowAngle: 210,
+                shadowDistance: 14,
+                shadowDiffusion: 8
             ),
-            "the off switch stays the switch: a strength with the shadow off composes no shadow"
+            "the off switch stays the switch: a strength with the shadow off composes no shadow "
+                + "— and the geometry dials are still the style's (B4/R1)"
         )
     }
 
@@ -126,6 +139,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         for key in [
             "backdropBackground", "backdropInset", "backdropAutoBalance",
             "backdropShadowStrength", "backdropWallpapers", "backdropPresets",
+            // B4/R1: the shadow-geometry dials append later still — an old
+            // blob carries none, and the shipped look is what decodes.
+            "backdropShadowAngle", "backdropShadowDistance", "backdropShadowDiffusion",
         ] {
             object.removeValue(forKey: key)
         }
@@ -142,6 +158,15 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
             decoded.backdropStyle.shadowStrength, 1,
             "a stored shadow reads as the full-strength shadow it was drawn with"
         )
+        XCTAssertEqual(
+            decoded.backdropStyle.shadowAngle, CaptureBackdrop.shippedShadowAngle,
+            "an old blob's shadow keeps the shipped direction it was composed with (B4/R1)")
+        XCTAssertEqual(
+            decoded.backdropStyle.shadowDistance, CaptureBackdrop.shippedShadowDistance,
+            "and the shipped distance")
+        XCTAssertEqual(
+            decoded.backdropStyle.shadowDiffusion, CaptureBackdrop.shippedShadowDiffusion,
+            "and the shipped diffusion")
     }
 
     /// The consequence of the line above, on the pixels: an old blob with the

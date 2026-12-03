@@ -217,6 +217,33 @@ final class EditorState: ObservableObject {
             if backdropShadow != wantsShadow { backdropShadow = wantsShadow }
         }
     }
+    /// The shadow's Angle dial (B4/R1), a compass bearing for where the
+    /// shadow is thrown: 0 up, 90 right, 180 DOWN — the shipped look — and
+    /// 270 left. Per capture like the strength dial, and deliberately NOT
+    /// the switch: only the strength dial turns the shadow on or off, so a
+    /// geometry drag alone never composes a shadow.
+    @Published var backdropShadowAngle: Double = 180 {
+        didSet {
+            let clamped = CaptureBackdrop.clampedShadowAngle(backdropShadowAngle)
+            if clamped != backdropShadowAngle { backdropShadowAngle = clamped }
+        }
+    }
+    /// The shadow's Distance dial (B4/R1), how far the halo reaches out
+    /// from the capture, in pixels.
+    @Published var backdropShadowDistance: Double = 6 {
+        didSet {
+            let clamped = CaptureBackdrop.clampedShadowDistance(backdropShadowDistance)
+            if clamped != backdropShadowDistance { backdropShadowDistance = clamped }
+        }
+    }
+    /// The shadow's Diffusion dial (B4/R1), the halo's blur radius in
+    /// pixels; zero is a hard shadow.
+    @Published var backdropShadowDiffusion: Double = 12 {
+        didSet {
+            let clamped = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion)
+            if clamped != backdropShadowDiffusion { backdropShadowDiffusion = clamped }
+        }
+    }
     /// The wallpapers the panel's Wallpapers category shows (T4/S2). Seeded
     /// from the stored default like the dials, and per capture for the same
     /// reason: the capture editor's state is detached from the preferences
@@ -269,7 +296,10 @@ final class EditorState: ObservableObject {
             inset: backdropInset,
             autoBalance: backdropAutoBalance,
             cornerRadius: backdropCornerRadius,
-            shadowStrength: backdropShadow ? backdropShadowStrength : 0
+            shadowStrength: backdropShadow ? backdropShadowStrength : 0,
+            shadowAngle: backdropShadowAngle,
+            shadowDistance: backdropShadowDistance,
+            shadowDiffusion: backdropShadowDiffusion
         )
     }
     /// Whether the per-capture background composes anything at all with the
@@ -295,6 +325,9 @@ final class EditorState: ObservableObject {
         // with.
         backdropShadowStrength = preference.backdropShadowStrength
         backdropShadow = preference.backdropShadow
+        backdropShadowAngle = style.shadowAngle
+        backdropShadowDistance = style.shadowDistance
+        backdropShadowDiffusion = style.shadowDiffusion
         backdropWallpapers = preference.backdropWallpapers
         backdropPresets = preference.backdropPresets
     }
@@ -311,6 +344,9 @@ final class EditorState: ObservableObject {
         backdropCornerRadius = style.cornerRadius
         backdropShadowStrength = style.shadowStrength
         backdropShadow = style.shadowStrength > 0
+        backdropShadowAngle = style.shadowAngle
+        backdropShadowDistance = style.shadowDistance
+        backdropShadowDiffusion = style.shadowDiffusion
     }
 
     /// Saves what the panel is showing as a new preset, named by its position

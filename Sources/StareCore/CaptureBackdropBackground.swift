@@ -269,13 +269,31 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// backdrop drew before the dial existed.
     public var shadowStrength: Double
 
+    /// The shadow's direction (B4/R1), a compass bearing for where the
+    /// shadow is thrown: 0 throws it up, 90 right, 180 DOWN — the shipped
+    /// look — and 270 left. The offset derives from this angle and the
+    /// distance.
+    public var shadowAngle: Double
+    /// How far the shadow reaches out from the capture, in pixels (B4/R1).
+    public var shadowDistance: Double
+    /// The shadow's blur radius, in pixels (B4/R1) — the fixed shadow
+    /// blurred at 12; zero is a hard shadow.
+    public var shadowDiffusion: Double
+
     public init(
         background: CaptureBackdropBackground = .none,
         padding: Int = 0,
         inset: Int = 0,
         autoBalance: Bool = false,
         cornerRadius: Int = 0,
-        shadowStrength: Double = 0
+        shadowStrength: Double = 0,
+        // B4/R1, appended: the three defaults ARE the shipped shadow's look,
+        // so a style nobody moved the new dials on composes exactly what the
+        // fixed path composed (pinned byte for byte in
+        // `testAStyleAtTheDefaultGeometryComposesTheLegacyShadowBytes`).
+        shadowAngle: Double = 180,
+        shadowDistance: Double = 6,
+        shadowDiffusion: Double = 12
     ) {
         self.background = background
         self.padding = padding
@@ -283,6 +301,9 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         self.autoBalance = autoBalance
         self.cornerRadius = cornerRadius
         self.shadowStrength = shadowStrength
+        self.shadowAngle = shadowAngle
+        self.shadowDistance = shadowDistance
+        self.shadowDiffusion = shadowDiffusion
     }
 
     /// Whether this style composes anything: a background to paint, or any
@@ -302,7 +323,10 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
             inset: CaptureBackdrop.clampedInset(inset),
             autoBalance: autoBalance,
             cornerRadius: CaptureBackdrop.clampedCornerRadius(cornerRadius),
-            shadowStrength: CaptureBackdrop.clampedShadowStrength(shadowStrength)
+            shadowStrength: CaptureBackdrop.clampedShadowStrength(shadowStrength),
+            shadowAngle: CaptureBackdrop.clampedShadowAngle(shadowAngle),
+            shadowDistance: CaptureBackdrop.clampedShadowDistance(shadowDistance),
+            shadowDiffusion: CaptureBackdrop.clampedShadowDiffusion(shadowDiffusion)
         )
     }
 }
@@ -310,6 +334,9 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
 extension CaptureBackdropStyle: Codable {
     private enum CodingKeys: String, CodingKey {
         case background, padding, inset, autoBalance, cornerRadius, shadowStrength
+        // B4/R1, appended: the shadow's three geometry dials. A blob written
+        // before them carries none and decodes the shipped look (below).
+        case shadowAngle, shadowDistance, shadowDiffusion
     }
 
     /// Lenient on every field, like the preference that stores styles: a
@@ -323,7 +350,16 @@ extension CaptureBackdropStyle: Codable {
             inset: (try? container.decodeIfPresent(Int.self, forKey: .inset)) ?? 0,
             autoBalance: (try? container.decodeIfPresent(Bool.self, forKey: .autoBalance)) ?? false,
             cornerRadius: (try? container.decodeIfPresent(Int.self, forKey: .cornerRadius)) ?? 0,
-            shadowStrength: (try? container.decodeIfPresent(Double.self, forKey: .shadowStrength)) ?? 0
+            shadowStrength: (try? container.decodeIfPresent(Double.self, forKey: .shadowStrength)) ?? 0,
+            // The three geometry dials (B4/R1): a blob written before them
+            // decodes to the shipped shadow's own numbers — the look every
+            // build before composed with — never to a look nobody chose.
+            shadowAngle: (try? container.decodeIfPresent(Double.self, forKey: .shadowAngle))
+                ?? CaptureBackdrop.shippedShadowAngle,
+            shadowDistance: (try? container.decodeIfPresent(Double.self, forKey: .shadowDistance))
+                ?? CaptureBackdrop.shippedShadowDistance,
+            shadowDiffusion: (try? container.decodeIfPresent(Double.self, forKey: .shadowDiffusion))
+                ?? CaptureBackdrop.shippedShadowDiffusion
         )
         self = style.clamped
     }

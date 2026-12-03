@@ -2155,6 +2155,12 @@ final class CaptureEditorCanvas: NSView {
             observe(state.$backdropInset),
             observe(state.$backdropAutoBalance),
             observe(state.$backdropShadowStrength),
+            // B4/R1: the shadow's three geometry dials ride the same one
+            // observer grid — a dial move invalidates the canvas exactly
+            // like every other backdrop knob does.
+            observe(state.$backdropShadowAngle),
+            observe(state.$backdropShadowDistance),
+            observe(state.$backdropShadowDiffusion),
         ]
         // S4: the drag's own signal. The flag is the ONLY writer-owner — the
         // panel's Buttons never touch it — and both of its edges matter to
