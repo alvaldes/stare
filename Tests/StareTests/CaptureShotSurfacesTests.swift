@@ -447,6 +447,110 @@ final class CaptureShotSurfacesTests: XCTestCase {
         }
         fatalError("every display id is taken — impossible")
     }
+
+    // MARK: (11) The wait's acknowledgement is honest (R6b/L9, build 11)
+
+    /// The owner's L9, measured here: the window server lists a panel for a
+    /// quarter of a second after AppKit's own `orderOut` reports it hidden —
+    /// because AppKit hands an order-out to the server on the main thread's
+    /// NEXT run-loop turn, and the bounded poll that used to sit right behind
+    /// the hide pinned the main thread in `usleep`, starving the very commit
+    /// its polls kept waiting for. The wait could therefore never succeed
+    /// and every press paid the full cap. The panel's close hid AppKit-side
+    /// (candidate 2 moot: `hide(suppression…)` orderOuts plainly) and the
+    /// number it waits on is the server's own (candidate 1 moot: the number
+    /// survives `orderOut` unchanged in the probe).
+
+    /// The witness the wait tests stand on: a 1×1, alpha-0 panel placed in
+    /// the screen's visible corner — invisible to the eye, but very real to
+    /// the window server, which keeps its number on the on-screen list the
+    /// same way it kept the history sheet's through L9's timeout.
+    private func waitProbePanel() -> NSPanel {
+        let corner = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 100, height: 100)
+        let probe = NSPanel(
+            contentRect: CGRect(origin: corner.origin, size: CGSize(width: 8, height: 8)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false)
+        probe.level = SurfaceLevel.sheet
+        probe.isOpaque = false
+        probe.backgroundColor = .clear
+        probe.hasShadow = false
+        probe.hidesOnDeactivate = false
+        probe.isReleasedWhenClosed = false
+        probe.animationBehavior = .none
+        probe.contentView = NSView(frame: CGRect(origin: .zero, size: CGSize(width: 8, height: 8)))
+        probe.alphaValue = 0
+        return probe
+    }
+
+    private func onScreenNumbers() -> Set<Int> {
+        let info = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+        ) as? [[String: Any]] ?? []
+        return Set(info.compactMap { $0[kCGWindowNumber as String] as? Int })
+    }
+
+    /// The wait that cannot succeed does not leave the reader guessing (the
+    /// L9 dishonesty, fixed): it names the numbers it waited for and the ones
+    /// the server still listed when the cap ran out — and it never hangs: it
+    /// returns at its cap.
+    func testTheShotSurfaceWaitReportsTheNumbersItWaitedForAndTheOnesStillOnTheServer() throws {
+        let probe = waitProbePanel()
+        defer { probe.orderOut(nil) }
+        probe.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(
+            onScreenNumbers().contains(probe.windowNumber),
+            "the strip the test stands on: the witness window is on the server's list")
+        var reports: [String] = []
+        controller.shotSurfaceWaitReport = { reports.append($0) }
+
+        let started = Date()
+        controller.awaitWindowServerDrop(of: [probe], cap: 0.05)
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertEqual(reports.count, 1, "the outlived cap named itself exactly once")
+        XCTAssertTrue(
+            reports.first?.contains("did not acknowledge") == true,
+            "the report still says what happened when read at a glance")
+        XCTAssertTrue(
+            reports.first?.contains("waited=") == true
+                && reports.first?.contains("still=") == true,
+            "the report names both sides: what it waited for and what remained")
+        XCTAssertTrue(
+            reports.first?.contains(String(probe.windowNumber)) == true,
+            "the report carries the witness's own window number, so the L9 reader can tell what stayed")
+        XCTAssertLessThan(elapsed, 2.0, "a press never hangs on the wait — bounded even in a starved environment")
+    }
+
+    /// The truthful half: when the hide actually reached the server, the wait
+    /// CONFIRMS the drop inside its cap — no 0.25 s burn, no report. The
+    /// order-out's commit needs the main run loop (the measured cause of L9),
+    /// so the wait drives those turns itself and succeeds in the first of
+    /// them, exactly as the press that hides the history needs it to.
+    func testTheShotSurfaceWaitConfirmsADropTheServerActuallyCarriedBeforeTheCapExpires() throws {
+        let probe = waitProbePanel()
+        defer { probe.orderOut(nil) }
+        probe.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(
+            onScreenNumbers().contains(probe.windowNumber),
+            "the strip the test stands on: the witness window is on the server's list")
+        var reports: [String] = []
+        controller.shotSurfaceWaitReport = { reports.append($0) }
+
+        // The history close's own shape: orderOut, then the bounded wait.
+        probe.orderOut(nil)
+        let started = Date()
+        controller.awaitWindowServerDrop(of: [probe], cap: 0.25)
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertTrue(
+            reports.isEmpty,
+            "the drop was acknowledged inside the cap — L9's silent timeout never happened")
+        XCTAssertLessThan(elapsed, 0.25, "the confirmation paid no cap burn")
+    }
 }
 
 /// The same in-memory store the seam tests and the picker route tests use.

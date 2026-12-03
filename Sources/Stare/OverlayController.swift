@@ -1054,10 +1054,23 @@ final class OverlayController {
     /// queried until it no longer holds the windows this press is taking
     /// out, bounded by a cap so a press never hangs. Paid only for the
     /// windows the press ACTUALLY hid (a press with no history and no cards
-    /// pays nothing). The first query answers in practice — the cap exists
-    /// for a compositor hiccup; losing it delivers the pixels as they then
-    /// were, never a hung press.
-    private func awaitWindowServerDrop(of windows: [NSWindow], cap: TimeInterval = 0.25) {
+    /// pays nothing).
+    ///
+    /// The commit gate, measured after the owner's L9 (build 11: every press
+    /// burned the cap because `did not acknowledge the hide in 0.25s` fired
+    /// with the history alone up): AppKit hands an `orderOut` to the window
+    /// server on the main thread's NEXT run-loop turn — in the standalone
+    /// probe the on-screen list drops the panel ~11 ms after the first
+    /// turn — and a main thread pinned in `usleep` never supplies that turn,
+    /// so the server kept listing the closed panel for a full second of
+    /// raw polls and the cap expired on EVERY press. The hide itself is not
+    /// slow: `hide(suppressingAnimation: true)` orderOuts plainly, and the
+    /// number survives `orderOut` unchanged. So each poll buys one bounded
+    /// run-loop turn (~2 ms) before it re-reads the list, and the deadline
+    /// still ends the wait. When the cap runs out anyway, the wait does not
+    /// leave the reader guessing: it names the numbers this press waited for
+    /// and the ones the server still listed, through `shotSurfaceWaitReport`.
+    func awaitWindowServerDrop(of windows: [NSWindow], cap: TimeInterval = 0.25) {
         guard !windows.isEmpty else { return }
         let numbers = windows.map(\.windowNumber)
         let deadline = Date().addingTimeInterval(cap)
@@ -1066,14 +1079,26 @@ final class OverlayController {
                 [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
             ) as? [[String: Any]] ?? []
             let onScreenNumbers = Set(onScreen.compactMap { $0[kCGWindowNumber as String] as? Int })
-            if numbers.allSatisfy({ !onScreenNumbers.contains($0) }) { return }
+            let stillListed = numbers.filter { onScreenNumbers.contains($0) }
+            if stillListed.isEmpty { return }
             guard Date() < deadline else {
-                Diag.log("capture surfaces: the window server did not acknowledge the hide in \(cap)s")
+                shotSurfaceWaitReport(
+                    "capture surfaces: the window server did not acknowledge the hide in \(cap)s"
+                        + " waited=[\(numbers.map(String.init).joined(separator: ", "))]"
+                        + " still=[\(stillListed.map(String.init).joined(separator: ", "))]")
                 return
             }
-            usleep(2_000)
+            // One run-loop turn per poll: the turn AppKit needs to commit the
+            // order-out this press already issued. Sleeping here blind would
+            // starve the commit out and guarantee the cap's expiry.
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
         }
     }
+
+    /// Where the wait's outlived cap is reported (tests inject a witness, so
+    /// the exact numbers reach the assertion without depending on the Diag
+    /// switch; production keeps the Diag trace).
+    var shotSurfaceWaitReport: (String) -> Void = Diag.log
 
     /// The capture's entry (R6b, the owner's L7): "el historial se cierra al
     /// disparar la captura, y la card se oculta mientras la captura dura y
