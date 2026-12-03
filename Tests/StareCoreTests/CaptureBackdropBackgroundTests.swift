@@ -135,14 +135,24 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         XCTAssertLessThan(corner.g, 60, "with the capture's green still absent")
     }
 
-    func testBlurredCategoryPublishesTheCaptureThenWhiteAndLightGrey() throws {
+    /// R4: the row is three blurs of the capture, soft, medium and strong —
+    /// the two fixed stops (white, light grey) the owner photographed are
+    /// gone by his own decision. 24 is the medium one, and it is exactly the
+    /// blur the old single `blurredCapture` stop composed (pinned byte for
+    /// byte in `testTheLegacyBlurredLookStillComposesItsRecordedBytes`).
+    func testBlurredCategoryIsThreeAscendingBlursOfTheCapture() {
         let samples = CaptureBackdropLibrary.blurred
         XCTAssertEqual(samples.count, 3, "the reference's Blurred row shows three samples")
-        XCTAssertEqual(samples[0].kind, .blurredCapture, "the first is the capture itself")
         XCTAssertEqual(
-            samples[1].kind,
-            .colour(CaptureBackdropLibrary.RGB(red: 1, green: 1, blue: 1)),
-            "the second is white"
+            samples.map { sample -> Int in
+                guard case .blurredCapture(let factor) = sample.kind else {
+                    XCTFail("every stop is a blur of the capture, never a fixed fill: \(sample.kind)")
+                    return -1
+                }
+                return factor
+            },
+            [12, 24, 48],
+            "soft, medium (= the legacy first stop's blur), strong"
         )
     }
 
@@ -395,6 +405,217 @@ extension CaptureBackdropBackgroundTests {
         XCTAssertEqual(names[1], "Gradient 1", "a sample is named by its category and its place")
         XCTAssertEqual(names.last, "wall paper.png", "a wallpaper is named by its own file")
         XCTAssertEqual(Set(names).count, names.count, "and no two entries a person must pick between read alike")
+    }
+}
+
+// MARK: - B5/R4: the Blurred row stops being three fixed fills
+
+/// A capture with ONE hard high-contrast edge, so a blur's strength is
+/// legible in the composed background as the edge's own softness. The
+/// diminishing edge band a flat fill could never paint is what makes the
+/// three variants a MEASUREMENT, not a claim.
+private var edgeCapture: CGImage {
+    let context = CGContext(
+        data: nil, width: 160, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 80, y: 0, width: 80, height: 80))
+    return context.makeImage()!
+}
+
+/// The composed pixels as RGBA bytes, row-major from the TOP.
+private func b5Raster(_ image: CGImage) -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    let context = CGContext(
+        data: &bytes, width: image.width, height: image.height,
+        bitsPerComponent: 8, bytesPerRow: image.width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return bytes
+}
+
+/// The grayscale capture's hard edge carried through the composed
+/// background: how many pixels sit strictly between the capture's two flat
+/// halves (its transition band, the blur's own reach). A FIXED fill — white,
+/// grey — paints exactly none of these: a flat background has no edge to
+/// soften, so this count is the difference between a blur of the capture
+/// and the stops the owner called meaningless.
+private func transitionCount(_ image: CGImage) -> Int {
+    let bytes = b5Raster(image)
+    var count = 0
+    for offset in stride(from: 0, to: bytes.count, by: 4) {
+        let r = bytes[offset], g = bytes[offset + 1], b = bytes[offset + 2]
+        if r > 32, r < 224, g > 32, g < 224, b > 32, b < 224 { count += 1 }
+    }
+    return count
+}
+
+/// One blur stop composed over the edge capture, full resolution.
+private func composedBlurred(_ index: Int) -> CGImage? {
+    var style = CaptureBackdropStyle()
+    style.background = CaptureBackdropBackground(kind: .blurred, index: index)
+    style.padding = 20
+    return CaptureBackdrop.composed(edgeCapture, style: style)
+}
+
+extension CaptureBackdropBackgroundTests {
+    /// The row is the CAPTURE'S OWN pixels: every stop fills the frame with
+    /// the picture being edited, dark where the capture is dark — a white or
+    /// a grey swatch fills the frame with a neutral wash instead, which is
+    /// exactly what the owner photographed and called meaningless.
+    func testTheBlurredRowComposesTheCapturesOwnPixelsNotFixedFills() throws {
+        for index in 0..<CaptureBackdropLibrary.blurred.count {
+            let composed = try XCTUnwrap(composedBlurred(index), "stop \(index + 1) composes")
+            let corner = pixel(composed, x: 0, y: 0)
+            XCTAssertEqual(corner.a, 255, "stop \(index + 1) fills the frame, no transparent margin")
+            XCTAssertLessThan(
+                Int(corner.r), 200,
+                "stop \(index + 1) shows the capture's dark half, never a white or grey wash")
+        }
+    }
+
+    /// The three stops blur the capture MORE and more: the edge's visible
+    /// transition band grows across the row. Each stop's band is non-empty
+    /// (they are blurs of a picture with a hard edge in them), the softest
+    /// first, the strongest last. A fixed fill loses here immediately — its
+    /// band is empty — so this is a measurement of the radii, not an
+    /// assertion on a constant.
+    func testTheThreeBlurredStopsBlurTheCaptureMoreAndMore() throws {
+        let transitions = try (0..<CaptureBackdropLibrary.blurred.count).map { index in
+            try transitionCount(XCTUnwrap(composedBlurred(index), "stop \(index + 1) composes"))
+        }
+        for (index, count) in transitions.enumerated() {
+            XCTAssertGreaterThan(
+                count, 0, "stop \(index + 1) blurs the capture's edge: the band is non-empty")
+        }
+        XCTAssertLessThan(transitions[0], transitions[1], "the medium blur softens the edge further than the soft one")
+        XCTAssertLessThan(transitions[1], transitions[2], "and the strong blur further than the medium one")
+    }
+
+    /// The PRESERVE pin (B5/R4): the blur the old Blurred row's first stop
+    /// composed is still IN the product as the medium variant — its bytes
+    /// recorded from the build before this change, FNV-1a over the PNG's
+    /// bytes with a murmur3 finaliser.
+    func testTheLegacyBlurredLookStillComposesItsRecordedBytes() throws {
+        var style = CaptureBackdropStyle()
+        style.background = CaptureBackdropBackground(kind: .blurred, index: 1)
+        style.padding = 20
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: style))
+        let png = NSBitmapImageRep(cgImage: composed).representation(using: .png, properties: [:])!
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in png { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        hash = hash ^ (hash >> 33)
+        hash = hash &* 0xff51afd7ed55819d
+        hash = hash ^ (hash >> 33)
+        hash = hash &* 0xc4ceb9fe1a85ec53
+        hash = hash ^ (hash >> 33)
+        XCTAssertEqual(
+            String(hash, radix: 16), "3835da4a44ea992a",
+            "the medium blur is the blur the old first stop composed, byte for byte "
+                + "(recorded \(String(hash, radix: 16)))")
+    }
+}
+
+// MARK: - B5/R4 continued: the background-blur switch
+
+extension CaptureBackdropBackgroundTests {
+    /// A fresh style carries the switch OFF: the switch is a per-capture
+    /// choice appended this round, so a style, a stored default and an old
+    /// blob that never carried it sit at off — today's look, byte for byte
+    /// (the bytes pin directly below).
+    func testTheBackgroundBlurSwitchIsOffOnEveryFreshStyle() {
+        XCTAssertFalse(CaptureBackdropStyle().backgroundBlur, "off on a fresh style")
+        XCTAssertFalse(CaptureBackdropStyle().isActive, "and a switch-off nothing composes nothing yet, as always")
+    }
+
+    /// The switch ON paints the CAPTURE ITSELF as the whole background —
+    /// enlarged and blurred behind the frame — where before this round only
+    /// an image chosen AS the background could be blurred. With no background
+    /// kind picked at all, the switch alone composes: every margin is the
+    /// blurred capture filling the frame edge to edge, the capture's dark
+    /// half at its edge, and the blur visible as the edge band a blur with
+    /// shapes in it paints. Factor-wise it is the strong treatment: the band
+    /// is wider than the row's softest stop composed over the same frame.
+    func testTheBackgroundBlurSwitchPaintsTheCaptureAsTheWholeBackground() throws {
+        var style = CaptureBackdropStyle()
+        style.padding = 20
+        style.backgroundBlur = true
+        XCTAssertTrue(style.isActive, "the switch alone composes: it IS a background")
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: style))
+        let corner = pixel(composed, x: 0, y: 0)
+        XCTAssertEqual(corner.a, 255, "the whole background is the blurred capture, edge to edge")
+        XCTAssertLessThan(Int(corner.r), 200, "and it is the capture's own dark half at the edge")
+        let switchBand = transitionCount(composed)
+        XCTAssertGreaterThan(
+            switchBand, 0, "the background is blurred: the capture's edge rides through it as a band")
+        var soft = CaptureBackdropStyle()
+        soft.padding = 20
+        soft.background = CaptureBackdropBackground(kind: .blurred, index: 0)
+        let softBand = transitionCount(try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: soft)))
+        XCTAssertGreaterThan(
+            switchBand, softBand,
+            "the whole-background treatment is the strong one (\(switchBand) vs the soft stop's \(softBand))")
+    }
+
+    /// The switch off is today's bytes exactly: a background None with the
+    /// switch off composes NOTHING (a fresh preference's shape), and the same
+    /// style recorded before this round without the flag composes the same
+    /// bytes it always did — the digest recorded from the pre-B5 build.
+    func testAStyleThatNeverUsedTheBlurSwitchComposesTheSameBytesItAlwaysDid() throws {
+        XCTAssertNil(
+            CaptureBackdrop.composed(edgeCapture, style: CaptureBackdropStyle()),
+            "background None and the switch off: today's nothing")
+        var style = CaptureBackdropStyle()
+        style.background = CaptureBackdropBackground(kind: .gradient, index: 0)
+        style.padding = 12
+        style.cornerRadius = 8
+        style.shadowStrength = 1
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: style))
+        let png = NSBitmapImageRep(cgImage: composed).representation(using: .png, properties: [:])!
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in png { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        hash = hash ^ (hash >> 33)
+        hash = hash &* 0xff51afd7ed55819d
+        hash = hash ^ (hash >> 33)
+        hash = hash &* 0xc4ceb9fe1a85ec53
+        hash = hash ^ (hash >> 33)
+        XCTAssertEqual(
+            String(hash, radix: 16), "8f99bbd370ed735c",
+            "the recorded pre-B5 bytes of a style that never uses the switch (got \(String(hash, radix: 16)))")
+    }
+
+    /// An old style blob carries no blur-switch key: it decodes with the
+    /// switch OFF and the fields it did store kept.
+    func testAStyleBlobWithoutTheBackgroundBlurKeyDecodesWithItOff() throws {
+        let oldBlob = Data(
+            #"{"background":"none","padding":10,"inset":0,"autoBalance":false,"cornerRadius":0,"shadowStrength":0.6}"#
+                .utf8)
+        let decoded = try JSONDecoder().decode(CaptureBackdropStyle.self, from: oldBlob)
+        XCTAssertEqual(decoded.padding, 10, "the fields it did store are kept")
+        XCTAssertEqual(decoded.shadowStrength, 0.6)
+        XCTAssertFalse(decoded.backgroundBlur, "the switch this build appended was never its choice")
+    }
+
+    func testTheBackgroundBlurFlagCarriesThroughTheStyleAndPresets() throws {
+        var style = CaptureBackdropStyle()
+        style.padding = 30
+        style.backgroundBlur = true
+        XCTAssertTrue(style.isActive, "the switch alone makes the style active")
+        let data = try JSONEncoder().encode(style)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CaptureBackdropStyle.self, from: data), style,
+            "the switch round-trips as part of the style")
+        let preset = CaptureBackdropPreset(name: "Frosted", style: style)
+        let presetData = try JSONEncoder().encode([preset])
+        XCTAssertEqual(
+            try JSONDecoder().decode([CaptureBackdropPreset].self, from: presetData),
+            [preset], "and a preset carries it, like every dial")
     }
 }
 

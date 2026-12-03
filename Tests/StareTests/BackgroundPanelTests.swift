@@ -169,6 +169,38 @@ final class BackgroundPanelTests: XCTestCase {
         )
     }
 
+    // MARK: The background-blur switch (B5/R4)
+
+    /// The switch is a declared control of the spec like every dial: a
+    /// switch the panel appears to draw but the spec does not carry binds
+    /// nothing, and a spec entry the view stops building never reaches the
+    /// state. The test drives the binding the view's Toggle drives, and the
+    /// typed state read-back is what proves what it edits.
+    func testThePanelCarriesTheBackgroundBlurSwitch() throws {
+        XCTAssertEqual(
+            EditorBackgroundPanelSpec.backgroundBlurSwitch.title, "Blur background",
+            "the panel's own word for the whole-background blur")
+        XCTAssertEqual(
+            EditorBackgroundPanelSpec.backgroundBlurSwitch.field,
+            \.backdropBackgroundBlur,
+            "and it edits the per-capture switch, not the stored document or a dial it is not")
+
+        let state = EditorState()
+        let padding = state.backdropPadding
+        let corners = state.backdropCornerRadius
+        let shadow = state.backdropShadowStrength
+        let background = state.backdropBackground
+        EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state).wrappedValue = true
+
+        XCTAssertTrue(state.backdropBackgroundBlur, "the binding edits the switch")
+        XCTAssertTrue(state.backdropStyle.backgroundBlur, "and the style the renderer takes follows it")
+        XCTAssertEqual(state.backdropPadding, padding, "moving the switch never rewrote Padding")
+        XCTAssertEqual(state.backdropCornerRadius, corners, "nor Corners")
+        XCTAssertEqual(
+            state.backdropShadowStrength, shadow, accuracy: 0.0001, "nor the Shadow")
+        XCTAssertEqual(state.backdropBackground, background, "nor the chosen background")
+    }
+
     // MARK: B4/R1 — the shadow's geometry dials sit inside their ranges
 
     /// The sliders' ranges are the dials' clamped ranges, so a drag can be

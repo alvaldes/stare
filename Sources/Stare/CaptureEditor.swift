@@ -2161,6 +2161,10 @@ final class CaptureEditorCanvas: NSView {
             observe(state.$backdropShadowAngle),
             observe(state.$backdropShadowDistance),
             observe(state.$backdropShadowDiffusion),
+            // B5/R4: the background-blur switch rides the same one observer
+            // grid — a toggle invalidates the canvas exactly like every
+            // other backdrop knob does.
+            observe(state.$backdropBackgroundBlur),
         ]
         // S4: the drag's own signal. The flag is the ONLY writer-owner — the
         // panel's Buttons never touch it — and both of its edges matter to

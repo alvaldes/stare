@@ -132,7 +132,9 @@ public enum CaptureBackdropLibrary {
         }
 
         public static let white = RGB(red: 1, green: 1, blue: 1)
-        /// The reference's third Blurred sample: a light grey, not white.
+        /// A light grey kept for the plain-colour vocabulary. It WAS the
+        /// reference's third Blurred sample until R4 replaced that row with
+        /// three blurs of the capture.
         public static let lightGrey = RGB(red: 0.93, green: 0.93, blue: 0.93)
 
         /// Painted in sRGB explicitly, not in the generic space the bare
@@ -153,10 +155,15 @@ public enum CaptureBackdropLibrary {
         public enum Kind: Equatable, Sendable {
             case gradient(top: RGB, bottom: RGB)
             case colour(RGB)
-            /// The capture the backdrop is composed around, blurred: the
-            /// reference's first Blurred sample, which is why the panel can
-            /// show it before a capture is even chosen.
-            case blurredCapture
+            /// The capture the backdrop is composed around, blurred (R4):
+            /// the reference's Blurred row becomes THREE blurs of the
+            /// capture's own pixels — soft, medium and strong — carried as
+            /// the integer factor the paint reduces the capture by before it
+            /// fills it back (the two passes are the box blur, no filter).
+            /// Bigger factor, blurrier. Factor 24 is precisely the blur the
+            /// row's first stop composed before this change, byte for byte
+            /// (pinned in `testTheLegacyBlurredLookStillComposesItsRecordedBytes`).
+            case blurredCapture(factor: Int)
         }
 
         public var kind: Kind
@@ -214,12 +221,19 @@ public enum CaptureBackdropLibrary {
         Fill(.colour(RGB(red: 0.16, green: 0.17, blue: 0.20))),
     ]
 
-    /// The reference's Blurred row: the capture itself, then white, then a
-    /// light grey.
+    /// The reference's Blurred row, re-derived (R4, the owner's decision):
+    /// the two fixed fills (white, light grey) had "no sense" — they were
+    /// not the picture being edited. The row is now three blurs of the
+    /// CAPTURE's own pixels: soft, medium and strong, and the medium one is
+    /// exactly the blur the old single `blurredCapture` stop composed, byte
+    /// for byte, so the look the row already drew stays in it.
     public static let blurred: [Fill] = [
-        Fill(.blurredCapture),
-        Fill(.colour(.white)),
-        Fill(.colour(.lightGrey)),
+        // Soft: the capture bleeds through with its shapes still readable.
+        Fill(.blurredCapture(factor: 12)),
+        // Medium: the old first stop's look, pinned byte for byte.
+        Fill(.blurredCapture(factor: 24)),
+        // Strong: shapes gone, the capture's colour washes only.
+        Fill(.blurredCapture(factor: 48)),
     ]
 
     /// The category's samples in the order its grid draws them.
@@ -280,6 +294,13 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// blurred at 12; zero is a hard shadow.
     public var shadowDiffusion: Double
 
+    /// The background-blur switch (B5/R4): with it on, the backdrop's
+    /// background is the CAPTURE ITSELF enlarged and blurred as a whole —
+    /// a whole treatment of the background's pixels — instead of only an
+    /// image used as the background being so. Per capture like every dial;
+    /// off is exactly what every style before this round composed.
+    public var backgroundBlur: Bool
+
     public init(
         background: CaptureBackdropBackground = .none,
         padding: Int = 0,
@@ -293,7 +314,12 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         // `testAStyleAtTheDefaultGeometryComposesTheLegacyShadowBytes`).
         shadowAngle: Double = 180,
         shadowDistance: Double = 6,
-        shadowDiffusion: Double = 12
+        shadowDiffusion: Double = 12,
+        // B5/R4, appended: the switch's default IS the shipped look — off —
+        // so a style nobody moved it on composes exactly what every earlier
+        // build composed (pinned byte for byte in
+        // `testAStyleThatNeverUsedTheBlurSwitchComposesTheSameBytesItAlwaysDid`).
+        backgroundBlur: Bool = false
     ) {
         self.background = background
         self.padding = padding
@@ -304,13 +330,15 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         self.shadowAngle = shadowAngle
         self.shadowDistance = shadowDistance
         self.shadowDiffusion = shadowDiffusion
+        self.backgroundBlur = backgroundBlur
     }
 
     /// Whether this style composes anything: a background to paint, or any
     /// dial off its rest. The editor's save path asks this to know whether
     /// the JPEG flatten applies.
     public var isActive: Bool {
-        !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0 || shadowStrength > 0
+        !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0
+            || shadowStrength > 0 || backgroundBlur
     }
 
     /// The same style with every dial inside its range, the way the
@@ -326,7 +354,8 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
             shadowStrength: CaptureBackdrop.clampedShadowStrength(shadowStrength),
             shadowAngle: CaptureBackdrop.clampedShadowAngle(shadowAngle),
             shadowDistance: CaptureBackdrop.clampedShadowDistance(shadowDistance),
-            shadowDiffusion: CaptureBackdrop.clampedShadowDiffusion(shadowDiffusion)
+            shadowDiffusion: CaptureBackdrop.clampedShadowDiffusion(shadowDiffusion),
+            backgroundBlur: backgroundBlur
         )
     }
 }
@@ -337,6 +366,9 @@ extension CaptureBackdropStyle: Codable {
         // B4/R1, appended: the shadow's three geometry dials. A blob written
         // before them carries none and decodes the shipped look (below).
         case shadowAngle, shadowDistance, shadowDiffusion
+        // B5/R4, appended: the background-blur switch. A blob written before
+        // it carries none and decodes off.
+        case backgroundBlur
     }
 
     /// Lenient on every field, like the preference that stores styles: a
@@ -359,7 +391,8 @@ extension CaptureBackdropStyle: Codable {
             shadowDistance: (try? container.decodeIfPresent(Double.self, forKey: .shadowDistance))
                 ?? CaptureBackdrop.shippedShadowDistance,
             shadowDiffusion: (try? container.decodeIfPresent(Double.self, forKey: .shadowDiffusion))
-                ?? CaptureBackdrop.shippedShadowDiffusion
+                ?? CaptureBackdrop.shippedShadowDiffusion,
+            backgroundBlur: (try? container.decodeIfPresent(Bool.self, forKey: .backgroundBlur)) ?? false
         )
         self = style.clamped
     }

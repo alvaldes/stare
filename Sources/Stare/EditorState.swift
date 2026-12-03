@@ -244,6 +244,14 @@ final class EditorState: ObservableObject {
             if clamped != backdropShadowDiffusion { backdropShadowDiffusion = clamped }
         }
     }
+
+    /// The background-blur switch (B5/R4): with it on, this capture's
+    /// background is the capture itself enlarged and blurred as a whole,
+    /// not only an image used as the background. Per capture like the dials
+    /// above, seeded from the stored default it lives beside in the
+    /// preference, and deliberately NOT persisted back.
+    @Published var backdropBackgroundBlur = false
+
     /// The wallpapers the panel's Wallpapers category shows (T4/S2). Seeded
     /// from the stored default like the dials, and per capture for the same
     /// reason: the capture editor's state is detached from the preferences
@@ -299,7 +307,8 @@ final class EditorState: ObservableObject {
             shadowStrength: backdropShadow ? backdropShadowStrength : 0,
             shadowAngle: backdropShadowAngle,
             shadowDistance: backdropShadowDistance,
-            shadowDiffusion: backdropShadowDiffusion
+            shadowDiffusion: backdropShadowDiffusion,
+            backgroundBlur: backdropBackgroundBlur
         )
     }
     /// Whether the per-capture background composes anything at all with the
@@ -328,6 +337,7 @@ final class EditorState: ObservableObject {
         backdropShadowAngle = style.shadowAngle
         backdropShadowDistance = style.shadowDistance
         backdropShadowDiffusion = style.shadowDiffusion
+        backdropBackgroundBlur = style.backgroundBlur
         backdropWallpapers = preference.backdropWallpapers
         backdropPresets = preference.backdropPresets
     }
@@ -347,6 +357,7 @@ final class EditorState: ObservableObject {
         backdropShadowAngle = style.shadowAngle
         backdropShadowDistance = style.shadowDistance
         backdropShadowDiffusion = style.shadowDiffusion
+        backdropBackgroundBlur = style.backgroundBlur
     }
 
     /// Saves what the panel is showing as a new preset, named by its position

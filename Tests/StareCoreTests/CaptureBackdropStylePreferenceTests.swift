@@ -142,6 +142,8 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
             // B4/R1: the shadow-geometry dials append later still — an old
             // blob carries none, and the shipped look is what decodes.
             "backdropShadowAngle", "backdropShadowDistance", "backdropShadowDiffusion",
+            // B5/R4: the background-blur switch appends last of this round.
+            "backdropBackgroundBlur",
         ] {
             object.removeValue(forKey: key)
         }
@@ -154,6 +156,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.backdropStyle.cornerRadius, 4)
         XCTAssertEqual(decoded.backdropStyle.inset, 0, "and the new dials sit at their rest")
         XCTAssertFalse(decoded.backdropStyle.autoBalance)
+        XCTAssertFalse(
+            decoded.backdropStyle.backgroundBlur,
+            "the switch this build appended was never an old blob's choice (B5/R4)")
         XCTAssertEqual(
             decoded.backdropStyle.shadowStrength, 1,
             "a stored shadow reads as the full-strength shadow it was drawn with"
@@ -200,6 +205,31 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
             "the frame an old preference produces is the frame it always produced"
         )
         XCTAssertEqual(written.pixelsHigh, today.height)
+    }
+
+    // MARK: The background-blur switch (B5/R4)
+
+    /// The switch travels as a stored default like every dial, appended
+    /// after the shadow dials; an old blob (this build, before B5) carries
+    /// none of it and reads it off — today's look, byte for byte.
+    func testTheStoredBackgroundBlurSwitchRoundTripsAndDecodesOffForOldBlobs() throws {
+        var preference = folderPreference()
+        preference.backdropBackgroundBlur = true
+
+        let data = try JSONEncoder().encode(preference)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CapturePreference.self, from: data).backdropBackgroundBlur,
+            true, "the stored switch round-trips")
+        XCTAssertTrue(
+            preference.backdropStyle.backgroundBlur,
+            "the style the preference hands the renderer reads the switch from the same field")
+
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "backdropBackgroundBlur")
+        let oldBlob = try JSONSerialization.data(withJSONObject: object)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CapturePreference.self, from: oldBlob).backdropBackgroundBlur,
+            false, "a blob written before the switch decodes it off")
     }
 
     // MARK: A folder save paints the background too

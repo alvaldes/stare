@@ -369,7 +369,9 @@ public enum CaptureBackdrop {
             context.scaleBy(x: CGFloat(width) / layout.canvas.width, y: CGFloat(height) / layout.canvas.height)
         }
         let canvas = CGRect(x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height)
-        let painted = paint(style.background, in: canvas, capture: image, wallpaper: wallpaper, context: context)
+        let painted = paint(
+            style.background, blurred: style.backgroundBlur,
+            in: canvas, capture: image, wallpaper: wallpaper, context: context)
         let honestRadius = CGFloat(max(0, min(style.cornerRadius, image.width / 2, image.height / 2)))
         let path = CGPath(
             roundedRect: layout.imageRect,
@@ -400,18 +402,37 @@ public enum CaptureBackdrop {
         return context.makeImage()
     }
 
+    /// The whole-background blur's reduction factor (B5/R4): the switch
+    /// paints the CAPTURE ITSELF, cover-filled and blurred at the row's
+    /// strong treatment — an unmistakable whole-background one, clearly past
+    /// the medium look the row's own stop composes.
+    static let backgroundBlurFactor = 48
+
     /// Paints the style's background over the whole canvas. Answers whether
     /// it painted anything, which is what the shadow needs to know: with a
     /// background behind the capture, an opaque fill for the shadow would
     /// cover it.
+    ///
+    /// The background-blur switch (B5/R4) comes FIRST: on, the canvas is
+    /// filled with the capture itself, cover-filled and blurred — the same
+    /// two-pass fill the Blurred row paints, at `backgroundBlurFactor` —
+    /// and the chosen background sample waits off, kept for the switch's
+    /// very next turn off, which restores every pixel it turned away.
     @discardableResult
     private static func paint(
         _ background: CaptureBackdropBackground,
+        blurred: Bool,
         in canvas: CGRect,
         capture: CGImage,
         wallpaper: CGImage?,
         context: CGContext
     ) -> Bool {
+        if blurred {
+            guard let small = downscaled(capture, factor: backgroundBlurFactor) else { return false }
+            context.interpolationQuality = .high
+            drawFilling(small, in: canvas, context: context)
+            return true
+        }
         switch background.kind {
         case .none:
             return false
@@ -439,8 +460,8 @@ public enum CaptureBackdrop {
                 context.setFillColor(rgb.cgColor)
                 context.fill(canvas)
                 return true
-            case .blurredCapture:
-                guard let small = downscaled(capture, factor: 24) else { return false }
+            case .blurredCapture(let factor):
+                guard let small = downscaled(capture, factor: factor) else { return false }
                 context.interpolationQuality = .high
                 drawFilling(small, in: canvas, context: context)
                 return true

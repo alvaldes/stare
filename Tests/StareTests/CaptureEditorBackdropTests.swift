@@ -690,6 +690,78 @@ extension CaptureEditorBackdropTests {
     }
 }
 
+// MARK: - B5/R4: the background-blur switch
+
+extension CaptureEditorBackdropTests {
+    /// The switch seeds from the stored default like every dial, and a
+    /// per-capture move stays per capture: the editor's state never reaches
+    /// the stored document.
+    func testTheBackgroundBlurSwitchSeedsFromTheStoredDefaultAndStaysPerCapture() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        model.capture.backdropBackgroundBlur = true
+        model.capture.backdropPadding = 16
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        XCTAssertTrue(state.backdropBackgroundBlur, "the stored default seeds the per-capture switch")
+        XCTAssertEqual(state.backdropStyle.backgroundBlur, true, "and the style the renderer takes follows it")
+
+        // The user turns this capture's switch off: the stored mirror keeps
+        // its own.
+        state.backdropBackgroundBlur = false
+        XCTAssertEqual(
+            model.capture.backdropBackgroundBlur, true,
+            "the per-capture switch never writes back into the stored default")
+    }
+
+    /// A preset carries the whole style, and the switch rides it: applied,
+    /// it comes back exactly as it was saved.
+    func testAPresetRestoresTheBackgroundBlurSwitchToo() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        state.backdropBackgroundBlur = true
+        state.backdropPadding = 30
+        let saved = state.saveBackdropPreset()
+
+        state.backdropBackgroundBlur = false
+        state.backdropPadding = 0
+        state.applyBackdropPreset(saved)
+
+        XCTAssertTrue(state.backdropBackgroundBlur, "the switch comes back with the preset")
+        XCTAssertEqual(state.backdropPadding, 30, "with the rest of the style it saved")
+    }
+
+    /// The live canvas follows the switch: with it on and a padding to show
+    /// the background, the ground composes the blurred whole-background —
+    /// the same liveness every other backdrop knob rides (S5's dead-control
+    /// rule). The picture pixel test lives in StareCore; this is the editor's
+    /// own surface: the ground exists with no background kind picked at all.
+    func testTogglingTheBackgroundBlurSwitchRepaintsTheLiveCanvas() throws {
+        let content = CaptureEditorContent(image: solid(120, 90), capture: .standard, redactionStyle: .blur)
+        // A real, visible window: the dirty-flag assertion reads the same
+        // invalidation the live editor relies on, and an unhosted view does
+        // not track it at all (the rule the sibling knobs' test documents).
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: CGSize(width: 480, height: 400)),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.contentView = content
+        window.confineToPrimaryScreen()
+        window.orderFrontRegardless()
+        content.layoutSubtreeIfNeeded()
+        defer { window.orderOut(nil) }
+
+        let state = try XCTUnwrap(content.canvas.state)
+        state.backdropPadding = 24
+        let before = pngData(try XCTUnwrap(content.canvas.composedImage()))
+
+        state.backdropBackgroundBlur = true
+        XCTAssertTrue(content.canvas.needsDisplay, "the switch invalidates the canvas like every knob")
+        XCTAssertNotEqual(
+            pngData(try XCTUnwrap(content.canvas.composedImage())), before,
+            "and the ground it returns composes the blurred whole-background now")
+    }
+}
+
 // MARK: - Presets and wallpapers (T4/S2-S4)
 
 extension CaptureEditorBackdropTests {

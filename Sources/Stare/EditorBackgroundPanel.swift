@@ -121,6 +121,27 @@ enum EditorBackgroundPanelSpec {
         limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false
     )
 
+    /// B5/R4: the background-blur switch — the whole background (the capture
+    /// enlarged behind the capture) blurred, not only an image chosen as the
+    /// background. A STOP, not a dial: declared in the spec like the dials
+    /// are, so a switch on the panel the spec does not carry would bind
+    /// nothing, and the test reads it the same way.
+    struct Switch: Equatable {
+        let title: String
+        let field: ReferenceWritableKeyPath<EditorState, Bool>
+
+        /// The binding the view's Toggle calls, same shape as a dial's.
+        func binding(into state: EditorState) -> Binding<Bool> {
+            Binding(
+                get: { state[keyPath: field] },
+                set: { state[keyPath: field] = $0 }
+            )
+        }
+    }
+    static let backgroundBlurSwitch = Switch(
+        title: "Blur background", field: \.backdropBackgroundBlur
+    )
+
     /// All of them, drawn order.
     static let dials: [Dial] = [
         padding, inset, shadow, shadowAngle, shadowDistance, shadowDiffusion, corners,
@@ -160,6 +181,15 @@ struct EditorBackgroundControl: View {
                 .padding(.bottom, 2)
             }
             .frame(maxHeight: 320)
+            // B5/R4: the whole-background blur switch, above the dials the
+            // way the reference separates the look's choices from its
+            // measurements.
+            Toggle(isOn: EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state)) {
+                Text(EditorBackgroundPanelSpec.backgroundBlurSwitch.title)
+                    .font(.system(size: 11))
+            }
+            .controlSize(.small)
+            .help("Blur the whole background - the capture enlarged behind the capture - not only an image used as it")
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
                 .font(.caption2)
@@ -515,6 +545,13 @@ private struct SampleSwatch: View {
     let fill: CaptureBackdropLibrary.Fill
     let capture: CGImage?
 
+    /// The swatch's SwiftUI blur for a sample's compose factor, scaled down
+    /// to the tile's size: the old fixed 1.5 was the medium factor's blur
+    /// (24 / 16), and the three variants keep that mapping.
+    private static func swatchBlurRadius(factor: Int) -> CGFloat {
+        CGFloat(factor) / 16
+    }
+
     var body: some View {
         Group {
             switch fill.kind {
@@ -526,15 +563,25 @@ private struct SampleSwatch: View {
                 )
             case .colour(let rgb):
                 rgb.color
-            case .blurredCapture:
+            case .blurredCapture(let factor):
                 if let capture {
                     Image(decorative: capture, scale: 1)
                         .resizable()
                         .scaledToFill()
-                        .blur(radius: 1.5)
+                        // The swatch blurs at the sample's own strength, mapped
+                        // off the compose factor: the old fixed 1.5 WAS the
+                        // medium variant's blur (factor 24 / 16), so the row's
+                        // three swatches now grade soft, medium, strong.
+                        .blur(radius: Self.swatchBlurRadius(factor: factor))
                 } else {
+                    // No capture yet: the same honest stand-in the row always
+                    // drew — a gradient of the system's grey, never a pretend
+                    // picture — darkened a little as the blur strengthens, so
+                    // the three tiles do not read identical without pretending
+                    // any of them shows the capture.
+                    let top = min(0.55, max(0.15, 0.55 - (CGFloat(factor) - 12) / 144))
                     LinearGradient(
-                        colors: [Color.secondary.opacity(0.55), Color.secondary.opacity(0.2)],
+                        colors: [Color.secondary.opacity(top), Color.secondary.opacity(top * 0.36)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
