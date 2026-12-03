@@ -790,7 +790,9 @@ public final class WhiteboardPages {
     private func editPageImage(onLayer index: Int, to rect: CGRect, clampedTo visible: CGRect) -> Bool {
         guard let layer = imageLayer(at: index) else { return false }
         var updated = layer
-        updated.rect = CanvasComposition.clampedPlacement(rect, in: visible)
+        // A turned layer is clamped on the shape the user sees, not on the box it
+        // would occupy without turning (image-frame-rotation S3).
+        updated.rect = CanvasComposition.clampedPlacement(rect, rotation: layer.rotation, in: visible)
         guard updated != layer else { return false }
         pages[currentIndex].images[index] = updated
         return true

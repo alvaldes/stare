@@ -89,6 +89,12 @@ public enum ScreenRecordingAccess: Equatable, Sendable {
 /// pane's Refresh button today.
 @MainActor
 public final class ScreenRecordingPermission {
+    /// Set when the app sends the user into System Settings (image-frame-rotation
+    /// follow-up): from that moment the proof this process holds is stale by
+    /// construction — the grant may have been switched off and on while we were
+    /// away — so the state must not claim `.granted` until a probe or a real
+    /// capture proves it again.
+    private var proofIsStale = false
     private let client: any ScreenRecordingClient
     public private(set) var access: ScreenRecordingAccess = .denied
 
@@ -124,7 +130,8 @@ public final class ScreenRecordingPermission {
     @discardableResult
     public func refresh() -> ScreenRecordingAccess {
         if client.preflight() {
-            return report(access == .granted ? .granted : .grantedPendingRestart)
+            let stillProven = access == .granted && !proofIsStale
+            return report(stillProven ? .granted : .grantedPendingRestart)
         } else {
             return report(.denied)
         }
@@ -152,6 +159,7 @@ public final class ScreenRecordingPermission {
     /// `onChange` fires only when the value actually changes.
     @discardableResult
     public func probe() -> ScreenRecordingAccess {
+        proofIsStale = false
         guard client.preflight() else { return report(.denied) }
         return report(client.canCapture() ? .granted : .grantedPendingRestart)
     }
@@ -164,6 +172,7 @@ public final class ScreenRecordingPermission {
     /// `onChange` fires only when the value actually changes.
     @discardableResult
     public func noteCaptureSucceeded() -> ScreenRecordingAccess {
+        proofIsStale = false
         return report(.granted)
     }
 
@@ -179,6 +188,7 @@ public final class ScreenRecordingPermission {
     /// only when the value actually changes.
     @discardableResult
     public func noteCaptureDenied() -> ScreenRecordingAccess {
+        proofIsStale = false
         guard client.preflight() else { return report(.denied) }
         return report(.grantedPendingRestart)
     }
@@ -207,6 +217,9 @@ public final class ScreenRecordingPermission {
     /// Forwards to the client exactly once per call: opens System Settings on
     /// the Screen Recording privacy pane.
     public func openSettings() {
+        // The user is going where the grant lives: after this nothing here can
+        // claim `.granted` until it has been proven again (S7).
+        proofIsStale = true
         client.openPrivacySettings()
     }
 }

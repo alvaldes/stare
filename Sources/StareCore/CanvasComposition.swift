@@ -72,6 +72,51 @@ public struct CanvasComposition: Equatable {
     /// A degenerate canvas or a non-finite rect is returned untouched;
     /// `append`, `move` and `place` never see one (`base` carries the
     /// canvas), so operations are deterministic either way.
+    /// The placement clamp for a TURNED layer (image-frame-rotation S3): the
+    /// shape the user sees has to stay in the canvas, so the constraint applies
+    /// to the rotated corners — not to the unrotated box, which is why a turned
+    /// capture used to stop in the wrong place or hang over the edge. The rect
+    /// itself keeps its size and angle; only its position moves.
+    public static func clampedPlacement(
+        _ rect: CGRect, rotation: CGFloat, in canvas: CGRect
+    ) -> CGRect {
+        guard rotation != 0 else { return clampedPlacement(rect, in: canvas) }
+        guard canvas.width > 0, canvas.height > 0, isFinite(canvas), isFinite(rect)
+        else { return rect }
+        let r = rect.standardized
+        let centre = CGPoint(x: r.midX, y: r.midY)
+        let turn = Stroke.rotationTransform(around: centre, by: rotation)
+        let corners = [
+            CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+            CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY),
+        ].map { $0.applying(turn) }
+        let bounds = CGRect(
+            x: corners.map(\.x).min()!, y: corners.map(\.y).min()!,
+            width: corners.map(\.x).max()! - corners.map(\.x).min()!,
+            height: corners.map(\.y).max()! - corners.map(\.y).min()!
+        )
+        // Slide the shape back inside, on each axis independently. A turned shape
+        // wider than the canvas pins to its leading edge, which is the only
+        // placement that keeps the whole of it as visible as possible.
+        var dx: CGFloat = 0
+        if bounds.width >= canvas.width {
+            dx = canvas.minX - bounds.minX
+        } else if bounds.minX < canvas.minX {
+            dx = canvas.minX - bounds.minX
+        } else if bounds.maxX > canvas.maxX {
+            dx = canvas.maxX - bounds.maxX
+        }
+        var dy: CGFloat = 0
+        if bounds.height >= canvas.height {
+            dy = canvas.minY - bounds.minY
+        } else if bounds.minY < canvas.minY {
+            dy = canvas.minY - bounds.minY
+        } else if bounds.maxY > canvas.maxY {
+            dy = canvas.maxY - bounds.maxY
+        }
+        return r.offsetBy(dx: dx, dy: dy)
+    }
+
     public static func clampedPlacement(_ rect: CGRect, in canvas: CGRect) -> CGRect {
         guard canvas.width > 0, canvas.height > 0,
             isFinite(canvas), isFinite(rect)

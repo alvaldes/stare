@@ -373,4 +373,30 @@ final class BoardImageFrameTests: XCTestCase {
         XCTAssertEqual(board.currentPage.images[index].rotation, 0, accuracy: 1e-9,
             "undo puts the angle back with the stack")
     }
+
+    // MARK: S3 — the clamp follows the turned shape
+
+    /// A quarter-turned capture is kept inside the visible area by its TURNED
+    /// bounds: the unrotated box fits at x = 330, but the turned shape would hang
+    /// 20 points over the right edge, so the placement has to move. Clamping the
+    /// box instead left it hanging there.
+    func testATurnedLayerIsClampedOnItsTurnedShape() throws {
+        let board = WhiteboardPages()
+        let canvas = CGRect(x: 0, y: 0, width: 400, height: 400)
+        _ = board.paste(bands(100, 80, top: (1, 0, 0), bottom: (0, 0, 1)), inView: canvas)
+        XCTAssertTrue(board.rotatePageImage(onLayer: 0, to: .pi / 2))
+
+        XCTAssertTrue(board.placePageImage(
+            onLayer: 0, at: CGRect(x: 330, y: 100, width: 100, height: 80), clampedTo: canvas
+        ))
+
+        let layer = board.currentPage.images[0]
+        XCTAssertLessThanOrEqual(layer.displayBounds.maxX, canvas.maxX + 0.001,
+            "the turned shape stops at the edge: \(layer.displayBounds)")
+        XCTAssertGreaterThanOrEqual(layer.displayBounds.minX, canvas.minX - 0.001)
+        XCTAssertGreaterThanOrEqual(layer.displayBounds.minY, canvas.minY - 0.001)
+        XCTAssertLessThanOrEqual(layer.displayBounds.maxY, canvas.maxY + 0.001)
+        XCTAssertEqual(layer.rotation, .pi / 2, accuracy: 1e-9, "clamping never turns the layer")
+        XCTAssertEqual(layer.rect.size, CGSize(width: 100, height: 80), "and never resizes it")
+    }
 }

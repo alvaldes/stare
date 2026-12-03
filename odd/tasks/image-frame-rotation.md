@@ -123,3 +123,21 @@ las capas cuya `displayBounds` —el bounds ya rotado— toca el rectángulo. De
 3 tests en `BoardMarqueeLayersTests` (barrido que toma las dos capturas y deja la de arriba como
 primaria, barrido vacío que limpia, ⌫ que se lleva las dos). RED verificado: con el override devolviendo
 `false`, los tres fallan con 6 aserciones.
+
+L5. Cierre de la deuda que quedaba anotada (2026-12-02), por pedido del dueño ("resuelve los 2
+puntos el redimensionar y los permisos"). Los dos eran deuda de esta rama, no features nuevas:
+
+1. **El clamp del redimensionado ahora sigue la forma girada.** `CanvasComposition.clampedPlacement`
+   gana una variante con `rotation:` que mueve la colocación para que los **cuatro vértices girados**
+   entren en el área visible; el rectángulo no cambia de tamaño ni de ángulo, sólo de posición. Una
+   forma girada más grande que el área se pega al borde de arranque, que es lo único honesto. Lo usan
+   mover y redimensionar (`editPageImage`), así que arrastrar una captura girada tampoco puede
+   sacarla del área. RED verificado: con el clamp viejo, el test falla porque la forma girada queda
+   20 pt afuera.
+2. **La prueba del permiso ya no queda pegada.** `openSettings()` marca la prueba como vieja: desde
+   ese momento el estado no puede decir `.granted` hasta que algo lo vuelva a probar. Lo vuelven a
+   probar la sonda explícita (Refresh / Check again) o una captura real, así que se cura solo en el
+   siguiente uso. Una revocación en TCC sigue leyéndose `.denied` por `preflight`, como siempre.
+   3 tests en `PermissionProofFreshnessTests`.
+
+Con esto no queda deuda abierta de esta feature.
