@@ -8,6 +8,15 @@
 # lasts: a second process waits here instead of fighting.
 #
 # Usage: Scripts/tests/serial-test.sh [--filter PATTERN] [any swift test args]
+#        Scripts/tests/serial-test.sh --headless [any swift test args]
+#
+# --headless skips every test class listed in Scripts/tests/on-screen-tests.txt
+# (the classes that put a window on screen, measured by screen-audit.sh), so
+# the run never covers the screen. It is the fast inner loop; the full run
+# stays the check before a commit.
+#
+# --screen-audit DYLIB OUT is screen-audit.sh's mode: it runs the StareTests
+# bundle through xctest directly with DYLIB injected, writing to OUT.
 #
 # The lock is an atomic mkdir on /tmp/stare-swift-test.lock (local, per
 # machine) recording the owner's PID. It is released when the run ends;
@@ -16,6 +25,31 @@
 set -euo pipefail
 
 lock=/tmp/stare-swift-test.lock
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+
+mode=swift
+case "${1:-}" in
+  --headless)
+    shift
+    list="$repo/Scripts/tests/on-screen-tests.txt"
+    classes="$(grep -v '^#' "$list" | grep -v '^[[:space:]]*$' | paste -sd '|' -)"
+    if [ -z "$classes" ]; then
+      echo "serial-test: $list lists no classes; run Scripts/tests/screen-audit.sh." >&2
+      exit 64
+    fi
+    set -- "$@" --skip "^StareTests\\.($classes)/"
+    ;;
+  --screen-audit)
+    if [ "$#" -lt 3 ]; then
+      echo "serial-test: --screen-audit needs DYLIB and OUT." >&2
+      exit 64
+    fi
+    mode=audit
+    audit_dylib="$2"
+    audit_out="$3"
+    shift 3
+    ;;
+esac
 
 # Remove the lock only if THIS process created it, and install the trap before
 # the wait: a wrapper killed while it was still waiting (an outer agent timeout,
@@ -87,10 +121,20 @@ cd "$(dirname "$0")/../.."
 # is the timeout convention.
 timeout_seconds="${STARE_TEST_TIMEOUT:-900}"
 hung_marker="$lock/hung"
-swift test "$@" &
+if [ "$mode" = audit ]; then
+  # xctest directly: `swift test` does not hand DYLD_INSERT_LIBRARIES on.
+  STARE_AUDIT_OUT="$audit_out" DYLD_INSERT_LIBRARIES="$audit_dylib" \
+    "$(xcode-select -p)/usr/bin/xctest" "$(swift build --show-bin-path)/StareTests.xctest" &
+else
+  swift test "$@" &
+fi
 suite_pid=$!
 (
-  sleep "$timeout_seconds"
+  # The sleep holds no copy of the run's stdout/stderr: killing this subshell
+  # leaves its sleep orphaned, and an orphan that kept the pipe open made a
+  # piped run (`serial-test.sh | tee log`) wait out the whole limit after the
+  # suite had already finished.
+  sleep "$timeout_seconds" </dev/null >/dev/null 2>&1
   if kill -0 "$suite_pid" 2>/dev/null; then
     : > "$hung_marker"
     echo "serial-test: the suite was still running after ${timeout_seconds}s — killing it, because a hung test would otherwise leave its windows on screen with no way out." >&2
@@ -102,6 +146,7 @@ suite_pid=$!
 watchdog_pid=$!
 status=0
 wait "$suite_pid" || status=$?
+pkill -P "$watchdog_pid" 2>/dev/null || true
 kill "$watchdog_pid" 2>/dev/null || true
 if [ -e "$hung_marker" ]; then
   echo "serial-test: killed after ${timeout_seconds}s. Re-run with --filter to narrow down, and name the test that opens a window. (STARE_TEST_TIMEOUT raises the limit.)" >&2
