@@ -1107,6 +1107,16 @@ final class OverlayController {
         }
         let hiddenCards = cards.hideForCapture()
         takingOut.append(contentsOf: hiddenCards)
+        // L8: the drawing mode's floating bar and every pinned image leave the
+        // shot too. The bar is ordered out rather than torn down, so the mode
+        // that survives a refused capture gets its own panel straight back.
+        if isToolbarShowing, let toolbar {
+            toolbar.orderOut(nil)
+            isToolbarHeldForCapture = true
+            takingOut.append(toolbar)
+        }
+        let hiddenPins = pinnedImages.hideForCapture()
+        takingOut.append(contentsOf: hiddenPins)
         awaitWindowServerDrop(of: takingOut)
         if historyClosed { Diag.log("shot surfaces: history closed for the capture") }
         if !hiddenCards.isEmpty { Diag.log("shot surfaces: cards hidden for the capture count=\(hiddenCards.count)") }
@@ -1120,8 +1130,24 @@ final class OverlayController {
     /// live gesture: that surface's own exit is the restore.
     func restoreShotCardsIfNoSurfaceIsUp() {
         guard !isAnyOverlaySurfaceActive else { return }
-        cards.restoreAfterCapture()
+        restoreShotSurfaces()
     }
+
+    /// R6b (L8): everything a press took out comes back — the cards, the pins
+    /// and the drawing mode's bar. The bar returns only while the mode still
+    /// stands (a refused capture), never after the shot that ended it; and a pin
+    /// that closed during the gesture is not resurrected by the coordinator.
+    func restoreShotSurfaces() {
+        cards.restoreAfterCapture()
+        pinnedImages.restoreAfterCapture()
+        if isToolbarHeldForCapture {
+            isToolbarHeldForCapture = false
+            if isActive, let toolbar { toolbar.orderFrontRegardless() }
+        }
+    }
+
+    /// Whether this press took the drawing mode's bar out of the picture (L8).
+    private var isToolbarHeldForCapture = false
 
     /// Leaves the marks on screen and stops taking input, so the next click lands
     /// in the app underneath. Nothing else about the session changes, so the
@@ -1379,7 +1405,7 @@ final class OverlayController {
         // at its start come back (the Esc path, the Done, the editor hand-off:
         // a card hidden and never restored is the defect this change would
         // most easily introduce).
-        cards.restoreAfterCapture()
+        restoreShotSurfaces()
         // The lean ⌘⇧4 session's rule never follows it into a later mode:
         // whatever opens next stores like a mode again (S11/T7).
         storesSessionOnExit = true
@@ -1530,7 +1556,7 @@ final class OverlayController {
         // (the capture tails that run while the board stands restore them
         // at the delivery; a board capture that delivered nothing waits
         // for this exit).
-        cards.restoreAfterCapture()
+        restoreShotSurfaces()
         Diag.log("board close pages kept=\(boards.count)")
     }
 
@@ -1561,6 +1587,15 @@ final class OverlayController {
         }
 
         guard let canvas = canvases[displayID] else { return }
+        // R6b (L8): this is the drawing mode's own capture tail — the `S` press
+        // inside the mode — and it asks for pixels like any other seam, so the
+        // bar and the pins leave the screen here too. Idempotent: a press that
+        // already hid them at its entry pays nothing.
+        hideShotSurfacesForCapture()
+        // Whatever this press took out comes back when the press ends, taken or
+        // refused — a refusal has no delivery tail of its own to do it.
+        // Idempotent: the delivery's own restore already cleared the hold.
+        defer { restoreShotSurfaces() }
         // An area capture composes over the frame the drag froze (S11/T2b
         // slice A): the captured pixels are exactly what the user framed,
         // even if the screen changed while the drag ran. Whole-display and
@@ -1692,7 +1727,7 @@ final class OverlayController {
         // refuse before any canvas exists.
         guard screen(for: displayID) != nil else {
             runPickerCloseInFlight()
-            cards.restoreAfterCapture()
+            restoreShotSurfaces()
             Diag.log("display capture skipped: unknown display \(displayID)")
             return
         }
@@ -1702,7 +1737,7 @@ final class OverlayController {
         // from here on, the cards are restored on its exit: the shot's
         // restore below, or the failure's own.
         hideShotSurfacesForCapture()
-        defer { cards.restoreAfterCapture() }
+        defer { restoreShotSurfaces() }
         // B11 (T11): the press's own timing marks. The lag the owner feels is
         // between the click and the pixels, and it is NOT the capture: this
         // split says which of the steps pays it — arming the canvases,
@@ -2077,7 +2112,7 @@ final class OverlayController {
         // out — but this run's restored on ITS exit too (the failure's own;
         // a delivery restores them before the new card, making this a no-op).
         hideShotSurfacesForCapture()
-        defer { cards.restoreAfterCapture() }
+        defer { restoreShotSurfaces() }
         buildCanvases(forceAllScreens: true)
         defer { tearDownCanvases() }
         runWindowCapture(target)
@@ -2441,7 +2476,7 @@ final class OverlayController {
         history.record(result, at: date)
         // R6b: the capture is TAKEN — the remembered cards come back first,
         // then the capture's own card joins the stack.
-        cards.restoreAfterCapture()
+        restoreShotSurfaces()
         cards.show(result, on: screen(for: displayID), delivery: delivery)
         // B3/T3: an open board takes the capture as insertable content, on the
         // page the user is looking at. Everything above — the session history,

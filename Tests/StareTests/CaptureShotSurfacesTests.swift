@@ -71,6 +71,10 @@ final class CaptureShotSurfacesTests: XCTestCase {
         fake = nil
         history = nil
         board = nil
+        // The controller's pins float through the one shared coordinator; the
+        // close bypasses the fade, so teardown is the same synchronous step it
+        // is in the pinned-window tests.
+        PinnedImageCoordinator.shared.closeAll()
         super.tearDown()
     }
 
@@ -307,6 +311,81 @@ final class CaptureShotSurfacesTests: XCTestCase {
         XCTAssertFalse(stack.openCards.contains { $0 === first },
                        "the card that left while it was hidden stays gone")
         XCTAssertTrue(stack.cardsHiddenForCapture.isEmpty, "the collection is empty again")
+    }
+
+    // MARK: (10) R6b second round (L8): the floating bar and the pins leave the shot
+
+    /// L8, owner's words: the drawing mode's floating bar — «la barra flotante
+    /// del modo dibujo» — hides while the capture lasts and comes back when the
+    /// capture is taken; the pinned images get the same treatment. The drawing
+    /// mode's own S press (one capture tail, fresh pixels) is the seam where
+    /// both surfaces actually stand in the frame today: the mode is up, the bar
+    /// is up, and any pin the user keeps floats beside it.
+    @discardableResult
+    private func pinOneImage() -> PinnedImageWindow {
+        controller.pinnedImages.pin(solid(width: 60, height: 40), on: NSScreen.main)
+        return controller.pinnedImages.windows.last!
+    }
+
+    func testTheDrawingModeSCaptureAsksForPixelsWithTheBarAndThePinsOut() throws {
+        controller.activate() // drawing mode: the bar is up, exactly as it always is
+        XCTAssertTrue(controller.isToolbarShowing, "the strip the test stands on: the bar is up")
+        XCTAssertTrue(controller.isActive, "the strip the test stands on: the drawing mode is up")
+        let pin = pinOneImage()
+        XCTAssertTrue(pin.isVisible, "the strip the test stands on: the pin is up")
+        weak var controllerRef = controller
+        var barDuringPixels: Bool?
+        var pinDuringPixels: Bool?
+        fake.whenCapturing = {
+            barDuringPixels = controllerRef?.isToolbarShowing
+            pinDuringPixels = pin.isVisible
+        }
+
+        // The in-mode S press: the whole-display capture tail with fresh pixels.
+        controller.capture(displayID: try XCTUnwrap(activeCanvasDisplayID()), area: nil)
+
+        XCTAssertEqual(
+            barDuringPixels, false,
+            "R6b second round: the pixels are asked with the floating bar out of the screen")
+        XCTAssertEqual(
+            pinDuringPixels, false,
+            "and with the pinned images out as well")
+        XCTAssertTrue(
+            pin.isVisible,
+            "the capture is taken: the pin it hid comes back")
+        XCTAssertFalse(
+            controller.isActive,
+            "the shot ends the drawing mode — the bar goes with it, as drawing mode always kept")
+        XCTAssertFalse(
+            controller.isToolbarShowing,
+            "the mode is gone: its bar goes with it, never held past it")
+    }
+
+    func testAFailedInModeCaptureBringsTheBarAndThePinsBackWhereTheyWere() throws {
+        controller.activate()
+        XCTAssertTrue(controller.isToolbarShowing, "the strip the test stands on: the bar is up")
+        let pin = pinOneImage()
+        XCTAssertTrue(pin.isVisible, "the strip the test stands on: the pin is up")
+        fake.hasPermission = false
+
+        // The press hid its surfaces before the pixels could be asked; the
+        // permission refused: nothing is captured, so nothing stays hidden.
+        controller.capture(displayID: try XCTUnwrap(controller.firstCanvasDisplayID), area: nil)
+
+        XCTAssertTrue(controller.isActive, "the mode survives the refusal")
+        XCTAssertTrue(
+            controller.isToolbarShowing,
+            "no capture, no hold: the bar is back while the mode stands")
+        XCTAssertTrue(
+            pin.isVisible,
+            "no capture, no hold: the pin is back too")
+    }
+
+    /// The display id one of the canvases the ACTIVATION actually built
+    /// answers to — the scope preference (“active display only”) can leave a
+    /// canvas out of the list the pointer's screen alone names.
+    private func activeCanvasDisplayID() -> CGDirectDisplayID? {
+        controller.firstCanvasDisplayID
     }
 
     // MARK: The picker helpers (the picker route tests' makers)
