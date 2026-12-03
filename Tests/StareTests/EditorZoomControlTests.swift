@@ -46,6 +46,10 @@ final class EditorZoomControlTests: XCTestCase {
             contentRect: CGRect(x: 0, y: 0, width: 300, height: 200),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = canvas
+        // The person's real mouse is never part of a test: by default the
+        // pointer sits far from this window. A test that needs it over the
+        // canvas says where.
+        canvas.pointerScreenLocation = { CGPoint(x: -10_000, y: -10_000) }
         return Editor(canvas: canvas, state: state, window: window)
     }
 
@@ -141,6 +145,26 @@ final class EditorZoomControlTests: XCTestCase {
         XCTAssertEqual(
             try png(editor.canvas.composedImage()), pristine,
             "no click on the control may paint a pixel")
+    }
+
+    /// With the pointer where it really is during a click — on the control,
+    /// in the canvas corner — + then − still lands exactly back on the fit.
+    /// Anchoring the buttons at the pointer left the image shifted at "Fit".
+    func testThePlusAndMinusButtonsReturnToTheFitWithThePointerOnTheControl() throws {
+        let editor = makeEditor()
+        editor.state.tool = .arrow
+        let rects = editor.canvas.zoomControlRects
+        let onPlus = editor.window.convertPoint(
+            toScreen: windowPoint(from: CGPoint(x: rects.plus.midX, y: rects.plus.midY), in: editor.window))
+        editor.canvas.pointerScreenLocation = { onPlus }
+
+        try click(editor, at: CGPoint(x: rects.plus.midX, y: rects.plus.midY))
+        XCTAssertEqual(editor.canvas.viewportState.zoom, EditorViewport.zoomStep, accuracy: 0.0001)
+        try click(editor, at: CGPoint(x: rects.minus.midX, y: rects.minus.midY))
+        XCTAssertEqual(
+            editor.canvas.viewportState, EditorViewport.identity,
+            "+ then − returns to the fit itself, not a shifted image that reads Fit")
+        XCTAssertEqual(editor.canvas.zoomControlReadout, "Fit")
     }
 
     /// The readout itself is the ⌘0 door: whether zoomed or panned, a click
