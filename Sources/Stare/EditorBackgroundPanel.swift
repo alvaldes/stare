@@ -141,11 +141,6 @@ struct EditorBackgroundControl: View {
                 }
                 .padding(.bottom, 2)
             }
-            // R5: a scroll view brings its own fill, so the categories sat on a
-            // different tone than the dials under them. Hiding it leaves ONE
-            // background for the whole panel, and the explicit fill below makes
-            // that true by construction rather than by luck of the material.
-            .scrollContentBackground(.hidden)
             .frame(maxHeight: 320)
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
@@ -155,7 +150,12 @@ struct EditorBackgroundControl: View {
         }
         .padding(14)
         .frame(width: Self.panelWidth)
-        .background(Color(nsColor: .windowBackgroundColor))
+        // R5: the categories' scroll view brings its own fill — the light grey the
+        // grids already sat on — so the body is painted with THAT same colour
+        // instead of leaving the dials on the popover's material. Measured: the
+        // other way round (painting the body white) produced the very split the
+        // owner reported.
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     // MARK: The presets row and None
@@ -374,6 +374,10 @@ struct EditorBackgroundControl: View {
                 )
                 .overlay(Image(systemName: "plus").font(.system(size: 11)).foregroundStyle(.secondary))
                 .frame(width: swatchSize(columns: 5), height: swatchSize(columns: 5))
+                // R3: the dashed STROKE is not hit-testable — only the glyph
+                // answered the click, so the person had to aim at the `+`. The
+                // whole cell is the button now, the way every other swatch is.
+                .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .help("Add a wallpaper")
