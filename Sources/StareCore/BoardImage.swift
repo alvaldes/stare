@@ -29,10 +29,90 @@ public struct BoardImage: Equatable, Sendable {
     /// own pixel size is the layer's scale.
     public var rect: CGRect
 
-    public init(image: CGImage, rect: CGRect) {
+    /// The layer's rotation in radians, about `centre`, positive clockwise in
+    /// the page's own top-left space — exactly what a mark's `Stroke.rotation`
+    /// is to its anchor, so a capture wears the same convention a mark does.
+    /// Zero by default, so every placement that never rotated keeps the exact
+    /// geometry it always had. A session value like the stack itself: the
+    /// archive never sees a layer, so there is nothing to decode.
+    public var rotation: CGFloat
+
+    public init(image: CGImage, rect: CGRect, rotation: CGFloat = 0) {
         self.id = UUID()
         self.image = image
         self.rect = rect
+        self.rotation = rotation
+    }
+
+    // MARK: - Rotated geometry
+
+    /// The pivot of the layer's rotation: the centre of the unrotated rect.
+    /// A rotation never moves the centre, exactly like a mark's anchor is
+    /// the pivot of its own.
+    public var centre: CGPoint {
+        CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    /// The map a draw or a handle applies to unrotated page points: a turn
+    /// about `centre` by `rotation`, the very map `Stroke.rotationTransform`
+    /// gives rendering, hit testing and the mark handles, so the two frame
+    /// languages cannot drift. Identity at rotation zero.
+    public var drawTransform: CGAffineTransform {
+        guard rotation != 0 else { return .identity }
+        return Stroke.rotationTransform(around: centre, by: rotation)
+    }
+
+    /// The four corners of the layer as the board shows it, in page space,
+    /// in the rect's own reading order — top-left, top-right, bottom-left,
+    /// bottom-right — the same corner order a mark's handles walk. These are
+    /// the grip points a rotated frame answers with.
+    public var corners: [CGPoint] {
+        [
+            CGPoint(x: rect.minX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.minX, y: rect.maxY),
+            CGPoint(x: rect.maxX, y: rect.maxY),
+        ].map { $0.applying(drawTransform) }
+    }
+
+    /// Axis-aligned bounds of the layer once rotated, for culling and body
+    /// hits — the same shape a mark's `displayBounds` answers with: exactly
+    /// the rect at rotation zero, larger than it whenever the corners spill
+    /// over the box.
+    public var displayBounds: CGRect {
+        guard rotation != 0 else { return rect }
+        var result = CGRect.null
+        for corner in corners {
+            result = result.union(CGRect(origin: corner, size: .zero))
+        }
+        return result
+    }
+
+    /// Carries a point from page space INTO the layer's own unrotated space:
+    /// the query point is turned back about `centre` first, so a hit-test can
+    /// then run against the unrotated rect and the layer is hit where it
+    /// looks. The inverse of `point(toPage:)`; identity at rotation zero.
+    public func point(fromPage point: CGPoint) -> CGPoint {
+        guard rotation != 0 else { return point }
+        return point.applying(Stroke.rotationTransform(around: centre, by: -rotation))
+    }
+
+    /// Carries a point of the layer's own unrotated space back out to page
+    /// space — where the layer draws it. The inverse of `point(fromPage:)`;
+    /// identity at rotation zero.
+    public func point(toPage point: CGPoint) -> CGPoint {
+        guard rotation != 0 else { return point }
+        return point.applying(drawTransform)
+    }
+
+    /// Whether a page-space pointer is inside the layer as the board shows
+    /// it: the point is carried into the layer's own space and answered by
+    /// the unrotated rect — the same answer a rotated mark gives its own
+    /// hit-test. The single source of truth for "pressed within the shape";
+    /// anything that needs a grab reach insets the mapped point, it does not
+    /// re-derive the rotation.
+    public func contains(_ point: CGPoint) -> Bool {
+        rect.contains(self.point(fromPage: point))
     }
 
     // MARK: - Placement geometry

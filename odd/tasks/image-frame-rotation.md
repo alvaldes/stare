@@ -46,7 +46,7 @@ S7 (cierre). Suite completa verde y `swift build -c release` compila.
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | Modelo: `BoardImage.rotation`, sus derivados (rect rotado, transform, centro) y su contrato | S2, S3, S6 | inline | pendiente | — |
+| T1 | Modelo: `BoardImage.rotation`, sus derivados (rect rotado, transform, centro) y su contrato | S2, S3, S6 | inline | hecho | ver commit |
 | T2 | Vista: un solo marco desde `MarkSelection` y la perilla rotando la captura | S1, S2 | inline | pendiente | — |
 | T3 | Gestos: agarrar, mover, redimensionar sobre la forma rotada | S3 | inline | pendiente | — |
 | T4 | Composición: la captura del board, Copy y el blur con la capa rotada | S4 | inline | pendiente | — |
@@ -62,3 +62,14 @@ por contrato que otros consumen) → verificador al cerrar T1.
 
 L1. `odd/backlog.md`, "An image wears a different frame than a mark, and cannot be rotated"
 (2026-12-02), con las palabras del dueño citadas arriba.
+
+L2. T1 escrito por un worker (2026-12-02) y revisado: `BoardImage.rotation` (radianes, cero por
+defecto), y una sola fuente de verdad para la geometría — `centre` (el pivote, que la rotación no
+mueve), `drawTransform`, `corners` en el orden de `MarkSelection.corner(of:)`, `displayBounds`,
+`point(fromPage:)`/`point(toPage:)` y `contains(_:)`. Reusa `Stroke.rotationTransform`, que es la
+misma que usan las marcas, en vez de inventar una segunda convención. Con rotación cero devuelve
+exactamente lo de hoy, y eso lo pinnea un test. 6 tests en `BoardImageRotationTests`.
+
+Nota para T2/T3: `point(fromPage:)` mapea al espacio de la capa, que comparte coordenadas con
+`rect` (no píxeles de la imagen). Si T2 o T4 prefieren píxeles, hay que decidirlo antes de que se
+enchufen consumidores.
