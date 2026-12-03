@@ -182,3 +182,21 @@ public struct MarkSelection: Equatable, Sendable {
         }
     }
 }
+
+extension BoardImage {
+    /// The capture AS A MARK (T2/S1): its geometry in the very struct a
+    /// selected mark carries — the rotated bounds, the unrotated box the
+    /// handles sit on, the centre, the rotation — so the frame a capture
+    /// wears is the one `MarkSelection` draws, never a second rectangle this
+    /// layer invents. Everything the chrome paints and every press against
+    /// the frame resolves through this one construction.
+    public var markSelection: MarkSelection {
+        MarkSelection(
+            strokeID: id,
+            displayBounds: displayBounds,
+            unrotatedBounds: rect,
+            anchor: centre,
+            rotation: rotation
+        )
+    }
+}

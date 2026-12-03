@@ -31,6 +31,18 @@ private enum HistoryEntry {
     case boardImage(
         displayID: CGDirectDisplayID, page: Int?, before: [BoardImage], after: [BoardImage]
     )
+    /// A board stacking-order arrange (T3/S1, T4/S5): one of the four actions
+    /// moved the page's layers — only `layerOrder` changed, so the entry
+    /// carries the WHOLE order of the page (marks and image layers, bottom
+    /// first) BEFORE and AFTER, and undo/redo puts either side back as one.
+    /// The page works exactly like the other page-carrying entries. It rides
+    /// the same global stream the marks and the image entries use (S5: no
+    /// second system of undo) — a sibling of `boardImage`, not a part of it,
+    /// because a reorder leaves the image stack untouched and that entry's
+    /// equal-stack guard would refuse it.
+    case boardOrder(
+        displayID: CGDirectDisplayID, page: Int?, before: [BoardLayer], after: [BoardLayer]
+    )
 
     /// The entry's kind, for the diagnostics: which step was skipped and why the
     /// undo loop could not apply it.
@@ -40,6 +52,7 @@ private enum HistoryEntry {
         case .clear: return "clear"
         case .batchMove: return "batchMove"
         case .boardImage: return "boardImage"
+        case .boardOrder: return "boardOrder"
         }
     }
 
@@ -50,6 +63,7 @@ private enum HistoryEntry {
         case let .clear(displayID, _): return displayID
         case let .batchMove(displayID, _): return displayID
         case let .boardImage(displayID, _, _, _): return displayID
+        case let .boardOrder(displayID, _, _, _): return displayID
         }
     }
 
@@ -83,6 +97,13 @@ private enum HistoryEntry {
             guard let page else { return self }
             guard let moved = mapping(page) else { return nil }
             return .boardImage(displayID: id, page: moved, before: before, after: after)
+        case let .boardOrder(id, page, before, after):
+            guard id == displayID else { return self }
+            guard let page else { return self }
+            // Same staleness case as the clear above: the arrange's page was
+            // deleted, the entry leaves.
+            guard let moved = mapping(page) else { return nil }
+            return .boardOrder(displayID: id, page: moved, before: before, after: after)
         }
     }
 
@@ -104,6 +125,11 @@ private enum HistoryEntry {
         // board's boot archive never held it and a hard clear cannot have wiped
         // it: the entry survives with its placement intact.
         case .boardImage: return false
+        // The same holds for the stacking order: session state under the
+        // images, no journal trail to wipe. An order entry whose page was
+        // hard-cleared still restores honestly — the marks it names are gone,
+        // and the model's reconciling order drops them as it reads.
+        case .boardOrder: return false
         }
     }
 
@@ -334,6 +360,16 @@ final class OverlayController {
     /// default so the pane can read what the overlay recorded (S4); detached
     /// instances keep tests off it.
     private let history: CaptureHistory
+    /// The ONE Screen Recording model the real captures report themselves to
+    /// (screen-permission T4/S7): the delivery seam `composedOverlayMarks` —
+    /// the one body every whole-display, area and window capture runs through —
+    /// records each real capture's outcome there, so the permission state is
+    /// only ever as fresh as the last capture: success proves `.granted`, a
+    /// permission failure demotes a proven grant. Nil (a detached controller,
+    /// as the tests build) means the observations stay wireless: no capture
+    /// reports anything, exactly as before S7. Production wires
+    /// `AppDelegate.screenRecording`, the model the pane and the guide read.
+    private let permission: ScreenRecordingPermission?
     /// The persisted capture history (T2a/S2a) and its paste-style panel.
     /// The panel's pick routes through `deliverHistoryPick`, the seam T2b
     /// extends with a whiteboard route. Internal so the tests can drive the
@@ -386,13 +422,15 @@ final class OverlayController {
         preferences: PreferencesModel? = nil,
         sessionStore: BootSessionStore? = nil,
         history: CaptureHistory = .shared,
-        editorHandoff: ((CGImage, CapturePreference) -> Void)? = nil
+        editorHandoff: ((CGImage, CapturePreference) -> Void)? = nil,
+        permission: ScreenRecordingPermission? = nil
     ) {
         self.captureService = captureService
         self.liveFrames = liveFrames
         self.preferences = preferences
         self.sessionStore = sessionStore
         self.history = history
+        self.permission = permission
         // The state is created before the editor handoff is wired: the
         // overlay's mirrors no longer seed the editor (S4 withdrew the
         // snapshot, L4), but the state must still exist for the overlay
@@ -906,10 +944,11 @@ final class OverlayController {
     var historyNamedPages: [Int?] {
         historyOrder.map { entry -> Int? in
             switch entry {
-            case .mark: return nil
+        case .mark: return nil
             case .clear(_, let page): return page
             case .batchMove(_, let page): return page
             case .boardImage(_, let page, _, _): return page
+            case .boardOrder(_, let page, _, _): return page
             }
         }
     }
@@ -2088,8 +2127,26 @@ final class OverlayController {
             // otherwise this opens one — still a single operation for the
             // single capture the tail takes, so no route ever enumerates the
             // shareable content twice or photographs a display twice.
-            let base = try frozenBase ?? (operation ?? captureService.beginCaptureOperation())
-                .captureDisplay(displayID)
+            //
+            // screen-permission S7: a capture that returns pixels is a real
+            // capture that succeeded — the one proof the permission state
+            // reports. It is recorded on the seam exactly once, right here,
+            // where success and the permission denial below are both seen; the
+            // observation itself starts no capture. A delivered frozen base is
+            // no fresh evidence: those pixels are an earlier capture's, so they
+            // prove nothing about capturing now and record nothing.
+            let base: CGImage
+            if let frozenBase {
+                base = frozenBase
+            } else {
+                base = try (operation ?? captureService.beginCaptureOperation())
+                    .captureDisplay(displayID)
+                // The capture seam runs on the main thread only, like every
+                // capture-path caller; the model is main-actor bound.
+                if let permission {
+                    MainActor.assumeIsolated { permission.noteCaptureSucceeded() }
+                }
+            }
             let scale = CGFloat(base.width) / max(canvas.panel.frame.width, 1)
 
             guard let composed = MarkCompositor.composite(
@@ -2102,6 +2159,16 @@ final class OverlayController {
             }
             return composed
         } catch CaptureError.permissionDenied {
+            // screen-permission S7: the system refused the real capture for a
+            // missing Screen Recording grant — the same seam saw the successes
+            // — so the failed capture is reported too. A grant an earlier
+            // capture proved is demoted here, in the same run, and no refresh
+            // can keep claiming "on" while the next capture fails.
+            // The capture seam runs on the main thread only; the model is
+            // main-actor bound.
+            if let permission {
+                MainActor.assumeIsolated { permission.noteCaptureDenied() }
+            }
             canvas.view.showHint("Screen Recording permission needed · System Settings → Privacy", seconds: 3.5)
             Diag.log("capture denied by the system")
             return nil
@@ -2127,20 +2194,26 @@ final class OverlayController {
     /// blur, and the desktop behind the board never shows through a patch.
     private func captureBoardMarks(_ canvas: DisplayCanvas, displayID: CGDirectDisplayID, area: CGRect?) {
         guard let boardView = canvas.boardView else { return }
-        guard let (page, scale) = boardPageComposition(for: canvas, displayID: displayID) else {
+        // The base here carries the page colour and NO image layers: the whole
+        // stack — marks and captures interleaved — is composed once, in the
+        // page's own order, below (T2b/S2).
+        guard let (base, scale) = boardPageComposition(
+            for: canvas,
+            displayID: displayID,
+            includingImages: false
+        ) else {
             Diag.log("board capture failed: background base image")
             return
         }
-        guard let composed = MarkCompositor.composite(
-            marks: canvas.view.session.strokes,
-            over: page,
+        guard let composed = boardView.board.currentPage.composed(
+            over: base,
             scale: scale,
-            diffusesContent: true,
-            // The marks are stored in page space; the capture copies what the
-            // board shows — the same pan and the same zoom (T5/S5), so the
-            // page transform moves them into view space.
-            offset: boardView.board.currentPage.offset,
-            zoom: boardView.board.currentPage.zoom
+            // S1: a blur mark here diffs the board's own content — the page
+            // colour and everything composed before it in the order, never
+            // what the user put above it — so no live frame is involved: the
+            // board never needs Screen Recording for its blur, and the desktop
+            // behind the board never shows through a patch.
+            diffusesContent: true
         ) else {
             Diag.log("board capture failed: composition returned nil")
             return
@@ -2163,7 +2236,8 @@ final class OverlayController {
     /// paints below the loupe through the view's own pass.
     private func boardPageComposition(
         for canvas: DisplayCanvas,
-        displayID: CGDirectDisplayID
+        displayID: CGDirectDisplayID,
+        includingImages: Bool = true
     ) -> (page: CGImage, scale: CGFloat)? {
         guard let boardView = canvas.boardView else { return nil }
         let frameSize = canvas.panel.frame.size
@@ -2182,7 +2256,9 @@ final class OverlayController {
         // The page's image layers (several per page) are part of everything
         // the board shows: composited over the base in paste order — the
         // newest on top — at exactly the pixels the view shows them at, the
-        // same page transform the marks move by.
+        // same page transform the marks move by. The capture path asks for the
+        // bare base and composes the whole order itself (T2b/S2).
+        guard includingImages else { return (base, scale) }
         let withImage = BoardImage.composited(
             boardView.board.currentPage.images,
             over: base,
@@ -2278,15 +2354,10 @@ final class OverlayController {
         // the History pane remembers and reopens.
         history.record(result, at: date)
         cards.show(result, on: screen(for: displayID), delivery: delivery)
-        // B3/T3: an open board takes the capture as insertable content, on the
-        // page the user is looking at. Everything above — the session history,
-        // the card, the pasteboard or the folder — happens as it always did.
-        if CaptureBoardRoute.route(
-            isBoardActive: isBoardActive,
-            hasBoardView: boardCanvasUnderPointer()?.boardView != nil
-        ) == .boardPage {
-            boardCanvasUnderPointer()?.boardView?.pasteImage(result)
-        }
+        // A capture no longer lands on the board by itself: the owner asked for the
+        // insert to be his decision, so what the session produces is the capture —
+        // history, card, pasteboard or folder — and putting it on a page is an
+        // explicit act (⌘V, or picking it from the history while the board is open).
         // A capture ends the drawing mode (owner's call): the result is what was
         // asked for, so the overlay gives way instead of staying over the card it
         // just produced. Every capture path — display, area and window — delivers
@@ -2609,6 +2680,18 @@ final class OverlayController {
                 // ⌘Z and ⇧⌘Z restore every layer at once (S6).
                 historyOrder.append(
                     .boardImage(displayID: displayID, page: page, before: before, after: after)
+                )
+                redoOrder.removeAll()
+            }
+            // Board only: the page's stacking order (T3/S1). ONE arrange
+            // action is ONE step of the same stream the marks and the image
+            // edits use (S5), and an arrange that changed nothing is no step.
+            // The whole order rides on both sides, so a popped entry restores
+            // it exactly (the view's restore is the model's public seam).
+            boardView.onBoardOrderChanged = { [weak self] before, after, page in
+                guard let self, before != after else { return }
+                historyOrder.append(
+                    .boardOrder(displayID: displayID, page: page, before: before, after: after)
                 )
                 redoOrder.removeAll()
             }
@@ -3215,6 +3298,9 @@ final class DisplayCanvas {
         case let .boardImage(_, page, before, _):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
             return boardView.restorePageImages(before, onPage: page)
+        case let .boardOrder(_, page, before, _):
+            guard let page, let boardView = whiteboardView(forPage: page) else { return false }
+            return boardView.restoreLayerOrder(before, onPage: page)
         }
     }
 
@@ -3230,6 +3316,9 @@ final class DisplayCanvas {
         case let .boardImage(_, page, _, after):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
             return boardView.restorePageImages(after, onPage: page)
+        case let .boardOrder(_, page, _, after):
+            guard let page, let boardView = whiteboardView(forPage: page) else { return false }
+            return boardView.restoreLayerOrder(after, onPage: page)
         }
     }
 

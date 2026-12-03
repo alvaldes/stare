@@ -1164,6 +1164,28 @@ class OverlayView: NSView {
         viewTransform.pageLength(MarkSelection.defaultRotationHandleOffset)
     }
 
+    /// Whether a press on the SELECTED mark's chrome — the dashed frame
+    /// `drawSelectedMarkChrome` paints, its four handles and the rotation
+    /// knob — would land on the mark (T7, owner's report: a mark above an
+    /// image lost those presses to the image beneath). It resolves through
+    /// the one geometry the chrome draws and `beginSelection` asks for a
+    /// left press — `MarkSelection.handle(at:)` with the screen-sized
+    /// handle size and the knob offset mapped through the layer's own
+    /// transform — so what the chrome draws over and what the press edits
+    /// are the same truth, never a second geometry. Only the mark the
+    /// single-mark chrome acts on (the primary) answers; a multi-selection
+    /// grabs through the ink reach as it always has.
+    func selectedMarkChromeGrabs(_ markID: UUID, at point: CGPoint) -> Bool {
+        guard selectedMarkID == markID,
+              let stroke = session.strokes.first(where: { $0.id == markID })
+        else { return false }
+        return MarkSelection(stroke: stroke).handle(
+            at: point,
+            handleSize: selectionHandleSize,
+            rotationHandleOffset: selectionRotationHandleOffset
+        ) != nil
+    }
+
     /// A click with the edit cursor. A handle of the already selected mark wins
     /// first, ⇧ or not: ⇧ is the shape-preserving resize, so a ⇧-press on a
     /// corner edits the mark instead of dropping it out of the selection. Then
@@ -1262,6 +1284,12 @@ class OverlayView: NSView {
     /// the selection is given up. A grown marquee that intersects nothing
     /// changes nothing at all, and the move drags never run here, so nothing
     /// is moved and no history step is added.
+    /// Lets a subclass claim the layers the marquee touches (image-frame-rotation
+    /// owner's report: the marquee selected marks and left the captures alone).
+    /// Default: nothing, so the overlay and every other canvas keep their
+    /// mark-only marquee. Returns whether it selected anything.
+    func marqueeSelectedLayers(in pageRect: CGRect, additive: Bool) -> Bool { false }
+
     private func finishMarqueeSelection(at endView: CGPoint) {
         guard let origin = marqueeOrigin else { return }
         let additive = marqueeAdditive
@@ -1279,7 +1307,12 @@ class OverlayView: NSView {
         }
         let pageRect = viewTransform.rect(toPage: rect)
         let intersected = MarkMultiSelection.ids(intersectingMarquee: pageRect, in: session.strokes)
+        let tookLayers = marqueeSelectedLayers(in: pageRect, additive: additive)
         guard !intersected.isEmpty else {
+            if tookLayers {
+                Diag.log("marquee selected layers only")
+                return
+            }
             // A marquee over nothing moves nothing and leaves the selection
             // exactly as it was — no history step, no drag.
             Diag.log("marquee empty, selection kept")
@@ -2010,7 +2043,7 @@ class OverlayView: NSView {
 
         drawFrozenAreaBase(in: context)
         drawBackground(in: context, dirty: dirtyRect)
-        drawMarks(in: context, dirty: dirtyRect)
+        drawLayers(in: context, dirty: dirtyRect)
 
         notePaintLatency()
 
@@ -2022,11 +2055,6 @@ class OverlayView: NSView {
         drawAreaLoupe(in: context)
         drawHint()
     }
-
-    /// The layer under the marks. Empty in the transparent overlay; the
-    /// whiteboard paints the current page's background and its dot grid here —
-    /// both only inside the dirty rect, so a per-frame paint stays cheap.
-    func drawBackground(in context: CGContext, dirty dirtyRect: NSRect) {}
 
     /// The area drag's frozen base (S11/T2b slice A): one Stare capture of the
     /// display, painted under the marks for the duration of the drag, so what
@@ -2043,6 +2071,22 @@ class OverlayView: NSView {
         context.restoreGState()
     }
 
+    /// The layer under the marks. Empty in the transparent overlay; the
+    /// whiteboard paints the current page's background and its dot grid here —
+    /// both only inside the dirty rect, so a per-frame paint stays cheap.
+    func drawBackground(in context: CGContext, dirty dirtyRect: NSRect) {}
+
+    /// The one seam between the background and the chrome (S2): every layer
+    /// that lives in page space over the board paints here. The default body
+    /// is today's mark paint, the whole `drawMarks` stack in its original
+    /// order, so any subclass that does not override it — the transparent
+    /// overlay, the pinned window, the capture card — keeps its behaviour
+    /// byte for byte. The whiteboard overrides it to paint its image layers
+    /// and its marks interleaved in the page's one stacking order.
+    func drawLayers(in context: CGContext, dirty dirtyRect: NSRect) {
+        drawMarks(in: context, dirty: dirtyRect)
+    }
+
     /// Every mark on the layer, in page space, translated by the pan offset.
     /// `dirtyRect` is in view space; the context is shifted so page-space
     /// points land where the user sees them, which is what makes panning and
@@ -2052,27 +2096,55 @@ class OverlayView: NSView {
         let pageDirty = transform.rect(toPage: dirtyRect)
         context.saveGState()
         context.concatenate(transform.cgAffineTransform)
+        drawTransientMarks(in: context)
+        for stroke in session.strokes where !stroke.tool.isTransient {
+            drawCommittedMark(stroke, in: context, pageDirty: pageDirty)
+        }
+        drawPendingMarks(in: context)
+        context.restoreGState()
+    }
+
+    /// The transient marks — the laser and its trail — beneath the committed
+    /// ones, exactly where they have always painted: they are not page
+    /// content, so no committed mark or layer can ever end up above them below
+    /// the stack's own geometry. Runs in page space (the caller has
+    /// concatenated the page transform).
+    func drawTransientMarks(in context: CGContext) {
         let now = Date()
         for stroke in session.strokes where stroke.tool.isTransient {
             render(stroke, in: context, now: now)
         }
+    }
 
-        for stroke in session.strokes where !stroke.tool.isTransient {
-            // The live preview of a transform takes over: the mark is drawn
-            // transformed on top instead of both versions at once.
-            if let preview = selectionPreview, stroke.id == preview.id { continue }
-            if !groupPreviews.isEmpty, groupPreviews.contains(where: { $0.id == stroke.id }) { continue }
-            let box = committedBounds[stroke.id] ?? {
-                let computed = stroke.displayBounds
-                committedBounds[stroke.id] = computed
-                return computed
-            }()
-            // A spotlight's dim spans the whole canvas, so it can never be
-            // culled by its own bounds — only its hole is local.
-            guard stroke.tool == .spotlight || box.intersects(pageDirty) else { continue }
-            render(stroke, in: context)
-        }
+    /// One committed mark among the layers: the body the committed loop of
+    /// `drawMarks` runs for every stroke — the live preview taking over the
+    /// paint, the committed-bounds cache and the dirty-rect culling — factored
+    /// out so `drawLayers` implementations can paint marks interleaved with
+    /// other layers without copying the loop. Runs in page space (the caller
+    /// has concatenated the page transform).
+    @discardableResult
+    func drawCommittedMark(_ stroke: Stroke, in context: CGContext, pageDirty: CGRect) -> Bool {
+        // The live preview of a transform takes over: the mark is drawn
+        // transformed on top instead of both versions at once.
+        if let preview = selectionPreview, stroke.id == preview.id { return false }
+        if !groupPreviews.isEmpty, groupPreviews.contains(where: { $0.id == stroke.id }) { return false }
+        let box = committedBounds[stroke.id] ?? {
+            let computed = stroke.displayBounds
+            committedBounds[stroke.id] = computed
+            return computed
+        }()
+        // A spotlight's dim spans the whole canvas, so it can never be
+        // culled by its own bounds — only its hole is local.
+        guard stroke.tool == .spotlight || box.intersects(pageDirty) else { return false }
+        render(stroke, in: context)
+        return true
+    }
 
+    /// The paint over the whole committed stack once its members are done:
+    /// the mark still in hand and the live previews. None of these are page
+    /// content anywhere yet — no order entry names them — so like before T2
+    /// they paint on top of wherever the committed marks end.
+    func drawPendingMarks(in context: CGContext) {
         if let active = session.active {
             // T8b: the mark in hand is the only in-progress mark, and the
             // phase is passed explicitly — the renderer never guesses it
@@ -2085,7 +2157,6 @@ class OverlayView: NSView {
         for preview in groupPreviews {
             render(preview, in: context)
         }
-        context.restoreGState()
     }
 
     /// The selection chrome over the selected mark: a dashed box, four corner
@@ -2101,32 +2172,16 @@ class OverlayView: NSView {
         guard let stroke = selectionPreview ?? session.strokes.first(where: { $0.id == primary }) else { return }
 
         let selection = MarkSelection(stroke: stroke)
-        let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
-        let transform = viewTransform
 
-        context.saveGState()
-        // Chrome geometry is page space — the same space the marks live in —
-        // but every stroke of it sizes itself in view points divided back into
-        // page units, so the handles keep their on-screen size at any zoom:
-        // they neither shrink to nothing when zoomed out nor grow when zoomed
-        // in. The mark's geometry scales; the chrome does not.
-        context.concatenate(transform.cgAffineTransform)
-        let unit = transform.pageLength(1)
-
-        context.saveGState()
-        context.concatenate(
-            Stroke.rotationTransform(around: selection.anchor, by: selection.rotation)
-        )
-        context.setStrokeColor(accent)
-        context.setLineWidth(1.5 * unit)
-        context.setLineDash(phase: 0, lengths: [5 * unit, 4 * unit])
-        context.addRect(selection.unrotatedBounds)
-        context.strokePath()
-        context.restoreGState()
-
-        // Several selected: dashed boxes around every other mark too, no
-        // handles — a drag can still only move the primary.
+        // Several selected: dashed boxes around every other mark, no handles —
+        // a drag can still only move the primary. Then the primary wears the
+        // one shared frame, exactly as a lone selection would.
         if multi {
+            let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
+            let transform = viewTransform
+            context.saveGState()
+            context.concatenate(transform.cgAffineTransform)
+            let unit = transform.pageLength(1)
             for id in selectedMarkIDs.dropFirst() {
                 // During a group move (T6b/S8) a member's box follows its
                 // live preview, never the stale committed geometry.
@@ -2142,9 +2197,46 @@ class OverlayView: NSView {
                 context.restoreGState()
             }
             context.restoreGState()
-            return
         }
 
+        drawSelectionChrome(selection, in: context)
+    }
+
+    /// The ONE frame a selection wears (image-frame-rotation S1): dashed box,
+    /// corner handles and the rotation knob, in page space with strokes sized in
+    /// view points so they keep their on-screen size at any zoom. A mark's
+    /// selection and a capture's both come through here, so the two frames
+    /// cannot drift apart.
+    func drawSelectionChrome(
+        _ selection: MarkSelection, in context: CGContext, withHandles: Bool = true
+    ) {
+        let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
+        let transform = viewTransform
+
+        context.saveGState()
+        // Chrome geometry is page space — the same space the marks live in —
+        // but every stroke of it sizes itself in view points divided back into
+        // page units, so the handles keep their on-screen size at any zoom:
+        // they neither shrink to nothing when zoomed out nor grow when zoomed
+        // in. The shape's geometry scales; the chrome does not.
+        context.concatenate(transform.cgAffineTransform)
+        let unit = transform.pageLength(1)
+
+        context.saveGState()
+        context.concatenate(
+            Stroke.rotationTransform(around: selection.anchor, by: selection.rotation)
+        )
+        context.setStrokeColor(accent)
+        context.setLineWidth(1.5 * unit)
+        context.setLineDash(phase: 0, lengths: [5 * unit, 4 * unit])
+        context.addRect(selection.unrotatedBounds)
+        context.strokePath()
+        context.restoreGState()
+
+        guard withHandles else {
+            context.restoreGState()
+            return
+        }
         for (handle, point) in selection.handlePoints(
             rotationHandleOffset: selectionRotationHandleOffset
         ) {

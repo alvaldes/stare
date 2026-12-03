@@ -22,7 +22,8 @@ final class OnboardingModelTests: XCTestCase {
 
     private func grantedPermission() -> ScreenRecordingPermission {
         let permission = ScreenRecordingPermission(client: StubClient())
-        _ = permission.refresh()
+        // Only the explicit probe can prove a grant (screen-permission S1).
+        _ = permission.probe()
         XCTAssertEqual(permission.access, .granted)
         return permission
     }
@@ -57,11 +58,13 @@ final class OnboardingModelTests: XCTestCase {
         var seen: [ScreenRecordingAccess] = []
         model.onAccessChanged = { seen.append($0) }
 
-        // The user grants Screen Recording while the guide is open.
+        // The user grants Screen Recording while the guide is open: the
+        // capture-free mirror sees the grant as pending proof, which is the
+        // change the controller needs, and the guide's own action proves it.
         client.preflighted = true
-        XCTAssertEqual(model.refresh(), .granted)
-
-        XCTAssertEqual(model.access, .granted)
-        XCTAssertEqual(seen, [.granted], "the controller needs the change to stop polling")
+        XCTAssertEqual(model.refresh(), .grantedPendingRestart)
+        XCTAssertEqual(seen, [.grantedPendingRestart], "the controller needs the change to stop polling")
+        XCTAssertEqual(model.probe(), .granted)
+        XCTAssertEqual(seen, [.grantedPendingRestart, .granted])
     }
 }

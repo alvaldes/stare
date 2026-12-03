@@ -44,6 +44,17 @@ public final class OnboardingModel: ObservableObject {
         return access
     }
 
+    /// The explicit real-capture probe (screen-permission S1/S4): the guide's
+    /// own action asks for it, its timer and its mirror never do. Without this
+    /// the guide could never move past "granted, not yet proven" after the user
+    /// flips the switch.
+    @discardableResult
+    public func probe() -> ScreenRecordingAccess {
+        let access = permission.probe()
+        publish(access)
+        return access
+    }
+
     /// Mirrors a state and reports it to the controller, which stops polling
     /// on a terminal state. A repeated same value changes nothing.
     private func publish(_ newValue: ScreenRecordingAccess) {

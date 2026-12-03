@@ -137,6 +137,10 @@ class WhiteboardView: OverlayView {
         // layer, in paste order — a paste, a move or a delete changes the key.
         let imageIDs: [UUID]
         let imageRects: [CGRect]
+        /// The order the layers under the mark were composed in (T2b/S2): the
+        /// same marks and images interleave differently after an arrange, so
+        /// the cached pixels cannot survive one.
+        let layerOrder: [BoardLayer]
     }
 
     /// Cache of the beneath image: dragging a blur mark repaints per frame,
@@ -154,50 +158,80 @@ class WhiteboardView: OverlayView {
     /// the image covers view space and the view's crop lands where the board
     /// shows the patch.
     private func boardContentBeneath(_ stroke: Stroke) -> CGImage? {
-        let committed = session.strokes
-        let beneath: [Stroke]
-        if let active = session.active, active.id == stroke.id {
-            beneath = committed
-        } else if let index = committed.firstIndex(where: { $0.id == stroke.id }) {
-            beneath = Array(committed[..<index])
-        } else {
-            return nil
-        }
         guard bounds.width >= 1, bounds.height >= 1 else { return nil }
         let scale = boardBlurScale
         let isDark = isDarkAppearance
         let page = board.currentPage
-        let key = BeneathKey(
-            strokes: beneath,
+        // What a blur diffuses is what sits UNDER it in the page's one order
+        // (T2b/S2) — an image the user brought above the mark is not there. The
+        // mark being dragged is not committed yet, so it holds no place in the
+        // order and every layer is beneath it.
+        let under: [BoardLayer]
+        if let active = session.active, active.id == stroke.id {
+            under = page.zOrder
+        } else {
+            under = page.layersBeneath(.mark(stroke.id))
+        }
+        let strokesByID = Dictionary(session.strokes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let imagesByID = Dictionary(page.images.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let beneathKey = BeneathKey(
+            strokes: under.compactMap { layer in
+                if case let .mark(id) = layer { return strokesByID[id] }
+                return nil
+            },
             background: page.background,
             isDark: isDark,
             transform: page.transform,
             scale: scale,
             size: bounds.size,
             imageIDs: page.images.map(\.id),
-            imageRects: page.images.map(\.rect)
+            imageRects: page.images.map(\.rect),
+            layerOrder: under
         )
-        if let cached = beneathCache, cached.key == key { return cached.image }
+        if let cached = beneathCache, cached.key == beneathKey { return cached.image }
         guard let base = page.background.captureBase(
             width: Int(bounds.width * scale),
             height: Int(bounds.height * scale),
             isDark: isDark
         ) else { return nil }
-        // The image layers are part of the content beneath every mark: composited
-        // into the base in paste order, before the marks composite, exactly as the
-        // capture does it.
-        let based = BoardImage.composited(page.images, over: base, transform: page.transform, scale: scale) ?? base
-        guard let image = MarkCompositor.composite(
-            marks: beneath,
-            over: based,
-            scale: scale,
-            diffusesContent: true,
-            offset: page.offset,
-            zoom: page.zoom
-        ) else { return nil }
-        beneathCache = (key, image)
-        return image
+        // Walked once, in the page's order: marks compose in runs so each blur
+        // diffuses only what is already beneath it, and an image between two
+        // runs lands between them — the live view and the capture reach the
+        // same pixels by construction, not by two rules that have to agree.
+        var current = base
+        var pending: [Stroke] = []
+        func flushMarks() -> Bool {
+            guard !pending.isEmpty else { return true }
+            guard let composited = MarkCompositor.composite(
+                marks: pending,
+                over: current,
+                scale: scale,
+                diffusesContent: true,
+                offset: page.offset,
+                zoom: page.zoom
+            ) else { return false }
+            current = composited
+            pending.removeAll()
+            return true
+        }
+        for layer in under {
+            switch layer {
+            case let .mark(id):
+                guard let mark = strokesByID[id], mark.id != stroke.id else { continue }
+                pending.append(mark)
+            case let .image(id):
+                guard let image = imagesByID[id] else { continue }
+                guard flushMarks() else { return nil }
+                guard let next = image.composited(over: current, transform: page.transform, scale: scale)
+                else { return nil }
+                current = next
+            }
+        }
+        guard flushMarks() else { return nil }
+        beneathCache = (beneathKey, current)
+        return current
     }
+
 
     // MARK: - Appearance (S4)
 
@@ -220,46 +254,88 @@ class WhiteboardView: OverlayView {
 
     /// The page's solid base colour, then the Freeform-style dot grid (T6/S6):
     /// dots live in page space — they pan and zoom with the content — sit
-    /// under every mark (this runs before `drawMarks`), and their colour reads
-    /// on a white and a black page and on a system-following one. Only the
-    /// dirty rect's dots are enumerated, so a per-frame paint stays cheap.
-    /// Then the page's image layer (T2b/S2), above the colour and the grid and
-    /// beneath the marks — content, not chrome.
+    /// under every mark (this runs before `drawLayers`), and their colour
+    /// reads on a white and a black page and on a system-following one. Only
+    /// the dirty rect's dots are enumerated, so a per-frame paint stays cheap.
+    /// The image layers are NOT here any more (T2/S2): each one paints from
+    /// `drawLayers` at its own position in the page's stacking order, where
+    /// marks can sit above or beneath it.
     override func drawBackground(in context: CGContext, dirty dirtyRect: NSRect) {
         context.setFillColor(board.currentPage.background.cgColor(isDark: isDarkAppearance))
         context.fill(bounds)
         drawDotGrid(in: context, dirty: dirtyRect)
-        drawPageImage(in: context)
     }
 
-    /// The page's image layers in view space, in paste order through the page
-    /// transform like the marks: the earliest pasted beneath, the newest on
-    /// top. Each rect is drawn in the view's flipped space — and that is
+    /// The board's one stacked paint (T2/S2): `board.zOrder` decides, bottom
+    /// first, where every layer paints — an image brought forward sits above
+    /// the marks beneath it, a fresh mark lands on top, and the paint is
+    /// exactly what the board's order reads. The transient marks keep
+    /// painting first, beneath the committed ones, exactly as they always
+    /// have; the transform set up, the priority per stroke and the pending
+    /// marks on top are the base class's shared helpers, not a copied loop.
+    override func drawLayers(in context: CGContext, dirty dirtyRect: NSRect) {
+        let transform = viewTransform
+        let pageDirty = transform.rect(toPage: dirtyRect)
+        context.saveGState()
+        context.concatenate(transform.cgAffineTransform)
+        drawTransientMarks(in: context)
+        for layer in board.zOrder {
+            switch layer {
+            case let .mark(id):
+                guard let stroke = session.strokes.first(where: { $0.id == id }),
+                      !stroke.tool.isTransient
+                else { continue }
+                drawCommittedMark(stroke, in: context, pageDirty: pageDirty)
+            case let .image(id):
+                paintPageImage(with: id, in: context)
+            }
+        }
+        drawPendingMarks(in: context)
+        context.restoreGState()
+        // The selected capture wears the SAME frame a mark wears, painted above
+        // every layer — the chrome brings its own view transform, so it is drawn
+        // outside the page one (image-frame-rotation S1).
+        if isBoardImageSelected {
+            let images = board.currentPage.images
+            for index in selectedImageIndices.sorted() where images.indices.contains(index) {
+                drawSelectionChrome(
+                    images[index].markSelection,
+                    in: context,
+                    withHandles: index == selectedImageIndex
+                )
+            }
+        }
+    }
+
+    /// One image layer at its own position of the page's stacking order, in
+    /// view space through the page transform like the marks. Its rect is
+    /// drawn in the view's flipped space — and that is
     /// exactly why the pixels have to be unflipped first: the image comes
     /// top-down, so a plain `draw` lands it mirrored inside a correctly placed
     /// frame. The capture card and the editor's canvas undo the same flip.
     /// The dashed outline is the SELECTED layer's selection chrome: view-only,
     /// never captured (the capture composites the layers through
-    /// `BoardImage.composited`, not through this paint).
-    private func drawPageImage(in context: CGContext) {
-        for (index, layer) in board.currentPage.images.enumerated() {
-            let rect = layer.viewRect(for: viewTransform)
-            guard rect.intersects(bounds) else { continue }
-            context.saveGState()
-            context.translateBy(x: 0, y: rect.midY)
-            context.scaleBy(x: 1, y: -1)
-            context.translateBy(x: 0, y: -rect.midY)
-            context.draw(layer.image, in: rect)
-            context.restoreGState()
-            if isBoardImageSelected, index == selectedImageIndex {
-                context.saveGState()
-                context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1))
-                context.setLineWidth(1.5)
-                context.setLineDash(phase: 0, lengths: [4, 3])
-                context.stroke(rect.insetBy(dx: -1, dy: -1))
-                context.restoreGState()
-            }
+    /// `BoardImage.composited`, not through this paint) — and it stays with
+    /// the selected layer, at the position the order gives it.
+    private func paintPageImage(with id: UUID, in context: CGContext) {
+        guard let layer = board.currentPage.images.first(where: { $0.id == id }) else { return }
+        // Page space, not view space: the caller has already concatenated the
+        // page transform, so the layer's own rect is its frame. Reading a view
+        // rect here drew the capture a second time through the pan and the
+        // zoom — invisible at identity, wrong the moment the board moved.
+        let rect = layer.rect
+        guard rect.intersects(viewTransform.rect(toPage: bounds)) else { return }
+        context.saveGState()
+        if layer.rotation != 0 {
+            context.concatenate(Stroke.rotationTransform(around: layer.centre, by: layer.rotation))
         }
+        // The view's flipped space: the pixels come top-down, so they have to be
+        // unflipped before they land in a correctly placed frame.
+        context.translateBy(x: 0, y: rect.midY)
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: 0, y: -rect.midY)
+        context.draw(layer.image, in: rect)
+        context.restoreGState()
     }
 
     private func drawDotGrid(in context: CGContext, dirty dirtyRect: NSRect) {
@@ -416,8 +492,7 @@ class WhiteboardView: OverlayView {
             Diag.log("board image paste refused \(image.width)x\(image.height)")
             return false
         }
-        isBoardImageSelected = true
-        selectedImageIndex = board.currentPage.images.count - 1
+        selectImages([board.currentPage.images.count - 1])
         imageGesture = nil
         needsDisplay = true
         Diag.log(
@@ -512,12 +587,50 @@ class WhiteboardView: OverlayView {
     /// acts on, not just that some layer is selected.
     private(set) var selectedImageIndex: Int?
 
+    /// EVERY layer the selection holds — the owner's marquee selects the
+    /// captures it touches, like it already did with the marks, so the
+    /// selection can be more than one layer. `selectedImageIndex` stays the
+    /// PRIMARY: the topmost of these in the page's order, the one a gesture and
+    /// the arrange actions act on. Kept in step by `selectImages(_:)`.
+    private(set) var selectedImageIndices: Set<Int> = []
+
+    /// Takes `indices` as the whole image selection, with the TOPMOST of them
+    /// as the primary — the one a gesture and the arrange actions act on. An
+    /// empty set is no selection at all.
+    private func selectImages(_ indices: Set<Int>) {
+        let valid = indices.filter { board.currentPage.images.indices.contains($0) }
+        guard !valid.isEmpty else {
+            dropImageSelection()
+            return
+        }
+        isBoardImageSelected = true
+        selectedImageIndices = valid
+        selectedImageIndex = topmostOf(valid)
+        needsDisplay = true
+    }
+
+    /// Which of `indices` is highest in the page's order — the primary the
+    /// single-layer paths (gestures, arrange) act on.
+    private func topmostOf(_ indices: Set<Int>) -> Int? {
+        let images = board.currentPage.images
+        var best: (index: Int, rank: Int)?
+        for (rank, layer) in board.zOrder.enumerated() {
+            guard case let .image(id) = layer,
+                  let index = images.firstIndex(where: { $0.id == id }),
+                  indices.contains(index)
+            else { continue }
+            if best == nil || rank > best!.rank { best = (index, rank) }
+        }
+        return best?.index
+    }
+
     /// Drops the image selection — its index with it — refreshing the border
     /// it may still paint.
     private func dropImageSelection() {
         guard isBoardImageSelected else { return }
         isBoardImageSelected = false
         selectedImageIndex = nil
+        selectedImageIndices = []
         needsDisplay = true
     }
 
@@ -563,6 +676,12 @@ class WhiteboardView: OverlayView {
         /// from the pointer.
         case move(index: Int, grab: CGPoint, startPageRect: CGRect)
         case resize(index: Int, handle: CropHandle, startViewRect: CGRect)
+        /// `startAngle` is the pointer's angle about the layer's centre when the
+        /// knob was grabbed and `startRotation` the layer's angle then: the drag
+        /// applies the pointer's travel as an absolute turn from that pair, the
+        /// same way a move applies absolute destinations (image-frame-rotation
+        /// S2).
+        case rotate(index: Int, startRotation: CGFloat, startAngle: CGFloat)
     }
 
     private var imageGesture: ImageGesture?
@@ -571,37 +690,146 @@ class WhiteboardView: OverlayView {
     /// the drag began, held fixed so the layer can never land off it.
     private var imageGestureCanvas: CGRect = .zero
 
-    /// A press with the select tool (V) claims the TOPMOST layer whose reach
-    /// contains the point — paste order is z-order, so a hit belongs to the
-    /// newest layer covering it (S2) — the grip resize-s, the interior move-s,
-    /// and that layer takes the selection so the keys can act on it. A press
-    /// that claims no layer falls through to the tool's own behaviour, so
-    /// selecting marks still works around the layers.
-    private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
-        let images = board.currentPage.images
+    /// What a select-tool press at a view point claims (S2, the ONE press
+    /// walk for both askers): the left press turns it into a mark grab that
+    /// falls through to the tool's own editing (`grabBoardImage`) and the
+    /// right-click selects the layer under the cursor for the arrange menu
+    /// (`menu(for:)`).
+    private enum BoardPressResolution {
+        /// The press lands on a mark: the tool's own selection takes it.
+        case mark(Stroke)
+        /// The press lands on the image layer at this stack index.
+        case image(index: Int)
+    }
+
+    /// The topmost layer `board.zOrder` carries over the point (S2): the
+    /// stack draws bottom first, so walking it backwards, the first layer
+    /// covering the point wins. A mark covers it when the overlay's own
+    /// selection would grab that mark — its ink at the mapped cursor reach,
+    /// or, while the mark is the selected primary, any piece of its chrome
+    /// (frame, handles, rotation knob), which draws OVER what is beneath
+    /// without granting the press to it (T7 owner report). An image covers
+    /// it through its rect with the same grip reach a left press uses. A
+    /// press that claims neither is nil.
+    private func boardPressResolution(at viewPoint: CGPoint) -> BoardPressResolution? {
         let reach = EditorCropRule.defaultHandleReach
-        // TOPMOST first: the stack draws in paste order, so the newest layer
-        // covering the point is the one the press takes.
-        for (index, layer) in images.enumerated().reversed() {
-            let viewRect = layer.viewRect(for: viewTransform)
-            guard viewRect.insetBy(dx: -reach, dy: -reach).contains(viewPoint) else { continue }
-            isBoardImageSelected = true
-            selectedImageIndex = index
-            imageGestureStartImages = images
-            imageGestureCanvas = viewTransform.rect(toPage: bounds)
-            if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
-                imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
-            } else {
-                imageGesture = .move(
-                    index: index,
-                    grab: viewTransform.point(toPage: viewPoint),
-                    startPageRect: layer.rect
-                )
+        let pagePoint = viewTransform.point(toPage: viewPoint)
+        let markReach = viewTransform.pageLength(OverlayView.selectionHitRadius)
+        for layer in board.zOrder.reversed() {
+            switch layer {
+            case let .mark(id):
+                guard let stroke = session.strokes.first(where: { $0.id == id }) else { continue }
+                // The chrome drawn over the layers wins first: a press on the
+                // selected mark's frame or a handle edits the mark, never the
+                // image under it (T7).
+                if selectedMarkID == stroke.id,
+                   selectedMarkChromeGrabs(stroke.id, at: pagePoint) {
+                    return .mark(stroke)
+                }
+                // The same check the overlay's own selection runs for a
+                // mark: whether the edit cursor at the point grabs it.
+                if stroke.isSelectedByCursor(at: pagePoint, radius: markReach) {
+                    return .mark(stroke)
+                }
+            case let .image(id):
+                guard let index = board.currentPage.images.firstIndex(where: { $0.id == id })
+                else { continue }
+                // The layer's own space, not the screen's: a turned capture is
+                // grabbed where it is drawn, so the reach is measured in the
+                // frame the rect lives in (image-frame-rotation S3).
+                let layer = board.currentPage.images[index]
+                let own = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
+                guard layer.rect.insetBy(dx: -reach, dy: -reach).contains(own) else { continue }
+                return .image(index: index)
             }
+        }
+        return nil
+    }
+
+    /// A press with the select tool (V) claiming the TOPMOST layer at the
+    /// point takes the page's image layer: the shared walk answers what a
+    /// press resolves to, and only an image at the point claims the gesture
+    /// — a mark at it falls through to the tool's own behaviour (the
+    /// overlay's selection), the way the layer chrome does too.
+    private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
+        // The rotation knob sits OUTSIDE the layer's shape, on the frame it
+        // wears, so it has to be answered before the walk asks which layer
+        // covers the point — the user grabbed the frame, not the picture
+        // (image-frame-rotation S1/S2). Only the selected layer shows a knob, so
+        // only its knob is live.
+        if isBoardImageSelected, let selected = selectedImageIndex,
+           board.currentPage.images.indices.contains(selected),
+           isOnRotationKnob(ofLayerAt: selected, at: viewPoint) {
+            let layer = board.currentPage.images[selected]
+            let centre = viewTransform.point(fromPage: layer.centre)
+            let angle = atan2(viewPoint.y - centre.y, viewPoint.x - centre.x)
+            imageGestureStartImages = board.currentPage.images
+            imageGestureCanvas = viewTransform.rect(toPage: bounds)
+            imageGesture = .rotate(index: selected, startRotation: layer.rotation, startAngle: angle)
             needsDisplay = true
             return true
         }
-        return false
+        guard case let .image(index) = boardPressResolution(at: viewPoint) else { return false }
+        let images = board.currentPage.images
+        let layer = images[index]
+        let viewRect = layer.viewRect(for: viewTransform)
+        // The image takes the WHOLE selection: the mark selection the tool's
+        // own press would have collapsed is dropped with it, so exactly one
+        // kind of thing is selected at a time (T7 owner report).
+        clearSelection()
+        selectImages([index])
+        imageGestureStartImages = images
+        imageGestureCanvas = viewTransform.rect(toPage: bounds)
+        // A turned layer's handles sit on its own frame, so the press is mapped
+        // into that frame before the grip rules run; at rotation zero this is
+        // the view rect it always was (image-frame-rotation S3).
+        let ownBox = layer.rect
+        let ownPress = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
+        if let handle = EditorCropRule.handle(at: ownPress, on: ownBox) {
+            imageGesture = .resize(index: index, handle: handle, startViewRect: ownBox)
+        } else {
+            imageGesture = .move(
+                index: index,
+                grab: viewTransform.point(toPage: viewPoint),
+                startPageRect: layer.rect
+            )
+        }
+        needsDisplay = true
+        return true
+    }
+
+    /// The marquee's share of the selection (owner's report): the captures it
+    /// touches are selected exactly like the marks are, so a sweep over the
+    /// board takes what it covered. Reach is the layer's own turned bounds, so a
+    /// rotated capture is taken where it is drawn. Additive keeps what was
+    /// already selected; a plain marquee replaces it.
+    override func marqueeSelectedLayers(in pageRect: CGRect, additive: Bool) -> Bool {
+        let images = board.currentPage.images
+        let hits = Set(images.indices.filter { images[$0].displayBounds.intersects(pageRect) })
+        guard !hits.isEmpty else {
+            if !additive { dropImageSelection() }
+            return false
+        }
+        selectImages(additive ? selectedImageIndices.union(hits) : hits)
+        Diag.log("board marquee layers=\(hits.count) additive=\(additive)")
+        return true
+    }
+
+    /// Whether a press lands on the rotation knob of the layer at `index`
+    /// (image-frame-rotation S1/S2): the knob's place comes from the very
+    /// `MarkSelection` the frame is drawn from, mapped into view space, with the
+    /// same reach the editor's grips use so the knob is as easy to grab as they
+    /// are.
+    private func isOnRotationKnob(ofLayerAt index: Int, at viewPoint: CGPoint) -> Bool {
+        let images = board.currentPage.images
+        guard images.indices.contains(index) else { return false }
+        let selection = images[index].markSelection
+        guard let knob = selection.handlePoints(
+            rotationHandleOffset: selectionRotationHandleOffset
+        )[.rotation] else { return false }
+        let reach = EditorCropRule.defaultHandleReach
+        let viewKnob = viewTransform.point(fromPage: knob)
+        return hypot(viewPoint.x - viewKnob.x, viewPoint.y - viewKnob.y) <= reach
     }
 
     /// ⌫ / Delete with a layer selected (and no mark selection to take it
@@ -609,18 +837,25 @@ class WhiteboardView: OverlayView {
     /// (S3). The mark selection keeps its documented ⌫ behaviour whenever it
     /// exists.
     private func deleteBoardImageIfSelected() -> Bool {
-        guard isBoardImageSelected, selectedMarkIDs.isEmpty, let index = selectedImageIndex
-        else { return false }
-        guard index < board.currentPage.images.count else {
-            // A selection that names a layer the page no longer holds can only
+        guard isBoardImageSelected else { return false }
+        let targets = selectedImageIndices.isEmpty
+            ? Set(selectedImageIndex.map { [$0] } ?? [])
+            : selectedImageIndices
+        let live = targets.filter { board.currentPage.images.indices.contains($0) }
+        guard !live.isEmpty else {
+            // A selection that names layers the page no longer holds can only
             // be stale: drop it, delete nothing.
             dropImageSelection()
             return false
         }
         let before = board.currentPage.images
-        guard board.removePageImage(onLayer: index) else { return false }
+        // Highest index first, so the removals never shift each other. One
+        // journal step carries the whole stack either way.
+        for index in live.sorted(by: >) {
+            _ = board.removePageImage(onLayer: index)
+        }
         dropImageSelection()
-        Diag.log("board image deleted index=\(index) page=\(board.currentIndex + 1)")
+        Diag.log("board images deleted count=\(live.count) page=\(board.currentIndex + 1)")
         noteBoardImageEdit(before: before)
         return true
     }
@@ -636,6 +871,167 @@ class WhiteboardView: OverlayView {
         dropImageSelection()
         Diag.log("board images cleared by esc page=\(board.currentIndex + 1)")
         noteBoardImageEdit(before: before)
+    }
+
+    // MARK: - Arrange: one stacking order, moved by four actions (T3/S1, S4)
+
+    /// The board's context menu (L9): EXACTLY the four order actions, in the
+    /// order the spec names them, with their keys — the board had no context
+    /// menu before this and gains no other item, and nothing enters the menu
+    /// bar. Each item answers enabled from the selection and the order of the
+    /// moment, so the menu always appears and never lies (S4): no selection,
+    /// or a move the layer's end of the order cannot make, disable it.
+    func arrangeMenu() -> NSMenu {
+        func item(title: String, key: String, modifiers: NSEvent.ModifierFlags,
+                  order: BoardLayerOrder, action: Selector) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            item.isEnabled = canArrange(order)
+            return item
+        }
+        let menu = NSMenu(title: "Arrange")
+        menu.autoenablesItems = false
+        menu.addItem(item(
+            title: "Bring Forward", key: "]", modifiers: .command,
+            order: .bringForward, action: #selector(bringSelectedLayerForward(_:))
+        ))
+        menu.addItem(item(
+            title: "Send Backward", key: "[", modifiers: .command,
+            order: .sendBackward, action: #selector(sendSelectedLayerBackward(_:))
+        ))
+        menu.addItem(item(
+            title: "Bring to Front", key: "]", modifiers: [.command, .option],
+            order: .bringToFront, action: #selector(bringSelectedLayerToFront(_:))
+        ))
+        menu.addItem(item(
+            title: "Send to Back", key: "[", modifiers: [.command, .option],
+            order: .sendToBack, action: #selector(sendSelectedLayerToBack(_:))
+        ))
+        return menu
+    }
+
+    /// The right-click menu (L9): the arrange menu, built fresh at every
+    /// click so the enabled answers match the selection of THAT moment (L9).
+    /// It acts on the layer under the cursor (T7/S4, the owner's read): the
+    /// right-click resolves the TOPMOST layer at the point through the SAME
+    /// walk a left press runs and selects it — one kind of selection at a
+    /// time (T7) — so a page of images with nothing selected opens the menu
+    /// about that image; a right-click on empty canvas keeps whatever
+    /// selection exists and disables what cannot move (S4). The menu carries
+    /// the four actions and nothing else; the overlay itself never gains a
+    /// context menu.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        if let target = boardPressResolution(at: convert(event.locationInWindow, from: nil)) {
+            switch target {
+            case let .mark(stroke):
+                selectMarkForArrangeMenu(stroke)
+            case let .image(index):
+                selectImageForArrangeMenu(index)
+            }
+        }
+        return arrangeMenu()
+    }
+
+    /// Selects the mark for the menu exactly the way a left press selects
+    /// it: a mark outside the selection collapses the selection to it
+    /// (T11/S6), a mark already in it leaves the selection as it is, and the
+    /// image selection — the other kind — drops with it.
+    private func selectMarkForArrangeMenu(_ stroke: Stroke) {
+        dropImageSelection()
+        guard !selectedMarkIDs.contains(stroke.id) else { return }
+        restoreSelection([stroke.id])
+        onSelectionChanged?(stroke.id)
+        needsDisplay = true
+    }
+
+    /// Selects the image for the menu the way a left press selects it — the
+    /// layer takes the selection state, the mark selection drops — but no
+    /// move or resize gesture is armed: a right-click selects what to
+    /// arrange, it never starts dragging.
+    private func selectImageForArrangeMenu(_ index: Int) {
+        clearSelection()
+        guard !(isBoardImageSelected && selectedImageIndex == index) else { return }
+        selectImages([index])
+        needsDisplay = true
+    }
+
+    @objc private func bringSelectedLayerForward(_ sender: Any) { arrange(.bringForward) }
+    @objc private func sendSelectedLayerBackward(_ sender: Any) { arrange(.sendBackward) }
+    @objc private func bringSelectedLayerToFront(_ sender: Any) { arrange(.bringToFront) }
+    @objc private func sendSelectedLayerToBack(_ sender: Any) { arrange(.sendToBack) }
+
+    /// Whether `action` could move the selected layer right now (S4): the same
+    /// refusals `reorder` runs — the order's own ends, and a pile of one.
+    func canArrange(_ action: BoardLayerOrder) -> Bool {
+        guard let layer = selectedArrangeLayer else { return false }
+        let order = board.zOrder
+        guard let index = order.firstIndex(of: layer) else { return false }
+        switch action {
+        case .bringForward, .bringToFront: return index < order.count - 1
+        case .sendBackward, .sendToBack: return index > 0
+        }
+    }
+
+    /// The layer the four actions act on (S4): whatever the board already
+    /// selects — the selected image layer, or the TOPMOST mark of the mark
+    /// selection. ONE layer is arranged at a time; a stale image selection
+    /// (an index the page's stack no longer holds) is no selection, the way
+    /// ⌫ treats it. nil with nothing selected.
+    var selectedArrangeLayer: BoardLayer? {
+        if isBoardImageSelected, let index = selectedImageIndex,
+           let layer = board.layer(forImageAt: index) {
+            return layer
+        }
+        let selected = Set(selectedMarkIDs)
+        guard !selected.isEmpty else { return nil }
+        for layer in board.zOrder.reversed() {
+            if case let .mark(id) = layer, selected.contains(id) { return .mark(id) }
+        }
+        return nil
+    }
+
+    /// ONE order action (S1): moves the selected layer the way the user
+    /// asked, and journals ONE step of the global undo stream (S5). A move
+    /// that changes nothing — no selection, an end of the order — is no step.
+    func arrange(_ action: BoardLayerOrder) {
+        guard let selected = selectedArrangeLayer else { return }
+        let before = board.zOrder
+        guard board.reorder(selected, action) else { return }
+        needsDisplay = true
+        noteBoardOrderEdit(before: before)
+        let name: String = switch action {
+        case .bringForward: "bring forward"
+        case .sendBackward: "send backward"
+        case .bringToFront: "bring to front"
+        case .sendToBack: "send to back"
+        }
+        Diag.log("board arrange \(name) page=\(board.currentIndex + 1) order=\(board.zOrder.count)")
+    }
+
+    /// The arrange surface's undo seam (T4/S5): the page's stacking order
+    /// before and after ONE action, with the page it happened on. Fired at
+    /// the end of the action — never per key repeat, exactly like the image
+    /// edits' lane. A reorder touches only `layerOrder`, so the before/after
+    /// IMAGE pair journals none of it (its guard refuses equal stacks); the
+    /// order travels in its own entry on the same stream the controller keeps.
+    var onBoardOrderChanged: (([BoardLayer], [BoardLayer], Int) -> Void)?
+
+    private func noteBoardOrderEdit(before: [BoardLayer]) {
+        onBoardOrderChanged?(before, board.zOrder, board.currentIndex)
+    }
+
+    /// Puts a page's stacking order back for the undo stream (the whole
+    /// order, never one move) — the pair of `restorePageImages`. Refreshes
+    /// the paint; the selection survives exactly as it was: a reorder left
+    /// both the stack the image selection indexes into and the mark ids that
+    /// are in it unchanged.
+    @discardableResult
+    func restoreLayerOrder(_ order: [BoardLayer], onPage page: Int) -> Bool {
+        guard board.restoreLayerOrder(order, at: page) else { return false }
+        needsDisplay = true
+        Diag.log("board order restored page=\(page + 1) entries=\(order.count)")
+        return true
     }
 
     // MARK: - Zooming (T5/S5)
@@ -1068,15 +1464,22 @@ class WhiteboardView: OverlayView {
                 )
                 board.placePageImage(onLayer: index, at: destination, clampedTo: imageGestureCanvas)
             case let .resize(index, handle, startViewRect):
-                // The resize runs in view space — the grip rules are the
-                // editor's — and lands clamped in page space. Shift holds the
-                // shape, the way it does everywhere the V tool resizes (B4).
+                // The resize runs in the layer's OWN frame — the grip rules are
+                // the editor's, and a turned capture resizes along its own axes
+                // (image-frame-rotation S3). Shift holds the shape, the way it
+                // does everywhere the V tool resizes (B4).
+                let layer = board.currentPage.images[index]
+                let ownNow = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
                 let region = event.modifierFlags.contains(.shift)
                     ? EditorCropRule.lockedRegion(
-                        from: startViewRect, dragging: handle, to: viewPoint, in: bounds)
+                        from: startViewRect, dragging: handle, to: ownNow, in: imageGestureCanvas)
                     : EditorCropRule.region(
-                        from: startViewRect, dragging: handle, to: viewPoint, in: bounds)
-                board.placePageImage(onLayer: index, at: viewTransform.rect(toPage: region), clampedTo: imageGestureCanvas)
+                        from: startViewRect, dragging: handle, to: ownNow, in: imageGestureCanvas)
+                board.placePageImage(onLayer: index, at: region, clampedTo: imageGestureCanvas)
+            case let .rotate(index, startRotation, startAngle):
+                let centre = viewTransform.point(fromPage: board.currentPage.images[index].centre)
+                let angle = atan2(viewPoint.y - centre.y, viewPoint.x - centre.x)
+                board.rotatePageImage(onLayer: index, to: startRotation + (angle - startAngle))
             }
             needsDisplay = true
             return
@@ -1173,6 +1576,20 @@ class WhiteboardView: OverlayView {
                 return
             case "b", "B": // ⌘B
                 togglePageBackground()
+                return
+            case "]": // ⌘] — Bring Forward; ⌥⌘] — Bring to Front (S1)
+                if modifiers.contains(.option) {
+                    arrange(.bringToFront)
+                } else {
+                    arrange(.bringForward)
+                }
+                return
+            case "[": // ⌘[ — Send Backward; ⌥⌘[ — Send to Back (S1)
+                if modifiers.contains(.option) {
+                    arrange(.sendToBack)
+                } else {
+                    arrange(.sendBackward)
+                }
                 return
             default:
                 break

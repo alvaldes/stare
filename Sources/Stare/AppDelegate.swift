@@ -137,7 +137,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         preferences: preferences,
         // The boot-scoped session archive (T10/S11): the production path —
         // the app's standard domain, tagged with the machine's boot instant.
-        sessionStore: BootSessionStore()
+        sessionStore: BootSessionStore(),
+        // screen-permission T4/S7: the ONE permission model the pane and the
+        // guide read is the same one the overlay's delivery seam reports real
+        // captures to, so the panel's state cannot outlive its evidence. The
+        // model is main-actor bound and this initializer first runs on the
+        // main thread, with `applicationDidFinishLaunching` touching `overlay`.
+        permission: MainActor.assumeIsolated { screenRecording }
     )
     private var statusBar: StatusBarController?
     /// The retained target the app menu's Settings item acts through (S7):
