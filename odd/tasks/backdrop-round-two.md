@@ -19,6 +19,8 @@ R5. "el color de fondo de la seccion del tool bar es blanco mietnras que el colo
 
 R6. "el editor es una app mas porque no puedo tomar captura del editor ni desde el modo dibujo tomar captura y que se vea esta pantalla." — toda captura excluye las ventanas propias, así que Stare no se puede fotografiar a sí mismo (ni el editor, ni el board). Decisión del dueño (L2): **las ventanas propias SÍ se incluyen siempre**. Ojo: esto contradice una regla escrita en varias partes (la lupa del board no podía fotografiar la página porque la captura excluye las ventanas propias — `backlog-v0.8.md` L6), así que el alcance incluye auditar lo que dependía de la exclusión.
 
+R6b (ajuste del dueño, L7): el editor, el board y las imágenes pinneadas se incluyen, pero **la UI de Stare que estorba al gesto no aparece**: el **historial se cierra** al disparar la captura, y la **card se oculta** mientras la captura dura y vuelve a mostrarse cuando se toma. "Incluir siempre" era la regla; esto la corrige para las dos superficies que el dueño nombra, y sólo para ésas.
+
 R7 (S6 de esta ronda). Nada más cambia: ni el aspecto del resto de los controles, ni lo que Copy/Save producen, ni el comportamiento de la barra flotante del overlay. Suite verde, release compila, build instalado con número nuevo.
 
 ## Tasks
@@ -65,3 +67,5 @@ Números medidos con un render del panel y de la ventana, no deducidos:
 - Lección para el que venga: "el fondo" de este pedido era el del **editor**, y lo que se arregla mirando capturas no se arregla deduciendo. Dos intentos se fueron en suponer.
 
 L6. R3 cerrado del todo: el `+` abría, pero sólo si el clic caía sobre el glifo — el trazo punteado de la celda no participa del hit-test en AppKit. La celda entera es el botón ahora (`.contentShape`), como el resto de los swatches.
+
+L7. Ajuste del dueño después de probar el build 10 (B6), textual: "4. se que te dije que \"incluirlas siempre\" pero hoy no quiero que se muestre en la captura ni la card ni el hisotrial. para el historial solo cerrarlo cuando se presione para crear una captura. y para la card ocultarla mientras se hace la captura y volver a mostrarla cuando se tome la captura". Escrito como R6b: el historial se CIERRA al disparar el gesto, la card se OCULTA mientras dura y vuelve al terminar. El editor, el board y las imágenes pinneadas siguen entrando al cuadro como hasta el build 10 (el dueño confirmó 1, 2 y 3 del build 10: editor, overlay afuera y board).
