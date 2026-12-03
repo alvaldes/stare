@@ -88,7 +88,32 @@ final class CaptureCard: NSPanel {
             guard !cardView.isKeptOpen else { return }
             onDismiss()
         }
+
+        // R6b: the capture press's own hold and restore of every visible
+        // card live on this type — the routes below.
     }
+
+    /// The card leaves the shot for the capture's duration (R6b): ordered
+    /// out with its countdown paused — the same hold the pointer keeps, so
+    /// a card hidden for a capture can neither be photographed nor expire
+    /// behind the gesture's back. The frame is untouched, so the restore
+    /// puts the card back where it was, kept-open state included.
+    func hideForCapture() {
+        cardView.pauseCountdownForCapture()
+        orderOut(nil)
+    }
+
+    /// The capture is over (R6b): the card comes back where it was, with
+    /// the countdown resumed at the card's own pointer-left floor. Kept-open
+    /// cards keep their standing rule: the hold never started their
+    /// countdown and the release never refills it.
+    func restoreAfterCapture() {
+        orderFrontRegardless()
+        cardView.resumeCountdownForCapture()
+    }
+
+    /// Read by the tests (R6b): whether the card's countdown is held.
+    var isCountdownHeldForCapture: Bool { cardView.isCountdownHeldForCapture }
 }
 
 /// What the card's labelled button and its secondary corner control offer.
@@ -254,6 +279,29 @@ final class CaptureCardView: NSView, NSDraggingSource {
             syncCountdown()
             Diag.log("card keptOpen=\(isKeptOpen)")
         }
+    }
+
+    /// Whether the card's countdown is held (R6b): the capture's pause and
+    /// the pointer's freeze share the one hold state.
+    var isCountdownHeldForCapture: Bool { countdown.isFrozen }
+
+    /// R6b: the capture hides the card — the countdown pauses where it is
+    /// (the same hold the pointer keeps), so the card cannot expire behind
+    /// the gesture's back while it is out of the shot. Already held (the
+    /// pointer was over the card when the capture fired) stays held.
+    func pauseCountdownForCapture() {
+        guard !countdown.isFrozen else { return }
+        countdown.freeze(at: clock())
+        syncCountdown()
+    }
+
+    /// R6b: the capture restored the card — the countdown carries on from
+    /// where it froze, at the card's own pointer-left floor; a hold anybody
+    /// else owns (the pointer over a restored card) is never taken away by
+    /// the capture's release.
+    func resumeCountdownForCapture() {
+        countdown.resume(at: clock())
+        syncCountdown()
     }
 
     /// S7: one size for every card, so a stack of captures lines up and a
@@ -956,6 +1004,46 @@ final class CaptureCardController {
     private(set) var cards: [CaptureCard] = []
     /// Read by tests, which close the cards they open.
     var openCards: [CaptureCard] { cards }
+
+    /// R6b: the cards hidden for the capture's duration, remembered so the
+    /// restore brings back exactly the ones that were visible — never a card
+    /// the user had already closed, and never one that left the stack while
+    /// it was hidden (its own dismissal, a later capture's cap eviction).
+    /// Empty whenever no capture gesture is holding the stack.
+    private(set) var cardsHiddenForCapture: [CaptureCard] = []
+
+    /// R6b: takes the visible cards out of the shot for the capture's
+    /// duration — one `orderOut` per card through the card's own route, the
+    /// countdown paused, the frame untouched — and remembers them. A second
+    /// call while one gesture holds the stack (a route arriving twice, e.g.
+    /// the picker press and then its click's capture seam) adds nothing.
+    /// Returns the cards it hid, so the caller can read the window server's
+    /// acknowledgement of the hide.
+    @discardableResult
+    func hideForCapture() -> [CaptureCard] {
+        guard cardsHiddenForCapture.isEmpty else { return [] }
+        cardsHiddenForCapture = cards.filter(\.isVisible)
+        guard !cardsHiddenForCapture.isEmpty else { return [] }
+        for card in cardsHiddenForCapture {
+            card.hideForCapture()
+        }
+        return cardsHiddenForCapture
+    }
+
+    /// R6b: the capture is over — the remembered cards come back where they
+    /// were, kept-open state included, laid out again by the stack's own
+    /// layout rule (so a card that went while others stayed keeps the slots
+    /// coherent), with their countdowns resumed. A card that left the stack
+    /// while it was hidden stays gone: the restore never resurrects one.
+    func restoreAfterCapture() {
+        guard !cardsHiddenForCapture.isEmpty else { return }
+        let remembered = cardsHiddenForCapture
+        cardsHiddenForCapture = []
+        for card in remembered where cards.contains(where: { $0 === card }) {
+            card.restoreAfterCapture()
+        }
+        repack(preferredScreen: nil)
+    }
 
     /// The cards on screen, in screen coordinates: the overlay's cursor path
     /// consults them so a card keeps the arrow while the drawing layer holds a
