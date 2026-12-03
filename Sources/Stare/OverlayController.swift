@@ -43,6 +43,17 @@ private enum HistoryEntry {
     case boardOrder(
         displayID: CGDirectDisplayID, page: Int?, before: [BoardLayer], after: [BoardLayer]
     )
+    /// A MIXED group move (T3/S3+S4): one drag travelled a selection holding
+    /// marks AND captures at once. It carries the page's whole image stack
+    /// before and after exactly like `boardImage`, because the captures
+    /// moved; the marks side rides the page session's own batch journal
+    /// exactly like `batchMove`, because it carries no strokes. Neither
+    /// sibling alone can restore a step that changed both kinds, hence a
+    /// sibling case rather than a widened payload.
+    case boardMove(
+        displayID: CGDirectDisplayID, page: Int?,
+        beforeImages: [BoardImage], afterImages: [BoardImage]
+    )
 
     /// The entry's kind, for the diagnostics: which step was skipped and why the
     /// undo loop could not apply it.
@@ -53,6 +64,7 @@ private enum HistoryEntry {
         case .batchMove: return "batchMove"
         case .boardImage: return "boardImage"
         case .boardOrder: return "boardOrder"
+        case .boardMove: return "boardMove"
         }
     }
 
@@ -64,6 +76,7 @@ private enum HistoryEntry {
         case let .batchMove(displayID, _): return displayID
         case let .boardImage(displayID, _, _, _): return displayID
         case let .boardOrder(displayID, _, _, _): return displayID
+        case let .boardMove(displayID, _, _, _): return displayID
         }
     }
 
@@ -104,6 +117,13 @@ private enum HistoryEntry {
             // deleted, the entry leaves.
             guard let moved = mapping(page) else { return nil }
             return .boardOrder(displayID: id, page: moved, before: before, after: after)
+        case let .boardMove(id, page, beforeImages, afterImages):
+            guard id == displayID else { return self }
+            guard let page else { return self }
+            // Same staleness case as the clear above: the mixed move's page
+            // was deleted, the entry leaves.
+            guard let moved = mapping(page) else { return nil }
+            return .boardMove(displayID: id, page: moved, beforeImages: beforeImages, afterImages: afterImages)
         }
     }
 
@@ -130,6 +150,12 @@ private enum HistoryEntry {
         // hard-cleared still restores honestly — the marks it names are gone,
         // and the model's reconciling order drops them as it reads.
         case .boardOrder: return false
+        // The mixed move is the same precedent, one step further: the images
+        // side survives honestly like `boardImage`'s, and the refused marks
+        // side is refused by the session's own guard — a hard clear emptied
+        // the page's journal, so the batch the marks half named has nothing
+        // left to undo.
+        case .boardMove: return false
         }
     }
 
@@ -949,6 +975,7 @@ final class OverlayController {
             case .batchMove(_, let page): return page
             case .boardImage(_, let page, _, _): return page
             case .boardOrder(_, let page, _, _): return page
+            case .boardMove(_, let page, _, _): return page
             }
         }
     }
@@ -2720,6 +2747,18 @@ final class OverlayController {
                 )
                 redoOrder.removeAll()
             }
+            // Board only: the MIXED move (T3/S3+S4) — marks and captures
+            // together, ONE step. The captures' whole stack rides both sides
+            // like `boardImage`'s, so a pop restores every placement, and the
+            // marks' repositioning rides the page's batch journal the undo
+            // applies beside the stack restore.
+            boardView.onBoardMixedMove = { [weak self] before, after, page in
+                guard let self, before != after else { return }
+                historyOrder.append(
+                    .boardMove(displayID: displayID, page: page, beforeImages: before, afterImages: after)
+                )
+                redoOrder.removeAll()
+            }
         }
         view.onClearMarks = { [weak self, weak view] in
             guard let self, let view else { return }
@@ -3359,6 +3398,14 @@ final class DisplayCanvas {
         case let .boardOrder(_, page, before, _):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
             return boardView.restoreLayerOrder(before, onPage: page)
+        case let .boardMove(_, page, beforeImages, _):
+            guard let page, let boardView = whiteboardView(forPage: page) else { return false }
+            // One popped mixed step undoes BOTH kinds (S4): the marks' batch
+            // through the session journal, and the captures' stack beside it.
+            // Either side applying is the entry applied.
+            let marks = boardView.undoBatchMove(onPage: page)
+            let images = boardView.restorePageImages(beforeImages, onPage: page)
+            return marks || images
         }
     }
 
@@ -3377,6 +3424,12 @@ final class DisplayCanvas {
         case let .boardOrder(_, page, _, after):
             guard let page, let boardView = whiteboardView(forPage: page) else { return false }
             return boardView.restoreLayerOrder(after, onPage: page)
+        case let .boardMove(_, page, _, afterImages):
+            guard let page, let boardView = whiteboardView(forPage: page) else { return false }
+            // The mirrored pair of the undo side above.
+            let marks = boardView.redoBatchMove(onPage: page)
+            let images = boardView.restorePageImages(afterImages, onPage: page)
+            return marks || images
         }
     }
 

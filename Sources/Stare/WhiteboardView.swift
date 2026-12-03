@@ -642,6 +642,23 @@ class WhiteboardView: OverlayView {
     /// restore puts back the exact stack — the page's every layer at once (S6).
     var onBoardImageEdited: (([BoardImage], [BoardImage], Int) -> Void)?
 
+    /// The board's MIXED group move (T4/S3): a drag that started on a member
+    /// of a selection holding BOTH marks and captures. ONE entry per gesture
+    /// on the same stream — the marks never hit `noteBoardImageEdit` and the
+    /// captures' stack rides both sides like the image lane's own entry.
+    var onBoardMixedMove: (([BoardImage], [BoardImage], Int) -> Void)?
+
+    /// The running mixed move: the page-space grab point, the sorted capture
+    /// indices the selection holds, and the whole starting image stack (the
+    /// `before` side of the ONE entry). The marks' half lives in the overlay's
+    /// own drag state, where the previews are drawn from it.
+    private struct MixedMove {
+        let grab: CGPoint
+        let imageIndices: [Int]
+        let startImages: [BoardImage]
+    }
+    private var mixedMove: MixedMove?
+
     /// The stack of the page as it was when the running gesture began, so a
     /// drag reports one edit (its start) instead of one per event.
     private var imageGestureStartImages: [BoardImage]?
@@ -668,13 +685,15 @@ class WhiteboardView: OverlayView {
     /// — the capture editor's own ⌥ conventions, driven by the same grip and
     /// resize rules (`EditorCropRule`) the editor drives its layers with.
     private enum ImageGesture {
-        /// `index` names the layer the gesture runs on — the one the press
-        /// selected. `startPageRect` is the layer's placement when the drag
-        /// began: a move is applied as an ABSOLUTE destination from it, never
-        /// as a delta on top of the already-moved rect — doing the latter
-        /// re-adds the whole travel on every event and the layer runs away
-        /// from the pointer.
-        case move(index: Int, grab: CGPoint, startPageRect: CGRect)
+        /// `indices` names the layers the gesture moves: the pressed layer
+        /// alone, or every capture the selection holds when the press landed on
+        /// one of them (T6b/S8, the image stack's share of the group move).
+        /// The placements the drag began from come from
+        /// `imageGestureStartImages`, the snapshot the gesture already keeps: a
+        /// move is applied as a travel from those, never as a delta on top of
+        /// the already-moved rect — doing the latter re-adds the whole travel on
+        /// every event and the layer runs away from the pointer.
+        case move(indices: [Int], grab: CGPoint)
         case resize(index: Int, handle: CropHandle, startViewRect: CGRect)
         /// `startAngle` is the pointer's angle about the layer's centre when the
         /// knob was grabbed and `startRotation` the layer's angle then: the drag
@@ -772,12 +791,15 @@ class WhiteboardView: OverlayView {
         guard case let .image(index) = boardPressResolution(at: viewPoint) else { return false }
         let images = board.currentPage.images
         let layer = images[index]
-        let viewRect = layer.viewRect(for: viewTransform)
+        // A press that lands ON one of several selected captures keeps them all:
+        // the interior drag then takes the whole selection with it, the way a
+        // drag on a selected mark already moved every mark (T6b/S8).
+        let keepsSelection = selectedImageIndices.count > 1 && selectedImageIndices.contains(index)
         // The image takes the WHOLE selection: the mark selection the tool's
         // own press would have collapsed is dropped with it, so exactly one
         // kind of thing is selected at a time (T7 owner report).
         clearSelection()
-        selectImages([index])
+        if !keepsSelection { selectImages([index]) }
         imageGestureStartImages = images
         imageGestureCanvas = viewTransform.rect(toPage: bounds)
         // A turned layer's handles sit on its own frame, so the press is mapped
@@ -785,16 +807,64 @@ class WhiteboardView: OverlayView {
         // the view rect it always was (image-frame-rotation S3).
         let ownBox = layer.rect
         let ownPress = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
+        // A grip is a ONE-layer edit, even inside a group: a turned capture's
+        // resize and rotation are per layer, the same rule the marks' handles
+        // follow. Only the interior travels, and an interior press on a member
+        // of the selection moves the whole group.
         if let handle = EditorCropRule.handle(at: ownPress, on: ownBox) {
             imageGesture = .resize(index: index, handle: handle, startViewRect: ownBox)
         } else {
             imageGesture = .move(
-                index: index,
-                grab: viewTransform.point(toPage: viewPoint),
-                startPageRect: layer.rect
+                indices: keepsSelection ? selectedImageIndices.sorted() : [index],
+                grab: viewTransform.point(toPage: viewPoint)
             )
         }
         needsDisplay = true
+        return true
+    }
+
+    /// Whether a select-tool press at a view point starts the MIXED group
+    /// move (T4/S3): only when both selections are non-empty, the press
+    /// resolves to a MEMBER of that selection, and the press is not on a grip
+    /// — a mark's own handle or a capture's corner/knob still edits one thing
+    /// alone (S5). Records the page-space grab point, the sorted image
+    /// indices and the starting image stack, and arms the marks' half of the
+    /// drag through `beginMovingSelectedMarks`. Every other press keeps
+    /// today's behaviour exactly: the callers run what ran before (S7).
+    private func beginMixedMove(at viewPoint: CGPoint) -> Bool {
+        guard !selectedMarkIDs.isEmpty, isBoardImageSelected, !selectedImageIndices.isEmpty
+        else { return false }
+        let pageGrab = viewTransform.point(toPage: viewPoint)
+        switch boardPressResolution(at: viewPoint) {
+        case let .mark(stroke):
+            guard selectedMarkIDs.contains(stroke.id),
+                pressGrabsSelectedMarkBody(at: pageGrab)
+            else { return false }
+        case let .image(index):
+            guard selectedImageIndices.contains(index) else { return false }
+            let layer = board.currentPage.images[index]
+            // The grip rules run in the layer's own frame — a turned capture's
+            // grips sit on its own shape (image-frame-rotation S3). The
+            // rotation knob is a grip too: both edit one thing alone.
+            let ownPress = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
+            guard EditorCropRule.handle(at: ownPress, on: layer.rect) == nil,
+                !isOnRotationKnob(ofLayerAt: index, at: viewPoint)
+            else { return false }
+        case nil:
+            return false
+        }
+        // The marks' half must arm last, after every refusal, so a refused
+        // press never touches the drag state it would run on.
+        guard beginMovingSelectedMarks(at: pageGrab) else { return false }
+        mixedMove = MixedMove(
+            grab: pageGrab,
+            imageIndices: selectedImageIndices.sorted(),
+            startImages: board.currentPage.images
+        )
+        needsDisplay = true
+        Diag.log(
+            "board mixed move images=\(selectedImageIndices.count) marks=\(selectedMarkIDs.count)"
+        )
         return true
     }
 
@@ -1100,6 +1170,7 @@ class WhiteboardView: OverlayView {
         dropImageSelection()
         imageGesture = nil
         imageGestureStartImages = nil
+        mixedMove = nil
         session = board.currentPage.session
         committedBounds.removeAll()
         needsDisplay = true
@@ -1402,6 +1473,7 @@ class WhiteboardView: OverlayView {
         dropImageSelection()
         imageGesture = nil
         imageGestureStartImages = nil
+        mixedMove = nil
     }
 
     // MARK: - Panning the endless canvas
@@ -1428,6 +1500,12 @@ class WhiteboardView: OverlayView {
         // editor's canvas does: the image is content you select and transform,
         // and it needs no modifier to remember (B4, the owner's second pass).
         if state.tool == .select, !event.modifierFlags.contains(.command) {
+            // The mixed move runs FIRST (T4/S3): a selection holding both
+            // kinds must move together without the press collapsing it —
+            // `grabBoardImage` clears the mark selection and
+            // `super.mouseDown` collapses it, and both must never see this
+            // press.
+            if beginMixedMove(at: convert(event.locationInWindow, from: nil)) { return }
             if grabBoardImage(at: convert(event.locationInWindow, from: nil)) { return }
         }
         // A press that did not take the image stack moves the focus away from
@@ -1447,22 +1525,54 @@ class WhiteboardView: OverlayView {
             lastPanPoint = point
             return
         }
+        // The MIXED move's live application (T4/S3+S6): the travel the group
+        // is ALLOWED to take — the captures' own placement clamp decides,
+        // and the marks take that same clamped travel so the two kinds stop
+        // as ONE at the page edge and never drift apart — applied to the
+        // images through `movePageImages` and to the marks beside them.
+        if let moving = mixedMove {
+            let viewPoint = convert(event.locationInWindow, from: nil)
+            let pagePoint = viewTransform.point(toPage: viewPoint)
+            let travel = CGSize(width: pagePoint.x - moving.grab.x, height: pagePoint.y - moving.grab.y)
+            let starts = moving.imageIndices.compactMap { index in
+                moving.startImages.indices.contains(index) ? moving.startImages[index].rect : nil
+            }
+            guard starts.count == moving.imageIndices.count else { return }
+            let allowed = board.allowedGroupTravel(
+                at: moving.imageIndices, from: starts, by: travel,
+                clampedTo: viewTransform.rect(toPage: bounds)
+            )
+            board.movePageImages(
+                at: moving.imageIndices, from: starts, by: allowed,
+                clampedTo: viewTransform.rect(toPage: bounds)
+            )
+            updateMovingSelectedMarks(
+                to: CGPoint(x: moving.grab.x + allowed.width, y: moving.grab.y + allowed.height)
+            )
+            needsDisplay = true
+            return
+        }
         // The image gesture's live application: the whole drag is ONE value
-        // change on the layer it grabbed, applied per event and clamped by the
-        // model. Only that layer moves — Selection is the gesture's index (S4).
+        // change per layer it moves, applied per event and clamped by the model.
         if let gesture = imageGesture {
             let viewPoint = convert(event.locationInWindow, from: nil)
             switch gesture {
-            case let .move(index, grab, startPageRect):
-                // The pointer's page-space travel since the grab, applied to
-                // the placement it started from: one point of travel is one
-                // page point at any zoom, so the layer stays under the pointer.
+            case let .move(indices, grab):
+                // The pointer's page-space travel since the grab, applied to the
+                // placements the drag started from: one point of travel is one
+                // page point at any zoom, so the grabbed layer stays under the
+                // pointer and every other member keeps its place in the group.
                 let pagePoint = viewTransform.point(toPage: viewPoint)
-                let destination = startPageRect.offsetBy(
-                    dx: pagePoint.x - grab.x,
-                    dy: pagePoint.y - grab.y
+                let travel = CGSize(width: pagePoint.x - grab.x, height: pagePoint.y - grab.y)
+                let starts = indices.compactMap { index in
+                    imageGestureStartImages.flatMap { images in
+                        images.indices.contains(index) ? images[index].rect : nil
+                    }
+                }
+                guard starts.count == indices.count else { break }
+                board.movePageImages(
+                    at: indices, from: starts, by: travel, clampedTo: imageGestureCanvas
                 )
-                board.placePageImage(onLayer: index, at: destination, clampedTo: imageGestureCanvas)
             case let .resize(index, handle, startViewRect):
                 // The resize runs in the layer's OWN frame — the grip rules are
                 // the editor's, and a turned capture resizes along its own axes
@@ -1488,6 +1598,21 @@ class WhiteboardView: OverlayView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        // The mixed move's ONE commit (T4/S4): the marks' half applies without
+        // its own history report (`finishMovingSelectedMarksWithoutHistory`),
+        // the captures already sit clamped on the layer, and ONE mixed entry
+        // carries both halves to the undo stream. A gesture that moved
+        // nothing — neither marks nor stack — is no entry at all.
+        if let moving = mixedMove {
+            let movedMarks = finishMovingSelectedMarksWithoutHistory()
+            let after = board.currentPage.images
+            mixedMove = nil
+            if !movedMarks.isEmpty || after != moving.startImages {
+                onBoardMixedMove?(moving.startImages, after, board.currentIndex)
+            }
+            needsDisplay = true
+            return
+        }
         if imageGesture != nil {
             // One edit per drag, reported with the stack the page carried when
             // the gesture began: a move and a resize are single steps on the
