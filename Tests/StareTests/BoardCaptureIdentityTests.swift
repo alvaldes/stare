@@ -114,7 +114,7 @@ final class BoardCaptureIdentityTests: XCTestCase {
         // A capture dragged off a card: the identity type decides, BEFORE the
         // drag's own temporary file URL — that file dies within the hour, so
         // its path is never a layer's source.
-        let history = NSPasteboard.general
+        let history = NSPasteboard(name: .init("stare.tests.capture-identity.history"))
         history.clearContents()
         history.setData(png, forType: .png)
         history.setString("card-entry.png", forType: CaptureFileDragSource.captureHistorySourceType)
@@ -125,13 +125,13 @@ final class BoardCaptureIdentityTests: XCTestCase {
         // A drop from Finder: a real file, kept by its path (S3).
         let url = temporaryDirectory().appendingPathComponent("real.png")
         try png.write(to: url)
-        let finder = NSPasteboard.general
+        let finder = NSPasteboard(name: .init("stare.tests.capture-identity.finder"))
         finder.clearContents()
         finder.writeObjects([url as NSURL])
         XCTAssertEqual(WhiteboardView.captureSource(from: finder), .file(path: url.path))
 
         // Pixels alone, no file, no history name: no durable identity.
-        let clipboard = NSPasteboard.general
+        let clipboard = NSPasteboard(name: .init("stare.tests.capture-identity.clipboard"))
         clipboard.clearContents()
         clipboard.setData(png, forType: .png)
         XCTAssertNil(WhiteboardView.captureSource(from: clipboard),

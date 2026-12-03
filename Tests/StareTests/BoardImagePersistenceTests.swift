@@ -259,6 +259,32 @@ final class BoardImagePersistenceTests: XCTestCase {
             "the layer the owner put at the bottom is still at the bottom (S1)")
         XCTAssertEqual(restored.persistedBoard(), stored, "and a re-save round-trips it")
     }
+
+    // MARK: - S2: a damaged record costs its field, never the page
+
+    /// The archive must survive a field the writer never produced — a hand
+    /// edit, a truncated write. The image records drop themselves, and the
+    /// page keeps the marks, colour, pan and zoom it had; the alternative is
+    /// the whole SessionArchive failing to decode, which turns every display's
+    /// marks and every board page into a fresh whiteboard.
+    func testADamagedImageRecordDoesNotCostThePageItsMarks() throws {
+        let layer = BoardImage(
+            image: makeImage(), rect: CGRect(x: 1, y: 2, width: 3, height: 4),
+            source: .captureHistory(fileName: "a.png"))
+        let page = BoardPage(
+            session: .restored(strokes: []), background: .black, zoom: 2,
+            images: [layer], layerOrder: [.image(layer.id)])
+        let data = try JSONEncoder().encode(page.persisted)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["images"] = [["id": "not-a-uuid"]]  // a record the writer never produced
+        let damaged = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(PersistedBoardPage.self, from: damaged)
+        XCTAssertNil(decoded.images, "the damaged records drop themselves (S2)")
+        XCTAssertEqual(decoded.background, .black, "and the page keeps what it had")
+        XCTAssertEqual(decoded.zoom, 2)
+    }
+
 }
 
 extension BoardImage {

@@ -1046,6 +1046,22 @@ public struct PersistedBoardPage: Codable, Equatable, Sendable {
         self.images = images
         self.layerOrder = layerOrder
     }
+
+    /// Lenient decoding for the two fields this feature added: a damaged image
+    /// record or order list drops ITSELF, never the page — decoding has to
+    /// tolerate a field the writer never produced, because the alternative is
+    /// the whole archive failing and the owner's marks, backgrounds and pages
+    /// coming back as a fresh whiteboard. The three original fields stay
+    /// required: a page without its marks is not a page.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        strokes = try container.decode([PersistedStroke].self, forKey: .strokes)
+        background = try container.decode(BoardBackground.self, forKey: .background)
+        offset = try container.decode(CGSize.self, forKey: .offset)
+        zoom = try container.decode(CGFloat.self, forKey: .zoom)
+        images = (try? container.decodeIfPresent([PersistedBoardImage].self, forKey: .images)) ?? nil
+        layerOrder = (try? container.decodeIfPresent([String].self, forKey: .layerOrder)) ?? nil
+    }
 }
 
 /// The persisted form of one display's whole board (T10/S11): the ordered
