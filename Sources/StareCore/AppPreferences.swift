@@ -306,10 +306,12 @@ public enum PreferencesMigration {
     public static let legacyLifetimeKey = "laserLifetime"
 
     /// Legacy keys carrying the whiteboard's board choices (whiteboard-2):
-    /// the page-colour choice (`"system"|"white"|"black"`), the display scope
-    /// (`"all"|"active"`) and whether the border is drawn. These were the
-    /// board's only persistence before the one blob owned them; they are read
-    /// during migration and never written.
+    /// the page-colour choice (`"system"|"white"|"black"`), the board's
+    /// display scope (`"all"|"active"` — retired from board placement by the
+    /// single-board rule, board-single-display/S4, but still migrated into
+    /// the decodable field so old documents load) and whether the border is
+    /// drawn. These were the board's only persistence before the one blob
+    /// owned them; they are read during migration and never written.
     public static let legacyBoardBackgroundKey = "boardPageBackground"
     public static let legacyBoardScopeKey = "boardScope"
     public static let legacyBoardBorderKey = "boardShowBorder"

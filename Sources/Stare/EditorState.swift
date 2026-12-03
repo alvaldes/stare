@@ -451,16 +451,6 @@ final class EditorState: ObservableObject {
             }
         }
     }
-    /// Mirror of where the whiteboard opens: "all" covers every display,
-    /// "active" only the one under the pointer — the same rule the drawing
-    /// overlay uses. Persisted in the one blob's whiteboard defaults.
-    @Published var boardScope: String {
-        didSet {
-            writeIfNotSyncing {
-                $0.whiteboard.scope = OverlayScope(rawValue: boardScope) ?? .all
-            }
-        }
-    }
     /// Mirror of whether the whiteboard draws its border. The board's own
     /// preference, decided independently of the drawing frame
     /// (`showArmedFrame`); persisted in the one blob's whiteboard defaults.
@@ -575,7 +565,6 @@ final class EditorState: ObservableObject {
             toolbarBorder = border
             toolbarTools = toolsLayout
             boardPageBackground = whiteboard.background.rawValue
-            boardScope = whiteboard.scope.rawValue
             boardShowBorder = whiteboard.showsBorder
             self.redactionStyle = redactionStyle
             showAreaLoupe = capture.showAreaLoupe
@@ -604,7 +593,6 @@ final class EditorState: ObservableObject {
             toolbarOrientation = .horizontal
             toolbarBorder = .top
             boardPageBackground = WhiteboardDefaults.standard.background.rawValue
-            boardScope = WhiteboardDefaults.standard.scope.rawValue
             boardShowBorder = WhiteboardDefaults.standard.showsBorder
             showAreaLoupe = true
             showAreaGuides = true
@@ -672,7 +660,6 @@ final class EditorState: ObservableObject {
         model.$whiteboard.dropFirst().sink { [weak self] defaults in
             self?.syncFromModel {
                 $0.boardPageBackground = defaults.background.rawValue
-                $0.boardScope = defaults.scope.rawValue
                 $0.boardShowBorder = defaults.showsBorder
             }
         }.store(in: &preferenceCancellables)

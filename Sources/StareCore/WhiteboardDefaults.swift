@@ -58,9 +58,11 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
         didSet { pagesOnOpen = Self.clamped(pagesOnOpen) }
     }
 
-    /// Which displays the board covers: every one, or only the active display
-    /// (whiteboard-2/S3). Same rule and values the drawing overlay's scope
-    /// uses; a change applies while the board is open.
+    /// Which displays the board covers — RETIRED from board placement by the
+    /// single-board rule (board-single-display/S4): the board is always one
+    /// canvas, on the display it was called from. The field stays encoded and
+    /// decoded exactly as before so old preference documents keep loading;
+    /// nothing reads it to place the board any more.
     public var scope: OverlayScope
 
     /// Whether the board draws its border frame (whiteboard-2/S2), decided
@@ -110,7 +112,8 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
 
     /// Lenient decoding: a missing or unknown background falls back to white,
     /// a missing or out-of-range page count takes the default of 1 or clamps
-    /// into range, a missing or unknown scope falls back to every display,
+    /// into range, a missing or unknown scope still decodes into the retired
+    /// field (board-single-display/S4 — old documents must keep loading),
     /// and a missing border flag falls back to shown. The same raw string
     /// also carries the pre-System shapes (`"white"`, `"black"`), so old
     /// blobs migrate without a reset.
@@ -127,8 +130,9 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
 
     /// Encodes the background as its raw string (`"white"`, `"black"` or
     /// `"system"` — the same key and shape older writers used, so the
-    /// document stays understandable to future readers) and the scope the
-    /// same way, matching the overlay's persisted strings.
+    /// document stays understandable to future readers) and the retired
+    /// scope the same way, matching the overlay's persisted strings, so a
+    /// document written by this build still loads in an older one.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(background.rawValue, forKey: .background)
