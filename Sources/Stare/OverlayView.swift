@@ -1284,6 +1284,12 @@ class OverlayView: NSView {
     /// the selection is given up. A grown marquee that intersects nothing
     /// changes nothing at all, and the move drags never run here, so nothing
     /// is moved and no history step is added.
+    /// Lets a subclass claim the layers the marquee touches (image-frame-rotation
+    /// owner's report: the marquee selected marks and left the captures alone).
+    /// Default: nothing, so the overlay and every other canvas keep their
+    /// mark-only marquee. Returns whether it selected anything.
+    func marqueeSelectedLayers(in pageRect: CGRect, additive: Bool) -> Bool { false }
+
     private func finishMarqueeSelection(at endView: CGPoint) {
         guard let origin = marqueeOrigin else { return }
         let additive = marqueeAdditive
@@ -1301,7 +1307,12 @@ class OverlayView: NSView {
         }
         let pageRect = viewTransform.rect(toPage: rect)
         let intersected = MarkMultiSelection.ids(intersectingMarquee: pageRect, in: session.strokes)
+        let tookLayers = marqueeSelectedLayers(in: pageRect, additive: additive)
         guard !intersected.isEmpty else {
+            if tookLayers {
+                Diag.log("marquee selected layers only")
+                return
+            }
             // A marquee over nothing moves nothing and leaves the selection
             // exactly as it was — no history step, no drag.
             Diag.log("marquee empty, selection kept")
@@ -2196,7 +2207,9 @@ class OverlayView: NSView {
     /// view points so they keep their on-screen size at any zoom. A mark's
     /// selection and a capture's both come through here, so the two frames
     /// cannot drift apart.
-    func drawSelectionChrome(_ selection: MarkSelection, in context: CGContext) {
+    func drawSelectionChrome(
+        _ selection: MarkSelection, in context: CGContext, withHandles: Bool = true
+    ) {
         let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
         let transform = viewTransform
 
@@ -2220,6 +2233,10 @@ class OverlayView: NSView {
         context.strokePath()
         context.restoreGState()
 
+        guard withHandles else {
+            context.restoreGState()
+            return
+        }
         for (handle, point) in selection.handlePoints(
             rotationHandleOffset: selectionRotationHandleOffset
         ) {

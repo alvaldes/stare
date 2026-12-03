@@ -295,9 +295,15 @@ class WhiteboardView: OverlayView {
         // The selected capture wears the SAME frame a mark wears, painted above
         // every layer — the chrome brings its own view transform, so it is drawn
         // outside the page one (image-frame-rotation S1).
-        if isBoardImageSelected, let index = selectedImageIndex,
-           board.currentPage.images.indices.contains(index) {
-            drawSelectionChrome(board.currentPage.images[index].markSelection, in: context)
+        if isBoardImageSelected {
+            let images = board.currentPage.images
+            for index in selectedImageIndices.sorted() where images.indices.contains(index) {
+                drawSelectionChrome(
+                    images[index].markSelection,
+                    in: context,
+                    withHandles: index == selectedImageIndex
+                )
+            }
         }
     }
 
@@ -486,8 +492,7 @@ class WhiteboardView: OverlayView {
             Diag.log("board image paste refused \(image.width)x\(image.height)")
             return false
         }
-        isBoardImageSelected = true
-        selectedImageIndex = board.currentPage.images.count - 1
+        selectImages([board.currentPage.images.count - 1])
         imageGesture = nil
         needsDisplay = true
         Diag.log(
@@ -582,12 +587,50 @@ class WhiteboardView: OverlayView {
     /// acts on, not just that some layer is selected.
     private(set) var selectedImageIndex: Int?
 
+    /// EVERY layer the selection holds — the owner's marquee selects the
+    /// captures it touches, like it already did with the marks, so the
+    /// selection can be more than one layer. `selectedImageIndex` stays the
+    /// PRIMARY: the topmost of these in the page's order, the one a gesture and
+    /// the arrange actions act on. Kept in step by `selectImages(_:)`.
+    private(set) var selectedImageIndices: Set<Int> = []
+
+    /// Takes `indices` as the whole image selection, with the TOPMOST of them
+    /// as the primary — the one a gesture and the arrange actions act on. An
+    /// empty set is no selection at all.
+    private func selectImages(_ indices: Set<Int>) {
+        let valid = indices.filter { board.currentPage.images.indices.contains($0) }
+        guard !valid.isEmpty else {
+            dropImageSelection()
+            return
+        }
+        isBoardImageSelected = true
+        selectedImageIndices = valid
+        selectedImageIndex = topmostOf(valid)
+        needsDisplay = true
+    }
+
+    /// Which of `indices` is highest in the page's order — the primary the
+    /// single-layer paths (gestures, arrange) act on.
+    private func topmostOf(_ indices: Set<Int>) -> Int? {
+        let images = board.currentPage.images
+        var best: (index: Int, rank: Int)?
+        for (rank, layer) in board.zOrder.enumerated() {
+            guard case let .image(id) = layer,
+                  let index = images.firstIndex(where: { $0.id == id }),
+                  indices.contains(index)
+            else { continue }
+            if best == nil || rank > best!.rank { best = (index, rank) }
+        }
+        return best?.index
+    }
+
     /// Drops the image selection — its index with it — refreshing the border
     /// it may still paint.
     private func dropImageSelection() {
         guard isBoardImageSelected else { return }
         isBoardImageSelected = false
         selectedImageIndex = nil
+        selectedImageIndices = []
         needsDisplay = true
     }
 
@@ -734,8 +777,7 @@ class WhiteboardView: OverlayView {
         // own press would have collapsed is dropped with it, so exactly one
         // kind of thing is selected at a time (T7 owner report).
         clearSelection()
-        isBoardImageSelected = true
-        selectedImageIndex = index
+        selectImages([index])
         imageGestureStartImages = images
         imageGestureCanvas = viewTransform.rect(toPage: bounds)
         // A turned layer's handles sit on its own frame, so the press is mapped
@@ -753,6 +795,23 @@ class WhiteboardView: OverlayView {
             )
         }
         needsDisplay = true
+        return true
+    }
+
+    /// The marquee's share of the selection (owner's report): the captures it
+    /// touches are selected exactly like the marks are, so a sweep over the
+    /// board takes what it covered. Reach is the layer's own turned bounds, so a
+    /// rotated capture is taken where it is drawn. Additive keeps what was
+    /// already selected; a plain marquee replaces it.
+    override func marqueeSelectedLayers(in pageRect: CGRect, additive: Bool) -> Bool {
+        let images = board.currentPage.images
+        let hits = Set(images.indices.filter { images[$0].displayBounds.intersects(pageRect) })
+        guard !hits.isEmpty else {
+            if !additive { dropImageSelection() }
+            return false
+        }
+        selectImages(additive ? selectedImageIndices.union(hits) : hits)
+        Diag.log("board marquee layers=\(hits.count) additive=\(additive)")
         return true
     }
 
@@ -778,18 +837,25 @@ class WhiteboardView: OverlayView {
     /// (S3). The mark selection keeps its documented ⌫ behaviour whenever it
     /// exists.
     private func deleteBoardImageIfSelected() -> Bool {
-        guard isBoardImageSelected, selectedMarkIDs.isEmpty, let index = selectedImageIndex
-        else { return false }
-        guard index < board.currentPage.images.count else {
-            // A selection that names a layer the page no longer holds can only
+        guard isBoardImageSelected else { return false }
+        let targets = selectedImageIndices.isEmpty
+            ? Set(selectedImageIndex.map { [$0] } ?? [])
+            : selectedImageIndices
+        let live = targets.filter { board.currentPage.images.indices.contains($0) }
+        guard !live.isEmpty else {
+            // A selection that names layers the page no longer holds can only
             // be stale: drop it, delete nothing.
             dropImageSelection()
             return false
         }
         let before = board.currentPage.images
-        guard board.removePageImage(onLayer: index) else { return false }
+        // Highest index first, so the removals never shift each other. One
+        // journal step carries the whole stack either way.
+        for index in live.sorted(by: >) {
+            _ = board.removePageImage(onLayer: index)
+        }
         dropImageSelection()
-        Diag.log("board image deleted index=\(index) page=\(board.currentIndex + 1)")
+        Diag.log("board images deleted count=\(live.count) page=\(board.currentIndex + 1)")
         noteBoardImageEdit(before: before)
         return true
     }
@@ -886,8 +952,7 @@ class WhiteboardView: OverlayView {
     private func selectImageForArrangeMenu(_ index: Int) {
         clearSelection()
         guard !(isBoardImageSelected && selectedImageIndex == index) else { return }
-        isBoardImageSelected = true
-        selectedImageIndex = index
+        selectImages([index])
         needsDisplay = true
     }
 

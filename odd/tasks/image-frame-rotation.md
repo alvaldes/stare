@@ -51,7 +51,8 @@ S7 (cierre). Suite completa verde y `swift build -c release` compila.
 | T3 | Gestos: agarrar, mover, redimensionar sobre la forma rotada | S3 | inline | hecho | ver Log L3 |
 | T4 | Composición: la captura del board, Copy y el blur con la capa rotada | S4 | inline | hecho | ver Log L3 |
 | T5 | Undo: rotar como un paso más | S5 | inline | hecho | ver Log L3 |
-| T6 | Tests de cierre y que nada más cambió | S1–S7 | inline | pendiente | — |
+| T6 | Tests de cierre y que nada más cambió | S1–S7 | inline | hecho | ver Log L4 |
+| T7 | El selector de área también selecciona las capturas que toca | S3, S6 | inline | hecho | ver Log L4 |
 
 Riesgo: T4 cambia cómo se compone la imagen que se guarda y se copia — **ítem 6**: una regresión de
 calidad en el archivo guardado no la ve nadie si el test no compara píxeles. Verificador
@@ -100,3 +101,25 @@ cortaran a mitad. Lo que se hizo y lo que se encontró:
 
 Tests: `BoardImageFrameTests` (5), más los de rotación del modelo (6) y los existentes de capa y
 composición.
+
+L4. Cierre con el último detalle del dueño (2026-12-02): *"el selector que al seleccionar un area se
+seleccionan todas las marcas que toca no selecciona las imagenes"*.
+
+El marquee vivía entero en `OverlayView.finishMarqueeSelection` y sólo preguntaba por marcas. Ahora
+hay un gancho (`marqueeSelectedLayers(in:additive:)`, no-op por defecto) que el board sobrescribe con
+las capas cuya `displayBounds` —el bounds ya rotado— toca el rectángulo. Detalles:
+
+- La selección de capas pasa a ser un conjunto (`selectedImageIndices`) con un **primario**: el de
+  arriba en el orden de la página, que es el que agarran los gestos y las cuatro acciones. Las tres
+  rutas de selección simple (pegar, agarrar, click derecho) escriben por el mismo `selectImages(_:)`,
+  así que el conjunto y el primario no se pueden desincronizar.
+- El marco se dibuja en todas las capas seleccionadas, con los handles sólo en el primario
+  (`drawSelectionChrome(_:in:withHandles:)`), igual que las marcas.
+- ⌫ borra **todas** las capas seleccionadas en un solo paso del journal, de mayor índice a menor para
+  que las remociones no se corran entre sí. Se fue la guarda que exigía que no hubiera marcas
+  seleccionadas: ahora un barrido puede tener las dos cosas y ⌫ se lleva lo que el usuario eligió.
+- Limpieza: una pasada sin nada debajo suelta la selección de capas, como ya soltaba las marcas.
+
+3 tests en `BoardMarqueeLayersTests` (barrido que toma las dos capturas y deja la de arriba como
+primaria, barrido vacío que limpia, ⌫ que se lleva las dos). RED verificado: con el override devolviendo
+`false`, los tres fallan con 6 aserciones.
