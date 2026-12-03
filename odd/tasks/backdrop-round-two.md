@@ -45,3 +45,12 @@ L2. Decisiones del dueño a las tres preguntas del arranque, con la opción que 
 - Ventanas propias: **"Sí, incluirlas siempre"** — Stare se puede capturar a sí mismo (editor y board) con los mismos atajos, sin gesto especial.
 
 L3. Arranque: worktree `../stare-worktrees/backdrop-fixes`, rama `feat/backdrop-fixes` desde `design/editor-polish` (`76a94df`). Los tres primeros (B1–B3) no esperan ninguna decisión: son defectos medibles del panel. B4–B6 van después, cada uno como unidad propia, porque los tres tocan lo que se guarda o el camino de captura.
+
+L4. El dueño mandó dos capturas del panel del build 6 (`/Users/alvaldes/Downloads/IMG_3124.heic` y `IMG_3125.heic`, 2268×4032, miradas acá). Lo que se ve, y es lo que B1–B3 arregla:
+
+- **Wallpapers (B1)**: la única miniatura carga como un **rectángulo aplastado** (≈1,5:1, más ancho que alto) mientras los swatches de degradado son cuadrados, y el azulejo `+` de al lado es un cuadrado punteado **más chico** que esos swatches. La fila de wallpapers no comparte la métrica del resto del panel, y por eso la imagen se ve chica y comprimida.
+- **El `+` (B2)**: sigue necesitando más de un clic (a revisar el foco de la ventana y la ruta del panel de archivos).
+- **Los dos fondos (B3)**: el panel pinta un gris para Presets/None/Gradients/Wallpapers/Blurred y **otro más claro** para la tarjeta que envuelve Padding/Inset/Shadow/Corners y la nota al pie, con una línea arriba. Se ve en las dos capturas.
+- **Fuera de B1–B3 y anotado para B4/B5**: la fila de `Blurred` muestra tres muestras —una oscura derivada del wallpaper y **dos blancas**—, que es R4/B5; y en la fila de diales `Shadow` y `Corners` comparten renglón con las etiquetas desalineadas y los tracks pisados: parte de "la sombra no funciona bien" es ese layout, así que entra en R1/B4. El control `Presets…` también se dibuja comprimido, con un doble chevron.
+
+Nota de proceso: el primer worker de B1–B3 murió por timeout después de **86 turnos sin tocar una línea de producción**, intentando probar a ciegas lo que sólo se ve mirando. Esta diagnosis sale de las capturas del dueño, no de sus asserts.
