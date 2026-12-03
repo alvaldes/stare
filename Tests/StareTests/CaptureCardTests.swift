@@ -1,4 +1,5 @@
 import AppKit
+import StareCore
 import XCTest
 
 @testable import Stare
@@ -358,14 +359,16 @@ final class CaptureCardTests: XCTestCase {
         let card = CGSize(width: 202, height: 135)
 
         XCTAssertEqual(
-            CaptureCardLayout.nextOrigin(visibleFrame: visible, cardSize: card, stackedHeight: 0),
-            CGPoint(x: 1512 - 202 - CaptureCardLayout.margin, y: CaptureCardLayout.margin)
+            CaptureCardLayout.nextOrigin(visibleFrame: visible, cardSize: card, stackedHeight: 0, corner: .bottomRight),
+            CGPoint(x: 1512 - 202 - CaptureCardLayout.margin, y: CaptureCardLayout.margin),
+            "S1: the shipped default corner is bottom-right"
         )
         XCTAssertEqual(
             CaptureCardLayout.nextOrigin(
                 visibleFrame: visible,
                 cardSize: card,
-                stackedHeight: 135 + CaptureCardLayout.gap
+                stackedHeight: 135 + CaptureCardLayout.gap,
+                corner: .bottomRight
             ),
             CGPoint(
                 x: 1512 - 202 - CaptureCardLayout.margin,
@@ -400,7 +403,8 @@ final class CaptureCardTests: XCTestCase {
         let bottomSlot = CaptureCardLayout.nextOrigin(
             visibleFrame: cardScreen.visibleFrame,
             cardSize: pinned.frame.size,
-            stackedHeight: 0
+            stackedHeight: 0,
+            corner: .bottomRight
         )
         XCTAssertGreaterThan(pinned.frame.origin.y, bottomSlot.y, "the fourth card starts higher up the stack")
 
@@ -444,6 +448,77 @@ final class CaptureCardTests: XCTestCase {
             SurfaceLevel.captureCard.rawValue,
             "S1: the card stays above the palettes and the overlay"
         )
+    }
+
+    // MARK: - Placement (T1-T3, S1, S4)
+
+    /// T1/S1: the corner is a parameter of the whole stack — with the
+    /// bottom-left chosen, both cards grow from the left edge, the second
+    /// above the first, gap apart.
+    func testTheStackFollowsTheChosenCorner() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "needs a screen to place a card")
+        let controller = CaptureCardController()
+        controller.apply(
+            preference: CardPreference(corner: .bottomLeft, display: .main, follow: .none)
+        )
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+
+        controller.show(image(), on: screen)
+        controller.show(image(), on: screen)
+        let cards = controller.openCards
+        XCTAssertEqual(cards.count, 2)
+
+        let expected = CaptureCardLayout.origins(
+            sizes: cards.map { $0.frame.size },
+            visibleFrame: screen.visibleFrame,
+            corner: .bottomLeft
+        )
+        for (card, origin) in zip(cards, expected) {
+            XCTAssertEqual(card.frame.origin, origin, "the whole stack moves with the chosen corner")
+        }
+    }
+
+    /// T3/S7: a follow change repacks, never re-creates — the same card
+    /// objects move, and their order and corner survive the trip.
+    func testAFollowChangeRepacksInsteadOfRecreating() throws {
+        try XCTSkipIf(NSScreen.screens.count < 2, "needs a second display to follow onto")
+        let controller = CaptureCardController()
+        let from = try XCTUnwrap(NSScreen.screens.first)
+        let to = try XCTUnwrap(NSScreen.screens.last)
+        controller.followTargetForTesting = { _ in to }
+
+        controller.show(image(), on: from)
+        controller.show(image(), on: from)
+        let first = try XCTUnwrap(controller.cards.first)
+        let second = try XCTUnwrap(controller.cards.last)
+
+        controller.reposition(preference: CardPreference(follow: .focus))
+
+        XCTAssertTrue(controller.cards.first === first, "same card — the stack is never re-created")
+        XCTAssertTrue(controller.cards.last === second)
+        let expected = CaptureCardLayout.origins(
+            sizes: [first, second].map { $0.frame.size },
+            visibleFrame: to.visibleFrame,
+            corner: .bottomRight
+        )
+        XCTAssertEqual(first.frame.origin, expected[0], "oldest at the bottom, on the display followed to")
+        XCTAssertEqual(second.frame.origin, expected[1], "order and gap survive")
+    }
+
+    /// T3/L5: a follow that resolves to the screen the stack is already on
+    /// does nothing — no churn, no flicker.
+    func testFollowResolvingToTheStacksOwnScreenDoesNothing() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "needs a screen to place a card")
+        let controller = CaptureCardController()
+        controller.show(image(), on: NSScreen.main)
+        let card = try XCTUnwrap(controller.cards.first)
+        let frame = card.frame
+        controller.followTargetForTesting = { _ in card.screen }
+
+        controller.reposition(preference: CardPreference(follow: .focus))
+
+        XCTAssertEqual(card.frame, frame, "same screen: the repack never runs")
+        XCTAssertTrue(controller.cards.first === card)
     }
 
     // MARK: - The cursor

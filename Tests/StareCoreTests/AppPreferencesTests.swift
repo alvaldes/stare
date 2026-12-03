@@ -238,6 +238,54 @@ final class AppPreferencesTests: XCTestCase {
         XCTAssertEqual(prefs.capture, CapturePreference.standard)
         XCTAssertEqual(prefs.whiteboard, WhiteboardDefaults.standard)
         XCTAssertEqual(prefs.updates, UpdateSchedulePreference.standard)
+        XCTAssertEqual(prefs.card, CardPreference.standard)
+    }
+
+    // MARK: Card placement (S1-S3, S7)
+
+    func testStandardCarriesTodayCardPlacement() {
+        XCTAssertEqual(AppPreferences.standard.card, CardPreference.standard)
+        XCTAssertEqual(AppPreferences.standard.card.corner, .bottomRight)
+        XCTAssertEqual(AppPreferences.standard.card.display, .main)
+        XCTAssertEqual(AppPreferences.standard.card.follow, .none)
+    }
+
+    func testRoundTripsCardPlacementThroughStore() {
+        let store = InMemoryPreferenceStore()
+        var saved = AppPreferences.standard
+        saved.card.corner = .bottomLeft
+        saved.card.display = .chosen(uuid: "6C0B3F5E-0000-0000-0000-000000000000")
+        saved.card.follow = .focus
+
+        saved.save(to: store)
+        let loaded = AppPreferences(store: store)
+        XCTAssertEqual(loaded.card, saved.card)
+        XCTAssertEqual(loaded.card.display, .chosen(uuid: "6C0B3F5E-0000-0000-0000-000000000000"),
+                       "the chosen display survives as a UUID, never a name or index")
+    }
+
+    /// A blob written before the card placement existed loads with today's
+    /// placement; a blob whose card field carries unknown values falls back
+    /// per field instead of failing the whole document.
+    func testUnknownOrMissingCardPlacementFallsBackAndKeepsTheRest() {
+        let store = InMemoryPreferenceStore()
+        store.set(
+            Data(
+                #"{"pointer":{"preset":"dot","size":44},"card":{"corner":"up","display":{"kind":"flying"},"follow":"gaze"}}"#
+                    .utf8
+            ),
+            forKey: AppPreferences.storageKey
+        )
+
+        let prefs = AppPreferences(store: store)
+        XCTAssertEqual(prefs.card, CardPreference.standard, "unknown card values fall back to the shipped defaults")
+        XCTAssertEqual(prefs.pointer.preset, .dot, "the neighbours still load")
+        XCTAssertEqual(prefs.pointer.size, 44)
+
+        let older = InMemoryPreferenceStore()
+        older.set(Data(#"{"pointer":{"preset":"dot","size":44}}"#.utf8), forKey: AppPreferences.storageKey)
+        let olderPrefs = AppPreferences(store: older)
+        XCTAssertEqual(olderPrefs.card, CardPreference.standard, "a blob without the field reads as today's placement")
     }
 
     /// S8 over the whole stored blob: a capture document written before the
@@ -498,8 +546,11 @@ final class AppPreferencesTests: XCTestCase {
         XCTAssertTrue(blob.contains("\"redactionStyle\":\"randomizedPixelate\""))
 
         let dom = try! JSONSerialization.jsonObject(with: blob.data(using: .utf8)!) as! [String: Any]
-        XCTAssertEqual(dom.count, 12, "the blob carries exactly the twelve fields, nothing else")
-        for key in ["pointer", "general", "toolShortcuts", "hotkeys", "tool", "ink", "capture", "whiteboard", "updates", "hasCompletedOnboarding", "redactionStyle", "history"] {
+        XCTAssertEqual(
+            dom.count, 13,
+            "the blob carries exactly the thirteen fields, nothing else — the 13th is the card placement (S1-S5)"
+        )
+        for key in ["pointer", "general", "toolShortcuts", "hotkeys", "tool", "ink", "capture", "whiteboard", "updates", "hasCompletedOnboarding", "redactionStyle", "history", "card"] {
             XCTAssertTrue(dom.keys.contains(key), "\(key) still rides in the versioned blob")
         }
     }
