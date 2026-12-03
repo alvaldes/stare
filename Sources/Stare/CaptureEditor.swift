@@ -2371,8 +2371,20 @@ final class CaptureEditorCanvas: NSView {
     /// through (the public surface the composed image already is).
     var marks: [Stroke] { session.strokes }
 
-    /// The selected mark (S3): nil until a select-tool pick arms one.
-    private(set) var selectedMarkID: UUID?
+    /// The set the selection is (S1/S2): a `MarkMultiSelection` in draw order,
+    /// the same structure the board and the overlay already drive. A marquee
+    /// fills it, ⇧ adds to and drops out of it, and a drag on a member moves
+    /// it as one group.
+    private var markSelection = MarkMultiSelection()
+
+    /// The selection's primary (S5): the first mark in draw order — the ONE
+    /// mark the handles, the ⌫ route and every untouched call site still
+    /// name. Kept as the primary accessor over the set so a single-selection
+    /// reader keeps working unchanged.
+    var selectedMarkID: UUID? { markSelection.first }
+
+    /// The whole set (S8 read seam), draw order, primary first.
+    var selectedMarkIDs: [UUID] { markSelection.ids }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
@@ -2602,10 +2614,21 @@ final class CaptureEditorCanvas: NSView {
         context.saveGState()
         context.clip(to: space.display.intersection(space.viewRect(fromPixel: fullBounds)))
         let livePreview = selectionPreview
+        let liveGroup = groupPreviews
         var marks = session.visibleStrokes
         if let livePreview { marks.removeAll { $0.id == livePreview.id } }
+        if !liveGroup.isEmpty { marks.removeAll { mark in liveGroup.contains { $0.id == mark.id } } }
         for mark in marks {
             drawLiveMark(space.convert(mark, from: spaces[mark.id] ?? space), space: space, in: context)
+        }
+        // S3: a group move draws every member's preview live, each through
+        // its own recorded space, so the whole group travels with the drag —
+        // same vocabulary as the one-mark round-four fix. The primary draws
+        // last, as the top mark under the pointer.
+        for preview in liveGroup where preview.id != livePreview?.id {
+            drawLiveMark(
+                space.convert(preview, from: spaces[preview.id] ?? space),
+                space: space, in: context)
         }
         if let livePreview {
             drawLiveMark(
@@ -2639,11 +2662,16 @@ final class CaptureEditorCanvas: NSView {
                     context.drawPath(using: .fillStroke)
                 }
             }
-            // S3: the mark selection's chrome, the overlay's own vocabulary —
-            // a dashed box, four corner squares and the rotation knob — drawn
-            // in view points so the handles keep their on-screen size at any
-            // zoom, over the mark converted through its own recorded space.
+            // S3: the mark selection's chrome — a dashed box for EVERY
+            // selected member (S5), with the handles and the knob on the
+            // primary alone — drawn in view points so the handles keep their
+            // on-screen size at any zoom, over each mark converted through
+            // its own recorded space.
             drawMarkSelectionChrome(space: space, in: context)
+            // S1: the marquee band while a select-tool drag runs — a thin
+            // accent rectangle over the drag, no fill, exactly the overlay's
+            // own drawn vocabulary.
+            drawMarquee(in: context)
         }
 
         // T7/S7: the zoom control — chrome in the bottom-right corner, a second
@@ -2993,6 +3021,19 @@ final class CaptureEditorCanvas: NSView {
             fromPixel: markSpace.pixelRect(fromView: stroke.displayBounds))
     }
 
+    /// The selection marquee (S1): a thin accent rectangle over the drag it
+    /// belongs to, with no fill — the marks under it stay visible. It draws
+    /// only while a marquee drag is actually running, never otherwise, in the
+    /// overlay's own `drawMarquee` vocabulary.
+    private func drawMarquee(in context: CGContext) {
+        guard marqueeOrigin != nil, let rect = marqueeRect,
+              rect.width > 0, rect.height > 0 else { return }
+        context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 0.9))
+        context.setLineWidth(1)
+        context.addRect(rect)
+        context.strokePath()
+    }
+
     /// S2: Select on a mark — the cursor pick's effect without the gesture: the
     /// mark takes the ONE selection (its chrome draws), no move drag is minted,
     /// and a previous selection is given up first the same way hands give it up.
@@ -3000,7 +3041,7 @@ final class CaptureEditorCanvas: NSView {
     func selectAccessibilityMark(_ id: UUID) -> Bool {
         guard session.strokes.contains(where: { $0.id == id }) else { return false }
         clearMarkSelection()
-        selectedMarkID = id
+        markSelection.replace(with: [id])
         needsDisplay = true
         Diag.log("editor mark selected by accessibility \(id)")
         return true
@@ -3121,67 +3162,98 @@ final class CaptureEditorCanvas: NSView {
         drawSymbol(Self.zoomInTitle, in: rects.plus, dimmed: !canZoomIn)
     }
 
-    /// The mark selection's chrome (S3): the overlay's `drawSelectedMarkChrome`
-    /// vocabulary over the mark as it now looks (preview included), drawn in
-    /// the current view space — the mark is converted from its own recorded
-    /// space first, so the box and the handles sit where the mark really is.
+    /// The mark selection's chrome (S5): the overlay's
+    /// `drawSelectedMarkChrome` vocabulary, drawn per member — EVERY selected
+    /// mark wears its dashed selection box; the resize handles and the
+    /// rotation knob belong to the primary (first) selection alone. Each box
+    /// is drawn in the current space over the mark converted from its own
+    /// recorded space, so the boxes and handles sit where the marks really
+    /// are; during a drag each member reads its own live preview (the
+    /// primary through `selectionPreview`, the others through the group's).
     private func drawMarkSelectionChrome(space: EditorCropSpace, in context: CGContext) {
-        guard let id = selectedMarkID,
-            let stroke = selectionPreview ?? session.strokes.first(where: { $0.id == id })
-        else { return }
-        let markSpace = spaces[id] ?? space
-        let converted = space.convert(stroke, from: markSpace)
-        let selection = MarkSelection(stroke: converted)
+        guard let primary = selectedMarkID else { return }
         let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
 
-        context.saveGState()
-        context.concatenate(
-            Stroke.rotationTransform(around: selection.anchor, by: selection.rotation)
-        )
-        context.setStrokeColor(accent)
-        context.setLineWidth(1.5)
-        context.setLineDash(phase: 0, lengths: [5, 4])
-        context.addRect(selection.unrotatedBounds)
-        context.strokePath()
-        context.restoreGState()
-
-        for (handle, point) in selection.handlePoints(
-            rotationHandleOffset: MarkSelection.defaultRotationHandleOffset
-        ) {
-            if handle == .rotation {
-                let radius: CGFloat = 5
-                context.setFillColor(CGColor(gray: 1, alpha: 1))
-                context.fillEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-                context.setStrokeColor(accent)
-                context.setLineWidth(1.5)
-                context.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-                context.strokePath()
-            } else {
-                let half: CGFloat = 4
-                let square = CGRect(x: point.x - half, y: point.y - half, width: half * 2, height: half * 2)
-                context.setFillColor(CGColor(gray: 1, alpha: 1))
-                context.fill(square)
-                context.setStrokeColor(accent)
-                context.setLineWidth(1.5)
-                context.stroke(square)
+        func memberStroke(_ id: UUID) -> Stroke? {
+            if !groupPreviews.isEmpty {
+                if let preview = groupPreviews.first(where: { $0.id == id }) { return preview }
             }
+            if id == primary, let preview = selectionPreview { return preview }
+            return session.strokes.first(where: { $0.id == id })
+        }
+
+        func selection(_ stroke: Stroke) -> MarkSelection {
+            MarkSelection(stroke: space.convert(stroke, from: spaces[stroke.id] ?? space))
+        }
+
+        func box(of selection: MarkSelection) {
+            context.saveGState()
+            context.concatenate(
+                Stroke.rotationTransform(around: selection.anchor, by: selection.rotation)
+            )
+            context.setStrokeColor(accent)
+            context.setLineWidth(1.5)
+            context.setLineDash(phase: 0, lengths: [5, 4])
+            context.addRect(selection.unrotatedBounds)
+            context.strokePath()
+            context.restoreGState()
+        }
+
+        func handles(of selection: MarkSelection) {
+            for (handle, point) in selection.handlePoints(
+                rotationHandleOffset: MarkSelection.defaultRotationHandleOffset
+            ) {
+                if handle == .rotation {
+                    let radius: CGFloat = 5
+                    context.setFillColor(CGColor(gray: 1, alpha: 1))
+                    context.fillEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+                    context.setStrokeColor(accent)
+                    context.setLineWidth(1.5)
+                    context.addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+                    context.strokePath()
+                } else {
+                    let half: CGFloat = 4
+                    let square = CGRect(x: point.x - half, y: point.y - half, width: half * 2, height: half * 2)
+                    context.setFillColor(CGColor(gray: 1, alpha: 1))
+                    context.fill(square)
+                    context.setStrokeColor(accent)
+                    context.setLineWidth(1.5)
+                    context.stroke(square)
+                }
+            }
+        }
+
+        for id in markSelection.ids {
+            guard let stroke = memberStroke(id) else { continue }
+            box(of: selection(stroke))
+        }
+        if let primaryStroke = memberStroke(primary) {
+            handles(of: selection(primaryStroke))
         }
     }
 
-    /// ⌫ with a mark selected: the mark leaves through the session's own
-    /// removal — the overlay's own delete route (`session.remove(id:)`),
-    /// so a numbered sequence stays gapless; the journal stays silent like
-    /// the eraser's (removal is not undoable here, the session's redo keeps
-    /// it settable when one exists).
+    /// ⌫ with a selection: EVERY selected mark leaves (S6) through the
+    /// session's own removal — the overlay's own delete route
+    /// (`session.remove(id:)`), so a numbered sequence stays gapless; the
+    /// journal stays silent like the eraser's (removal is not undoable here,
+    /// the session's redo keeps it settable when one exists). The set is
+    /// dropped as one user step — one key, one gesture victim.
     @discardableResult
     func deleteSelectedMark() -> Bool {
-        guard let id = selectedMarkID,
-            session.strokes.contains(where: { $0.id == id }) else { return false }
-        let removed = session.remove(id: id)
-        selectedMarkID = nil
+        let ids = markSelection.ids.filter { id in
+            session.strokes.contains(where: { $0.id == id })
+        }
+        guard !ids.isEmpty else { return false }
+        // S6: the whole selection goes in ONE step — one session entry and one
+        // journal step, so a single ⌘Z brings every deleted mark back. Removing
+        // them one by one left one redo entry per mark and no journal step, and
+        // the next ⌘Z then undid an unrelated step.
+        let removedAny = session.remove(ids: ids)
+        if removedAny { record.noteMark() }
+        markSelection.clear()
         needsDisplay = true
-        if removed { Diag.log("editor delete mark \(id)") }
-        return removed
+        if removedAny { Diag.log("editor delete marks count=\(ids.count)") }
+        return removedAny
     }
 
     /// The armed view (S1): the region's edges over the dimmed rest of the
@@ -3441,25 +3513,114 @@ final class CaptureEditorCanvas: NSView {
     /// The mark's own space, captured at drag start.
     private var selectionSpace: EditorCropSpace?
 
+    /// A move on a multi-selection drags every member (S3), mirroring the
+    /// overlay's group move verbatim: the untouched snapshots of every
+    /// selected mark, non-empty only while a body move drag runs on a
+    /// 2+ selection. Each frame translates them all by the one delta; the
+    /// commit is ONE `replaceBatch` (S4), never one replace per mark.
+    /// A member carries its own recorded space — the group's one delta is
+    /// the drag's own pixel travel, converted per mark the way every mark
+    /// here reads its geometry (`spaces[id]`, never a shared transform).
+    private struct GroupMember {
+        let original: Stroke
+        let space: EditorCropSpace
+    }
+    private var groupOriginals: [GroupMember] = []
+    private var groupPreviews: [Stroke] = []
+
+    /// The marquee gesture (S1): a select-tool drag that began on empty
+    /// canvas selects every mark it intersects when it ends — the board's and
+    /// the overlay's own rule, same struct, same 4 px click threshold. The
+    /// origin and the live rect are view space; `marqueeAdditive` remembers
+    /// ⇧ at drag start. Nil origin means no marquee runs and the rect never
+    /// draws. The selection only changes at release, so a marquee that
+    /// intersects nothing leaves it exactly as it was.
+    private var marqueeOrigin: CGPoint?
+    private var marqueeRect: CGRect?
+    private var marqueeAdditive = false
+
     /// Drops any dead id out of the selection — a mark the eraser took away
     /// must not keep handles pointing at nothing.
     private func pruneSelection() {
-        guard let id = selectedMarkID else { return }
-        guard session.strokes.contains(where: { $0.id == id }) else {
-            selectedMarkID = nil
-            return
-        }
+        guard !markSelection.isEmpty else { return }
+        let live = Set(session.strokes.map(\.id))
+        markSelection = MarkMultiSelection(ids: markSelection.ids.filter { live.contains($0) })
     }
 
     /// Gives the selection up: no handles, no drag state left behind.
     func clearMarkSelection() {
-        guard selectedMarkID != nil || selectionDrag != nil || selectionOriginal != nil else { return }
-        selectedMarkID = nil
+        guard !markSelection.isEmpty || selectionDrag != nil || selectionOriginal != nil else { return }
+        markSelection.clear()
         selectionDrag = nil
         selectionOriginal = nil
         selectionPreview = nil
         selectionSpace = nil
+        groupOriginals = []
+        groupPreviews = []
         needsDisplay = true
+    }
+
+    // MARK: - Marquee selection (S1)
+
+    /// Arms the marquee (the overlay's `beginMarquee`, reused verbatim): the
+    /// selection itself only changes when the drag ends.
+    private func beginMarquee(at viewPoint: CGPoint, additive: Bool) {
+        marqueeOrigin = viewPoint
+        marqueeAdditive = additive
+        marqueeRect = CGRect(origin: viewPoint, size: .zero)
+        needsDisplay = true
+        Diag.log("editor marquee \(additive ? "additive" : "replace") started")
+    }
+
+    /// Grows the live marquee rectangle.
+    private func updateMarquee(at viewPoint: CGPoint) {
+        guard marqueeOrigin != nil else { return }
+        marqueeRect = PathBuilder.normalizedRect(from: marqueeOrigin!, to: viewPoint)
+        needsDisplay = true
+    }
+
+    /// Ends the marquee (the overlay's `finishMarqueeSelection`, in the
+    /// editor's own coordinate rule): the drag's view-space rectangle converts
+    /// into the CURRENT space, each mark answers from ITS OWN recorded space
+    /// (`spaces[id]` — the conversion every mark read and draw already goes
+    /// through, never a shared view transform), and the intersection is the
+    /// shared `MarkMultiSelection.ids(intersectingMarquee:)` on the marks as
+    /// they are drawn now. A drag under the 4 px threshold is still a click:
+    /// it gives the selection up. A grown marquee that intersects nothing
+    /// leaves the selection exactly as it was.
+    ///
+    /// S7 (first limit, decided here): the marquee never takes a canvas
+    /// layer. Layers keep their single ⌥-selection — covering them needs the
+    /// cross-kind selection state this editor does not have (all layers draw
+    /// under all marks, no interleaved order), a second unit deliberately not
+    /// started here.
+    private func finishMarqueeSelection(at end: CGPoint) {
+        guard let origin = marqueeOrigin else { return }
+        let additive = marqueeAdditive
+        let rect = PathBuilder.normalizedRect(from: origin, to: end)
+        marqueeOrigin = nil
+        marqueeRect = nil
+        marqueeAdditive = false
+        needsDisplay = true
+
+        guard rect.width >= 4, rect.height >= 4 else {
+            // A click, not a marquee (S1): it gives the selection up, the way
+            // an empty click always did.
+            clearMarkSelection()
+            return
+        }
+        let current = displaySpace(armed: false)
+        let intersected = MarkMultiSelection.ids(
+            intersectingMarquee: rect,
+            in: session.strokes.map { current.convert($0, from: spaces[$0.id] ?? current) })
+        guard !intersected.isEmpty else {
+            // A marquee over nothing moves nothing and leaves the selection
+            // exactly as it was — no journal step, no drag.
+            Diag.log("editor marquee empty, selection kept")
+            return
+        }
+        if additive { markSelection.add(intersected) } else { markSelection.replace(with: intersected) }
+        Diag.log("editor marquee selected=\(markSelection.ids.count) additive=\(additive)")
     }
 
     /// Converts the current view point into the mark's own view space.
@@ -3474,10 +3635,12 @@ final class CaptureEditorCanvas: NSView {
         return current.pixelsPerPoint / markSpace.pixelsPerPoint
     }
 
-    private func beginMarkSelection(at point: CGPoint, in current: EditorCropSpace) {
-        // A handle of the already-selected mark wins, exactly as the
-        // overlay's beginSelection does: resize and rotation stay grabbable
-        // without re-picking the mark first.
+    private func beginMarkSelection(at point: CGPoint, in current: EditorCropSpace, additive: Bool) {
+        // A handle of the already-selected primary wins first, ⇧ or not,
+        // exactly as the overlay's beginSelection does: resize and rotation
+        // stay grabbable without re-picking the mark first (S5 — the handles
+        // belong to the primary, and a drag on one still edits that mark
+        // alone, multi-selection or not).
         if let id = selectedMarkID,
             let selected = session.strokes.first(where: { $0.id == id }) {
             let markSpace = spaces[id] ?? current
@@ -3486,50 +3649,87 @@ final class CaptureEditorCanvas: NSView {
             if let handle = MarkSelection(stroke: selected).handle(
                 at: local,
                 handleSize: MarkSelection.defaultHandleSize * scale,
-                rotationHandleOffset: MarkSelection.defaultRotationHandleOffset * scale) {
+                rotationHandleOffset: MarkSelection.defaultRotationHandleOffset * scale),
+                handle != .body || !additive {
                 startSelectionDrag(handle, on: selected, at: local, in: markSpace)
                 return
             }
         }
 
-        // The topmost mark under the pointer arms its move drag right away —
-        // select-and-move is one gesture, the overlay's own rule.
+        // ⇧ (S2): on a mark it toggles the mark in or out of the selection and
+        // arms nothing; on empty canvas it arms an additive marquee.
+        if additive {
+            if let hit = session.strokes.last(where: { stroke in
+                let markSpace = spaces[stroke.id] ?? current
+                let local = localPoint(in: markSpace, view: point, current: current)
+                let scale = chromeScale(for: markSpace, current: current)
+                return stroke.isSelectedByCursor(at: local, radius: selectionReach * scale)
+            }) {
+                markSelection.toggle(hit.id)
+                needsDisplay = true
+            } else {
+                beginMarquee(at: point, additive: true)
+            }
+            return
+        }
+
+        // The topmost mark under the pointer arms its drag right away —
+        // select-and-move is one gesture, the overlay's own rule (S3). A mark
+        // OUTSIDE the selection collapses the selection to it and moves it
+        // alone (S2); a press on a member moves the whole group.
         if let hit = session.strokes.last(where: { stroke in
             let markSpace = spaces[stroke.id] ?? current
             let local = localPoint(in: markSpace, view: point, current: current)
             let scale = chromeScale(for: markSpace, current: current)
             return stroke.isSelectedByCursor(at: local, radius: selectionReach * scale)
         }) {
-            selectedMarkID = hit.id
+            if !markSelection.contains(hit.id) {
+                markSelection.replace(with: [hit.id])
+            }
             let markSpace = spaces[hit.id] ?? current
             let local = localPoint(in: markSpace, view: point, current: current)
             let scale = chromeScale(for: markSpace, current: current)
-            let handle = MarkSelection(stroke: hit).handle(
-                at: local,
-                handleSize: MarkSelection.defaultHandleSize * scale,
-                rotationHandleOffset: MarkSelection.defaultRotationHandleOffset * scale) ?? .body
+            // A multi-selection has only its one-mark chrome left (S5): the
+            // group grab is the body — a resize or rotation is a one-mark edit.
+            let handle: MarkHandle = markSelection.count > 1
+                ? .body
+                : MarkSelection(stroke: hit).handle(
+                    at: local,
+                    handleSize: MarkSelection.defaultHandleSize * scale,
+                    rotationHandleOffset: MarkSelection.defaultRotationHandleOffset * scale) ?? .body
             startSelectionDrag(handle, on: hit, at: local, in: markSpace)
             needsDisplay = true
             return
         }
 
-        // Empty canvas: the plain click gives the selection up, and no mark
-        // is ever minted — DrawingSession refuses the edit cursor already;
-        // the pointer route never reaches `begin` at all.
-        if selectedMarkID != nil {
-            clearMarkSelection()
-            needsDisplay = true
-        }
-        Diag.log("editor select empty click, selection given up")
+        // Empty canvas: the drag decides (S1) — it arms the marquee, and the
+        // selection only changes when the drag ends.
+        beginMarquee(at: point, additive: false)
     }
 
+    /// Arms the drag the grabbed handle asks for, untouched snapshots first:
+    /// every preview frame transforms from the drag-start snapshot, never
+    /// from the previous frame — what makes the drag idempotent (S3).
     private func startSelectionDrag(_ handle: MarkHandle, on stroke: Stroke, at point: CGPoint, in markSpace: EditorCropSpace) {
         selectionOriginal = stroke
         selectionPreview = nil
         selectionSpace = markSpace
+        groupOriginals = []
+        groupPreviews = []
         switch handle {
         case .body:
             selectionDrag = .move(start: point)
+            // S3: a move on a multi-selection drags every member. A single
+            // selected mark keeps today's one-mark path untouched — the group
+            // arrays stay empty and the drag commits through the same
+            // `replace` it always did.
+            if markSelection.count > 1 {
+                groupOriginals = markSelection.ids.compactMap { id in
+                    guard let member = session.strokes.first(where: { $0.id == id })
+                    else { return nil }
+                    return GroupMember(original: member, space: spaces[id] ?? markSpace)
+                }
+            }
         case .topLeft, .topRight, .bottomLeft, .bottomRight:
             selectionDrag = .scale(handle: handle)
         case .rotation:
@@ -3548,8 +3748,23 @@ final class CaptureEditorCanvas: NSView {
         let point = localPoint(in: markSpace, view: viewPoint, current: current)
         switch drag {
         case let .move(start):
-            selectionPreview = MarkTransform.translated(
-                original, by: CGPoint(x: point.x - start.x, y: point.y - start.y))
+            let delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+            selectionPreview = MarkTransform.translated(original, by: delta)
+            // S3: every member of the group follows the same delta, translated
+            // from its own untouched snapshot. The delta is the grabbed
+            // member's own-space travel — one drag, one pixel distance — and
+            // each member converts it into its own recorded space, the one
+            // conversion every mark here reads its geometry through
+            // (`spaces[id]`, never a shared view transform).
+            if !groupOriginals.isEmpty {
+                groupPreviews = groupOriginals.map { member in
+                    let ratio = member.space.pixelsPerPoint > 0
+                        ? markSpace.pixelsPerPoint / member.space.pixelsPerPoint
+                        : 1
+                    let memberDelta = CGPoint(x: delta.x * ratio, y: delta.y * ratio)
+                    return MarkTransform.translated(member.original, by: memberDelta)
+                }
+            }
         case let .scale(handle):
             selectionPreview = MarkTransform.scaled(
                 original,
@@ -3569,12 +3784,30 @@ final class CaptureEditorCanvas: NSView {
     /// journalled as ONE mark step (⌘Z hands the restore to the session,
     /// which holds the previous geometry itself).
     private func commitSelectionDrag() {
+        let group = groupOriginals
+        let previews = groupPreviews
         defer {
             selectionDrag = nil
             selectionOriginal = nil
             selectionPreview = nil
             selectionSpace = nil
+            groupOriginals = []
+            groupPreviews = []
             needsDisplay = true
+        }
+        // S3/S4: the whole multi-selection is replaced through the session's
+        // batch op — ONE `.movedBatch` — and `noteMark` journals the matching
+        // editor step, so the journal stays one-for-one with the session and
+        // ⌘Z returns every member in one step, ⇧⌘Z redoes them in one. The
+        // selection stays exactly as it was.
+        if group.count > 1 {
+            guard previews.count == group.count,
+                previews != group.map(\.original),
+                session.replaceBatch(previews) else { return }
+            record.noteMark(named: previews.first?.tool.displayName ?? "Mark")
+            publishHistoryAvailability()
+            Diag.log("editor transform batch count=\(previews.count)")
+            return
         }
         guard let preview = selectionPreview, let original = selectionOriginal,
             preview != original, session.replace(preview) else { return }
@@ -3669,6 +3902,12 @@ final class CaptureEditorCanvas: NSView {
 
         // ⌥ claims a canvas layer (S19 slice 2): the crop owns the pointer
         // when armed, otherwise a drop-in capture is where the gesture goes.
+        // S7 (first limit, decided here): canvas layers keep their SINGLE
+        // ⌥-selection and the marks' marquee never takes one — covering
+        // them would need the cross-kind selection state this editor does
+        // not have (it draws all layers under all marks and has no interleaved
+        // order, unlike the board) and a mixed history entry; that is a
+        // second unit, deliberately not started here.
         if event.modifierFlags.contains(.option), !isCropping {
             grabCanvasLayer(at: point)
             return
@@ -3679,11 +3918,15 @@ final class CaptureEditorCanvas: NSView {
         guard drawingSpace.display.contains(point) else { return }
 
         // S3: the select tool edits the marks the canvas owns — select, then
-        // move, resize (corner) or rotate (knob) — the drawing overlay's own
+        // move, resize (corner) or rotate (knob) — the drawing overlay's
         // flow, here over the editor's recorded spaces. It picks no mark of
-        // any tool invisible to the pointer and mints nothing.
+        // any tool invisible to the pointer and mints nothing. ⇧ rides the
+        // press (S2): a mark toggles in or out, an empty canvas arms an
+        // additive marquee.
         if state.tool.isSelection {
-            beginMarkSelection(at: point, in: drawingSpace)
+            beginMarkSelection(
+                at: point, in: drawingSpace,
+                additive: event.modifierFlags.contains(.shift))
             return
         }
 
@@ -3732,6 +3975,12 @@ final class CaptureEditorCanvas: NSView {
             let pixel = space.pixelPoint(fromView: point)
             switch gesture {
             case let .layerMove(id, _, grab):
+                // S7 (second limit, decided here): this editor's layer drag
+                // keeps its current shape — the delta is measured per event
+                // from the GRAB POINT, not from a snapshot. It is the shape
+                // the board's own comment warns about
+                // (`WhiteboardView.swift:725-731`); a separate repair,
+                // deliberately not part of the marks' multi-selection unit.
                 _ = composition.move(id: id, by: CGSize(width: pixel.x - grab.x, height: pixel.y - grab.y))
             case let .layerResize(id, handle, start):
                 // Shift holds the layer's shape, the one rule every element
@@ -3785,6 +4034,14 @@ final class CaptureEditorCanvas: NSView {
             return
         }
 
+        // S1: an armed marquee grows with the drag. It runs before the
+        // drawing tail, so a select-tool drag minted nothing — the drawing
+        // path is only for the inking tools.
+        if marqueeOrigin != nil {
+            updateMarquee(at: point)
+            return
+        }
+
         // S3: a selection drag previews the transform through the same
         // MarkTransform rules the overlay previews with.
         if selectionDrag != nil, selectionOriginal != nil {
@@ -3822,6 +4079,12 @@ final class CaptureEditorCanvas: NSView {
         if isErasing {
             isErasing = false
             needsDisplay = true
+            return
+        }
+        // S1: the marquee's drag ends where the selection changes — the
+        // selection only changes at release, exactly as the overlay's does.
+        if marqueeOrigin != nil {
+            finishMarqueeSelection(at: convert(event.locationInWindow, from: nil))
             return
         }
         // S3: the selection drag's end commits the preview as ONE step —

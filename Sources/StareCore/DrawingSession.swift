@@ -147,6 +147,11 @@ public struct DrawingSession: Equatable, Sendable {
         /// arrays are journalled in draw order, one entry per group: the
         /// batch is ONE undo step, never one per mark.
         case movedBatch(previous: [Stroke], transformed: [Stroke])
+        /// The whole selection was deleted in one press (editor-multi-selection
+        /// S6); undo puts every member back. ONE entry per delete, never one per
+        /// mark — otherwise one press costs N undos and the journal and the
+        /// session drift apart by N.
+        case removedBatch([Stroke])
     }
 
     /// What redo can reapply, newest last.
@@ -160,6 +165,8 @@ public struct DrawingSession: Equatable, Sendable {
         /// The batch move was undone; redo reapplies it to every member
         /// whose mark still exists.
         case movedBatch(previous: [Stroke], transformed: [Stroke])
+        /// The batch delete was undone; redo takes those marks off again.
+        case removedBatch([Stroke])
     }
 
     private var undoOps: [UndoOp] = []
@@ -396,6 +403,15 @@ public struct DrawingSession: Equatable, Sendable {
                 }
                 redoOps.append(.cleared(restored))
                 return true
+            case let .removedBatch(removed):
+                // The deleted selection comes back all at once (editor
+                // multi-selection S6), in the order it was journalled.
+                strokes.append(contentsOf: removed)
+                if removed.contains(where: { $0.stepNumber != nil }) {
+                    renumberFromScratch()
+                }
+                redoOps.append(.removedBatch(removed))
+                return true
             case let .movedBatch(previous, transformed):
                 // The group move comes back all at once (T6b/S8). A member
                 // the eraser took away in the meantime stays gone and the
@@ -453,6 +469,18 @@ public struct DrawingSession: Equatable, Sendable {
             }
             undoOps.append(.cleared(cleared))
             return !cleared.isEmpty
+        case let .removedBatch(journalled):
+            // The undone delete goes away again; a member restored by other
+            // means and gone since leaves the subset rule to the journal.
+            let doomed = Set(journalled.map(\.id))
+            let taken = strokes.filter { doomed.contains($0.id) }
+            guard !taken.isEmpty else { return false }
+            strokes.removeAll { doomed.contains($0.id) }
+            if taken.contains(where: { $0.stepNumber != nil }) {
+                renumberFromScratch()
+            }
+            undoOps.append(.removedBatch(taken))
+            return true
         case let .movedBatch(previous, transformed):
             // The undone group move is applied again to every member whose
             // mark still exists (T6b/S8), exactly the subset rule the undo
@@ -565,6 +593,10 @@ public struct DrawingSession: Equatable, Sendable {
                 // the same point `undo` will act on.
                 guard strokes.contains(where: { stroke in transformed.contains { $0.id == stroke.id } }) else { continue }
                 return false
+            case .removedBatch:
+                // A batch delete is not a clear: the routing asks for the
+                // clear entry and must not take this one.
+                return false
             case .cleared:
                 return true
             }
@@ -595,6 +627,24 @@ public struct DrawingSession: Equatable, Sendable {
         return true
     }
 
+    /// Drops a whole selection in ONE step (editor-multi-selection S6): one
+    /// undo entry for the group, the same rule the group move keeps. Numbered
+    /// marks renumber exactly like every other removal, so the sequence stays
+    /// gapless. The removed marks are journalled in draw order.
+    @discardableResult
+    public mutating func remove(ids: [UUID]) -> Bool {
+        let doomed = Set(ids)
+        let removed = strokes.filter { doomed.contains($0.id) }
+        guard !removed.isEmpty else { return false }
+        strokes.removeAll { doomed.contains($0.id) }
+        if removed.contains(where: { $0.stepNumber != nil }) {
+            renumberFromScratch()
+        }
+        undoOps.append(.removedBatch(removed))
+        redoOps.removeAll()
+        return true
+    }
+
     /// Whether `redo` would restore a mark with this id — removed by `undo` or
     /// `remove(id:)`, or transformed and undone — so the global history can
     /// route a redo across displays.
@@ -603,7 +653,7 @@ public struct DrawingSession: Equatable, Sendable {
         switch op {
         case let .removed(stroke): return stroke.id == id
         case let .transformed(_, transformed): return transformed.id == id
-        case .cleared, .movedBatch: return false
+        case .cleared, .movedBatch, .removedBatch: return false
         }
     }
 
@@ -628,6 +678,10 @@ public struct DrawingSession: Equatable, Sendable {
                 // on exactly like `undo` does.
                 guard strokes.contains(where: { stroke in transformed.contains { $0.id == stroke.id } }) else { continue }
                 return false
+            case .removedBatch:
+                // A batch delete is the newest live op: no single mark can
+                // match it.
+                return false
             case .cleared:
                 // The clear is the newest live op: no single mark can match
                 // it, and the scan must stop here like `undo` will.
@@ -650,6 +704,10 @@ public struct DrawingSession: Equatable, Sendable {
                 return false
             case let .transformed(_, transformed):
                 guard strokes.contains(where: { $0.id == transformed.id }) else { continue }
+                return false
+            case .removedBatch:
+                // Not a group move: the routing asks for a move, and a batch
+                // delete answers through the marks' own undo seam.
                 return false
             case .cleared:
                 return false
