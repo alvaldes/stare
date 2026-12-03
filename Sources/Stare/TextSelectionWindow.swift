@@ -37,10 +37,14 @@ final class TextSelectionWindow: NSPanel {
     /// the whole surface in the view (`resetCursorRects`), so AppKit's own
     /// cursor management — the thing that otherwise resets a pushed cursor
     /// to the arrow on the first mouse move — keeps the crosshair instead of
-    /// fighting it. The pop lives in `resignKey`: every exit path that ends
-    /// the gesture (commit, Escape, a second press, the idle timeout, a
-    /// refused stray click, teardown) closes the window, resigns its key and
-    /// restores the pointer exactly as it was.
+    /// fighting it. The pop happens on every exit path itself
+    /// (`popGestureCursorOnExit`): the surface's close arrives with no
+    /// resign-key delivery in the promotion states the gesture never
+    /// controls, so a pop that waited for `resignKey` could wait forever —
+    /// the crosshair stuck on the pointer after commit, Escape, a second
+    /// press, the idle timeout or a refused stray click. `resignKey` still
+    /// answers too, and the `isShowingGestureCursor` guard keeps the two
+    /// from ever popping the same push twice.
     private(set) var isShowingGestureCursor = false
 
     /// The monitor that answers the gesture's cursor (R17 follow-up). The
@@ -90,6 +94,23 @@ final class TextSelectionWindow: NSPanel {
     private func removeCursorMonitor() {
         if let cursorMonitor { NSEvent.removeMonitor(cursorMonitor) }
         cursorMonitor = nil
+    }
+
+    /// The exit path's own pop, instead of one that leans on a resign-key
+    /// delivery the window system does not promise: the panel was rendered
+    /// key through a state AppKit tracks loosely (activated for the gesture,
+    /// nonactivating panel), where `becomeKey` runs its push while
+    /// `NSApp.keyWindow` never becomes the surface — and then the closing
+    /// panel is not in AppKit's key registry, so `close()` never delivers
+    /// `resignKey` and a pop waiting for it waits forever (the crosshair
+    /// stuck on the pointer after the gesture, measured in the cursor tests).
+    /// Every ending — commit, Escape, a second press, the idle timeout, a
+    /// refused stray click — now pops its own push exactly once: the
+    /// `isShowingGestureCursor` guard makes this pop and the one AppKit's
+    /// resign delivery may still bring mutually exclusive, so the stack is
+    /// never popped twice.
+    private func popGestureCursorOnExit() {
+        hideGestureCursor()
     }
 
     /// Chooses the display the pointer is on, purely: the first frame that
@@ -183,6 +204,7 @@ final class TextSelectionWindow: NSPanel {
     func closeWithoutCallbacks() {
         isDismissed = true
         removeCursorMonitor()
+        popGestureCursorOnExit()
         close()
     }
 
@@ -232,6 +254,7 @@ final class TextSelectionWindow: NSPanel {
         guard !isDismissed else { return }
         isDismissed = true
         phase = machine.phase
+        popGestureCursorOnExit()
         close()
         Diag.log("text recognition selection finished cancelled=\(cancelled)")
         if let selected {
