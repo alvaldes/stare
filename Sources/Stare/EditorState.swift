@@ -227,6 +227,17 @@ final class EditorState: ObservableObject {
     /// default. A SAVED preset reaches the store through the seam below (T1)
     /// so the list survives the editor closing and the app relaunching.
     @Published var backdropPresets: [CaptureBackdropPreset] = []
+    /// S4: a background-panel slider is being dragged right now. The ONLY
+    /// writer is the panel's `Slider`s through SwiftUI's own drag signal
+    /// (`onEditingChanged:`) — a knob change without a drag (a preset apply,
+    /// a wallpaper pick, a first slider step armed by nothing) is a single
+    /// deliberate change and composes full resolution. The editor's canvas
+    /// reads this FIRST to decide the live ground's compose scale: preview
+    /// at the canvas's pixel size while a drag runs, full resolution
+    /// otherwise. Published, so the canvas's settle (release ⇒ compose full
+    /// once and redraw) observes it; per capture like the backdrop values,
+    /// and nothing persists it.
+    @Published var isTuningBackdrop = false
     /// S3: what the bar's undo and redo buttons answer to. Published, so the
     /// buttons disable themselves and name their step the moment the journal
     /// changes — the bar reads it the way it reads the tool and the ink. A

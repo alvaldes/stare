@@ -265,6 +265,10 @@ final class CaptureEditorWindow: NSWindow {
         content.onEditedChange = { [weak self] edited in self?.reflectDocumentEdit(edited) }
         reflectDocumentEdit(content.hasUnsavedEdits)
         setContentSize(content.preferredSize)
+        // E11/S5: the window carries the content's floor — the bar's fitting
+        // width, the bar's fitting height + 200 pt of canvas — so no resize
+        // can squeeze the bar or drop the canvas under 200 pt.
+        contentMinSize = content.minimumContentSize
     }
 
     /// The content this window was built around — the seam the key route
@@ -568,6 +572,42 @@ final class CaptureEditorContent: NSView {
     /// no-overwrite fallback) never opens a real panel.
     var presentSaveAsPanel: ((CapturePreference) -> Void)?
 
+    // MARK: - The background panel's pop (T2/S2, R23; T3/S3)
+
+    /// S3: the fixed Reduce Motion truth a test drives the panel's
+    /// presentation with. Production leaves this nil — the consult then
+    /// reads the live OS flag (`EditorAccessibility.ReduceMotion.system`),
+    /// the same direct read the capture card's hover fade makes.
+    var fixedReduceMotion: EditorAccessibility.ReduceMotion?
+
+    /// The Reduce Motion consult the panel's pop takes: a test's fixed
+    /// value when one was handed in, the live OS setting otherwise.
+    var reduceMotion: EditorAccessibility.ReduceMotion {
+        fixedReduceMotion ?? .system
+    }
+
+    /// The ONE NSPopover the panel rides (R23): presented over the chrome —
+    /// the very surface the chrome's `.popover` binding hung from — with the
+    /// pace S3 decided for it. Held here, the owner that also drives the
+    /// ONE state field, so the pop and the field can never disagree.
+    private(set) var backgroundPopover: BackgroundPanelPopover?
+
+    /// The wiring the pop rides (R23): the ONE field opens and closes it,
+    /// whichever way in — the pill, the G key, the presenter after a
+    /// dismissal. The projection answers with the new value, so the move
+    /// never reads a half-set state.
+    private var backgroundPopCancellable: AnyCancellable?
+
+    /// E11/S5: the Background button's OWN cell, in the chrome's own
+    /// coordinates — what the pop anchors to instead of the whole bar. The
+    /// toolbar reports it from its own layout (`ToolbarView`'s
+    /// `onBackgroundFrame` hook, the same mechanic the `⁞` reports its
+    /// frame with); nil until the chrome's first render answers, and the
+    /// presentation then falls back to the chrome the old binding hung
+    /// from, so a windowless fixture can never present from a rect nobody
+    /// measured.
+    private var backgroundAnchorRect: CGRect?
+
     // MARK: - The unsaved-changes tracking (T3/S1)
 
     /// The ONE unsaved-changes answer (T3/S1): the canvas's document
@@ -679,6 +719,84 @@ final class CaptureEditorContent: NSView {
         canvas.stampDocumentBaseline()
         noteDocumentChange()
     }
+
+    /// R23 with the pace S3 sets: the ONE state moves the pop, every way
+    /// in. A windowless editor (the render checks, the detached fixtures)
+    /// has no surface to present from, so the state keeps its truth and no
+    /// pop rides anywhere.
+    private func moveBackgroundPop(to shown: Bool) {
+        if shown {
+            guard backgroundPopover?.isShown != true,
+                let anchor = chrome.window as? NSWindow else { return }
+            presentBackgroundPop(over: anchor)
+        } else {
+            // The one close route every dismissal rides (a user close, the
+            // G toggle, a state-driven close all leave this field down): the
+            // drag flag must not outlive the panel it belongs to — the flag's
+            // own writer is the slider gesture, and a pop torn down mid-drag
+            // can rob SwiftUI of its `onEditingChanged(false)`.
+            if state.isTuningBackdrop {
+                state.isTuningBackdrop = false
+            }
+            guard let popover = backgroundPopover else { return }
+            backgroundPopover = nil
+            popover.close()
+        }
+    }
+
+    /// Presents the panel's pop over the chrome: the content is THE ONE
+    /// panel control (T2/S2) — the same control the chrome's binding used
+    /// to host — sized by its own fitting size, so the panel's width and
+    /// its folded height are the panel's from the first point. The pace is
+    /// S3's: with Reduce Motion on `animates` goes to `false`, so the
+    /// popover comes up in place instead of sliding; with it off the
+    /// system's own pop stays exactly the appearance the panel has always
+    /// shown (S6).
+    private func presentBackgroundPop(over window: NSWindow) {
+        let controller = NSHostingController(
+            rootView: EditorBackgroundControl(state: state, capture: canvas.image))
+        controller.sizingOptions = [.intrinsicContentSize]
+        let popover = BackgroundPanelPopover { [weak self] in
+            // A programmatic close() is a dismissal REQUEST: AppKit never
+            // consults `popoverShouldClose` for it, so the request lands in
+            // the ONE field here, before the close animation starts.
+            guard let self, self.state.showsBackgroundPanel else { return }
+            self.state.showsBackgroundPanel = false
+        }
+        popover.contentViewController = controller
+        popover.contentSize = controller.view.fittingSize
+        popover.behavior = .transient
+        popover.animates = EditorAccessibility.backgroundPanelAnimates(with: reduceMotion)
+        popover.delegate = self
+        backgroundPopover = popover
+        // E11/S5: from the Background button's own cell — the arrow points
+        // at the button. The .minY edge keeps its meaning of old: the bar
+        // is the one row at the top (S4), so the pop still presents under
+        // the row with its arrow up; should the row not fit below (a bar
+        // pinned to the very top of the screen), AppKit flips that one edge
+        // itself.
+        popover.show(
+            relativeTo: backgroundAnchorRect ?? chrome.bounds,
+            of: chrome,
+            preferredEdge: .minY)
+    }
+
+    /// E11/S5: the toolbar's frame report for the background cell. The
+    /// hook answers in the window's own top-left space (SwiftUI's
+    /// `.global`, measured here against the whole frame — the titled
+    /// window's title bar sits inside that offset), flipped against the
+    /// frame's height into the bottom-left base AppKit converts from, then
+    /// into the chrome's own coordinates, the space `show(relativeTo:)`
+    /// anchors in.
+    private func noteBackgroundAnchor(_ frame: CGRect) {
+        guard let window, window.frame.height > 0 else { return }
+        let windowBase = CGRect(
+            x: frame.minX,
+            y: window.frame.height - frame.maxY,
+            width: frame.width,
+            height: frame.height)
+        backgroundAnchorRect = chrome.convert(windowBase, from: nil)
+    }
     /// The edge the chrome docks at inside this window (S4): ALWAYS the top.
     /// The orientation snapshot is withdrawn and the editor reads nothing
     /// stored — the palette is one horizontal row at the top of the editor
@@ -696,6 +814,17 @@ final class CaptureEditorContent: NSView {
         let chromeSize = chrome.fittingSize
         let canvasHeight = min(max(height, 260), 760)
         return CGSize(width: max(width, chromeSize.width), height: canvasHeight + chromeSize.height)
+    }
+
+    /// E11/S5: the floor the editor window holds itself to, read from the
+    /// bar's own fitting size: its width, and its height plus 200 pt of
+    /// canvas. The window can never get narrower than the bar it draws,
+    /// nor hold a canvas shorter than the 200 pt S5 names. The window
+    /// answers it through `contentMinSize`; resizing below it stops at the
+    /// floor, and `layout()` keeps serving the one row it always drew.
+    var minimumContentSize: CGSize {
+        let bar = chrome.fittingSize
+        return CGSize(width: bar.width, height: bar.height + 200)
     }
 
     init(
@@ -735,7 +864,6 @@ final class CaptureEditorContent: NSView {
         chrome = NSHostingView(
             rootView: EditorChrome(
                 state: state,
-                capture: image,
                 onUndo: {},
                 onRedo: {},
                 onClear: {},
@@ -754,6 +882,11 @@ final class CaptureEditorContent: NSView {
         // there), so this fastens the ONE observer to the content — the
         // currently-opened document is judged clean, exactly.
         canvas.onDocumentChange = { [weak self] in self?.noteDocumentChange() }
+        // R23/S3: the ONE field drives the pop. The projection delivers the
+        // new value — the subscription itself fires the current one first,
+        // which is the closed pop's move, a quiet no-op.
+        backgroundPopCancellable = state.$showsBackgroundPanel
+            .sink { [weak self] shown in self?.moveBackgroundPop(to: shown) }
         // The editor's own mark creation follows the same preference (T6b/S13):
         // the redaction choice rides in from the overlay, so a mark drawn here
         // redacts with the same style a mark drawn over the live screen does.
@@ -773,7 +906,6 @@ final class CaptureEditorContent: NSView {
         canvas.onCopyDocument = { [weak self] in self?.copyDocument() }
         chrome.rootView = EditorChrome(
             state: state,
-            capture: canvas.image,
             onUndo: { [weak self] in self?.canvas.undo() },
             onRedo: { [weak self] in self?.canvas.redo() },
             onClear: { [weak self] in self?.canvas.clearMarks() },
@@ -789,7 +921,9 @@ final class CaptureEditorContent: NSView {
                 guard let self else { return }
                 _ = self.saveInPlace()
             },
-            onClose: { [weak self] in self?.window?.close() }
+            onClose: { [weak self] in self?.window?.close() },
+            // E11/S5: the bar's one cell report lands on the presenter.
+            onBackgroundFrame: { [weak self] frame in self?.noteBackgroundAnchor(frame) }
         )
     }
 
@@ -1109,10 +1243,6 @@ final class CaptureEditorContent: NSView {
 /// gripper; the editor window's own traffic light and Escape close it.
 struct EditorChrome: View {
     @ObservedObject var state: EditorState
-    /// The capture being edited, handed to the background tool so its Blurred
-    /// category shows this picture rather than a stand-in. A default, so the
-    /// selftest's render check keeps its call shape.
-    var capture: CGImage? = nil
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onClear: () -> Void
@@ -1133,13 +1263,18 @@ struct EditorChrome: View {
     /// the real route.
     var onSaveInPlace: () -> Void = {}
     let onClose: () -> Void
+    /// E11/S5: the background cell's frame hook the bar asks the surface
+    /// for. The editor wires the presenter; a render check (nil) leaves the
+    /// hook inert and its chrome unchanged.
+    var onBackgroundFrame: ((CGRect) -> Void)? = nil
 
-    /// Whether the background control's popover is open (T2/S2, R23). The
+    /// Whether the background control's panel is open (T2/S2, R23). The
     /// truth lives on `EditorState` (`state.showsBackgroundPanel`), so the
-    /// toolbar pill and the G key drive the same panel: the editor's window
-    /// IS a normal key window — unlike the overlay's screen bar — so a real
-    /// popover is allowed here: it anchors to this pill and keeps the bar
-    /// itself free of a second panel surface.
+    /// toolbar pill and the G key drive the same panel — the ONE field —
+    /// and the content presents it from here: the editor's window IS a
+    /// normal key window — unlike the overlay's screen bar — so a real
+    /// popover is allowed over this pill, and it keeps the bar itself free
+    /// of a second panel surface.
 
     /// The bar the chrome draws (S4). Exposed for the tests, which pin the
     /// editor's own item list — the select tool present, the close button
@@ -1165,8 +1300,14 @@ struct EditorChrome: View {
                 ToolbarAction(
                     symbolName: "rectangle.on.rectangle",
                     help: "Background",
+                    accessibilityLabel: EditorAccessibility.backgroundLabel,
+                    accessibilityHint: EditorAccessibility.backgroundHint,
                     isSelected: state.showsBackgroundPanel,
-                    handler: { state.showsBackgroundPanel = true }
+                    handler: { state.showsBackgroundPanel = true },
+                    // E11/S5: the ONE cell the panel's pop anchors to — the
+                    // arrow points at the Background button, never at the
+                    // whole bar.
+                    anchorsPop: true
                 ),
                 // Copy is a plain glyph action. The pin action (E8/S8) rides
                 // right after it, on the ONE route the File menu's item runs
@@ -1179,16 +1320,26 @@ struct EditorChrome: View {
                 // chevron menu carries "Save As…" under its own visible
                 // label, so nothing reading "save" sits beside another
                 // thing reading "save" again.
-                ToolbarAction(symbolName: "doc.on.doc", help: "Copy", handler: onCopy),
-                ToolbarAction(symbolName: "pin", help: "Pin to screen", handler: onPin),
+                ToolbarAction(
+                    symbolName: "doc.on.doc",
+                    help: "Copy",
+                    accessibilityLabel: EditorAccessibility.copyLabel,
+                    accessibilityHint: EditorAccessibility.copyHint,
+                    handler: onCopy),
+                ToolbarAction(
+                    symbolName: "pin",
+                    help: "Pin to screen",
+                    accessibilityLabel: EditorAccessibility.pinToScreenLabel,
+                    handler: onPin),
                 ToolbarAction(
                     help: saveHelp,
+                    accessibilityLabel: EditorAccessibility.saveLabel,
                     handler: onSaveInPlace,
                     label: "Save",
                     menuItems: [ToolbarAction.MenuItem(title: "Save As…", handler: onSave)]
                 ),
             ],
-            clearHelp: "Clear all marks",
+            clearHelp: EditorAccessibility.clearLabel,
             showsWindowChrome: false,
             // The editor draws over a static captured image: tools that need a
             // live session are not offered here (advisory B). The select tool
@@ -1198,16 +1349,14 @@ struct EditorChrome: View {
             // (Rectangle/Ellipse fill, Arrow head) — the ONE surface that does;
             // the drawing overlay's and the whiteboard's bars keep the shipped
             // chevron-free cells by the default.
-            shapeStyleMenus: true
+            shapeStyleMenus: true,
+            onBackgroundFrame: onBackgroundFrame
         )
     }
 
     var body: some View {
         chromeToolbar
             .padding(.vertical, 6)
-            .popover(isPresented: $state.showsBackgroundPanel, arrowEdge: .bottom) {
-                EditorBackgroundControl(state: state, capture: capture)
-            }
     }
 }
 
@@ -1836,6 +1985,10 @@ final class CaptureEditorCanvas: NSView {
     /// the defect the owner reported ("cambio las propiedades del bg en el
     /// editor pero no hace nada", L4).
     private var backdropObservations: [AnyCancellable] = []
+    private var tuningObservation: AnyCancellable?
+    /// The scale captured when the drag began; nil = full resolution, the
+    /// value before the first slider touch and after its release alike.
+    private var tuningScale: CGFloat?
     var state: EditorState? {
         didSet {
             observeSelection()
@@ -1958,6 +2111,10 @@ final class CaptureEditorCanvas: NSView {
             // observer grid.
             publisher.sink { [weak self] _ in
                 guard let self else { return }
+                // A knob change changes the style — the DRAG signal comes
+                // from the panel's Sliders themselves (`isTuningBackdrop`).
+                // A deliberate change with no drag composes full resolution
+                // straight away; a drag's step composes the preview, S4.
                 self.needsDisplay = true
                 // The hop lets the assignment land (willSet fires first), and
                 // it is also a gap: a close processed inside it read a stale
@@ -1978,41 +2135,134 @@ final class CaptureEditorCanvas: NSView {
             observe(state.$backdropAutoBalance),
             observe(state.$backdropShadowStrength),
         ]
+        // S4: the drag's own signal. The flag is the ONLY writer-owner — the
+        // panel's Buttons never touch it — and both of its edges matter to
+        // the canvas: begin captures the compose scale ONCE (the canvas's
+        // pixel size, so a zoom mid-drag does not churn the cache shape);
+        // release drops it, and this edge's `needsDisplay` is the S4 settle —
+        // the next live compose runs at full resolution ONCE.
+        tuningObservation = state.$isTuningBackdrop.sink { [weak self] tuning in
+            guard let self else { return }
+            self.tuningScale = tuning
+                ? (self.groundPreviewScaleMeasurement?() ?? self.measuredGroundPreviewScale())
+                : nil
+            self.needsDisplay = true
+        }
     }
 
     // MARK: - The composed ground (T5/S5)
 
-    /// The capture composed into its backdrop — the exact pixels the copy,
-    /// save and history paths take — or nil when the per-capture background
-    /// composes nothing. Memoized on the image and the whole style, so the
-    /// composition is rebuilt only when a dial moves or the picture changes.
-    /// The wallpaper is read once per change, never per draw.
-    private var composedGround: (surface: CGImage, layout: CaptureBackdropLayout)? {
+    /// The capture composed into its backdrop — the LIVE surface `draw`
+    /// paints the canvas with — or nil when the per-capture background
+    /// composes nothing. Memoized on the image, the whole style and the
+    /// compose scale, so the compose rebuilds only when a dial moves, the
+    /// picture changes or the drag's resolution shifts. (S4: Copy, Save and
+    /// Save As NEVER take this surface — they compose fresh at full
+    /// resolution inside `composedImage()`, tested in pixels.)
+    var composedGround: (surface: CGImage, scale: CGFloat, layout: CaptureBackdropLayout)? {
         guard let state, state.backdropIsActive else { return nil }
         let style = state.backdropStyle.clamped
         let wallpaperPath = style.background.kind == .wallpaper ? style.background.path : ""
+        let scale = liveGroundScale
         if let cached = groundCache,
             cached.source === image,
-            cached.style == style, cached.wallpaperPath == wallpaperPath {
+            cached.style == style, cached.wallpaperPath == wallpaperPath,
+            cached.scale == scale {
             return cached.ground
         }
-        let wallpaper = wallpaperPath.isEmpty ? nil : CaptureBackdropImage.load(path: wallpaperPath)
-        guard let surface = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper) else { return nil }
+        let wallpaper = wallpaperVaulted(wallpaperPath)
+        guard let surface = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper, scale: scale) else { return nil }
         // The layout, not a division: the Inset dial makes the vertical
         // margins differ, so the picture inside the surface is NOT at the
-        // uniform margin this used to assume.
+        // uniform margin this used to assume. It stays the FULL-resolution
+        // layout under a preview, too: the preview is the same composition
+        // scaled, and draw anchors whatever surface with the same frame.
         let layout = CaptureBackdrop.layout(
             for: CGSize(width: image.width, height: image.height),
             style: style
         )
-        let ground = (surface: surface, layout: layout)
-        groundCache = (source: image, style: style, wallpaperPath: wallpaperPath, ground: ground)
+        let ground = (surface: surface, scale: scale, layout: layout)
+        groundCache = (source: image, style: style, wallpaperPath: wallpaperPath, scale: scale, ground: ground)
         return ground
     }
     private var groundCache: (
-        source: CGImage, style: CaptureBackdropStyle, wallpaperPath: String,
-        ground: (surface: CGImage, layout: CaptureBackdropLayout)
+        source: CGImage, style: CaptureBackdropStyle, wallpaperPath: String, scale: CGFloat,
+        ground: (surface: CGImage, scale: CGFloat, layout: CaptureBackdropLayout)
     )?
+
+    // MARK: The ground's speed (S4: the measured cost)
+
+    /// The scale the next live compose runs at. The preview decision reads
+    /// the state's `isTuningBackdrop` FIRST — the one field the panel's
+    /// Sliders write through `onEditingChanged:` (S4): while a slider drag
+    /// runs the live ground composes at the scale captured at its begin; any
+    /// knob change WITHOUT the drag — a first step armed by nothing implied,
+    /// a preset apply, a wallpaper pick — composes full resolution exactly
+    /// as the shipped code always did, and the release composes ONCE at full
+    /// resolution (the settle). Copy, Save and Save As never read this and
+    /// always compose full resolution (tested in bytes).
+    ///
+    /// The measurement behind the preview decision: every slider step
+    /// invalidates the cache the exact style keys and composes at full
+    /// resolution inside `draw` — 168–218 ms a step on a 5K capture
+    /// (5120×2880), against the 16 ms a frame owns at 60 Hz. A preview scale
+    /// none (say no window or fit yet,
+    /// `measuredGroundPreviewScale` answers nil) is full resolution: a
+    /// canvas without a window paints nothing to guess on behalf of.
+    /// The seam first: a test sets `groundPreviewScaleMeasurement` to answer
+    /// without a live window (the production measurement needs a backing
+    /// scale, which lives on the window).
+    var groundPreviewScaleMeasurement: (() -> CGFloat?)? = nil
+    private var liveGroundScale: CGFloat {
+        guard let state, state.isTuningBackdrop else { return 1 }
+        return tuningScale ?? 1
+    }
+
+    /// The canvas's pixel size as a compose scale: one compose pixel per
+    /// device pixel the live ground covers. The ground's captured px
+    /// display `pointsPerPixel` view points, and every view point is
+    /// `backing` device pixels — dividing names exactly the compose
+    /// pixel per device pixel, capped at full resolution because a preview
+    /// never upsamples.
+    static func previewScale(backing: CGFloat, capturePixelsPerPoint: CGFloat) -> CGFloat {
+        guard backing > 0, capturePixelsPerPoint > 0 else { return 1 }
+        return min(1, backing / capturePixelsPerPoint)
+    }
+
+    /// The production measurement. Answers nil when the window side of it
+    /// does not exist (no window yet, no fit named, no backing scale) — the
+    /// caller then composes full resolution, because a canvas without a
+    /// window paints nothing to guess on behalf of.
+    private func measuredGroundPreviewScale() -> CGFloat? {
+        guard let window else { return nil }
+        return Self.previewScale(
+            backing: window.backingScaleFactor,
+            capturePixelsPerPoint: displaySpace(armed: false).pixelsPerPoint
+        )
+    }
+
+    /// S4 seam: the disk behind the wallpaper. Production is
+    /// `CaptureBackdropImage.load`; the tests swap a counter in to pin the
+    /// once-per-path bank.
+    var wallpaperLoader: (String) -> CGImage? = CaptureBackdropImage.load
+
+    /// S4: the wallpaper bank — every path lands here the first time draw,
+    /// Copy or Save needs the image, and everything after reads the bank.
+    /// The ground cache invalidates on EVERY dial move (the exact style is
+    /// its key), so per-step composition re-asked the disk every step
+    /// without this; and Copy and Save re-read their wallpaper per call.
+    /// A path that failed once is banked as absent: one bad path costs one
+    /// disk visit, never a per-draw retry of a file that is not there.
+    private var wallpaperVault: [String: CGImage?] = [:]
+
+    private func wallpaperVaulted(_ path: String) -> CGImage? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let banked = wallpaperVault[trimmed] { return banked ?? nil }
+        let read = wallpaperLoader(trimmed)
+        wallpaperVault[trimmed] = read
+        return read ?? nil
+    }
 
     /// Grows a pixel coverage to the composed ground's surface: the frame
     /// the editor fits into the canvas when the background composes anything
@@ -2276,8 +2526,14 @@ final class CaptureEditorCanvas: NSView {
         let frame = CGRect(
             x: space.display.minX - (space.coverage.minX - bitmapOrigin.x) * pointsPerPixel,
             y: space.display.minY - (space.coverage.minY - bitmapOrigin.y) * pointsPerPixel,
-            width: CGFloat(base.width) * pointsPerPixel,
-            height: CGFloat(base.height) * pointsPerPixel
+            // The frame is sized by the FULL ground canvas, not the surface
+            // on hand: a preview ground (S4) is the same composition at a
+            // smaller scale, and draw scales it into the SAME frame — the
+            // drag shows fewer pixels in the same place, and at scale 1 the
+            // canvas width is the surface's width, so the bytes here are
+            // exactly what they always were (S6).
+            width: CGFloat(ground.map { Int($0.layout.canvas.width) } ?? image.width) * pointsPerPixel,
+            height: CGFloat(ground.map { Int($0.layout.canvas.height) } ?? image.height) * pointsPerPixel
         )
         context.saveGState()
         context.clip(to: space.display)
@@ -2574,6 +2830,212 @@ final class CaptureEditorCanvas: NSView {
     /// pill's own 12 pt margin. The readout's slot is the widest the range
     /// ("800%" against "Fit") can name, so the bar never pulses as the
     /// percentage changes.
+    // MARK: - The zoom control's accessibility (T1/S1)
+
+    /// S1: the control is DRAWN into the canvas, so VoiceOver sees nothing
+    /// unless the view publishes it. One element per region, rebuilt from the
+    /// same `zoomControlRects` the drawing and the press read, so an element
+    /// can never point where a click would not land — and each presses through
+    /// the canvas's own zoom functions (the ⌘+/⌘−/⌘0 route), never a second
+    /// state.
+    override func accessibilityChildren() -> [Any]? {
+        var elements: [CanvasAccessibilityButton] = []
+
+        // S2: the marks and pasted layers come first — the order they were
+        // made — each with its on-screen frame and its Select/Delete actions.
+        // They are published whenever the canvas draws them, crop armed
+        // included: only the zoom control is what the crop puts away.
+        for item in contentAccessibilityItems {
+            let element = CanvasAccessibilityButton()
+            element.setAccessibilityElement(true)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityParent(self)
+            element.setAccessibilityLabel(item.label)
+            element.setAccessibilityFrame(screenRect(for: item.frame))
+            element.setAccessibilityCustomActions([
+                NSAccessibilityCustomAction(
+                    name: EditorAccessibility.selectActionName
+                ) { [weak self] in
+                    item.select()
+                },
+                NSAccessibilityCustomAction(
+                    name: EditorAccessibility.deleteActionName
+                ) { [weak self] in
+                    item.delete()
+                },
+            ])
+            elements.append(element)
+        }
+
+        // The crop puts the control away with its drawing, so with the crop
+        // armed there is nothing to answer for — the same gate the press has.
+        guard !isCropping else { return elements }
+        let rects = zoomControlRects
+        let regions: [(label: String, hint: String, rect: CGRect, press: () -> Void)] = [
+            (EditorAccessibility.zoomOutLabel, EditorAccessibility.zoomOutHint, rects.minus, zoomOut),
+            (
+                EditorAccessibility.zoomReadoutLabel(for: zoomControlReadout),
+                EditorAccessibility.zoomReadoutHint,
+                rects.label,
+                resetViewport
+            ),
+            (EditorAccessibility.zoomInLabel, EditorAccessibility.zoomInHint, rects.plus, zoomIn),
+        ]
+        elements += regions.map { region in
+            let element = CanvasAccessibilityButton()
+            element.setAccessibilityElement(true)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityParent(self)
+            element.setAccessibilityLabel(region.label)
+            element.setAccessibilityHelp(region.hint)
+            element.setAccessibilityFrame(screenRect(for: region.rect))
+            element.onPress = region.press
+            return element
+        }
+        return elements
+    }
+
+    // MARK: - The content's accessibility (T2/S2)
+
+    /// One published entry of the canvas's content: what it reads, where it
+    /// sits, and the Select/Delete routes of the thing it stands for — a
+    /// mark's and a layer's own routes, never one shared translation.
+    private struct ContentAccessibilityItem {
+        let label: String
+        let frame: CGRect
+        let select: () -> Bool
+        let delete: () -> Bool
+    }
+
+    /// S2: every mark and pasted layer the canvas shows, published as content
+    /// elements — marks in draw order (the order the session committed them),
+    /// then the pasted layers in z-order, the order they arrived. The list is
+    /// computed from live state on every traversal, so drawn, deleted, undone
+    /// and redone marks are answers to the next question, never a cached one.
+    private var contentAccessibilityItems: [ContentAccessibilityItem] {
+        let space = displaySpace(armed: isCropping)
+        var items: [ContentAccessibilityItem] = []
+        let marks = session.visibleStrokes
+        for (index, stroke) in marks.enumerated() {
+            items.append(
+                ContentAccessibilityItem(
+                    label: EditorAccessibility.markLabel(
+                        stroke.tool,
+                        ink: stroke.ink,
+                        filled: stroke.isFilled,
+                        stepNumber: stroke.stepNumber,
+                        index: index,
+                        total: marks.count),
+                    frame: markViewRect(stroke, in: space),
+                    select: { [weak self] in self?.selectAccessibilityMark(stroke.id) ?? false },
+                    delete: { [weak self] in self?.deleteAccessibilityMark(stroke.id) ?? false }))
+        }
+        let layers = composition.layers
+        for (index, layer) in layers.enumerated() {
+            items.append(
+                ContentAccessibilityItem(
+                    label: EditorAccessibility.pastedImageLabel(index: index, total: layers.count),
+                    frame: space.viewRect(fromPixel: layer.placement),
+                    select: { [weak self] in self?.selectAccessibilityLayer(layer.id) ?? false },
+                    delete: { [weak self] in self?.deleteAccessibilityLayer(layer.id) ?? false }))
+        }
+        return items
+    }
+
+    /// S2: the frames the content elements publish, in the canvas's own view
+    /// coordinates, in exactly the order `accessibilityChildren()` publishes
+    /// the elements — the ONE geometry the elements are built from, mapped
+    /// through the same `displaySpace` the draw pass reads (zoom and pan ride
+    /// inside it). Internal: the read seam the tests judge, the zoom control's
+    /// `zoomControlRects` precedent.
+    var contentAccessibilityFrames: [(label: String, rect: CGRect)] {
+        contentAccessibilityItems.map { ($0.label, $0.frame) }
+    }
+
+    /// The frame a mark's element carries: the mark's rotated bounds as its own
+    /// recorded space maps them, re-mapped through the space the canvas draws
+    /// with now. The same conversion every draw pass performs — the element can
+    /// never point where its mark does not render.
+    private func markViewRect(_ stroke: Stroke, in current: EditorCropSpace) -> CGRect {
+        let markSpace = spaces[stroke.id] ?? current
+        return current.viewRect(
+            fromPixel: markSpace.pixelRect(fromView: stroke.displayBounds))
+    }
+
+    /// S2: Select on a mark — the cursor pick's effect without the gesture: the
+    /// mark takes the ONE selection (its chrome draws), no move drag is minted,
+    /// and a previous selection is given up first the same way hands give it up.
+    @discardableResult
+    func selectAccessibilityMark(_ id: UUID) -> Bool {
+        guard session.strokes.contains(where: { $0.id == id }) else { return false }
+        clearMarkSelection()
+        selectedMarkID = id
+        needsDisplay = true
+        Diag.log("editor mark selected by accessibility \(id)")
+        return true
+    }
+
+    /// S2: Delete on a mark — deleting it by hand: the mark becomes the
+    /// selection first (that is how hands delete), then the ⌴ route
+    /// (`deleteSelectedMark`) owns the removal. No second removal path.
+    @discardableResult
+    func deleteAccessibilityMark(_ id: UUID) -> Bool {
+        guard selectAccessibilityMark(id) else { return false }
+        return deleteSelectedMark()
+    }
+
+    /// S2: Select on a pasted layer — the ⌥-click's claim without the pointer:
+    /// the layer takes the selection so the keys can act on it.
+    @discardableResult
+    func selectAccessibilityLayer(_ id: UUID) -> Bool {
+        guard let layer = composition.layer(withID: id) else { return false }
+        selectedLayerID = id
+        needsDisplay = true
+        Diag.log("editor canvas layer selected by accessibility; layer is \(layer.image.width)×\(layer.image.height)")
+        return true
+    }
+
+    /// S2: Delete on a pasted layer — deleting it by hand: the layer becomes
+    /// the selection first, then the ⌫ route (`removeSelectedCanvasLayer`)
+    /// owns the removal — one step of the ONE journal.
+    @discardableResult
+    func deleteAccessibilityLayer(_ id: UUID) -> Bool {
+        guard selectAccessibilityLayer(id) else { return false }
+        return removeSelectedCanvasLayer()
+    }
+
+    /// S2: the EMPTY canvas announces itself — the capture's own size,
+    /// "Capture, 100×100". With content the marks are the list and the canvas
+    /// steps down to a container, so VoiceOver never double-speaks.
+    override func isAccessibilityElement() -> Bool {
+        contentAccessibilityItems.isEmpty
+    }
+
+    override func accessibilityLabel() -> String? {
+        guard contentAccessibilityItems.isEmpty else { return nil }
+        return EditorAccessibility.captureLabel(width: image.width, height: image.height)
+    }
+
+    /// The element's frame speaks screen coordinates, as VoiceOver expects. A
+    /// canvas with no window yet has none, and the drawing would not be on
+    /// screen either.
+    private func screenRect(for rect: CGRect) -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(rect, to: nil))
+    }
+
+    /// The press surface of one drawn region: it answers
+    /// `accessibilityPerformPress` with the very route the click takes.
+    private final class CanvasAccessibilityButton: NSAccessibilityElement {
+        var onPress: (() -> Void)?
+
+        override func accessibilityPerformPress() -> Bool {
+            guard let onPress else { return false }
+            onPress()
+            return true
+        }
+    }
+
     var zoomControlRects: (bar: CGRect, minus: CGRect, label: CGRect, plus: CGRect) {
         let font: NSFont = .systemFont(ofSize: 13, weight: .medium)
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
@@ -2824,30 +3286,44 @@ final class CaptureEditorCanvas: NSView {
         guard let first = stroke.points.first, let last = stroke.points.last else { return }
         let rect = PathBuilder.normalizedRect(from: first, to: last)
         guard rect.width > 0, rect.height > 0 else { return }
-        let source = composedGround?.surface ?? image
+        let ground = composedGround
+        let source = ground?.surface ?? image
+        // The surface px per capture px: 1 on the full-resolution surface,
+        // the preview's scale while the dials are tuned (S4). The patch
+        // samples the surface the canvas draws — always the one scale the
+        // ground ran at — and multiplies by one at full resolution, so the
+        // rect below is exactly today's there.
+        let groundScale = ground?.scale ?? 1
         // The patch only exists where the surface is: the crop is the mark's
         // rect clipped to the surface's own frame, in view space, exactly the
-        // compositor's intersection rule.
-        let surfaceRect = space.viewRect(fromPixel: CGRect(x: 0, y: 0, width: source.width, height: source.height))
+        // compositor's intersection rule. The surface's OWN rect names the
+        // limit in capture px first (`groundScale` over) so a preview clips
+        // the same view frame its draw runs in.
+        let surfaceRect = space.viewRect(
+            fromPixel: CGRect(
+                x: 0, y: 0,
+                width: CGFloat(source.width) / groundScale,
+                height: CGFloat(source.height) / groundScale))
         let visible = rect.intersection(surfaceRect)
         guard !visible.isNull, !visible.isEmpty else { return }
         // The compositor's own conversion (drawBlur): the top-down view rect
         // becomes the crop's bottom-left bitmap rect (`y = height − maxY ×
         // scale`), so the patch diffs the pixels UNDER the mark, never the
-        // mirrored strip below (round four S9).
+        // mirrored strip below (round four S9) — sampled at the ground's own
+        // scale, which is one on the full-resolution surface.
         let viewPixelRect = space.pixelRect(fromView: visible)
         let pixelRect = CGRect(
-            x: viewPixelRect.minX,
-            y: CGFloat(source.height) - viewPixelRect.maxY,
-            width: viewPixelRect.width,
-            height: viewPixelRect.height
+            x: viewPixelRect.minX * groundScale,
+            y: CGFloat(source.height) - viewPixelRect.maxY * groundScale,
+            width: viewPixelRect.width * groundScale,
+            height: viewPixelRect.height * groundScale
         )
         guard let patch = MarkRenderer.redactionPatch(
             source,
             pixelRect: pixelRect,
             style: stroke.redactionStyle,
             seed: stroke.redactionSeed,
-            scale: space.pixelsPerPoint
+            scale: space.pixelsPerPoint * groundScale
         ) else { return }
         context.saveGState()
         context.clip(to: rect)
@@ -4198,9 +4674,13 @@ final class CaptureEditorCanvas: NSView {
         // nothing and the arranged canvas is returned exactly as today,
         // byte for byte.
         let style = state?.backdropStyle ?? CaptureBackdropStyle()
+        // S4: the wallpaper rides the ONE bank draw composes from and this
+        // call uses from the same place — Copy's disk read is the bank, not
+        // `CaptureBackdropImage.load(path:)`. The bank never changes what
+        // this composes: the same image, full resolution.
         let wallpaper =
             style.background.kind == .wallpaper
-            ? CaptureBackdropImage.load(path: style.background.path) : nil
+            ? wallpaperVaulted(style.background.path) : nil
         return CaptureBackdrop.composed(marked, style: style, wallpaper: wallpaper) ?? marked
     }
 
@@ -4303,6 +4783,71 @@ final class CaptureEditorCanvas: NSView {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             _ = onSave(url)
+        }
+    }
+}
+
+/// The ONE the panel rides, with the request hook: a programmatic
+/// `close()` is a dismissal REQUEST — AppKit consults
+/// `NSPopoverDelegate.popoverShouldClose` only when a USER asks the popover
+/// away (the outside click, Escape), never for one — so the request
+/// reports into the ONE field before the close starts, the same instant
+/// the chrome's `.popover` binding answered a dismissal request. The write
+/// is guarded by the field itself: a state-driven close arrives with the
+/// field already down, so the request is quiet and never re-enters the
+/// present/close path.
+final class BackgroundPanelPopover: NSPopover {
+    /// Fired first inside `close()`, before the dismissal starts.
+    private let onRequestClose: () -> Void
+
+    init(onRequestClose: @escaping () -> Void) {
+        self.onRequestClose = onRequestClose
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) {
+        fatalError("BackgroundPanelPopover is created in code only")
+    }
+
+    override func close() {
+        onRequestClose()
+        super.close()
+    }
+}
+
+/// The pop's half of the ONE state (R23, T3/S3): the dismissal lands in the
+/// same field at the moment it is REQUESTED — `popoverShouldClose` runs
+/// BEFORE the close starts for the pop's user-driven dismissals (the
+/// transient outside click, Escape) — so a G press during the settle reads
+/// the field down and toggles the panel open again, exactly what the
+/// chrome's SwiftUI `.popover` binding answered when a dismissal was
+/// requested. A programmatic `close()` reaches the same request through the
+/// `BackgroundPanelPopover` above: this SDK never consults this method for
+/// one. `popoverDidClose` only tears the pop down; it no longer writes the
+/// field.
+extension CaptureEditorContent: NSPopoverDelegate {
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard popover === backgroundPopover else { return true }
+        // The identity is the recursion stop: the state-driven close
+        // detaches the popover BEFORE calling `close()`, so this write
+        // never fires on our own present/close path. Detaching first also
+        // lets the subscription's move settle quietly — the pop's
+        // disappearance has already been requested here.
+        backgroundPopover = nil
+        state.showsBackgroundPanel = false
+        return true
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let popover = notification.object as? NSPopover,
+            popover === backgroundPopover else { return }
+        backgroundPopover = nil
+        // The pop is GONE — with it every slider that could hold the drag
+        // flag, including a close that never rode the field (AppKit dismisses
+        // a pop without consulting anyone when the surface is destroyed).
+        if state.isTuningBackdrop {
+            state.isTuningBackdrop = false
         }
     }
 }
