@@ -15,6 +15,11 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
     private var temporaryDirectories: [URL] = []
 
     override func tearDown() {
+        // A test that shows the sheet without hiding it would leave the
+        // screen-wide strip up for every test after it.
+        for panel in NSApp.windows.compactMap({ $0 as? CaptureHistoryPanel }) where panel.isVisible {
+            panel.hide()
+        }
         for directory in temporaryDirectories {
             try? FileManager.default.removeItem(at: directory)
         }
