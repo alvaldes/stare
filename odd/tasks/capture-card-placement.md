@@ -94,3 +94,20 @@ window-showing class joins the skip list only through `Scripts/tests/screen-audi
   (`NSWorkspace.didActivateApplicationNotification`) for `focus` and the existing
   card cursor monitor for `pointer`; both repack, never rebuild, and a follow that
   resolves to the screen the stack is already on does nothing (no flicker).
+
+## Log (cont.)
+
+- **L6 (verification, 2026-12-04):** the independent verifier held S1/S2/S3/S6 and
+  found two blockers plus one advisory, all fixed before the commit. (a) The
+  pointer rule could never fire: it hung off the overlay's local monitor, which is
+  removed when a capture deactivates the overlay — exactly when a card exists. The
+  stack now owns a 0.25 s pointer clock, started and stopped by its own membership.
+  (b) The follow guard was inverted: a straddling stack refused to move because one
+  card was already on the target. (c) A dismissal could snap a followed stack back
+  to the display choice for the instant the rule failed to resolve; it now stays put.
+  Its measurement also corrected L3: today's cards already land on the main display
+  (`preferredScreen` never won, because a fresh card's `screen` is never nil), so
+  `.captured` is a NEW choice, not today's behaviour.
+- **L7 (not verified):** focus follow was driven through `reposition` rather than a
+  real `didActivateApplicationNotification`, the Settings picker was read but not
+  rendered, and no live display detach was performed.
