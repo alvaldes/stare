@@ -139,6 +139,69 @@ final class CaptureOperationDisciplineTests: XCTestCase {
             "a fresh operation enumerates its OWN snapshot — a press never inherits " +
             "the pixels (or the content) of the press before it")
     }
+
+    // A ScreenCaptureKit call that never answers must not park the caller
+    // forever: the wait is bounded and the ask fails with `.timedOut`.
+    func testAnAskWhoseCaptureNeverAnswersFailsWithinItsTimeout() {
+        let operation = OneSnapshotCapture<Int>(
+            hasPermission: { true },
+            enumerate: {
+                try await Task.sleep(nanoseconds: 3_600_000_000_000)
+                return 1
+            },
+            shoot: { _, _ in probeImage(colour: .firstShot) },
+            timeout: 0.2)
+
+        let started = Date()
+        XCTAssertThrowsError(try operation.captureDisplay(88)) { error in
+            XCTAssertEqual(error as? CaptureError, CaptureError.timedOut)
+        }
+        XCTAssertLessThan(
+            Date().timeIntervalSince(started), 2,
+            "the caller is released at the timeout, not when the capture answers")
+    }
+
+    // A capture that answers AFTER its ask timed out lands in an abandoned
+    // call: neither its snapshot nor its pixels become the operation's.
+    func testACaptureThatLandsAfterItsTimeoutCachesNothing() {
+        // The first capture is held at a gate the test opens only after its
+        // ask timed out — a blocking wait that ignores cancellation, the way a
+        // stalled ScreenCaptureKit call would — and `landed` reports its shot,
+        // so the ordering is driven by the test, never by sleeps.
+        let gate = DispatchSemaphore(value: 0)
+        let landed = DispatchSemaphore(value: 0)
+        var enumerations = 0
+        var shots = 0
+        let lateImage = probeImage(colour: .firstShot)
+        let operation = OneSnapshotCapture<Int>(
+            hasPermission: { true },
+            enumerate: {
+                enumerations += 1
+                if enumerations == 1 { gate.wait() }
+                return enumerations
+            },
+            shoot: { _, snapshot in
+                shots += 1
+                if snapshot == 1 {
+                    landed.signal()
+                    return lateImage
+                }
+                return probeImage(colour: .secondShot)
+            },
+            timeout: 0.1)
+
+        XCTAssertThrowsError(try operation.captureDisplay(99)) { error in
+            XCTAssertEqual(error as? CaptureError, CaptureError.timedOut)
+        }
+        gate.signal()
+        XCTAssertEqual(landed.wait(timeout: .now() + 5), .success, "the abandoned capture lands")
+
+        let pixels = try? operation.captureDisplay(99)
+        XCTAssertNotNil(pixels, "the next ask captures afresh")
+        XCTAssertFalse(pixels === lateImage, "the late pixels were not kept as the operation's")
+        XCTAssertEqual(enumerations, 2, "the late snapshot was not kept as the operation's")
+        XCTAssertEqual(shots, 2, "the next ask shot its own pixels")
+    }
 }
 
 /// The runner has no Screen Recording, so the discipline tests hand the
