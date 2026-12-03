@@ -35,8 +35,9 @@ slices distintos. Runner: `swift build` + `swift test` (`Scripts/tests/serial-te
 
 S1 (sin captura para preguntar). La app nunca realiza una captura de pantalla sólo para conocer su
 estado de permiso. El estado se lee con la consulta que no pregunta
-(`CGPreflightScreenCaptureAccess`), y la captura real de prueba corre únicamente cuando el usuario
-la pide explícitamente (el botón de refrescar del panel) o cuando captura de verdad.
+(`CGPreflightScreenCaptureAccess`), y la captura real de prueba corre **únicamente cuando el usuario
+la pide**: el botón Refresh del panel y el Check again de la guía. Ningún camino automático captura
+— ni la activación de la app, ni el timer de la guía, ni el `.onAppear` del panel, ni el arranque.
 
 S2 (abrir el board no pide nada). Abrir o activar el board no produce ningún diálogo del sistema,
 porque ninguna de esas rutas captura: ni el `PermissionProbe` al activarse, ni el timer de la guía,
@@ -44,11 +45,13 @@ ni el `.onAppear` del panel.
 
 S3 (el panel no cambia de forma). Settings → Permissions muestra los mismos tres estados
 (`denied`, `granted`, `grantedPendingRestart`) con la misma copia y los mismos dos botones. Lo que
-cambia es qué hace "Refresh": pasa a ser la prueba real, explícita, y es el único lugar donde el
-sistema puede pedir algo.
+cambia es qué hace "Refresh": pasa a ser la prueba real y explícita. Junto con el Check again de la
+guía son los dos únicos lugares donde el sistema puede pedir algo.
 
-S4 (la guía sigue pidiendo). La guía de inicio mantiene Screen Recording como su tarea, con la
-misma acción de abrir System Settings, y su refresco periódico tampoco captura.
+S4 (la guía sigue pidiendo y puede terminar). La guía de inicio mantiene Screen Recording como su
+tarea, con la misma acción de abrir System Settings; su refresco periódico no captura, y un permiso
+que TCC ya registró pero este proceso no probó se resuelve con un botón **Check again** que sí
+prueba, porque sin él la guía no puede salir nunca de "granted, not probado".
 
 S5 (una captura de verdad no cambia). Capturar sigue pidiendo el acceso cuando falta
 (`requestAccess` en el arranque, tal como hoy) y falla con el mismo mensaje si no lo tiene.
@@ -60,7 +63,7 @@ S6 (cierre). Suite completa verde y `swift build -c release` compila.
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
 | T1 | Modelo: consulta sin pregunta expuesta y sonda explícita separada de `refresh()` | S1, S3 | inline | hecho | ver T2 |
-| T2 | Superficies: `PermissionProbe`, panel, guía y arranque sin capturar de más | S1, S2, S3, S4 | inline | hecho | ver T3 |
+| T2 | Superficies: `PermissionProbe`, panel y guía sin capturar de más; Check again en la guía | S1, S2, S3, S4 | inline | hecho | ver T3 |
 | T3 | Verificación: tests de que activar no captura, y suite completa | S1–S6 | inline | pendiente | — |
 
 Riesgo: toca cómo la app reporta un permiso del sistema — **ítem 2 de alto riesgo** (permissions).
@@ -95,3 +98,27 @@ Dos decisiones que el spec no cerraba y hubo que tomar:
 Tests nuevos: `ScreenRecordingProbeGatingTests` (4) — un refresh no captura nunca, la sonda
 explícita captura una vez, un permiso sin probar queda pendiente hasta la sonda, y con TCC
 diciendo no no se captura por ningún camino.
+
+L4. Verificador independiente (ítem 2 de riesgo) sobre la primera versión, y lo que cambió después.
+Verdictos: S2 y S3 cumplen; S5 cumple; S1 cumplía para todo camino automático salvo la **sonda de
+arranque** que yo había agregado, que el verificador marcó como desviación del texto; **S4 no
+cumplía** y era bloqueante:
+
+- **B1 (bloqueante, arreglado).** `OnboardingModel.probe()` no tenía ningún llamador en `Sources/`:
+  en un perfil de primer arranque la sonda de arranque no corre, así que la guía se quedaba en
+  `.grantedPendingRestart` para siempre y la copia le decía "Quit and reopen", que no lo arregla.
+  Peor: el mensaje del commit anterior decía que la guía podía probar, y no podía. Arreglado con un
+  botón **Check again** en la guía, visible sólo en ese estado, que llama a `probe()`.
+- **F2 (arreglado).** La sonda de arranque se fue: era una captura sin que el usuario pidiera nada, y
+  el aviso que el dueño vio apareció con el permiso ya concedido — o sea que "probar cuando hay
+  permiso es seguro" no está probado, y no se apoya nada en eso. S1 quedó escrita como la regla real.
+- **F1 (deuda anotada).** Un permiso probado queda pegado: si el usuario apaga y prende Stare en
+  System Settings en la misma corrida, el panel sigue diciendo "on" mientras la próxima captura
+  falla. Pinneado por `testAProvenGrantIsKeptEvenWhenTheCaptureNowFails`.
+- **F3 (menor).** El panel siembra `.denied` y puede pintar un frame en "off" antes de refrescar.
+- **Sin verificar, y necesita el dispositivo del dueño:** si una captura real con el permiso ya
+  concedido puede volver a mostrar el aviso del picker. Si puede, la única salida es no sondear
+  nunca sin acción del usuario y dejar que una captura real sea la prueba — anotado para el backlog.
+
+Los 5 probes del verificador quedaron en `PermissionHonestyProbes`, con el de la guía adaptado al
+botón que existe.

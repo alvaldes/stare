@@ -205,6 +205,16 @@ struct OnboardingView: View {
                 .buttonStyle(.bordered)
                 .accessibilityLabel(secondaryAccessibilityLabel(secondary))
         }
+
+        // A grant TCC has recorded but this process has not proven yet cannot
+        // settle by itself: proving it costs a real capture, and that is the
+        // user's call (screen-permission S1/S4). The poll that runs every second
+        // never captures, so this is the button that asks.
+        if model.access == .grantedPendingRestart {
+            Button("Check again") { model.probe() }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Check again whether Stare can capture the screen")
+        }
     }
 
     /// Maps each plan kind to its one existing path — the view owns no
