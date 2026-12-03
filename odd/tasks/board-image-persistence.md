@@ -117,3 +117,14 @@ the list only through `Scripts/tests/screen-audit.sh`.
 - **L8 (not verified):** a live UI round trip (paste → quit → reopen) and a real
   Finder drag onto a live board were not executed; the model seam is pinned by
   tests and the drag path by its payload tests.
+- **L9 (native review, 2026-12-04):** assess said `reviewDue` (high risk), a fresh
+  lineage `review-cf9d833be814b273` started, and its reviewer group was refused at
+  admission **twice** for the same reason: the `review-risk` lens returns an
+  incomplete JSON payload (first "3 objects opened, 2 closed" at byte 2395, then
+  "2 opened, 2 closed" at byte 1872), while `review-resilience` and
+  `review-reliability` produced complete payloads both times
+  (5273 / 4259 bytes). The provider preserved the refused payloads under
+  `.git/gentle-ai/rejected-results/review-cf9d833be814b273/`. Both refusals name
+  the same cause on the same lens and model (`nan/glm5.3-flash`), so this is a
+  provider defect, not a candidate defect and not something a third submission
+  would fix: not retried. The lineage never reached a verdict.
