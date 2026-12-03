@@ -123,3 +123,13 @@ L13. Decisión del dueño sobre el interruptor (opción elegida: **"Difumina la 
 
 Y el otro detalle de L12 entra en la misma unidad: los swatches de `Blurred` son imágenes y desbordan su celda — se les aplica la métrica cuadrada que B1 ya usó para los wallpapers.
 
+L14. De los cuatro defectos de L11, dos cerrados y dos pendientes, con el diagnóstico escrito para no volver a empezar de cero.
+
+**Cerrados:**
+- **Los números en los diales**: `showsValue` estaba sólo en Padding; ahora lo llevan todos los que tienen valor.
+- **El rango de fuerza**: el techo pasa de 1 a 2, así que la sombra puede ir de verdad oscura. **No** se hizo subiendo el alfa base (`shadowAlpha` = 0,4) porque esa misma constante es el color sobre el que se aplana la composición cuando el formato no lleva alfa: subirla habría oscurecido todos los JPEG exportados. Con el techo en 2, el valor 1 sigue componiendo exactamente los bytes de antes, y los pines de B4/B5 lo confirman.
+
+**Pendientes, con la causa ya medida:**
+- **El hueco entre la captura y su sombra con distancia larga** (el grave, L11). No es recorte: `shadowCanvasMargin` ya crece con la distancia (blur + max(|dx|,|dy|)). Es geometría: el halo es la silueta desplazada, así que el espacio entre ambas queda vacío por construcción. El arreglo es un **spread** — inflar la silueta por la distancia (`insetBy(dx: -distance, dy: -distance)`, con el radio de esquina creciendo igual) y ampliar la reserva a `blur + reach + distance` para que el halo agrandado no se recorte. Ojo: eso cambia el look por defecto en ~6 pt y **rompe los pines de bytes**, que habrá que re-registrar con la justificación del dueño. Dos workers murieron por timeout en esta unidad; el que venga debe hacerla con test de píxeles y sin correr la suite entera.
+- **Distance y Diffusion "cosas raras con el bg"**: falta medirlo con wallpaper y degradado compuestos, en números, antes de tocar nada.
+
