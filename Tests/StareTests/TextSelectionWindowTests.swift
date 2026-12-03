@@ -304,6 +304,33 @@ final class TextSelectionWindowTests: XCTestCase {
         }
     }
 
+    /// The cursor's own pop never leans on AppKit's resign-key delivery: a
+    /// panel whose key state AppKit never registered (the promotion state
+    /// a long prefix leaves behind, the class's own setUp comment) still had
+    /// its `becomeKey` push run — and its `close` then arrives without any
+    /// resign-key, so a pop that waited for `resignKey` waits forever and the
+    /// crosshair stays on the pointer after the gesture. Measured: with the
+    /// app activated for the keying, `makeKey` runs `becomeKey` while
+    /// `NSApp.keyWindow` never becomes the surface, and the escape leaves
+    /// `isShowingGestureCursor` true and the crosshair on the pointer. Every
+    /// exit path pops the pushed cursor itself instead.
+    func testTheExitPopsTheCrosshairEvenWhenAppKitNeverDeliversResignKey() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the cursor needs a real display")
+        let frame = try XCTUnwrap(PrimaryScreenTestWindow.frame(for: CGSize(width: 600, height: 400)))
+        let baseline = NSCursor.current
+        let window = makeWindow(pointerFrame: frame)
+        window.orderFrontRegardless()
+        // The keying whose resignation AppKit does not promise: the app is
+        // activated for the gesture (the production `begin()` shape), so the
+        // panel's push runs through a key state AppKit tracks loosely.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKey()
+        XCTAssertTrue(window.isShowingGestureCursor, "the surface pushed its crosshair for the gesture")
+        XCTAssertTrue(window.handleEscapeKey())
+        XCTAssertFalse(window.isShowingGestureCursor, "the escape's own exit pops the crosshair even when AppKit delivers no resign-key for the closed panel")
+        XCTAssertTrue(sameCursor(NSCursor.current, baseline), "the previous cursor comes back even without a resign-key delivery")
+    }
+
     func testMouseDownMovesTheSurfaceIntoDraggingAndTheInstructionLeaves() throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "the shape needs a real display")
         let frame = try XCTUnwrap(PrimaryScreenTestWindow.frame(for: CGSize(width: 600, height: 400)))
