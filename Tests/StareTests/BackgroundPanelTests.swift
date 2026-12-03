@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 
 @testable import Stare
+import StareCore
 
 /// T21/R24: the background panel has a test of its own.
 ///
@@ -17,14 +18,15 @@ final class BackgroundPanelTests: XCTestCase {
 
     // MARK: The dials the request names
 
-    /// The four dials, in the order the panel draws them: the spec is the one
+    /// The dials, in the order the panel draws them: the spec is the one
     /// place their names are decided, so a missing or renamed dial shows up
-    /// here before anything on screen.
-    func testThePanelCarriesTheFourDialsTheRequestNames() {
+    /// here before anything on screen. B4/R1 adds the shadow's three
+    /// geometry dials to the strength dial that was already there.
+    func testThePanelCarriesTheDialsTheRequestNames() {
         XCTAssertEqual(
             EditorBackgroundPanelSpec.dials.map(\.title),
-            ["Padding", "Inset", "Shadow", "Corners"],
-            "R24: the panel's dials are exactly Padding, Inset, Shadow and Corners, in the order the reference draws them"
+            ["Padding", "Inset", "Shadow", "Angle", "Distance", "Diffusion", "Corners"],
+            "R24 + R1: the panel's dials are Padding, Inset, Shadow, Angle, Distance, Diffusion and Corners, in the order the reference draws them"
         )
     }
 
@@ -55,7 +57,10 @@ final class BackgroundPanelTests: XCTestCase {
             padding: state.backdropPadding,
             inset: state.backdropInset,
             corners: state.backdropCornerRadius,
-            shadow: state.backdropShadowStrength
+            shadow: state.backdropShadowStrength,
+            angle: state.backdropShadowAngle,
+            distance: state.backdropShadowDistance,
+            diffusion: state.backdropShadowDiffusion
         )
 
         try dial("Padding").binding(into: state).wrappedValue = 7
@@ -95,6 +100,46 @@ final class BackgroundPanelTests: XCTestCase {
         XCTAssertEqual(state.backdropPadding, 7, "moving Shadow never rewrote Padding")
         XCTAssertEqual(state.backdropInset, 9, "moving Shadow never rewrote Inset")
         XCTAssertEqual(state.backdropCornerRadius, 11, "moving Shadow never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowAngle, untouched.angle, accuracy: 0.0001,
+            "moving Shadow never rewrote Angle")
+        XCTAssertEqual(
+            state.backdropShadowDistance, untouched.distance, accuracy: 0.0001,
+            "moving Shadow never rewrote Distance")
+        XCTAssertEqual(
+            state.backdropShadowDiffusion, untouched.diffusion, accuracy: 0.0001,
+            "moving Shadow never rewrote Diffusion")
+
+        try dial("Angle").binding(into: state).wrappedValue = 210
+        XCTAssertEqual(
+            state.backdropShadowAngle, 210, accuracy: 0.0001,
+            "R1: the Angle dial edits EditorState.backdropShadowAngle and nothing else")
+        XCTAssertEqual(state.backdropPadding, 7, "moving Angle never rewrote Padding")
+        XCTAssertEqual(state.backdropInset, 9, "moving Angle never rewrote Inset")
+        XCTAssertEqual(state.backdropCornerRadius, 11, "moving Angle never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowStrength, 0.25, accuracy: 0.0001,
+            "moving Angle never rewrote Shadow")
+
+        try dial("Distance").binding(into: state).wrappedValue = 14
+        XCTAssertEqual(
+            state.backdropShadowDistance, 14, accuracy: 0.0001,
+            "R1: the Distance dial edits EditorState.backdropShadowDistance and nothing else")
+        XCTAssertEqual(state.backdropPadding, 7, "moving Distance never rewrote Padding")
+        XCTAssertEqual(state.backdropCornerRadius, 11, "moving Distance never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowAngle, 210, accuracy: 0.0001,
+            "moving Distance never rewrote Angle")
+
+        try dial("Diffusion").binding(into: state).wrappedValue = 8
+        XCTAssertEqual(
+            state.backdropShadowDiffusion, 8, accuracy: 0.0001,
+            "R1: the Diffusion dial edits EditorState.backdropShadowDiffusion and nothing else")
+        XCTAssertEqual(state.backdropPadding, 7, "moving Diffusion never rewrote Padding")
+        XCTAssertEqual(state.backdropCornerRadius, 11, "moving Diffusion never rewrote Corners")
+        XCTAssertEqual(
+            state.backdropShadowDistance, 14, accuracy: 0.0001,
+            "moving Diffusion never rewrote Distance")
 
         XCTAssertFalse(
             state.backdropAutoBalance,
@@ -120,7 +165,81 @@ final class BackgroundPanelTests: XCTestCase {
                 $0.localizedCaseInsensitiveContains("auto")
                     || $0.localizedCaseInsensitiveContains("balance")
             },
-            "R24: no Auto-balance row is drawn on the panel — the dials are Padding, Inset, Shadow and Corners"
+            "R24: no Auto-balance row is drawn on the panel — the dials are Padding, Inset, Shadow, Angle, Distance, Diffusion and Corners"
         )
+    }
+
+    // MARK: The background-blur switch (B5/R4)
+
+    /// The switch is a declared control of the spec like every dial: a
+    /// switch the panel appears to draw but the spec does not carry binds
+    /// nothing, and a spec entry the view stops building never reaches the
+    /// state. The test drives the binding the view's Toggle drives, and the
+    /// typed state read-back is what proves what it edits.
+    func testThePanelCarriesTheBackgroundBlurSwitch() throws {
+        XCTAssertEqual(
+            EditorBackgroundPanelSpec.backgroundBlurSwitch.title, "Blur background",
+            "the panel's own word for the whole-background blur")
+        XCTAssertEqual(
+            EditorBackgroundPanelSpec.backgroundBlurSwitch.field,
+            \.backdropBackgroundBlur,
+            "and it edits the per-capture switch, not the stored document or a dial it is not")
+
+        let state = EditorState()
+        let padding = state.backdropPadding
+        let corners = state.backdropCornerRadius
+        let shadow = state.backdropShadowStrength
+        let background = state.backdropBackground
+        EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state).wrappedValue = true
+
+        XCTAssertTrue(state.backdropBackgroundBlur, "the binding edits the switch")
+        XCTAssertTrue(state.backdropStyle.backgroundBlur, "and the style the renderer takes follows it")
+        XCTAssertEqual(state.backdropPadding, padding, "moving the switch never rewrote Padding")
+        XCTAssertEqual(state.backdropCornerRadius, corners, "nor Corners")
+        XCTAssertEqual(
+            state.backdropShadowStrength, shadow, accuracy: 0.0001, "nor the Shadow")
+        XCTAssertEqual(state.backdropBackground, background, "nor the chosen background")
+    }
+
+    /// The switch ABOVE the Blurred row is not shown (L13): that category's
+    /// chosen sample already IS a blur of the capture, and a second blur on
+    /// top of it is not what the owner chose the switch to do. It belongs to
+    /// the categories whose sample a blur has an effect on: a wallpaper, and
+    /// the shades the blur leaves untouched (a blurred colour is the colour,
+    /// a blurred gradient the gradient). One call, one place — the view's
+    /// Toggle is drawn from this answer, so a kind the panel shows or hides
+    /// shows or hides through the spec the test reads.
+    func testThePanelDrawsTheBlurSwitchOnlyOutsideTheBlurredRow() {
+        XCTAssertFalse(
+            EditorBackgroundPanelSpec.drawsBlurSwitch(for: .blurred),
+            "L13: with Blurred chosen the switch is not drawn — that row already is a blur")
+        for kind in [
+            CaptureBackdropBackground.Kind.gradient,
+            .wallpaper,
+            .plainColour,
+        ] {
+            XCTAssertTrue(
+                EditorBackgroundPanelSpec.drawsBlurSwitch(for: kind),
+                "L13: the switch belongs to \(kind.rawValue) — the owner listed gradient, wallpaper and colours")
+        }
+    }
+
+    // MARK: B4/R1 — the shadow's geometry dials sit inside their ranges
+
+    /// The sliders' ranges are the dials' clamped ranges, so a drag can be
+    /// pushed past what composes: geometry dials keep the style's budgets.
+    func testTheShadowGeometryDialsOfferTheClampedRanges() {
+        func dial(_ title: String) throws -> EditorBackgroundPanelSpec.Dial {
+            try XCTUnwrap(
+                EditorBackgroundPanelSpec.dials.first { $0.title == title },
+                "the panel must still draw a '\(title)' dial")
+        }
+        XCTAssertEqual(try dial("Angle").limits, 0...360, "degrees around the capture")
+        XCTAssertEqual(
+            try dial("Distance").limits,
+            0...Double(CaptureBackdrop.maxShadowDistance), "pixels from the capture")
+        XCTAssertEqual(
+            try dial("Diffusion").limits,
+            0...Double(CaptureBackdrop.maxShadowDiffusion), "the blur's range")
     }
 }

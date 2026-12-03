@@ -799,6 +799,27 @@ final class PinnedImageCoordinator {
     var windowCount: Int { windows.count }
 
     /// Closes everything this coordinator owns.
+    /// R6b (L8): the pins leave the shot like the cards do — the visible ones
+    /// are ordered out, remembered, and brought back when the capture is over.
+    /// A pin that closes during the gesture (its own timer) is never
+    /// resurrected: the restore only touches windows still in the list.
+    private var heldForCapture: [PinnedImageWindow] = []
+
+    func hideForCapture() -> [PinnedImageWindow] {
+        let visible = windows.filter(\.isVisible)
+        heldForCapture = visible
+        for window in visible { window.orderOut(nil) }
+        return visible
+    }
+
+    func restoreAfterCapture() {
+        let held = heldForCapture
+        heldForCapture = []
+        for window in held where windows.contains(where: { $0 === window }) {
+            window.orderFrontRegardless()
+        }
+    }
+
     func closeAll() {
         for window in windows {
             window.onClosed = nil

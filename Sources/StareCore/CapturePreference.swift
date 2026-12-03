@@ -252,6 +252,26 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// and the whole style it restores.
     public var backdropPresets: [CaptureBackdropPreset]
 
+    /// The shadow's direction (B4/R1), in degrees counterclockwise from due
+    /// east — 0 right, 90 the shipped straight-up look, 180 left, 270 down —
+    /// clamped on every path.
+    public var backdropShadowAngle: Double {
+        didSet { backdropShadowAngle = CaptureBackdrop.clampedShadowAngle(backdropShadowAngle) }
+    }
+    /// How far the shadow reaches out from the capture, in pixels (B4/R1).
+    public var backdropShadowDistance: Double {
+        didSet { backdropShadowDistance = CaptureBackdrop.clampedShadowDistance(backdropShadowDistance) }
+    }
+    /// The shadow's blur radius, in pixels (B4/R1); zero is a hard shadow.
+    public var backdropShadowDiffusion: Double {
+        didSet { backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion) }
+    }
+
+    /// The background-blur switch (B5/R4): the stored default the editor's
+    /// per-capture switch seeds from. Off, because every look before this
+    /// round composed without it.
+    public var backdropBackgroundBlur: Bool
+
     /// The whole backdrop as one value, built here and nowhere else, so
     /// Settings and the editor cannot drift: the stored shadow switch gates
     /// the dial, and an off switch composes no shadow whatever the dial says.
@@ -276,7 +296,11 @@ public struct CapturePreference: Codable, Equatable, Sendable {
             inset: backdropInset,
             autoBalance: backdropAutoBalance,
             cornerRadius: backdropCornerRadius,
-            shadowStrength: backdropShadow ? backdropShadowStrength : 0
+            shadowStrength: backdropShadow ? backdropShadowStrength : 0,
+            shadowAngle: backdropShadowAngle,
+            shadowDistance: backdropShadowDistance,
+            shadowDiffusion: backdropShadowDiffusion,
+            backgroundBlur: backdropBackgroundBlur
         )
     }
 
@@ -342,7 +366,17 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         showAreaLoupe: Bool = true,
         showAreaGuides: Bool = true,
         copyAfterCapture: Bool = false,
-        saveAfterCapture: Bool = false
+        saveAfterCapture: Bool = false,
+        // B4/R1, appended last: the shadow's three geometry dials. Their
+        // defaults are the shipped shadow's look, so a preference whose
+        // dials were never moved composes exactly what every earlier build
+        // composed.
+        backdropShadowAngle: Double = 180,
+        backdropShadowDistance: Double = 6,
+        backdropShadowDiffusion: Double = 12,
+        // B5/R4, appended last like every other generational field: the
+        // default IS today's look (off).
+        backdropBackgroundBlur: Bool = false
     ) {
         self.format = format
         self.destination = destination.isUsablePath ? destination : .clipboard
@@ -363,6 +397,10 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.showAreaGuides = showAreaGuides
         self.copyAfterCapture = copyAfterCapture
         self.saveAfterCapture = saveAfterCapture
+        self.backdropShadowAngle = CaptureBackdrop.clampedShadowAngle(backdropShadowAngle)
+        self.backdropShadowDistance = CaptureBackdrop.clampedShadowDistance(backdropShadowDistance)
+        self.backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion)
+        self.backdropBackgroundBlur = backdropBackgroundBlur
     }
 
     /// Encodes the document with its shape version first (S8): whatever this
@@ -389,6 +427,12 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         try container.encode(showAreaGuides, forKey: .showAreaGuides)
         try container.encode(copyAfterCapture, forKey: .copyAfterCapture)
         try container.encode(saveAfterCapture, forKey: .saveAfterCapture)
+        // B4/R1, appended last like every other generational field.
+        try container.encode(backdropShadowAngle, forKey: .backdropShadowAngle)
+        try container.encode(backdropShadowDistance, forKey: .backdropShadowDistance)
+        try container.encode(backdropShadowDiffusion, forKey: .backdropShadowDiffusion)
+        // B5/R4, appended last like every other generational field.
+        try container.encode(backdropBackgroundBlur, forKey: .backdropBackgroundBlur)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -417,6 +461,12 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // appended all the same — an older blob decodes with both at their
         // default OFF, never read on by accident.
         case copyAfterCapture, saveAfterCapture
+        // The shadow's geometry dials (B4/R1) sit after those, appended all
+        // the same — an older blob decodes them at the shipped shadow's look.
+        case backdropShadowAngle, backdropShadowDistance, backdropShadowDiffusion
+        // The background-blur switch (B5/R4) sits after those, appended all
+        // the same — an older blob decodes it OFF, today's look.
+        case backdropBackgroundBlur
     }
 
     /// Lenient decoding: an unknown format falls back to `.png`, an unusable
@@ -473,6 +523,23 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.showAreaGuides = (try? container.decode(Bool.self, forKey: .showAreaGuides)) ?? true
         self.copyAfterCapture = (try? container.decode(Bool.self, forKey: .copyAfterCapture)) ?? false
         self.saveAfterCapture = (try? container.decode(Bool.self, forKey: .saveAfterCapture)) ?? false
+        // The three shadow-geometry dials (B4/R1), appended after everything
+        // else: an older blob decodes them at the shipped shadow's look,
+        // which is exactly what the build without the dials composed with.
+        self.backdropShadowAngle = CaptureBackdrop.clampedShadowAngle(
+            (try? container.decode(Double.self, forKey: .backdropShadowAngle))
+                ?? CaptureBackdrop.shippedShadowAngle)
+        self.backdropShadowDistance = CaptureBackdrop.clampedShadowDistance(
+            (try? container.decode(Double.self, forKey: .backdropShadowDistance))
+                ?? CaptureBackdrop.shippedShadowDistance)
+        self.backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(
+            (try? container.decode(Double.self, forKey: .backdropShadowDiffusion))
+                ?? CaptureBackdrop.shippedShadowDiffusion)
+        // The background-blur switch (B5/R4), appended after everything else:
+        // an older blob decodes it off, which is exactly what the build
+        // without it composed with.
+        self.backdropBackgroundBlur =
+            (try? container.decode(Bool.self, forKey: .backdropBackgroundBlur)) ?? false
     }
 
     /// Builds a capture file name: `<prefix>-<YYYY>-<MM>-<DD>-at-<HH>-<MM>-<SS>`

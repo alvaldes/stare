@@ -390,8 +390,44 @@ final class CaptureBackdropTests: XCTestCase {
         saved.backdropPadding = 16
         saved.backdropCornerRadius = 12
         saved.backdropShadow = true
+        saved.backdropShadowAngle = 210
+        saved.backdropShadowDistance = 14
+        saved.backdropShadowDiffusion = 8
         let data = try JSONEncoder().encode(saved)
         XCTAssertEqual(try JSONDecoder().decode(CapturePreference.self, from: data), saved)
+    }
+
+    /// B4/R1: an old preference blob carries no shadow-geometry keys at all.
+    /// The style it seeds must decode to exactly the shadow the build that
+    /// wrote it composed with — the shipped angle 90, distance 6, blur 12 —
+    /// never a look nobody chose.
+    func testPreferenceBlobWithoutTheNewShadowFieldsDecodesToTheShippedShadowLook() throws {
+        let decoded = try JSONDecoder().decode(
+            CapturePreference.self,
+            from: Data(
+                #"{"format":"png","destination":{"clipboard":true},"fileNamePrefix":"Shots","backdropShadow":true,"backdropShadowStrength":1}"#
+                    .utf8))
+        XCTAssertTrue(decoded.backdropShadow, "the switch decodes as stored")
+        XCTAssertEqual(decoded.backdropShadowAngle, CaptureBackdrop.shippedShadowAngle, "the shipped direction")
+        XCTAssertEqual(decoded.backdropShadowDistance, CaptureBackdrop.shippedShadowDistance, "the shipped distance")
+        XCTAssertEqual(decoded.backdropShadowDiffusion, CaptureBackdrop.shippedShadowDiffusion, "the shipped diffusion")
+    }
+
+    /// The geometry fields clamp on every path, like every other dial.
+    func testTheShadowGeometryFieldsClampOnAssignment() {
+        var preference = CapturePreference.standard
+        preference.backdropShadowAngle = -10
+        XCTAssertEqual(preference.backdropShadowAngle, 0)
+        preference.backdropShadowAngle = 999
+        XCTAssertEqual(preference.backdropShadowAngle, 360)
+        preference.backdropShadowDistance = -4
+        XCTAssertEqual(preference.backdropShadowDistance, 0)
+        preference.backdropShadowDistance = 999
+        XCTAssertEqual(preference.backdropShadowDistance, CaptureBackdrop.maxShadowDistance)
+        preference.backdropShadowDiffusion = -1
+        XCTAssertEqual(preference.backdropShadowDiffusion, 0)
+        preference.backdropShadowDiffusion = 999
+        XCTAssertEqual(preference.backdropShadowDiffusion, CaptureBackdrop.maxShadowDiffusion)
     }
 
     func testAssignedBackdropValuesAreClampedToo() {

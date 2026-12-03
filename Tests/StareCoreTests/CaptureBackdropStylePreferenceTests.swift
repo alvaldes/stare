@@ -67,6 +67,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         preference.backdropCornerRadius = 20
         preference.backdropShadow = true
         preference.backdropShadowStrength = 0.5
+        preference.backdropShadowAngle = 210
+        preference.backdropShadowDistance = 14
+        preference.backdropShadowDiffusion = 8
 
         let data = try JSONEncoder().encode(preference)
         let decoded = try JSONDecoder().decode(CapturePreference.self, from: data)
@@ -80,6 +83,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.backdropStyle.inset, 8)
         XCTAssertTrue(decoded.backdropStyle.autoBalance)
         XCTAssertEqual(decoded.backdropStyle.shadowStrength, 0.5)
+        XCTAssertEqual(decoded.backdropStyle.shadowAngle, 210, "the shadow's direction (B4/R1)")
+        XCTAssertEqual(decoded.backdropStyle.shadowDistance, 14, "the shadow's distance (B4/R1)")
+        XCTAssertEqual(decoded.backdropStyle.shadowDiffusion, 8, "the shadow's diffusion (B4/R1)")
     }
 
     /// The style the preference hands the renderer is the one the stored
@@ -94,6 +100,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         preference.backdropCornerRadius = 10
         preference.backdropShadow = false
         preference.backdropShadowStrength = 0.75
+        preference.backdropShadowAngle = 210
+        preference.backdropShadowDistance = 14
+        preference.backdropShadowDiffusion = 8
 
         XCTAssertEqual(
             preference.backdropStyle,
@@ -103,9 +112,13 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
                 inset: 6,
                 autoBalance: true,
                 cornerRadius: 10,
-                shadowStrength: 0
+                shadowStrength: 0,
+                shadowAngle: 210,
+                shadowDistance: 14,
+                shadowDiffusion: 8
             ),
-            "the off switch stays the switch: a strength with the shadow off composes no shadow"
+            "the off switch stays the switch: a strength with the shadow off composes no shadow "
+                + "— and the geometry dials are still the style's (B4/R1)"
         )
     }
 
@@ -126,6 +139,11 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         for key in [
             "backdropBackground", "backdropInset", "backdropAutoBalance",
             "backdropShadowStrength", "backdropWallpapers", "backdropPresets",
+            // B4/R1: the shadow-geometry dials append later still — an old
+            // blob carries none, and the shipped look is what decodes.
+            "backdropShadowAngle", "backdropShadowDistance", "backdropShadowDiffusion",
+            // B5/R4: the background-blur switch appends last of this round.
+            "backdropBackgroundBlur",
         ] {
             object.removeValue(forKey: key)
         }
@@ -138,10 +156,22 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.backdropStyle.cornerRadius, 4)
         XCTAssertEqual(decoded.backdropStyle.inset, 0, "and the new dials sit at their rest")
         XCTAssertFalse(decoded.backdropStyle.autoBalance)
+        XCTAssertFalse(
+            decoded.backdropStyle.backgroundBlur,
+            "the switch this build appended was never an old blob's choice (B5/R4)")
         XCTAssertEqual(
             decoded.backdropStyle.shadowStrength, 1,
             "a stored shadow reads as the full-strength shadow it was drawn with"
         )
+        XCTAssertEqual(
+            decoded.backdropStyle.shadowAngle, CaptureBackdrop.shippedShadowAngle,
+            "an old blob's shadow keeps the shipped direction it was composed with (B4/R1)")
+        XCTAssertEqual(
+            decoded.backdropStyle.shadowDistance, CaptureBackdrop.shippedShadowDistance,
+            "and the shipped distance")
+        XCTAssertEqual(
+            decoded.backdropStyle.shadowDiffusion, CaptureBackdrop.shippedShadowDiffusion,
+            "and the shipped diffusion")
     }
 
     /// The consequence of the line above, on the pixels: an old blob with the
@@ -175,6 +205,31 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
             "the frame an old preference produces is the frame it always produced"
         )
         XCTAssertEqual(written.pixelsHigh, today.height)
+    }
+
+    // MARK: The background-blur switch (B5/R4)
+
+    /// The switch travels as a stored default like every dial, appended
+    /// after the shadow dials; an old blob (this build, before B5) carries
+    /// none of it and reads it off — today's look, byte for byte.
+    func testTheStoredBackgroundBlurSwitchRoundTripsAndDecodesOffForOldBlobs() throws {
+        var preference = folderPreference()
+        preference.backdropBackgroundBlur = true
+
+        let data = try JSONEncoder().encode(preference)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CapturePreference.self, from: data).backdropBackgroundBlur,
+            true, "the stored switch round-trips")
+        XCTAssertTrue(
+            preference.backdropStyle.backgroundBlur,
+            "the style the preference hands the renderer reads the switch from the same field")
+
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "backdropBackgroundBlur")
+        let oldBlob = try JSONSerialization.data(withJSONObject: object)
+        XCTAssertEqual(
+            try JSONDecoder().decode(CapturePreference.self, from: oldBlob).backdropBackgroundBlur,
+            false, "a blob written before the switch decodes it off")
     }
 
     // MARK: A folder save paints the background too
@@ -225,7 +280,10 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         preference.backdropInset = 99_999
         XCTAssertEqual(preference.backdropInset, CaptureBackdrop.maxInset, "a giant one degrades to the max")
         preference.backdropShadowStrength = 7
-        XCTAssertEqual(preference.backdropShadowStrength, 1, "the dial's ceiling is one")
+        XCTAssertEqual(
+            preference.backdropShadowStrength, 2,
+            "the dial's ceiling is two (L14: the range reaches a properly dark shadow, "
+                + "1 still composing exactly what it composed before)")
         preference.backdropShadowStrength = -2
         XCTAssertEqual(preference.backdropShadowStrength, 0, "and its floor is off")
     }

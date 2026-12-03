@@ -476,8 +476,16 @@ final class OverlayController {
         }
         wireEditor()
         // The panel's hiding hands key focus back to whatever was working
-        // before it: the open board's canvas, or the app underneath.
-        captureHistoryPanel.onHidden = { [weak self] in self?.captureHistoryPanelDidHide() }
+        // before it: the open board's canvas, or the app underneath. R6b:
+        // the capture's own close parks that hand-off — the gesture takes
+        // the foreground itself (its remember/activate) and hands it back at
+        // its own exit; a previous-app restore fired by the close would race
+        // the gesture's activation and fight it for the keyboard.
+        captureHistoryPanel.onHidden = { [weak self] in
+            guard let self else { return }
+            guard !self.consumeCaptureHistoryClose() else { return }
+            self.captureHistoryPanelDidHide()
+        }
         // Interest is asked from the canvases, so it is whatever the sessions
         // actually hold: only capture while the drawing overlay is active and
         // at least one display has a visible blur mark. The board never asks
@@ -1063,6 +1071,148 @@ final class OverlayController {
         }
     }
 
+    // MARK: - R6b: the card and the history leave the shot
+
+    /// Whether the history panel's current hide was fired by the capture's
+    /// entry (`hideShotSurfacesForCapture`) — consumed by the onHidden hook.
+    private var isHistoryClosingForCapture = false
+
+    /// Consumes the close's origin once: true (and the flag cleared) when
+    /// the hiding close is the capture's own — its focus hand-off stays
+    /// parked — false for an ordinary close.
+    private func consumeCaptureHistoryClose() -> Bool {
+        let consumed = isHistoryClosingForCapture
+        isHistoryClosingForCapture = false
+        return consumed
+    }
+
+    /// The truthful acknowledgement behind the shot's surfaces (R6b): the
+    /// pixels must not ride on a guess that an ordered-out window is already
+    /// out of the picture — the window server decides what a capture holds,
+    /// so the decision is read from it: the on-screen window list is
+    /// queried until it no longer holds the windows this press is taking
+    /// out, bounded by a cap so a press never hangs. Paid only for the
+    /// windows the press ACTUALLY hid (a press with no history and no cards
+    /// pays nothing).
+    ///
+    /// The commit gate, measured after the owner's L9 (build 11: every press
+    /// burned the cap because `did not acknowledge the hide in 0.25s` fired
+    /// with the history alone up): AppKit hands an `orderOut` to the window
+    /// server on the main thread's NEXT run-loop turn — in the standalone
+    /// probe the on-screen list drops the panel ~11 ms after the first
+    /// turn — and a main thread pinned in `usleep` never supplies that turn,
+    /// so the server kept listing the closed panel for a full second of
+    /// raw polls and the cap expired on EVERY press. The hide itself is not
+    /// slow: `hide(suppressingAnimation: true)` orderOuts plainly, and the
+    /// number survives `orderOut` unchanged. So each poll buys one bounded
+    /// run-loop turn (~2 ms) before it re-reads the list, and the deadline
+    /// still ends the wait. When the cap runs out anyway, the wait does not
+    /// leave the reader guessing: it names the numbers this press waited for
+    /// and the ones the server still listed, through `shotSurfaceWaitReport`.
+    func awaitWindowServerDrop(of windows: [NSWindow], cap: TimeInterval = 0.25) {
+        guard !windows.isEmpty else { return }
+        let numbers = windows.map(\.windowNumber)
+        let deadline = Date().addingTimeInterval(cap)
+        while true {
+            let onScreen = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+            ) as? [[String: Any]] ?? []
+            let onScreenNumbers = Set(onScreen.compactMap { $0[kCGWindowNumber as String] as? Int })
+            let stillListed = numbers.filter { onScreenNumbers.contains($0) }
+            if stillListed.isEmpty { return }
+            guard Date() < deadline else {
+                shotSurfaceWaitReport(
+                    "capture surfaces: the window server did not acknowledge the hide in \(cap)s"
+                        + " waited=[\(numbers.map(String.init).joined(separator: ", "))]"
+                        + " still=[\(stillListed.map(String.init).joined(separator: ", "))]")
+                return
+            }
+            // One run-loop turn per poll: the turn AppKit needs to commit the
+            // order-out this press already issued. Sleeping here blind would
+            // starve the commit out and guarantee the cap's expiry.
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.002))
+        }
+    }
+
+    /// Where the wait's outlived cap is reported (tests inject a witness, so
+    /// the exact numbers reach the assertion without depending on the Diag
+    /// switch; production keeps the Diag trace).
+    var shotSurfaceWaitReport: (String) -> Void = Diag.log
+
+    /// The capture's entry (R6b, the owner's L7): "el historial se cierra al
+    /// disparar la captura, y la card se oculta mientras la captura dura y
+    /// vuelve a mostrarse cuando se toma". The history closes through its
+    /// own close route — permanently, the close is the press's own, never a
+    /// mode of the gesture — with its focus hand-off parked, because the
+    /// gesture takes the foreground itself and hands it back at its own
+    /// exit. The visible cards hide through their controller's route,
+    /// remembered for the restore. Then one bounded, truthful wait: the
+    /// window server's own on-screen list no longer holds what this press
+    /// is taking out, so the pixels asked right after never sit on a guess.
+    /// Every capture gesture's entry route runs this exactly once: the runs
+    /// themselves are idempotent (a second call — the picker press and its
+    /// click's capture seam, say — adds nothing and pays nothing).
+    func hideShotSurfacesForCapture() {
+        var takingOut: [NSWindow] = []
+        var historyClosed = false
+        if captureHistoryPanel.isVisible {
+            isHistoryClosingForCapture = true
+            captureHistoryPanel.hide(suppressingAnimation: true)
+            if captureHistoryPanel.isVisible {
+                // The close did not run — the panel is on its way down
+                // through a slide it started. Its own completion owns the
+                // hook, so the parked-hand-off claim does not outlive our
+                // attempt.
+                isHistoryClosingForCapture = false
+            } else {
+                historyClosed = true
+                takingOut.append(captureHistoryPanel)
+            }
+        }
+        let hiddenCards = cards.hideForCapture()
+        takingOut.append(contentsOf: hiddenCards)
+        // L8: the drawing mode's floating bar and every pinned image leave the
+        // shot too. The bar is ordered out rather than torn down, so the mode
+        // that survives a refused capture gets its own panel straight back.
+        if isToolbarShowing, let toolbar {
+            toolbar.orderOut(nil)
+            isToolbarHeldForCapture = true
+            takingOut.append(toolbar)
+        }
+        let hiddenPins = pinnedImages.hideForCapture()
+        takingOut.append(contentsOf: hiddenPins)
+        awaitWindowServerDrop(of: takingOut)
+        if historyClosed { Diag.log("shot surfaces: history closed for the capture") }
+        if !hiddenCards.isEmpty { Diag.log("shot surfaces: cards hidden for the capture count=\(hiddenCards.count)") }
+    }
+
+    /// The capture is over and nothing of the gesture owns the screen any
+    /// more (R6b): the remembered cards come back where they were, kept
+    /// open where they were kept, never counting what was already closed.
+    /// The guard keeps an exit that hands over INSIDE this app (a picker's
+    /// Esc while an overlay surface is coming up) from popping cards over a
+    /// live gesture: that surface's own exit is the restore.
+    func restoreShotCardsIfNoSurfaceIsUp() {
+        guard !isAnyOverlaySurfaceActive else { return }
+        restoreShotSurfaces()
+    }
+
+    /// R6b (L8): everything a press took out comes back — the cards, the pins
+    /// and the drawing mode's bar. The bar returns only while the mode still
+    /// stands (a refused capture), never after the shot that ended it; and a pin
+    /// that closed during the gesture is not resurrected by the coordinator.
+    func restoreShotSurfaces() {
+        cards.restoreAfterCapture()
+        pinnedImages.restoreAfterCapture()
+        if isToolbarHeldForCapture {
+            isToolbarHeldForCapture = false
+            if isActive, let toolbar { toolbar.orderFrontRegardless() }
+        }
+    }
+
+    /// Whether this press took the drawing mode's bar out of the picture (L8).
+    private var isToolbarHeldForCapture = false
+
     /// Leaves the marks on screen and stops taking input, so the next click lands
     /// in the app underneath. Nothing else about the session changes, so the
     /// drawing is still there to continue when it is unpinned.
@@ -1170,6 +1320,10 @@ final class OverlayController {
         isActive = true
         // A real drawing session stores like it restores (S11/T7).
         storesSessionOnExit = true
+        // R6b: the capture gesture's own start — the shot's surfaces (the
+        // history and the cards) leave the screen now, before any pixel this
+        // gesture asks for, the arm's stock sweep included.
+        hideShotSurfacesForCapture()
 
         // The drawing layer has to be the thing receiving clicks and keys. As an
         // accessory app Stare shows no Dock icon and no window, so activating it
@@ -1311,6 +1465,11 @@ final class OverlayController {
         if restoringFocus { restoreFrontmostApplication() }
         NSCursor.arrow.set()
         cancelActivationRetry()
+        // R6b: leaving the drawing mode ends its gesture — the cards it hid
+        // at its start come back (the Esc path, the Done, the editor hand-off:
+        // a card hidden and never restored is the defect this change would
+        // most easily introduce).
+        restoreShotSurfaces()
         // The lean ⌘⇧4 session's rule never follows it into a later mode:
         // whatever opens next stores like a mode again (S11/T7).
         storesSessionOnExit = true
@@ -1457,6 +1616,11 @@ final class OverlayController {
         if restoringFocus { restoreFrontmostApplication() }
         NSCursor.arrow.set()
         cancelActivationRetry()
+        // R6b: the board's exit restores the cards its captures hid
+        // (the capture tails that run while the board stands restore them
+        // at the delivery; a board capture that delivered nothing waits
+        // for this exit).
+        restoreShotSurfaces()
         Diag.log("board close pages kept=\(boards.count)")
     }
 
@@ -1487,6 +1651,15 @@ final class OverlayController {
         }
 
         guard let canvas = canvases[displayID] else { return }
+        // R6b (L8): this is the drawing mode's own capture tail — the `S` press
+        // inside the mode — and it asks for pixels like any other seam, so the
+        // bar and the pins leave the screen here too. Idempotent: a press that
+        // already hid them at its entry pays nothing.
+        hideShotSurfacesForCapture()
+        // Whatever this press took out comes back when the press ends, taken or
+        // refused — a refusal has no delivery tail of its own to do it.
+        // Idempotent: the delivery's own restore already cleared the hold.
+        defer { restoreShotSurfaces() }
         // An area capture composes over the frame the drag froze (S11/T2b
         // slice A): the captured pixels are exactly what the user framed,
         // even if the screen changed while the drag ran. Whole-display and
@@ -1618,9 +1791,17 @@ final class OverlayController {
         // refuse before any canvas exists.
         guard screen(for: displayID) != nil else {
             runPickerCloseInFlight()
+            restoreShotSurfaces()
             Diag.log("display capture skipped: unknown display \(displayID)")
             return
         }
+        // R6b: the press hides the history and the cards before the pixels
+        // are asked for — one turn later for the single-display press, at the
+        // picker's open for the multi-display one. Whatever this entry does
+        // from here on, the cards are restored on its exit: the shot's
+        // restore below, or the failure's own.
+        hideShotSurfacesForCapture()
+        defer { restoreShotSurfaces() }
         // B11 (T11): the press's own timing marks. The lag the owner feels is
         // between the click and the pixels, and it is NOT the capture: this
         // split says which of the steps pays it — arming the canvases,
@@ -1771,6 +1952,11 @@ final class OverlayController {
             Diag.log("display picker skipped: no host screen")
             return
         }
+        // R6b: the ⌘⇧1 press is the capture gesture's start even when it
+        // shows the chooser first — the history closes and the cards hide
+        // now, and the chooser's own click captures from surfaces already
+        // out.
+        hideShotSurfacesForCapture()
         let displays = DisplayPickerLayout.ordered(attached.map(\.display))
         let ordered = orderedAttached(attached, in: displays)
         let picker = DisplayPickerController(
@@ -1797,7 +1983,13 @@ final class OverlayController {
             }
             self.captureFullDisplay(displayID: displayID)
             },
-            onCancel: { [weak self] in self?.displayPickerController = nil })
+            onCancel: { [weak self] in
+                self?.displayPickerController = nil
+                // R6b: the chooser's Esc is an exit of its gesture — the
+                // cards it hid come back. Only with no surface rising over
+                // it: a surface's own exit is the restore then.
+                self?.restoreShotCardsIfNoSurfaceIsUp()
+            })
         displayPickerController = picker
         picker.show()
         Diag.log("display picker shown displays=\(displays.count) host=\(host.localizedName)")
@@ -1886,6 +2078,10 @@ final class OverlayController {
             Diag.log("app picker skipped: no host screen")
             return
         }
+        // R6b: the ⌘⇧2 press is the capture gesture's start — the surfaces
+        // leave before the picker's screens go up, and the chosen window's
+        // capture seam runs with them already out.
+        hideShotSurfacesForCapture()
         // The resolution and every click re-resolve against this LIVE list
         // (the panel doc's hover decision), Stare's own windows excluded.
         appPickerController = AppPickerController(
@@ -1911,7 +2107,12 @@ final class OverlayController {
                 }
                 self.captureChosenWindow(target)
             },
-            onCancel: { [weak self] in self?.appPickerController = nil })
+            onCancel: { [weak self] in
+                self?.appPickerController = nil
+                // R6b: the app picker's Esc is an exit of its gesture — the
+                // cards it hid come back (never over a rising surface).
+                self?.restoreShotCardsIfNoSurfaceIsUp()
+            })
         appPickerController?.show(hostFrame: host.frame)
         Diag.log("app picker shown host=\(host.localizedName)")
     }
@@ -1964,11 +2165,18 @@ final class OverlayController {
         guard !isAnyOverlaySurfaceActive else {
             // The click's picker outlives no refusal, exactly as the display
             // route's: the close runs before the refusal is said (R3-001).
+            // The cards stay held by the surface that is up: its own exit is
+            // their restore.
             runPickerCloseInFlight()
             showCaptureRefusal(Self.surfaceShowingRefusal)
             Diag.log("window capture skipped: an overlay surface is already showing")
             return
         }
+        // R6b: idempotent — the picker's own open already took the surfaces
+        // out — but this run's restored on ITS exit too (the failure's own;
+        // a delivery restores them before the new card, making this a no-op).
+        hideShotSurfacesForCapture()
+        defer { restoreShotSurfaces() }
         buildCanvases(forceAllScreens: true)
         defer { tearDownCanvases() }
         runWindowCapture(target)
@@ -2012,6 +2220,9 @@ final class OverlayController {
             showCaptureRefusal("Capture skipped · no display to aim at")
             return
         }
+        // R6b: the ⌘⇧4 press is the capture gesture's start — the shot's
+        // surfaces leave now, before the screens and any stock the arm takes.
+        hideShotSurfacesForCapture()
         // The lean arm: exactly what the panels need to hold the screen and
         // the keyboard (Esc has to arrive), in the remember-then-activate
         // order every mode open runs — the previous app is remembered BEFORE
@@ -2370,6 +2581,9 @@ final class OverlayController {
         // the image the card shows and would open in the editor — is what
         // the History pane remembers and reopens.
         history.record(result, at: date)
+        // R6b: the capture is TAKEN — the remembered cards come back first,
+        // then the capture's own card joins the stack.
+        restoreShotSurfaces()
         cards.show(result, on: screen(for: displayID), delivery: delivery)
         // A capture no longer lands on the board by itself: the owner asked for the
         // insert to be his decision, so what the session produces is the capture —

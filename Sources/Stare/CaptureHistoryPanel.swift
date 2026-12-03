@@ -244,13 +244,26 @@ final class CaptureHistoryPanel: NSPanel {
     }
 
     func hide() {
+        hide(suppressingAnimation: false)
+    }
+
+    /// Closes the panel. `suppressingAnimation` (R6b) skips the exit slide and
+    /// takes the synchronous path: a capture press asks for the pixels within
+    /// the same turn, so a shot fired while the sheet was up cannot wait out
+    /// a 0.18 s slide (and must not shoot the sheet still sliding out of the
+    /// screen). Only the slide is put off — the monitors leave, the date-style
+    /// observing stops, the window orders out and `onHidden` runs exactly as
+    /// every close runs them. `suppressingAnimation` is the capture's
+    /// condition, not the user's: the Esc, the pick and the toggle-off close
+    /// slide as they always did.
+    func hide(suppressingAnimation: Bool) {
         removeKeyMonitor()
         removeOutsideClickMonitors()
         model.endObservingDateStyle()
         // A hide during the exit slide is not another close: the hook has
         // still not run, and a second run would double it (B3: exactly once).
         guard !isSlideClosing else { return }
-        if isVisible, Self.animates, !isSlideOpening {
+        if isVisible, !suppressingAnimation, Self.animates, !isSlideOpening {
             isSlideClosing = true
             let exit = Self.offscreenFrame(from: frame)
             NSAnimationContext.runAnimationGroup({ context in

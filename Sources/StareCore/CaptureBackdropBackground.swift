@@ -132,7 +132,9 @@ public enum CaptureBackdropLibrary {
         }
 
         public static let white = RGB(red: 1, green: 1, blue: 1)
-        /// The reference's third Blurred sample: a light grey, not white.
+        /// A light grey kept for the plain-colour vocabulary. It WAS the
+        /// reference's third Blurred sample until R4 replaced that row with
+        /// three blurs of the capture.
         public static let lightGrey = RGB(red: 0.93, green: 0.93, blue: 0.93)
 
         /// Painted in sRGB explicitly, not in the generic space the bare
@@ -153,10 +155,15 @@ public enum CaptureBackdropLibrary {
         public enum Kind: Equatable, Sendable {
             case gradient(top: RGB, bottom: RGB)
             case colour(RGB)
-            /// The capture the backdrop is composed around, blurred: the
-            /// reference's first Blurred sample, which is why the panel can
-            /// show it before a capture is even chosen.
-            case blurredCapture
+            /// The capture the backdrop is composed around, blurred (R4):
+            /// the reference's Blurred row becomes THREE blurs of the
+            /// capture's own pixels — soft, medium and strong — carried as
+            /// the integer factor the paint reduces the capture by before it
+            /// fills it back (the two passes are the box blur, no filter).
+            /// Bigger factor, blurrier. Factor 24 is precisely the blur the
+            /// row's first stop composed before this change, byte for byte
+            /// (pinned in `testTheLegacyBlurredLookStillComposesItsRecordedBytes`).
+            case blurredCapture(factor: Int)
         }
 
         public var kind: Kind
@@ -214,12 +221,19 @@ public enum CaptureBackdropLibrary {
         Fill(.colour(RGB(red: 0.16, green: 0.17, blue: 0.20))),
     ]
 
-    /// The reference's Blurred row: the capture itself, then white, then a
-    /// light grey.
+    /// The reference's Blurred row, re-derived (R4, the owner's decision):
+    /// the two fixed fills (white, light grey) had "no sense" — they were
+    /// not the picture being edited. The row is now three blurs of the
+    /// CAPTURE's own pixels: soft, medium and strong, and the medium one is
+    /// exactly the blur the old single `blurredCapture` stop composed, byte
+    /// for byte, so the look the row already drew stays in it.
     public static let blurred: [Fill] = [
-        Fill(.blurredCapture),
-        Fill(.colour(.white)),
-        Fill(.colour(.lightGrey)),
+        // Soft: the capture bleeds through with its shapes still readable.
+        Fill(.blurredCapture(factor: 12)),
+        // Medium: the old first stop's look, pinned byte for byte.
+        Fill(.blurredCapture(factor: 24)),
+        // Strong: shapes gone, the capture's colour washes only.
+        Fill(.blurredCapture(factor: 48)),
     ]
 
     /// The category's samples in the order its grid draws them.
@@ -269,13 +283,47 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// backdrop drew before the dial existed.
     public var shadowStrength: Double
 
+    /// The shadow's direction (B4/R1), a compass bearing for where the
+    /// shadow is thrown: 0 throws it up, 90 right, 180 DOWN — the shipped
+    /// look — and 270 left. The offset derives from this angle and the
+    /// distance.
+    public var shadowAngle: Double
+    /// How far the shadow reaches out from the capture, in pixels (B4/R1).
+    public var shadowDistance: Double
+    /// The shadow's blur radius, in pixels (B4/R1) — the fixed shadow
+    /// blurred at 12; zero is a hard shadow.
+    public var shadowDiffusion: Double
+
+    /// The background-blur switch (B5/R4, the owner's decision in L13): with
+    /// it on, the style blurs the SAMPLE the person chose behind the capture
+    /// — a wallpaper reads its own pixels reduced and cover-filled back — not
+    /// the capture itself. A gradient, a plain colour and the Blurred row's
+    /// own stops are shapes and blurs already, so their paints are byte-
+    /// identical to the switch off, and the panel draws the switch only
+    /// outside that row (`EditorBackgroundPanelSpec.drawsBlurSwitch`).
+    /// Per capture like every dial; off is exactly what every style before
+    /// this round composed.
+    public var backgroundBlur: Bool
+
     public init(
         background: CaptureBackdropBackground = .none,
         padding: Int = 0,
         inset: Int = 0,
         autoBalance: Bool = false,
         cornerRadius: Int = 0,
-        shadowStrength: Double = 0
+        shadowStrength: Double = 0,
+        // B4/R1, appended: the three defaults ARE the shipped shadow's look,
+        // so a style nobody moved the new dials on composes exactly what the
+        // fixed path composed (pinned byte for byte in
+        // `testAStyleAtTheDefaultGeometryComposesTheLegacyShadowBytes`).
+        shadowAngle: Double = 180,
+        shadowDistance: Double = 6,
+        shadowDiffusion: Double = 12,
+        // B5/R4, appended: the switch's default IS the shipped look — off —
+        // so a style nobody moved it on composes exactly what every earlier
+        // build composed (pinned byte for byte in
+        // `testAStyleThatNeverUsedTheBlurSwitchComposesTheSameBytesItAlwaysDid`).
+        backgroundBlur: Bool = false
     ) {
         self.background = background
         self.padding = padding
@@ -283,13 +331,18 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         self.autoBalance = autoBalance
         self.cornerRadius = cornerRadius
         self.shadowStrength = shadowStrength
+        self.shadowAngle = shadowAngle
+        self.shadowDistance = shadowDistance
+        self.shadowDiffusion = shadowDiffusion
+        self.backgroundBlur = backgroundBlur
     }
 
     /// Whether this style composes anything: a background to paint, or any
     /// dial off its rest. The editor's save path asks this to know whether
     /// the JPEG flatten applies.
     public var isActive: Bool {
-        !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0 || shadowStrength > 0
+        !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0
+            || shadowStrength > 0 || backgroundBlur
     }
 
     /// The same style with every dial inside its range, the way the
@@ -302,7 +355,11 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
             inset: CaptureBackdrop.clampedInset(inset),
             autoBalance: autoBalance,
             cornerRadius: CaptureBackdrop.clampedCornerRadius(cornerRadius),
-            shadowStrength: CaptureBackdrop.clampedShadowStrength(shadowStrength)
+            shadowStrength: CaptureBackdrop.clampedShadowStrength(shadowStrength),
+            shadowAngle: CaptureBackdrop.clampedShadowAngle(shadowAngle),
+            shadowDistance: CaptureBackdrop.clampedShadowDistance(shadowDistance),
+            shadowDiffusion: CaptureBackdrop.clampedShadowDiffusion(shadowDiffusion),
+            backgroundBlur: backgroundBlur
         )
     }
 }
@@ -310,6 +367,12 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
 extension CaptureBackdropStyle: Codable {
     private enum CodingKeys: String, CodingKey {
         case background, padding, inset, autoBalance, cornerRadius, shadowStrength
+        // B4/R1, appended: the shadow's three geometry dials. A blob written
+        // before them carries none and decodes the shipped look (below).
+        case shadowAngle, shadowDistance, shadowDiffusion
+        // B5/R4, appended: the background-blur switch. A blob written before
+        // it carries none and decodes off.
+        case backgroundBlur
     }
 
     /// Lenient on every field, like the preference that stores styles: a
@@ -323,7 +386,17 @@ extension CaptureBackdropStyle: Codable {
             inset: (try? container.decodeIfPresent(Int.self, forKey: .inset)) ?? 0,
             autoBalance: (try? container.decodeIfPresent(Bool.self, forKey: .autoBalance)) ?? false,
             cornerRadius: (try? container.decodeIfPresent(Int.self, forKey: .cornerRadius)) ?? 0,
-            shadowStrength: (try? container.decodeIfPresent(Double.self, forKey: .shadowStrength)) ?? 0
+            shadowStrength: (try? container.decodeIfPresent(Double.self, forKey: .shadowStrength)) ?? 0,
+            // The three geometry dials (B4/R1): a blob written before them
+            // decodes to the shipped shadow's own numbers — the look every
+            // build before composed with — never to a look nobody chose.
+            shadowAngle: (try? container.decodeIfPresent(Double.self, forKey: .shadowAngle))
+                ?? CaptureBackdrop.shippedShadowAngle,
+            shadowDistance: (try? container.decodeIfPresent(Double.self, forKey: .shadowDistance))
+                ?? CaptureBackdrop.shippedShadowDistance,
+            shadowDiffusion: (try? container.decodeIfPresent(Double.self, forKey: .shadowDiffusion))
+                ?? CaptureBackdrop.shippedShadowDiffusion,
+            backgroundBlur: (try? container.decodeIfPresent(Bool.self, forKey: .backgroundBlur)) ?? false
         )
         self = style.clamped
     }

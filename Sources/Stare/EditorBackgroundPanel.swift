@@ -94,19 +94,69 @@ enum EditorBackgroundPanelSpec {
     )
     static let inset = Dial.integral(
         title: "Inset", field: \.backdropInset,
-        limits: 0...Double(CaptureBackdrop.maxInset), showsValue: false
+        limits: 0...Double(CaptureBackdrop.maxInset), showsValue: true
     )
     static let shadow = Dial.fractional(
         title: "Shadow", field: \.backdropShadowStrength,
-        limits: 0...1, showsValue: false
+        limits: 0...2, showsValue: true
+    )
+    /// B4/R1: the shadow's three geometry dials. Angle counts degrees
+    /// counterclockwise from due east (90 is the shipped straight-up
+    /// shadow), Distance is the halo's reach in pixels, Diffusion its blur
+    /// radius — the same three numbers the composition draws from.
+    static let shadowAngle = Dial.fractional(
+        title: "Angle", field: \.backdropShadowAngle,
+        limits: 0...360, showsValue: true
+    )
+    static let shadowDistance = Dial.fractional(
+        title: "Distance", field: \.backdropShadowDistance,
+        limits: 0...Double(CaptureBackdrop.maxShadowDistance), showsValue: true
+    )
+    static let shadowDiffusion = Dial.fractional(
+        title: "Diffusion", field: \.backdropShadowDiffusion,
+        limits: 0...Double(CaptureBackdrop.maxShadowDiffusion), showsValue: true
     )
     static let corners = Dial.integral(
         title: "Corners", field: \.backdropCornerRadius,
-        limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false
+        limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: true
     )
 
+    /// B5/R4, the owner's follow-up (L13): the background-blur switch —
+    /// the SAMPLE chosen as the background blurred behind the capture, not
+    /// the capture itself, and the Blurred row's grid does not draw it (that
+    /// category already is a blur). A STOP, not a dial: declared in the
+    /// spec like the dials are, so a switch on the panel the spec does not
+    /// carry would bind nothing, and the test reads it the same way.
+    struct Switch: Equatable {
+        let title: String
+        let field: ReferenceWritableKeyPath<EditorState, Bool>
+
+        /// The binding the view's Toggle calls, same shape as a dial's.
+        func binding(into state: EditorState) -> Binding<Bool> {
+            Binding(
+                get: { state[keyPath: field] },
+                set: { state[keyPath: field] = $0 }
+            )
+        }
+    }
+    static let backgroundBlurSwitch = Switch(
+        title: "Blur background", field: \.backdropBackgroundBlur
+    )
+
+    /// Whether the panel draws the blur switch over a chosen background
+    /// category (L13, "Difumina la muestra que elegí"): every category but
+    /// the Blurred row shows it. The Blurred row's own sample already IS a
+    /// blur of the capture, so the switch is not drawn there at all; the
+    /// rest — gradient, wallpaper, plain colour, and None, where the switch
+    /// simply has no sample to act on — keeps it.
+    static func drawsBlurSwitch(for kind: CaptureBackdropBackground.Kind) -> Bool {
+        kind != .blurred
+    }
+
     /// All of them, drawn order.
-    static let dials: [Dial] = [padding, inset, shadow, corners]
+    static let dials: [Dial] = [
+        padding, inset, shadow, shadowAngle, shadowDistance, shadowDiffusion, corners,
+    ]
 }
 
 /// The capture's background tool (T2/S2, T4/S1-S4): the reference's panel,
@@ -142,6 +192,17 @@ struct EditorBackgroundControl: View {
                 .padding(.bottom, 2)
             }
             .frame(maxHeight: 320)
+            // B5/R4, the owner's follow-up (L13): the switch blurs the SAMPLE
+            // the person chose, and the Blurred row's grid hides it — that
+            // category already is a blur.
+            if EditorBackgroundPanelSpec.drawsBlurSwitch(for: state.backdropBackground.kind) {
+                Toggle(isOn: EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state)) {
+                    Text(EditorBackgroundPanelSpec.backgroundBlurSwitch.title)
+                        .font(.system(size: 11))
+                }
+                .controlSize(.small)
+                .help("Blur the background you chose - the sample, not this capture itself")
+            }
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
                 .font(.caption2)
@@ -150,6 +211,12 @@ struct EditorBackgroundControl: View {
         }
         .padding(14)
         .frame(width: Self.panelWidth)
+        // R5: the categories' scroll view brings its own fill — the light grey the
+        // grids already sat on — so the body is painted with THAT same colour
+        // instead of leaving the dials on the popover's material. Measured: the
+        // other way round (painting the body white) produced the very split the
+        // owner reported.
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     // MARK: The presets row and None
@@ -169,13 +236,12 @@ struct EditorBackgroundControl: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Text("Presets…")
-                        .font(.system(size: 11))
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                }
+                // B4/R1: the label is the text alone. The custom chevron is
+                // gone — .borderlessButton draws its own indicator, and the
+                // hand-added one drew doubled on top of it and squeezed the
+                // label (the owner's screenshot).
+                Text("Presets…")
+                    .font(.system(size: 11))
             }
             .menuStyle(.borderlessButton)
             .frame(maxWidth: .infinity)
@@ -291,11 +357,20 @@ struct EditorBackgroundControl: View {
     ) -> some View {
         let selected = state.backdropBackground.kind == kind && state.backdropBackground.index == index
         let label = EditorAccessibility.swatchLabel(kind: kind, index: index, total: total)
+        // L12: ONE cell metric for the row, the way the wallpapers got theirs
+        // (R2/B1). A blurredCapture swatch is an Image with `scaledToFill`, and
+        // the old frame fixed only its HEIGHT, so the image grew past the
+        // grid's fixed-width cell and the overflow spilled — the too-wide row
+        // the owner photographed. Width AND height are the cell's now, clipped
+        // to the rounded shape; the gradient and colour swatches are shapes
+        // and still draw exactly as they did.
+        let cell = swatchSize(columns: kind == .gradient ? 5 : kind == .plainColour ? 10 : 3)
         return Button {
             state.backdropBackground = CaptureBackdropBackground(kind: kind, index: index)
         } label: {
             SampleSwatch(fill: fill, capture: capture)
-                .frame(height: swatchSize(columns: kind == .gradient ? 5 : kind == .plainColour ? 10 : 3))
+                .frame(width: cell, height: cell)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
                         .strokeBorder(
@@ -328,6 +403,11 @@ struct EditorBackgroundControl: View {
     private func wallpaperButton(_ path: String) -> some View {
         let selected = state.backdropBackground.kind == .wallpaper
             && state.backdropBackground.path == path
+        // R2: ONE cell metric for the whole panel. The thumbnail used to fix
+        // only its height, so `scaledToFill` was free to grow the width past the
+        // grid's cell and the clip cut the overflow against the enlarged frame —
+        // the squashed rectangle the owner photographed.
+        let cell = swatchSize(columns: 5)
         return Button {
             state.backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: path)
         } label: {
@@ -341,7 +421,7 @@ struct EditorBackgroundControl: View {
                         .fill(Color.secondary.opacity(0.2))
                 }
             }
-            .frame(height: swatchSize(columns: 5))
+            .frame(width: cell, height: cell)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay(
                 RoundedRectangle(cornerRadius: 5)
@@ -362,7 +442,11 @@ struct EditorBackgroundControl: View {
                     style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                 )
                 .overlay(Image(systemName: "plus").font(.system(size: 11)).foregroundStyle(.secondary))
-                .frame(height: swatchSize(columns: 5))
+                .frame(width: swatchSize(columns: 5), height: swatchSize(columns: 5))
+                // R3: the dashed STROKE is not hit-testable — only the glyph
+                // answered the click, so the person had to aim at the `+`. The
+                // whole cell is the button now, the way every other swatch is.
+                .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .help("Add a wallpaper")
@@ -378,10 +462,26 @@ struct EditorBackgroundControl: View {
                     .frame(width: 92)
                 Spacer(minLength: 0)
             }
+            // B4/R1: Shadow and Corners get their own rows — they shared one
+            // crowded row whose labels misaligned and whose tracks overlapped
+            // (the owner's screenshot). The shadow's Angle and Distance
+            // dials lean on each other, so they share a second dial row at
+            // the same fixed width; Diffusion and Corners each keep a row
+            // of their own. No row collides.
+            labeledDial(EditorBackgroundPanelSpec.shadow)
             HStack(alignment: .bottom, spacing: 14) {
-                labeledDial(EditorBackgroundPanelSpec.shadow)
-                labeledDial(EditorBackgroundPanelSpec.corners)
+                labeledDial(EditorBackgroundPanelSpec.shadowAngle)
+                    .frame(width: 92)
+                labeledDial(EditorBackgroundPanelSpec.shadowDistance)
+                    .frame(width: 92)
+                Spacer(minLength: 0)
             }
+            HStack(alignment: .bottom, spacing: 14) {
+                labeledDial(EditorBackgroundPanelSpec.shadowDiffusion)
+                    .frame(width: 92)
+                Spacer(minLength: 0)
+            }
+            labeledDial(EditorBackgroundPanelSpec.corners)
         }
     }
 
@@ -450,6 +550,12 @@ struct EditorBackgroundControl: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.message = "Choose a wallpaper for this capture's background"
+        // R3: the first click has to open it. This action runs from a popover on
+        // a window that is not key, and a modal begun from there spends the
+        // press bringing Stare to the front — the panel then appears behind the
+        // popover and reads as "it did not open". Activating first is what makes
+        // the first click count; nothing else about the panel changes.
+        NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         state.addBackdropWallpaper(path: url.path)
     }
@@ -460,6 +566,13 @@ struct EditorBackgroundControl: View {
 private struct SampleSwatch: View {
     let fill: CaptureBackdropLibrary.Fill
     let capture: CGImage?
+
+    /// The swatch's SwiftUI blur for a sample's compose factor, scaled down
+    /// to the tile's size: the old fixed 1.5 was the medium factor's blur
+    /// (24 / 16), and the three variants keep that mapping.
+    private static func swatchBlurRadius(factor: Int) -> CGFloat {
+        CGFloat(factor) / 16
+    }
 
     var body: some View {
         Group {
@@ -472,15 +585,25 @@ private struct SampleSwatch: View {
                 )
             case .colour(let rgb):
                 rgb.color
-            case .blurredCapture:
+            case .blurredCapture(let factor):
                 if let capture {
                     Image(decorative: capture, scale: 1)
                         .resizable()
                         .scaledToFill()
-                        .blur(radius: 1.5)
+                        // The swatch blurs at the sample's own strength, mapped
+                        // off the compose factor: the old fixed 1.5 WAS the
+                        // medium variant's blur (factor 24 / 16), so the row's
+                        // three swatches now grade soft, medium, strong.
+                        .blur(radius: Self.swatchBlurRadius(factor: factor))
                 } else {
+                    // No capture yet: the same honest stand-in the row always
+                    // drew — a gradient of the system's grey, never a pretend
+                    // picture — darkened a little as the blur strengthens, so
+                    // the three tiles do not read identical without pretending
+                    // any of them shows the capture.
+                    let top = min(0.55, max(0.15, 0.55 - (CGFloat(factor) - 12) / 144))
                     LinearGradient(
-                        colors: [Color.secondary.opacity(0.55), Color.secondary.opacity(0.2)],
+                        colors: [Color.secondary.opacity(top), Color.secondary.opacity(top * 0.36)],
                         startPoint: .top,
                         endPoint: .bottom
                     )

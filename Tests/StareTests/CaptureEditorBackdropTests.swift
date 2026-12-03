@@ -191,6 +191,33 @@ final class CaptureEditorBackdropTests: XCTestCase {
         XCTAssertEqual(state.backdropCornerRadius, 0)
         state.backdropCornerRadius = 9_999
         XCTAssertEqual(state.backdropCornerRadius, CaptureBackdrop.maxCornerRadius)
+        state.backdropShadowAngle = -7
+        XCTAssertEqual(state.backdropShadowAngle, 0, "the angle clamps like the rest")
+        state.backdropShadowAngle = 400
+        XCTAssertEqual(state.backdropShadowAngle, 360)
+        state.backdropShadowDistance = -2
+        XCTAssertEqual(state.backdropShadowDistance, 0)
+        state.backdropShadowDistance = 900
+        XCTAssertEqual(state.backdropShadowDistance, CaptureBackdrop.maxShadowDistance)
+        state.backdropShadowDiffusion = -1
+        XCTAssertEqual(state.backdropShadowDiffusion, 0)
+        state.backdropShadowDiffusion = 900
+        XCTAssertEqual(state.backdropShadowDiffusion, CaptureBackdrop.maxShadowDiffusion)
+    }
+
+    /// B4/R1: the three geometry dials seed from the stored default like the
+    /// strength dial already does.
+    func testTheShadowGeometrySeedsFromTheStoredDefault() {
+        let model = PreferencesModel(store: InMemoryPreferenceStore())
+        model.capture.backdropShadowAngle = 225
+        model.capture.backdropShadowDistance = 16
+        model.capture.backdropShadowDiffusion = 9
+
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+
+        XCTAssertEqual(content.canvas.state?.backdropShadowAngle, 225, "the direction seeds")
+        XCTAssertEqual(content.canvas.state?.backdropShadowDistance, 16, "so does the distance")
+        XCTAssertEqual(content.canvas.state?.backdropShadowDiffusion, 9, "and the diffusion")
     }
 
     // MARK: - The background applies live (T5/S5)
@@ -523,6 +550,19 @@ extension CaptureEditorBackdropTests {
             state.backdropStyle.shadowStrength, 0,
             "flipping the switch alone cannot invent a strength the dial left at zero"
         )
+        // B4/R1: the geometry dials are not the switch either — moving one
+        // alone still composes no shadow while the strength dial sits at its
+        // rest, exactly one dial decides the shadow is on.
+        state.backdropShadow = false
+        state.backdropShadowAngle = 180
+        state.backdropShadowDistance = 10
+        state.backdropShadowDiffusion = 20
+        XCTAssertFalse(
+            state.backdropShadow,
+            "moving a geometry dial alone never turns the shadow on")
+        XCTAssertEqual(
+            state.backdropStyle.shadowStrength, 0,
+            "and nothing composes: the strength's zero is the shadow's off")
     }
 
     /// Auto-balance is the Inset's only companion, and the editor composes the
@@ -650,6 +690,86 @@ extension CaptureEditorBackdropTests {
     }
 }
 
+// MARK: - B5/R4: the background-blur switch
+
+extension CaptureEditorBackdropTests {
+    /// The switch seeds from the stored default like every dial, and a
+    /// per-capture move stays per capture: the editor's state never reaches
+    /// the stored document.
+    func testTheBackgroundBlurSwitchSeedsFromTheStoredDefaultAndStaysPerCapture() throws {
+        let store = InMemoryPreferenceStore()
+        let model = PreferencesModel(store: store)
+        model.capture.backdropBackgroundBlur = true
+        model.capture.backdropPadding = 16
+        let content = CaptureEditorContent(image: solid(100, 80), capture: model.capture, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        XCTAssertTrue(state.backdropBackgroundBlur, "the stored default seeds the per-capture switch")
+        XCTAssertEqual(state.backdropStyle.backgroundBlur, true, "and the style the renderer takes follows it")
+
+        // The user turns this capture's switch off: the stored mirror keeps
+        // its own.
+        state.backdropBackgroundBlur = false
+        XCTAssertEqual(
+            model.capture.backdropBackgroundBlur, true,
+            "the per-capture switch never writes back into the stored default")
+    }
+
+    /// A preset carries the whole style, and the switch rides it: applied,
+    /// it comes back exactly as it was saved.
+    func testAPresetRestoresTheBackgroundBlurSwitchToo() throws {
+        let content = CaptureEditorContent(image: solid(100, 80), capture: .standard, redactionStyle: .blur)
+        let state = try XCTUnwrap(content.canvas.state)
+        state.backdropBackgroundBlur = true
+        state.backdropPadding = 30
+        let saved = state.saveBackdropPreset()
+
+        state.backdropBackgroundBlur = false
+        state.backdropPadding = 0
+        state.applyBackdropPreset(saved)
+
+        XCTAssertTrue(state.backdropBackgroundBlur, "the switch comes back with the preset")
+        XCTAssertEqual(state.backdropPadding, 30, "with the rest of the style it saved")
+    }
+
+    /// The live canvas follows the switch (L13 — it blurs the SAMPLE the
+    /// person chose): with a plain colour picked and a padding to show the
+    /// margins, turning it on still invalidates the canvas like every knob,
+    /// and the ground it returns is the chosen colour exactly as the switch
+    /// off composes it — a blur of a colour is the colour, and the blurred
+    /// capture the B5 behaviour painted over the sample must stay out. The
+    /// pixel proofs for each category live in StareCore
+    /// (CaptureBackdropBackgroundTests, the L13 extension); this is the
+    /// editor's own surface: the toggle invalidates, the style reaches the
+    /// renderer, and no chosen background disappears because the switch is
+    /// on.
+    func testTogglingTheBackgroundBlurSwitchRepaintsTheLiveCanvas() throws {
+        let content = CaptureEditorContent(image: solid(120, 90), capture: .standard, redactionStyle: .blur)
+        // A real, visible window: the dirty-flag assertion reads the same
+        // invalidation the live editor relies on, and an unhosted view does
+        // not track it at all (the rule the sibling knobs' test documents).
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: CGSize(width: 480, height: 400)),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.contentView = content
+        window.confineToPrimaryScreen()
+        window.orderFrontRegardless()
+        content.layoutSubtreeIfNeeded()
+        defer { window.orderOut(nil) }
+
+        let state = try XCTUnwrap(content.canvas.state)
+        state.backdropPadding = 24
+        state.backdropBackground = CaptureBackdropBackground(kind: .plainColour, index: 2)
+        let before = pngData(try XCTUnwrap(content.canvas.composedImage()))
+
+        state.backdropBackgroundBlur = true
+        XCTAssertTrue(content.canvas.needsDisplay, "the switch invalidates the canvas like every knob")
+        XCTAssertEqual(
+            pngData(try XCTUnwrap(content.canvas.composedImage())), before,
+            "and the ground it returns is the chosen colour, as the switch off composed it — "
+                + "never the blurred whole-background the switch no longer replaces it with")
+    }
+}
+
 // MARK: - Presets and wallpapers (T4/S2-S4)
 
 extension CaptureEditorBackdropTests {
@@ -665,6 +785,9 @@ extension CaptureEditorBackdropTests {
         state.backdropAutoBalance = true
         state.backdropCornerRadius = 18
         state.backdropShadowStrength = 0.6
+        state.backdropShadowAngle = 225
+        state.backdropShadowDistance = 16
+        state.backdropShadowDiffusion = 9
         let saved = state.saveBackdropPreset()
 
         state.backdropBackground = .none
@@ -673,6 +796,9 @@ extension CaptureEditorBackdropTests {
         state.backdropAutoBalance = false
         state.backdropCornerRadius = 0
         state.backdropShadowStrength = 0
+        state.backdropShadowAngle = 0
+        state.backdropShadowDistance = 0
+        state.backdropShadowDiffusion = 0
 
         state.applyBackdropPreset(saved)
 
@@ -683,6 +809,9 @@ extension CaptureEditorBackdropTests {
         XCTAssertEqual(state.backdropCornerRadius, 18, "the corners")
         XCTAssertEqual(state.backdropShadowStrength, 0.6, "and the shadow, which is back on")
         XCTAssertTrue(state.backdropShadow, "with its switch")
+        XCTAssertEqual(state.backdropShadowAngle, 225, "with its direction (B4/R1)")
+        XCTAssertEqual(state.backdropShadowDistance, 16, "its distance (B4/R1)")
+        XCTAssertEqual(state.backdropShadowDiffusion, 9, "its diffusion (B4/R1)")
     }
 
     /// Two presets saved one after the other are two entries a person can

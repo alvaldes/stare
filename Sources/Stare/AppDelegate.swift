@@ -235,7 +235,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onPointerToggle: { [weak self] in self?.overlay.togglePointer() },
             onBoardToggle: { [weak self] in self?.overlay.toggleBoard() },
             onOpenSettings: { [weak self] in self?.settings.show() },
-            onRecognizeText: { [weak self] in self?.recognitionFlow.begin() },
+            onRecognizeText: { [weak self] in
+                guard let self else { return }
+                // R6b (L7): the recognise-text gesture is a capture seam too,
+                // and the owner's report named it — ⌘⇧0 left the history open
+                // and in the frame. It CLOSES rather than hides-and-restores:
+                // the panel's end state is the same either way, so a closed
+                // panel needs nothing put back.
+                if self.overlay.isCaptureHistoryVisible {
+                    self.overlay.toggleCaptureHistory()
+                }
+                self.recognitionFlow.begin()
+            },
             // The three captures run the same routes their hotkeys run
             // (`hotkeyHandlers`), so the menu and the keyboard never diverge.
             onCaptureFullDisplay: { [weak self] in self?.overlay.captureFullDisplayFromShortcut() },

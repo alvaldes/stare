@@ -216,6 +216,15 @@ final class CaptureEditorController {
 final class CaptureEditorWindow: NSWindow {
     override var canBecomeKey: Bool { true }
 
+    /// R5: ONE background for the whole editor. The canvas paints
+    /// `underPageBackgroundColor` behind the image, while the strip the chrome
+    /// sits on fell back to the window's default white — the two tones the
+    /// owner photographed. The window carries the same colour the canvas does,
+    /// so anywhere nothing else paints is the canvas's own grey.
+    private func paintOneBackground() {
+        backgroundColor = .underPageBackgroundColor
+    }
+
     init(
         image: CGImage,
         capture: CapturePreference,
@@ -249,6 +258,7 @@ final class CaptureEditorWindow: NSWindow {
             backing: .buffered,
             defer: false
         )
+        paintOneBackground()
 
         title = Self.openTitle
         isReleasedWhenClosed = false
@@ -527,6 +537,17 @@ final class CaptureEditorWindow: NSWindow {
 
 /// Toolbar, canvas and the few actions an edit needs.
 final class CaptureEditorContent: NSView {
+    /// R5: the editor has ONE background. The canvas paints
+    /// `underPageBackgroundColor` behind the image; the strip the chrome sits on
+    /// had nothing under it and fell back to the window's own colour, which the
+    /// system lightens — measured at 0.975 against the canvas's 0.969, and
+    /// white before that. The content view fills itself with the canvas's own
+    /// colour, so the same painter produces both halves.
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.underPageBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+
     let canvas: CaptureEditorCanvas
     /// The chrome, exposed (not private) as the test seam the layout pins
     /// assert chrome geometry through, the same way `canvas` already is.
@@ -2134,6 +2155,16 @@ final class CaptureEditorCanvas: NSView {
             observe(state.$backdropInset),
             observe(state.$backdropAutoBalance),
             observe(state.$backdropShadowStrength),
+            // B4/R1: the shadow's three geometry dials ride the same one
+            // observer grid — a dial move invalidates the canvas exactly
+            // like every other backdrop knob does.
+            observe(state.$backdropShadowAngle),
+            observe(state.$backdropShadowDistance),
+            observe(state.$backdropShadowDiffusion),
+            // B5/R4: the background-blur switch rides the same one observer
+            // grid — a toggle invalidates the canvas exactly like every
+            // other backdrop knob does.
+            observe(state.$backdropBackgroundBlur),
         ]
         // S4: the drag's own signal. The flag is the ONLY writer-owner — the
         // panel's Buttons never touch it — and both of its edges matter to
