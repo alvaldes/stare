@@ -169,7 +169,7 @@ public enum CaptureBackdrop {
     /// before the dial existed.
     public static func clampedShadowStrength(_ strength: Double) -> Double {
         guard strength.isFinite else { return 0 }
-        return max(0, min(1, strength))
+        return max(0, min(2, strength))
     }
 
     /// The image flattened onto an opaque background, at its own size and

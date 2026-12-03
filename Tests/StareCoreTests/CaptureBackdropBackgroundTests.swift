@@ -346,7 +346,9 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
     func testShadowStrengthIsClampedToItsRange() {
         var style = CaptureBackdropStyle()
         style.shadowStrength = 4
-        XCTAssertEqual(style.clamped.shadowStrength, 1, "over one is one")
+        XCTAssertEqual(
+            style.clamped.shadowStrength, 2,
+            "L11: the owner asked for the range to reach a properly dark shadow; the ceiling moved to 2 and 1 still composes exactly what it did")
         style.shadowStrength = -1
         XCTAssertEqual(style.clamped.shadowStrength, 0, "and below zero is off")
     }

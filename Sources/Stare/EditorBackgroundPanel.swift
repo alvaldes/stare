@@ -94,11 +94,11 @@ enum EditorBackgroundPanelSpec {
     )
     static let inset = Dial.integral(
         title: "Inset", field: \.backdropInset,
-        limits: 0...Double(CaptureBackdrop.maxInset), showsValue: false
+        limits: 0...Double(CaptureBackdrop.maxInset), showsValue: true
     )
     static let shadow = Dial.fractional(
         title: "Shadow", field: \.backdropShadowStrength,
-        limits: 0...1, showsValue: false
+        limits: 0...2, showsValue: true
     )
     /// B4/R1: the shadow's three geometry dials. Angle counts degrees
     /// counterclockwise from due east (90 is the shipped straight-up
@@ -106,19 +106,19 @@ enum EditorBackgroundPanelSpec {
     /// radius — the same three numbers the composition draws from.
     static let shadowAngle = Dial.fractional(
         title: "Angle", field: \.backdropShadowAngle,
-        limits: 0...360, showsValue: false
+        limits: 0...360, showsValue: true
     )
     static let shadowDistance = Dial.fractional(
         title: "Distance", field: \.backdropShadowDistance,
-        limits: 0...Double(CaptureBackdrop.maxShadowDistance), showsValue: false
+        limits: 0...Double(CaptureBackdrop.maxShadowDistance), showsValue: true
     )
     static let shadowDiffusion = Dial.fractional(
         title: "Diffusion", field: \.backdropShadowDiffusion,
-        limits: 0...Double(CaptureBackdrop.maxShadowDiffusion), showsValue: false
+        limits: 0...Double(CaptureBackdrop.maxShadowDiffusion), showsValue: true
     )
     static let corners = Dial.integral(
         title: "Corners", field: \.backdropCornerRadius,
-        limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: false
+        limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: true
     )
 
     /// B5/R4: the background-blur switch — the whole background (the capture
