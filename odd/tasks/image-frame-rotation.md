@@ -47,10 +47,10 @@ S7 (cierre). Suite completa verde y `swift build -c release` compila.
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
 | T1 | Modelo: `BoardImage.rotation`, sus derivados (rect rotado, transform, centro) y su contrato | S2, S3, S6 | inline | hecho | ver commit |
-| T2 | Vista: un solo marco desde `MarkSelection` y la perilla rotando la captura | S1, S2 | inline | pendiente | — |
-| T3 | Gestos: agarrar, mover, redimensionar sobre la forma rotada | S3 | inline | pendiente | — |
-| T4 | Composición: la captura del board, Copy y el blur con la capa rotada | S4 | inline | pendiente | — |
-| T5 | Undo: rotar como un paso más | S5 | inline | pendiente | — |
+| T2 | Vista: un solo marco desde `MarkSelection` y la perilla rotando la captura | S1, S2 | inline | hecho | ver Log L3 |
+| T3 | Gestos: agarrar, mover, redimensionar sobre la forma rotada | S3 | inline | hecho | ver Log L3 |
+| T4 | Composición: la captura del board, Copy y el blur con la capa rotada | S4 | inline | hecho | ver Log L3 |
+| T5 | Undo: rotar como un paso más | S5 | inline | hecho | ver Log L3 |
 | T6 | Tests de cierre y que nada más cambió | S1–S7 | inline | pendiente | — |
 
 Riesgo: T4 cambia cómo se compone la imagen que se guarda y se copia — **ítem 6**: una regresión de
@@ -73,3 +73,30 @@ exactamente lo de hoy, y eso lo pinnea un test. 6 tests en `BoardImageRotationTe
 Nota para T2/T3: `point(fromPage:)` mapea al espacio de la capa, que comparte coordenadas con
 `rect` (no píxeles de la imagen). Si T2 o T4 prefieren píxeles, hay que decidirlo antes de que se
 enchufen consumidores.
+
+L3. T2–T5 hechos en línea por el dueño ("hazlo tu no lo delegues") después de que dos workers se
+cortaran a mitad. Lo que se hizo y lo que se encontró:
+
+- **El marco es uno solo.** Saqué de `drawSelectedMarkChrome` el dibujo del marco a
+  `drawSelectionChrome(_:in:)`, y ahora lo usan las marcas y las capturas (`BoardImage.markSelection`
+  construye la `MarkSelection` de la capa). El rectángulo punteado propio de la captura ya no existe.
+- **La perilla rota la capa.** El press se resuelve igual que el de una marca —la perilla está
+  afuera de la forma, así que se contesta antes del walk que decide qué capa cubre el punto— y el
+  drag aplica el ángulo recorrido desde `(startRotation, startAngle)`. `WhiteboardPages.rotatePageImage(onLayer:to:)`
+  es la única escritura del ángulo.
+- **Bug propio, encontrado y arreglado de paso.** `paintPageImage` dibujaba en espacio de VISTA
+  dentro de un contexto que ya tenía la transformación de página: con pan o zoom distinto de 1 la
+  captura se pintaba corrida el doble. Los tests no lo veían porque probaban en identidad. Ahora
+  pinta en espacio de página, y eso es lo que hace natural rotar alrededor de `centre`.
+- **Gestos en el espacio de la capa.** El hit-test y los handles mapean el punto con
+  `point(fromPage:)` antes de preguntar, así que una captura rotada se agarra donde se ve y se
+  redimensiona en su propio eje. Limitación conocida y anotada: el clamp del redimensionado sigue
+  trabajando sobre la caja sin rotar, no sobre la forma rotada en pantalla.
+- **La composición respeta el giro.** `BoardImage.composited` recorta contra los bounds rotados (si
+  no, se comían las esquinas) y rota alrededor del centro con el signo negado, porque el bitmap va
+  en bottom-left y el ángulo se guarda en el espacio de página top-left.
+- **El undo no necesitó nada nuevo.** El giro vive en la capa, así que el snapshot de stack que el
+  stream ya tomaba lo restaura exacto; hay test que lo prueba.
+
+Tests: `BoardImageFrameTests` (5), más los de rotación del modelo (6) y los existentes de capa y
+composición.

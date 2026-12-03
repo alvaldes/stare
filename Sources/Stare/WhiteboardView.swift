@@ -292,6 +292,13 @@ class WhiteboardView: OverlayView {
         }
         drawPendingMarks(in: context)
         context.restoreGState()
+        // The selected capture wears the SAME frame a mark wears, painted above
+        // every layer — the chrome brings its own view transform, so it is drawn
+        // outside the page one (image-frame-rotation S1).
+        if isBoardImageSelected, let index = selectedImageIndex,
+           board.currentPage.images.indices.contains(index) {
+            drawSelectionChrome(board.currentPage.images[index].markSelection, in: context)
+        }
     }
 
     /// One image layer at its own position of the page's stacking order, in
@@ -305,24 +312,24 @@ class WhiteboardView: OverlayView {
     /// `BoardImage.composited`, not through this paint) — and it stays with
     /// the selected layer, at the position the order gives it.
     private func paintPageImage(with id: UUID, in context: CGContext) {
-        guard let index = board.currentPage.images.firstIndex(where: { $0.id == id }) else { return }
-        let layer = board.currentPage.images[index]
-        let rect = layer.viewRect(for: viewTransform)
-        guard rect.intersects(bounds) else { return }
+        guard let layer = board.currentPage.images.first(where: { $0.id == id }) else { return }
+        // Page space, not view space: the caller has already concatenated the
+        // page transform, so the layer's own rect is its frame. Reading a view
+        // rect here drew the capture a second time through the pan and the
+        // zoom — invisible at identity, wrong the moment the board moved.
+        let rect = layer.rect
+        guard rect.intersects(viewTransform.rect(toPage: bounds)) else { return }
         context.saveGState()
+        if layer.rotation != 0 {
+            context.concatenate(Stroke.rotationTransform(around: layer.centre, by: layer.rotation))
+        }
+        // The view's flipped space: the pixels come top-down, so they have to be
+        // unflipped before they land in a correctly placed frame.
         context.translateBy(x: 0, y: rect.midY)
         context.scaleBy(x: 1, y: -1)
         context.translateBy(x: 0, y: -rect.midY)
         context.draw(layer.image, in: rect)
         context.restoreGState()
-        if isBoardImageSelected, index == selectedImageIndex {
-            context.saveGState()
-            context.setStrokeColor(CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1))
-            context.setLineWidth(1.5)
-            context.setLineDash(phase: 0, lengths: [4, 3])
-            context.stroke(rect.insetBy(dx: -1, dy: -1))
-            context.restoreGState()
-        }
     }
 
     private func drawDotGrid(in context: CGContext, dirty dirtyRect: NSRect) {
@@ -626,6 +633,12 @@ class WhiteboardView: OverlayView {
         /// from the pointer.
         case move(index: Int, grab: CGPoint, startPageRect: CGRect)
         case resize(index: Int, handle: CropHandle, startViewRect: CGRect)
+        /// `startAngle` is the pointer's angle about the layer's centre when the
+        /// knob was grabbed and `startRotation` the layer's angle then: the drag
+        /// applies the pointer's travel as an absolute turn from that pair, the
+        /// same way a move applies absolute destinations (image-frame-rotation
+        /// S2).
+        case rotate(index: Int, startRotation: CGFloat, startAngle: CGFloat)
     }
 
     private var imageGesture: ImageGesture?
@@ -676,11 +689,14 @@ class WhiteboardView: OverlayView {
                     return .mark(stroke)
                 }
             case let .image(id):
-                guard let index = board.currentPage.images.firstIndex(where: { $0.id == id }),
-                      board.currentPage.images[index]
-                          .viewRect(for: viewTransform)
-                          .insetBy(dx: -reach, dy: -reach).contains(viewPoint)
+                guard let index = board.currentPage.images.firstIndex(where: { $0.id == id })
                 else { continue }
+                // The layer's own space, not the screen's: a turned capture is
+                // grabbed where it is drawn, so the reach is measured in the
+                // frame the rect lives in (image-frame-rotation S3).
+                let layer = board.currentPage.images[index]
+                let own = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
+                guard layer.rect.insetBy(dx: -reach, dy: -reach).contains(own) else { continue }
                 return .image(index: index)
             }
         }
@@ -693,6 +709,23 @@ class WhiteboardView: OverlayView {
     /// — a mark at it falls through to the tool's own behaviour (the
     /// overlay's selection), the way the layer chrome does too.
     private func grabBoardImage(at viewPoint: CGPoint) -> Bool {
+        // The rotation knob sits OUTSIDE the layer's shape, on the frame it
+        // wears, so it has to be answered before the walk asks which layer
+        // covers the point — the user grabbed the frame, not the picture
+        // (image-frame-rotation S1/S2). Only the selected layer shows a knob, so
+        // only its knob is live.
+        if isBoardImageSelected, let selected = selectedImageIndex,
+           board.currentPage.images.indices.contains(selected),
+           isOnRotationKnob(ofLayerAt: selected, at: viewPoint) {
+            let layer = board.currentPage.images[selected]
+            let centre = viewTransform.point(fromPage: layer.centre)
+            let angle = atan2(viewPoint.y - centre.y, viewPoint.x - centre.x)
+            imageGestureStartImages = board.currentPage.images
+            imageGestureCanvas = viewTransform.rect(toPage: bounds)
+            imageGesture = .rotate(index: selected, startRotation: layer.rotation, startAngle: angle)
+            needsDisplay = true
+            return true
+        }
         guard case let .image(index) = boardPressResolution(at: viewPoint) else { return false }
         let images = board.currentPage.images
         let layer = images[index]
@@ -705,8 +738,13 @@ class WhiteboardView: OverlayView {
         selectedImageIndex = index
         imageGestureStartImages = images
         imageGestureCanvas = viewTransform.rect(toPage: bounds)
-        if let handle = EditorCropRule.handle(at: viewPoint, on: viewRect) {
-            imageGesture = .resize(index: index, handle: handle, startViewRect: viewRect)
+        // A turned layer's handles sit on its own frame, so the press is mapped
+        // into that frame before the grip rules run; at rotation zero this is
+        // the view rect it always was (image-frame-rotation S3).
+        let ownBox = layer.rect
+        let ownPress = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
+        if let handle = EditorCropRule.handle(at: ownPress, on: ownBox) {
+            imageGesture = .resize(index: index, handle: handle, startViewRect: ownBox)
         } else {
             imageGesture = .move(
                 index: index,
@@ -716,6 +754,23 @@ class WhiteboardView: OverlayView {
         }
         needsDisplay = true
         return true
+    }
+
+    /// Whether a press lands on the rotation knob of the layer at `index`
+    /// (image-frame-rotation S1/S2): the knob's place comes from the very
+    /// `MarkSelection` the frame is drawn from, mapped into view space, with the
+    /// same reach the editor's grips use so the knob is as easy to grab as they
+    /// are.
+    private func isOnRotationKnob(ofLayerAt index: Int, at viewPoint: CGPoint) -> Bool {
+        let images = board.currentPage.images
+        guard images.indices.contains(index) else { return false }
+        let selection = images[index].markSelection
+        guard let knob = selection.handlePoints(
+            rotationHandleOffset: selectionRotationHandleOffset
+        )[.rotation] else { return false }
+        let reach = EditorCropRule.defaultHandleReach
+        let viewKnob = viewTransform.point(fromPage: knob)
+        return hypot(viewPoint.x - viewKnob.x, viewPoint.y - viewKnob.y) <= reach
     }
 
     /// ⌫ / Delete with a layer selected (and no mark selection to take it
@@ -1344,15 +1399,22 @@ class WhiteboardView: OverlayView {
                 )
                 board.placePageImage(onLayer: index, at: destination, clampedTo: imageGestureCanvas)
             case let .resize(index, handle, startViewRect):
-                // The resize runs in view space — the grip rules are the
-                // editor's — and lands clamped in page space. Shift holds the
-                // shape, the way it does everywhere the V tool resizes (B4).
+                // The resize runs in the layer's OWN frame — the grip rules are
+                // the editor's, and a turned capture resizes along its own axes
+                // (image-frame-rotation S3). Shift holds the shape, the way it
+                // does everywhere the V tool resizes (B4).
+                let layer = board.currentPage.images[index]
+                let ownNow = layer.point(fromPage: viewTransform.point(toPage: viewPoint))
                 let region = event.modifierFlags.contains(.shift)
                     ? EditorCropRule.lockedRegion(
-                        from: startViewRect, dragging: handle, to: viewPoint, in: bounds)
+                        from: startViewRect, dragging: handle, to: ownNow, in: imageGestureCanvas)
                     : EditorCropRule.region(
-                        from: startViewRect, dragging: handle, to: viewPoint, in: bounds)
-                board.placePageImage(onLayer: index, at: viewTransform.rect(toPage: region), clampedTo: imageGestureCanvas)
+                        from: startViewRect, dragging: handle, to: ownNow, in: imageGestureCanvas)
+                board.placePageImage(onLayer: index, at: region, clampedTo: imageGestureCanvas)
+            case let .rotate(index, startRotation, startAngle):
+                let centre = viewTransform.point(fromPage: board.currentPage.images[index].centre)
+                let angle = atan2(viewPoint.y - centre.y, viewPoint.x - centre.x)
+                board.rotatePageImage(onLayer: index, to: startRotation + (angle - startAngle))
             }
             needsDisplay = true
             return

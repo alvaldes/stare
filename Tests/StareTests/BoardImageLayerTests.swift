@@ -274,6 +274,30 @@ final class BoardImageLayerTests: XCTestCase {
 
     // MARK: B4 — the V tool's move and resize
 
+    /// T2/S2: a layer turned by its frame's knob keeps the turn through a
+    /// later move drag — the placement edit rewrites the rect, the rotation
+    /// rides in the layer as it was, and regrabbing it needs nothing else.
+    func testAPlainMoveKeepsTheLayerTurnedByItsKnob() throws {
+        let (view, board, window) = try makeBoardView(tool: .select)
+        defer { window.orderOut(nil) }
+        view.pasteImage(solid(100, 80, 1, 0, 0))
+        XCTAssertEqual(try XCTUnwrap(board.currentPage.images.last).rect, CGRect(x: 400, y: 260, width: 100, height: 80))
+
+        // The knob sits above the top centre (MarkSelection's offset), and a
+        // drag ending east of the centre turns the layer exactly +π/2.
+        view.mouseDown(with: buttonEvent(.leftMouseDown, at: CGPoint(x: 450, y: 240), option: false, window: window)!)
+        view.mouseDragged(with: buttonEvent(.leftMouseDragged, at: CGPoint(x: 480, y: 300), option: false, window: window)!)
+        view.mouseUp(with: buttonEvent(.leftMouseUp, at: CGPoint(x: 480, y: 300), option: false, window: window)!)
+        XCTAssertEqual(try XCTUnwrap(board.currentPage.images.last).rotation, .pi / 2, accuracy: 1e-6)
+
+        // A plain interior drag moves the layer; the rotation rides along,
+        // untouched by the placement edit.
+        drag(view, window: window, from: CGPoint(x: 450, y: 300), to: CGPoint(x: 480, y: 330), option: false)
+        let moved = try XCTUnwrap(board.currentPage.images.last)
+        XCTAssertEqual(moved.rect, CGRect(x: 430, y: 290, width: 100, height: 80), "the move is today's move")
+        XCTAssertEqual(moved.rotation, .pi / 2, accuracy: 1e-6, "a move never resets the turn")
+    }
+
     /// The layer follows the pointer exactly: the drag is applied as an
     /// absolute destination from where it started, so a drag told the same
     /// place twice does not add the travel twice (the first cut applied the

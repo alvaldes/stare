@@ -796,6 +796,20 @@ public final class WhiteboardPages {
         return true
     }
 
+    /// Turns the image layer at `index` to `rotation` radians about its own
+    /// centre — the placement's angle, not a new placement (image-frame-rotation
+    /// S2). An index the stack does not hold is refused, and so is an angle that
+    /// changes nothing. Returns whether the layer exists and it turned.
+    @discardableResult
+    public func rotatePageImage(onLayer index: Int, to rotation: CGFloat) -> Bool {
+        guard let layer = imageLayer(at: index) else { return false }
+        guard layer.rotation != rotation else { return false }
+        var updated = layer
+        updated.rotation = rotation
+        pages[currentIndex].images[index] = updated
+        return true
+    }
+
     /// Puts a page's image stack back EXACTLY as it was (the undo seam): the
     /// whole stack the page carries — paste order included — never a single
     /// layer. An empty stack clears the page. Returns whether anything

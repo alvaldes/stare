@@ -216,10 +216,15 @@ public struct BoardImage: Equatable, Sendable {
     public func composited(over base: CGImage, transform: BoardTransform, scale: CGFloat) -> CGImage? {
         guard base.width > 0, base.height > 0 else { return nil }
         let view = viewRect(for: transform)
+        // The clip is the TURNED shape's axis-aligned bounds: clipping to the
+        // unrotated rect would cut the corners off a rotated capture
+        // (image-frame-rotation S4).
+        let clipView = rotation == 0 ? view : transform.rect(fromPage: displayBounds)
         guard !view.isNull, view.width.isFinite, view.height.isFinite else { return base }
         let full = CGRect(x: 0, y: 0, width: CGFloat(base.width), height: CGFloat(base.height))
         let scaledView = view.applying(CGAffineTransform(scaleX: scale, y: scale))
-        let pixels = scaledView.intersection(full)
+        let scaledClip = clipView.applying(CGAffineTransform(scaleX: scale, y: scale))
+        let pixels = scaledClip.intersection(full)
         guard !pixels.isNull, !pixels.isEmpty else { return base }
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(
@@ -247,6 +252,18 @@ public struct BoardImage: Equatable, Sendable {
             width: pixels.width,
             height: pixels.height
         ))
+        // A turned layer paints about its own centre. The bitmap runs
+        // bottom-left, so the turn is negated to match the top-left page space
+        // the angle is stored in (image-frame-rotation S4).
+        if rotation != 0 {
+            let centre = CGPoint(
+                x: scaledView.midX,
+                y: CGFloat(base.height) - scaledView.midY
+            )
+            context.translateBy(x: centre.x, y: centre.y)
+            context.rotate(by: -rotation)
+            context.translateBy(x: -centre.x, y: -centre.y)
+        }
         // Scale comes from the FULL scaled rect — the squeeze would show
         // pixels the view never showed.
         context.draw(image, in: flippedScaledView)

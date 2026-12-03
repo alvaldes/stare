@@ -2161,32 +2161,16 @@ class OverlayView: NSView {
         guard let stroke = selectionPreview ?? session.strokes.first(where: { $0.id == primary }) else { return }
 
         let selection = MarkSelection(stroke: stroke)
-        let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
-        let transform = viewTransform
 
-        context.saveGState()
-        // Chrome geometry is page space — the same space the marks live in —
-        // but every stroke of it sizes itself in view points divided back into
-        // page units, so the handles keep their on-screen size at any zoom:
-        // they neither shrink to nothing when zoomed out nor grow when zoomed
-        // in. The mark's geometry scales; the chrome does not.
-        context.concatenate(transform.cgAffineTransform)
-        let unit = transform.pageLength(1)
-
-        context.saveGState()
-        context.concatenate(
-            Stroke.rotationTransform(around: selection.anchor, by: selection.rotation)
-        )
-        context.setStrokeColor(accent)
-        context.setLineWidth(1.5 * unit)
-        context.setLineDash(phase: 0, lengths: [5 * unit, 4 * unit])
-        context.addRect(selection.unrotatedBounds)
-        context.strokePath()
-        context.restoreGState()
-
-        // Several selected: dashed boxes around every other mark too, no
-        // handles — a drag can still only move the primary.
+        // Several selected: dashed boxes around every other mark, no handles —
+        // a drag can still only move the primary. Then the primary wears the
+        // one shared frame, exactly as a lone selection would.
         if multi {
+            let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
+            let transform = viewTransform
+            context.saveGState()
+            context.concatenate(transform.cgAffineTransform)
+            let unit = transform.pageLength(1)
             for id in selectedMarkIDs.dropFirst() {
                 // During a group move (T6b/S8) a member's box follows its
                 // live preview, never the stale committed geometry.
@@ -2202,8 +2186,39 @@ class OverlayView: NSView {
                 context.restoreGState()
             }
             context.restoreGState()
-            return
         }
+
+        drawSelectionChrome(selection, in: context)
+    }
+
+    /// The ONE frame a selection wears (image-frame-rotation S1): dashed box,
+    /// corner handles and the rotation knob, in page space with strokes sized in
+    /// view points so they keep their on-screen size at any zoom. A mark's
+    /// selection and a capture's both come through here, so the two frames
+    /// cannot drift apart.
+    func drawSelectionChrome(_ selection: MarkSelection, in context: CGContext) {
+        let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
+        let transform = viewTransform
+
+        context.saveGState()
+        // Chrome geometry is page space — the same space the marks live in —
+        // but every stroke of it sizes itself in view points divided back into
+        // page units, so the handles keep their on-screen size at any zoom:
+        // they neither shrink to nothing when zoomed out nor grow when zoomed
+        // in. The shape's geometry scales; the chrome does not.
+        context.concatenate(transform.cgAffineTransform)
+        let unit = transform.pageLength(1)
+
+        context.saveGState()
+        context.concatenate(
+            Stroke.rotationTransform(around: selection.anchor, by: selection.rotation)
+        )
+        context.setStrokeColor(accent)
+        context.setLineWidth(1.5 * unit)
+        context.setLineDash(phase: 0, lengths: [5 * unit, 4 * unit])
+        context.addRect(selection.unrotatedBounds)
+        context.strokePath()
+        context.restoreGState()
 
         for (handle, point) in selection.handlePoints(
             rotationHandleOffset: selectionRotationHandleOffset
