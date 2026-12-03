@@ -54,3 +54,14 @@ L4. El dueño mandó dos capturas del panel del build 6 (`/Users/alvaldes/Downlo
 - **Fuera de B1–B3 y anotado para B4/B5**: la fila de `Blurred` muestra tres muestras —una oscura derivada del wallpaper y **dos blancas**—, que es R4/B5; y en la fila de diales `Shadow` y `Corners` comparten renglón con las etiquetas desalineadas y los tracks pisados: parte de "la sombra no funciona bien" es ese layout, así que entra en R1/B4. El control `Presets…` también se dibuja comprimido, con un doble chevron.
 
 Nota de proceso: el primer worker de B1–B3 murió por timeout después de **86 turnos sin tocar una línea de producción**, intentando probar a ciegas lo que sólo se ve mirando. Esta diagnosis sale de las capturas del dueño, no de sus asserts.
+
+L5. **R5 aclarado — y las dos lecturas anteriores estaban equivocadas.** El dueño mandó la captura del editor con dos marcas: (1) la franja blanca donde vive la barra, (2) el gris alrededor de la imagen. O sea que "la sección del tool bar" era **la franja del editor** y "la sección de las images" **el canvas** — no el panel de fondo, que es donde lo fui a buscar primero (y donde pinté el cuerpo de blanco, empeorándolo: medido, `windowBackgroundColor` da 1.000).
+
+Números medidos con un render del panel y de la ventana, no deducidos:
+- El canvas pinta `underPageBackgroundColor`: **0,969** en los cuatro costados.
+- La franja bajo el chrome no tenía nada debajo y caía al color de la ventana: **1,000** antes, **0,975** con `backgroundColor` (el sistema lo aclara al componer) — todavía un segundo tono.
+- Arreglo: `CaptureEditorContent.draw` rellena el contenedor con **el mismo** `underPageBackgroundColor` que el canvas, y la ventana lleva ese color también. Medición final: franja 0,969 = costados 0,969. Un solo pintor, un solo color.
+- Test de regresión: `EditorWindowBackgroundTests` (compara la franja contra los dos costados del canvas sobre el render).
+- Lección para el que venga: "el fondo" de este pedido era el del **editor**, y lo que se arregla mirando capturas no se arregla deduciendo. Dos intentos se fueron en suponer.
+
+L6. R3 cerrado del todo: el `+` abría, pero sólo si el clic caía sobre el glifo — el trazo punteado de la celda no participa del hit-test en AppKit. La celda entera es el botón ahora (`.contentShape`), como el resto de los swatches.
