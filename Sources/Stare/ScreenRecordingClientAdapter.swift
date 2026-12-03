@@ -28,9 +28,14 @@ extension CaptureService: ProbeCaptureService {}
 ///   which is `SCShareableContent.excludingDesktopWindows` +
 ///   `ScreenContent.prepare` + `SCScreenshotManager.captureImage`, at a
 ///   reduced pixel size instead of full framebuffer size, falling back to the
-///   full size before it answers false). It is a fair probe because it is the
-///   production capture path end to end — sharing content, own-windows filter
-///   and screenshot included — on the same display the capture key targets, so
+///   full size before it answers false). Since B6 the probe's pixels include
+///   every Stare window like the real capture does — the same gesture-surface
+///   registry the capture seams sync — but a probe runs with no gesture live,
+///   so the filter it rides reduces to "nothing of Stare's own excluded",
+///   which never blocks it: the probe still answers what it always did —
+///   whether a real capture succeeds. It is a fair probe because it is the
+///   production capture path end to end — sharing content, filter and
+///   screenshot included — on the same display the capture key targets, so
 ///   a pass means a real capture succeeds, which is exactly what drawing over
 ///   the screen needs, and a per-process grant that has not landed yet fails
 ///   it. It blocks the calling thread on a semaphore, the same way the

@@ -1,0 +1,56 @@
+# Stare — segunda ronda del fondo del editor (lo que el build 6 dejó a la vista)
+
+Objetivo: cerrar los seis defectos que el dueño encontró probando el build 6 (la entrega de `editor-polish`), y que la primera ronda del fondo (T5 de v0.8, T16–T21) no cubrió.
+Estado: **abierto.** B1–B3 son defectos medibles y no esperan decisión; B4–B6 tienen la decisión del dueño tomada (L2) y se implementan en ese orden.
+Rama: `feat/backdrop-fixes` en el worktree `../stare-worktrees/backdrop-fixes`, desde `design/editor-polish` (`76a94df`) — estos seis tocan el mismo panel y el mismo popover que T3 y T5 acaban de mover, así que el PR de esta rama se apila sobre el de `editor-polish`.
+Runner: `swift build` + `swift test` por `Scripts/tests/serial-test.sh`. Al cerrar: `swift build -c release` y build instalado con el número cambiado (L29 de `backlog-v0.8.md`).
+
+## Specs
+
+R1. "el shadow no funciona bien y ademas falta la direccion del shadow" — la sombra hoy es una constante (offset `(0, −6)`, blur 12, alfa 0.4) que no se puede dirigir, y lo que el dueño ve no le sirve. Decisión del dueño (L2): **tres diales nuevos — ángulo, distancia y difusión — además de la fuerza que ya existe**. La sombra se dibuja desde esos valores; el halo sigue sin recortarse (la reserva derivada de T16 sigue siendo la regla).
+
+R2. "las cards de wallpaper no se renderizan bien" — las miniaturas de la fila de wallpapers se dibujan mal (proporción, recorte o escala del thumbnail). Se corrige el render de la celda.
+
+R3. "el '+' de wallpapaer al primer click no abre al momento" — el azulejo `+` de la fila de wallpapers necesita más de un clic para abrir el panel de archivos: el primer clic se pierde. Un clic, un panel.
+
+R4. "los blurred no tienen sentido el blanco y el gris mejor poner diferentes versiones del blurred de la imagen. y ya si ponemos una opcion pra que el fondo en si este blured y no solo la imagen como bg." — hoy las tres muestras de `blurred` son fijas (una blanca y una gris, sin relación con la imagen). Decisión del dueño (L2): **tres variantes derivadas del blur de la imagen misma (suave, media, fuerte)** en lugar de las tres fijas, **más un interruptor para blurear el fondo entero** y no sólo la imagen como fondo.
+
+R5. "el color de fondo de la seccion del tool bar es blanco mietnras que el color de fondo de la seccion de la images es como un gris claro. deberia ser la misma y para el tema oscuro tambien." — las dos secciones del panel de fondo no comparten el color de fondo. Uno solo, y coherente en tema claro y oscuro.
+
+R6. "el editor es una app mas porque no puedo tomar captura del editor ni desde el modo dibujo tomar captura y que se vea esta pantalla." — toda captura excluye las ventanas propias, así que Stare no se puede fotografiar a sí mismo (ni el editor, ni el board). Decisión del dueño (L2): **las ventanas propias SÍ se incluyen siempre**. Ojo: esto contradice una regla escrita en varias partes (la lupa del board no podía fotografiar la página porque la captura excluye las ventanas propias — `backlog-v0.8.md` L6), así que el alcance incluye auditar lo que dependía de la exclusión.
+
+R7 (S6 de esta ronda). Nada más cambia: ni el aspecto del resto de los controles, ni lo que Copy/Save producen, ni el comportamiento de la barra flotante del overlay. Suite verde, release compila, build instalado con número nuevo.
+
+## Tasks
+
+| ID | Tarea | Specs | Ruta | Estado | Commit |
+| --- | --- | --- | --- | --- | --- |
+| B1 | Las cards de wallpaper se renderizan bien (proporción y recorte del thumbnail) | R2 | worker | pendiente | — |
+| B2 | El `+` de wallpaper abre al primer clic | R3 | worker | pendiente | — |
+| B3 | Un solo color de fondo en las dos secciones del panel, claro y oscuro | R5 | worker | pendiente | — |
+| B4 | Sombra con ángulo, distancia y difusión, además de la fuerza | R1 | worker | pendiente | — |
+| B5 | `blurred`: tres variantes del blur de la imagen, y el fondo entero blureable | R4 | worker | pendiente | — |
+| B6 | Las ventanas propias entran en toda captura (y se audita lo que dependía de excluirlas) | R6 | worker | pendiente | — |
+
+Riesgo: B4 y B5 cambian **cómo se compone el fondo que se guarda y se copia** (ítem 6: una regresión de calidad no la ve nadie sin test de píxeles) → los dos con test de píxeles a resolución completa y verificador independiente. B6 toca el camino de captura y sus permisos (ítem 5 y 6) → verificador independiente y prueba manual del dueño con una captura de verdad.
+
+## Log
+
+L1. Reporte del dueño probando el build 6, textual y completo: "Probado todo pero el background aun quedan elementos: / - el shadow no funciona bien y ademas falta la direccion del shadow / - las cards de wallpaper no se renderizan bien / - el '+' de wallpapaer al primer click no abre al momento / - los blurred no tienen sentido el blanco y el gris mejor poner diferentes versiones del blurred de la imagen. y ya si ponemos una opcion pra que el fondo en si este blured y no solo la imagen como bg. / - el color de fondo de la seccion del tool bar es blanco mietnras que el color de fondo de la seccion de la images es como un gris claro. deberia ser la misma y para el tema oscuro tambien. / - el editor es una app mas porque no puedo tomar captura del editor ni desde el modo dibujo tomar captura y que se vea esta pantalla."
+
+L2. Decisiones del dueño a las tres preguntas del arranque, con la opción que eligió en cada una:
+
+- Sombra: **"Ángulo + distancia + difusión"** — tres diales nuevos además de la fuerza, en vez de sólo un ángulo o de presets.
+- Blur: **"Variantes del blur + blur del fondo"** — tres variantes del blur de la propia imagen (suave, media, fuerte) más un interruptor para blurear el fondo entero, no sólo la imagen como fondo.
+- Ventanas propias: **"Sí, incluirlas siempre"** — Stare se puede capturar a sí mismo (editor y board) con los mismos atajos, sin gesto especial.
+
+L3. Arranque: worktree `../stare-worktrees/backdrop-fixes`, rama `feat/backdrop-fixes` desde `design/editor-polish` (`76a94df`). Los tres primeros (B1–B3) no esperan ninguna decisión: son defectos medibles del panel. B4–B6 van después, cada uno como unidad propia, porque los tres tocan lo que se guarda o el camino de captura.
+
+L4. El dueño mandó dos capturas del panel del build 6 (`/Users/alvaldes/Downloads/IMG_3124.heic` y `IMG_3125.heic`, 2268×4032, miradas acá). Lo que se ve, y es lo que B1–B3 arregla:
+
+- **Wallpapers (B1)**: la única miniatura carga como un **rectángulo aplastado** (≈1,5:1, más ancho que alto) mientras los swatches de degradado son cuadrados, y el azulejo `+` de al lado es un cuadrado punteado **más chico** que esos swatches. La fila de wallpapers no comparte la métrica del resto del panel, y por eso la imagen se ve chica y comprimida.
+- **El `+` (B2)**: sigue necesitando más de un clic (a revisar el foco de la ventana y la ruta del panel de archivos).
+- **Los dos fondos (B3)**: el panel pinta un gris para Presets/None/Gradients/Wallpapers/Blurred y **otro más claro** para la tarjeta que envuelve Padding/Inset/Shadow/Corners y la nota al pie, con una línea arriba. Se ve en las dos capturas.
+- **Fuera de B1–B3 y anotado para B4/B5**: la fila de `Blurred` muestra tres muestras —una oscura derivada del wallpaper y **dos blancas**—, que es R4/B5; y en la fila de diales `Shadow` y `Corners` comparten renglón con las etiquetas desalineadas y los tracks pisados: parte de "la sombra no funciona bien" es ese layout, así que entra en R1/B4. El control `Presets…` también se dibuja comprimido, con un doble chevron.
+
+Nota de proceso: el primer worker de B1–B3 murió por timeout después de **86 turnos sin tocar una línea de producción**, intentando probar a ciegas lo que sólo se ve mirando. Esta diagnosis sale de las capturas del dueño, no de sus asserts.

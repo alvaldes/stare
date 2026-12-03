@@ -7,7 +7,8 @@ protocol ScreenCapturing {
     var hasPermission: Bool { get }
     /// Asks macOS once; the user answers in System Settings.
     func requestPermission()
-    /// One display at its native pixel size, with Stare's own windows excluded.
+    /// One display at its native pixel size, with Stare's own capture-gesture
+    /// overlay windows excluded.
     func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage
     /// B11: what ONE capture operation runs over — the whole screen work one
     /// hotkey press does. The plain `captureDisplay(_:)` re-enumerated every
@@ -211,30 +212,109 @@ enum CaptureError: Error, Equatable {
 }
 
 /// The lookup both capture paths share: fresh shareable content, the requested
-/// display inside it, and a filter that leaves Stare's own windows out of the
-/// pixels — with ONE kept own window (S8, round three) — plus the display's
-/// real framebuffer size.
+/// display inside it, and a filter that keeps only the capture gesture's own
+/// overlay windows out of the pixels — every other window of Stare rides in —
+/// plus the display's real framebuffer size.
 enum ScreenContent {
-    /// The window Stare's capture KEEPS in the pixels: Stare's own Settings
-    /// window. The owner takes captures with Settings open and expects it
-    /// inside the shot (S8, round three: "Aunque tenga settings abiertos, el
-    /// historial debería permitir hacer capturas sobre estas pantallas … no
-    /// toma settings como parte de la captura"). The controller names its
-    /// window with this constant too, so the filter and the window cannot
-    /// drift apart. Every other Stare surface — the drawing panels, the
-    /// palette, the capture cards, the history sheet, the pinned images, the
-    /// pointer highlight, the setup guide — stays out, because those are the
-    /// overlay the capture must never photograph itself with.
+    /// The title Stare's own Settings window carries. B6 (backdrop round two,
+    /// spec R6) made Settings — and every other Stare content window — part of
+    /// the pixels like any other app's window, so the title is no longer the
+    /// capture rule's key; it stays here because the controller names its
+    /// window with it (S8, round three) and the round-three tests read the
+    /// constant to find that window.
     static let settingsWindowTitle = "Stare Settings"
 
-    /// Whether a shareable window is left OUT of the capture's pixels (S8).
-    /// Stare's own windows are excluded — that is what keeps the app's
-    /// chrome out of the shot with no flicker and no timing race — EXCEPT
-    /// the Settings window, keyed on the title above. Windows owned by
-    /// another app (or by nobody) are never this exclusion's business: a
-    /// window of another process titled like Stare is, pixel for pixel, that
-    /// other app's window. Pure, so the test suite can pin the rule without
-    /// constructing ScreenCaptureKit content.
+    /// The CG window numbers of Stare's gesture surfaces currently live, the
+    /// ONE set of own windows a capture still excludes (B6). The controller
+    /// syncs it from the app's real window list before every capture seam, so
+    /// the filter and the live windows cannot drift apart; the service reads
+    /// it under lock from whatever thread a capture's detached work runs on.
+    /// Nothing else of Stare's own is ever excluded: the owner's decision (L2,
+    /// backdrop round two R6) is that Stare photographs like one more app —
+    /// the editor, the board, the history pane, the cards, the toolbar.
+    private static let gestureLock = NSLock()
+    private static var gestureNumbers: [CGWindowID] = []
+
+    /// Replaces the gesture-surface window numbers the filter excludes. The
+    /// controller calls it on the main thread at every capture seam and at
+    /// every gesture lifecycle change; a capture inside one gesture therefore
+    /// always sees exactly that gesture's panels.
+    static func setGestureWindowNumbers(_ numbers: [CGWindowID]) {
+        gestureLock.lock()
+        defer { gestureLock.unlock() }
+        gestureNumbers = numbers
+    }
+
+    /// The gesture-surface window numbers currently live. Locked: the filter's
+    /// detached work reads it while the controller's main thread writes.
+    static var currentGestureWindowNumbers: [CGWindowID] {
+        gestureLock.lock()
+        defer { gestureLock.unlock() }
+        return gestureNumbers
+    }
+
+    /// Whether a live window is the chrome of a capture gesture in progress —
+    /// the full-display canvases (drawing overlay, board, pointer highlight),
+    /// the display and app pickers, and the text-recognition surface and its
+    /// pill. Keyed by type, never by title: the gesture panels are borderless
+    /// and carry none. Every content surface of Stare — the editor, the cards,
+    /// the toolbar, the history, Settings — answers false: those ride IN the
+    /// pixels (B6, owner's decision L2).
+    ///
+    /// Main-thread call: the classification reads AppKit window facts
+    /// (`windowNumber`), so the sweep that uses it runs where the controller
+    /// already runs.
+    static func isGestureSurface(_ window: NSWindow) -> Bool {
+        switch window {
+        case is OverlayWindow,
+             is DisplayPickerWindow,
+             is AppPickerWindow,
+             is TextSelectionWindow,
+             is TextRecognitionHintWindow:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The gesture surfaces' window numbers out of the app's live window list:
+    /// the one set of numbers the filter excludes, read fresh so an ordered-out
+    /// panel is never mistaken for a live one and a window-number reuse can
+    /// never outlive the surfaces that earned the exclusion. Main-thread call
+    /// (see `isGestureSurface`).
+    static func gestureWindowNumbers(in windows: [NSWindow]) -> [CGWindowID] {
+        windows.compactMap { window -> CGWindowID? in
+            guard isGestureSurface(window) else { return nil }
+            // A number shorter than one is a window that has never been on the
+            // screen — no pixels exist to hold it out of.
+            return CGWindowID(exactly: window.windowNumber) ?? nil
+        }
+    }
+
+    /// Whether a shareable window is left OUT of the capture's pixels (B6).
+    /// Stare's own windows ride IN — that is what lets the app photograph
+    /// itself (the editor, the board, the history pane), the owner's decision
+    /// (L2, backdrop round two R6) — EXCEPT the windows the controller synced
+    /// as gesture surfaces, keyed by CG window number: the overlay that IS
+    /// the gesture must never photograph itself with. Windows owned by another
+    /// app (or by nobody) are never this rule's business. Pure, so the test
+    /// suite can pin the rule without constructing ScreenCaptureKit content.
+    static func excludesOwnWindow(
+        ownerPID: Int32?,
+        windowNumber: CGWindowID?,
+        ownPID: Int32,
+        gestureWindowNumbers: [CGWindowID]
+    ) -> Bool {
+        guard ownerPID == ownPID else { return false }
+        guard let windowNumber else { return false }
+        return gestureWindowNumbers.contains(windowNumber)
+    }
+
+    /// S8's round-three rule, the one B6 superseded in production: only the
+    /// Settings window of Stare's own rode in, every other own window stayed
+    /// out. Kept because the round-three capture test pins it; the filter no
+    /// longer calls it (B6: own windows included, keyed on the gesture
+    /// registry instead).
     static func excludesOwnWindow(
         ownerPID: Int32?,
         title: String?,
@@ -242,9 +322,6 @@ enum ScreenContent {
         settingsWindowTitle: String?
     ) -> Bool {
         guard ownerPID == ownPID else { return false }
-        // The Settings window rides IN; the overlay (nothing of Stare's own
-        // but Settings carries another distinguishing title) and every other
-        // own surface stay out.
         guard let settingsWindowTitle, title == settingsWindowTitle else { return true }
         return false
     }
@@ -263,17 +340,21 @@ enum ScreenContent {
             throw CaptureError.displayUnavailable
         }
 
-        // Excluding our own windows is what keeps the palette, the
-        // drawing frame and the pointer highlight out of the shot, with
-        // no flicker and no timing race — and S8 keeps the ONE own window
-        // the owner wants in the shot: the Settings window.
+        // B6 (backdrop round two R6, owner's decision L2): Stare's own
+        // windows — the editor, the board, the history pane, the cards, the
+        // toolbar — ride IN the pixels, the app photographed like one more
+        // app. The exclusion the filter owns is the capture gesture's own
+        // overlay: the surfaces the controller synced at the capture seam,
+        // keyed by CG window number, so the area drag never photographs its
+        // own crosshair, guides and loupe and the drawing session's marks
+        // never double-paint (they are composited over the base again).
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let ownWindows = content.windows.filter { window in
             excludesOwnWindow(
                 ownerPID: window.owningApplication?.processID,
-                title: window.title,
+                windowNumber: window.windowID,
                 ownPID: ownPID,
-                settingsWindowTitle: settingsWindowTitle
+                gestureWindowNumbers: currentGestureWindowNumbers
             )
         }
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
@@ -349,7 +430,7 @@ final class CaptureService: ScreenCapturing {
     }
 
     /// A frame at a reduced pixel size, for the live blur refresh (T5/S3). Same
-    /// permission rule and same own-windows-excluded filter as the one-shot
+    /// permission rule and the same gesture-surfaces filter as the one-shot
     /// capture; only the pixel size differs, and it never blocks the caller:
     /// the live frame source awaits it.
     func captureDisplay(_ displayID: CGDirectDisplayID, downscale: CGFloat) async throws -> CGImage {
