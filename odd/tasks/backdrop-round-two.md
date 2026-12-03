@@ -133,3 +133,10 @@ L14. De los cuatro defectos de L11, dos cerrados y dos pendientes, con el diagn�
 - **El hueco entre la captura y su sombra con distancia larga** (el grave, L11). No es recorte: `shadowCanvasMargin` ya crece con la distancia (blur + max(|dx|,|dy|)). Es geometría: el halo es la silueta desplazada, así que el espacio entre ambas queda vacío por construcción. El arreglo es un **spread** — inflar la silueta por la distancia (`insetBy(dx: -distance, dy: -distance)`, con el radio de esquina creciendo igual) y ampliar la reserva a `blur + reach + distance` para que el halo agrandado no se recorte. Ojo: eso cambia el look por defecto en ~6 pt y **rompe los pines de bytes**, que habrá que re-registrar con la justificación del dueño. Dos workers murieron por timeout en esta unidad; el que venga debe hacerla con test de píxeles y sin correr la suite entera.
 - **Distance y Diffusion "cosas raras con el bg"**: falta medirlo con wallpaper y degradado compuestos, en números, antes de tocar nada.
 
+L15. Decisión del dueño sobre el hueco de la sombra (opción elegida: **"Spread que arranca donde aparece el hueco"**): la silueta crece sólo cuando la sombra ya se despegaría, así el look de fábrica (`180°`, 6, 12) queda **byte por byte igual** y el hueco se cierra a medida que sube la distancia.
+
+Criterio de aceptación, para el que lo implemente:
+- los pines de bytes de B4/B5 no se mueven;
+- con la distancia al máximo y la difusión baja, **no hay banda vacía** entre el borde de la captura y su sombra (test de píxeles a resolución completa);
+- la reserva del canvas sigue derivada y el halo agrandado no se recorta en ningún ángulo.
+
