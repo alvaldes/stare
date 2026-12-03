@@ -19,7 +19,7 @@ R5. "el color de fondo de la seccion del tool bar es blanco mietnras que el colo
 
 R6. "el editor es una app mas porque no puedo tomar captura del editor ni desde el modo dibujo tomar captura y que se vea esta pantalla." — toda captura excluye las ventanas propias, así que Stare no se puede fotografiar a sí mismo (ni el editor, ni el board). Decisión del dueño (L2): **las ventanas propias SÍ se incluyen siempre**. Ojo: esto contradice una regla escrita en varias partes (la lupa del board no podía fotografiar la página porque la captura excluye las ventanas propias — `backlog-v0.8.md` L6), así que el alcance incluye auditar lo que dependía de la exclusión.
 
-R6b (ajuste del dueño, L7): el editor, el board y las imágenes pinneadas se incluyen, pero **la UI de Stare que estorba al gesto no aparece**: el **historial se cierra** al disparar la captura, y la **card se oculta** mientras la captura dura y vuelve a mostrarse cuando se toma. "Incluir siempre" era la regla; esto la corrige para las dos superficies que el dueño nombra, y sólo para ésas.
+R6b (ajuste del dueño, L7 y L8): el editor y el board se incluyen, pero **la UI de Stare que estorba al gesto no aparece**: el **historial se cierra** al disparar la captura; la **card**, la **barra flotante del modo dibujo** y las **imágenes pinneadas** se ocultan mientras la captura dura y vuelven a mostrarse cuando se toma. "Incluir siempre" era la regla; esto la corrige para esas cuatro superficies y sólo para ésas. Lo que queda adentro: el editor, el board, y cualquier otra ventana de Stare.
 
 R7 (S6 de esta ronda). Nada más cambia: ni el aspecto del resto de los controles, ni lo que Copy/Save producen, ni el comportamiento de la barra flotante del overlay. Suite verde, release compila, build instalado con número nuevo.
 
@@ -69,3 +69,10 @@ Números medidos con un render del panel y de la ventana, no deducidos:
 L6. R3 cerrado del todo: el `+` abría, pero sólo si el clic caía sobre el glifo — el trazo punteado de la celda no participa del hit-test en AppKit. La celda entera es el botón ahora (`.contentShape`), como el resto de los swatches.
 
 L7. Ajuste del dueño después de probar el build 10 (B6), textual: "4. se que te dije que \"incluirlas siempre\" pero hoy no quiero que se muestre en la captura ni la card ni el hisotrial. para el historial solo cerrarlo cuando se presione para crear una captura. y para la card ocultarla mientras se hace la captura y volver a mostrarla cuando se tome la captura". Escrito como R6b: el historial se CIERRA al disparar el gesto, la card se OCULTA mientras dura y vuelve al terminar. El editor, el board y las imágenes pinneadas siguen entrando al cuadro como hasta el build 10 (el dueño confirmó 1, 2 y 3 del build 10: editor, overlay afuera y board).
+
+L8. Decisiones del dueño a las dos preguntas que su corrección no cubría (opciones elegidas):
+
+- **Barra flotante del modo dibujo: "Ocultarla durante la captura"** — entra en el mismo mecanismo que la card: se oculta al disparar y vuelve al terminar. El verificador había medido que hoy la barra cae dentro de las capturas de área y de ventana completa, que es un cambio a lo que Copy/Save producen desde B6.
+- **Imágenes pinneadas: "Ocultarlas también"** — mismo tratamiento.
+
+Con esto, el "ocultar y restaurar" cubre card + barra flotante + pins, y el "cerrar al disparar" cubre el historial. Amplía la tarea B6b, que estaba en vuelo con card e historial: el resto entra como unidad siguiente, junto con el arreglo del gesto de OCR — la única costura de captura que hoy no sincroniza el registro y por eso su lupa fotografía su propio velo (hallazgo del verificador sobre el build 10).
