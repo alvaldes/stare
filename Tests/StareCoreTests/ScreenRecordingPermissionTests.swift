@@ -14,14 +14,22 @@ import XCTest
 /// it. The rules each test pins:
 ///
 /// - `preflight()` false → `.denied`; nothing else is consulted (unchanged).
-/// - `preflight()` true → `.grantedPendingRestart`, the honest reading of a
-///   TCC grant this process has not proven capturing with, unless a successful
-///   probe already proved `.granted` in this instance — a proven `.granted`
-///   cannot turn pending again without a restart. No capture is ever started
-///   by `refresh()`.
+/// - `preflight()` true → the state the last real capture evidence
+///   established: `.grantedPendingRestart` — the honest reading of a TCC
+///   grant this process has not proven capturing with — unless real capture
+///   evidence has proven `.granted` and nothing has demoted it (S7). A
+///   proven `.granted` is only as fresh as its evidence: a later real
+///   capture that fails for permission demotes it. No capture is ever
+///   started by `refresh()`.
 /// - `probe()` asks `canCapture()` and lands on `.granted` or
 ///   `.grantedPendingRestart` (and on `.denied` without any capture when
 ///   preflight says no).
+///
+/// The observations (screen-permission T4/S7): the two outcomes a real
+/// capture can have are reported to the model — `noteCaptureSucceeded()`
+/// proves `.granted`, `noteCaptureDenied()` demotes a proven grant to
+/// `.grantedPendingRestart` — and neither observation captures anything
+/// itself: the evidence is a capture that already happened elsewhere.
 
 /// Recording fake: every method increments a counter and returns a value the
 /// test set beforehand, so each rule can assert the calls that happened *and*
@@ -108,10 +116,10 @@ final class ScreenRecordingPermissionTests: XCTestCase {
         XCTAssertEqual(changes, [.grantedPendingRestart], "denied → grantedPendingRestart is the one change")
     }
 
-    /// A `.granted` state can only be established by the explicit probe (the
-    /// real capture), and once proven, `refresh()` keeps reporting it without
-    /// capturing again: a per-process proven grant cannot turn pending without
-    /// a restart.
+    /// A `.granted` state can only be established by real capture evidence —
+    /// the explicit probe here — and once proven, `refresh()` keeps reporting
+    /// it without capturing again: the state is as fresh as its evidence, and
+    /// a refresh re-proves nothing.
     func testRefreshKeepsAProvenGrantedStateWithoutCapturing() {
         let client = FakeScreenRecordingClient()
         client.preflightResult = false
@@ -175,6 +183,99 @@ final class ScreenRecordingPermissionTests: XCTestCase {
         XCTAssertEqual(permission.access.isGranted, false)
         XCTAssertEqual(client.preflightCalls, 1)
         XCTAssertEqual(client.canCaptureCalls, 0)
+    }
+
+    // MARK: observations — a real capture is the proof (screen-permission T4/S7)
+
+    /// A real capture that succeeded proves `.granted` without ever answering
+    /// through the capture probe, and every later capture-free refresh keeps
+    /// reporting it without capturing either.
+    func testCaptureSucceededProvesGrantedAndRefreshReportsItWithoutCapturing() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = true
+        client.canCaptureResult = true  // the evidence is the capture; the probe stays untouched
+        let permission = ScreenRecordingPermission(client: client)
+        var changes: [ScreenRecordingAccess] = []
+        permission.onChange = { changes.append($0) }
+
+        XCTAssertEqual(permission.noteCaptureSucceeded(), .granted)
+        XCTAssertEqual(permission.access, .granted)
+        XCTAssertEqual(
+            client.canCaptureCalls, 0,
+            "the observation reports a capture that already happened — it never probes")
+        XCTAssertEqual(changes, [.granted], "the proof registers as exactly one change")
+
+        XCTAssertEqual(
+            permission.refresh(), .granted,
+            "the proven state survives a capture-free refresh")
+        XCTAssertEqual(permission.access, .granted)
+        XCTAssertEqual(client.canCaptureCalls, 0, "refresh() never re-proves it")
+    }
+
+    /// A real capture that failed for permission demotes a proven `.granted`
+    /// back to `.grantedPendingRestart` — the same-run case that used to lie —
+    /// and fires `onChange` exactly once for the demotion; the later
+    /// capture-free refresh reports the demoted state, never the stale grant.
+    func testCaptureDeniedDemotesAProvenGrantedToPendingAndFiresOnChangeOnce() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = true
+        client.canCaptureResult = true
+        let permission = ScreenRecordingPermission(client: client)
+        var changes: [ScreenRecordingAccess] = []
+        permission.onChange = { changes.append($0) }
+
+        _ = permission.probe()  // an earlier real capture proved it
+        XCTAssertEqual(permission.access, .granted)
+        XCTAssertEqual(changes, [.granted])
+
+        client.canCaptureResult = false  // the grant turned stale mid-run
+
+        XCTAssertEqual(
+            permission.noteCaptureDenied(), .grantedPendingRestart,
+            "the failed real capture demotes the proven grant")
+        XCTAssertEqual(permission.access, .grantedPendingRestart)
+        XCTAssertEqual(
+            client.canCaptureCalls, 1,
+            "the demotion came from the failed capture — the observation never started another")
+        XCTAssertEqual(changes, [.granted, .grantedPendingRestart], "onChange fires once for it")
+
+        XCTAssertEqual(permission.refresh(), .grantedPendingRestart)
+        XCTAssertEqual(
+            changes, [.granted, .grantedPendingRestart],
+            "the refresh reports the last evidence, not the stale grant")
+    }
+
+    /// A denied capture while TCC has not granted this process reports
+    /// `.denied`, not pending: a missing grant is never "granted pending".
+    func testCaptureDeniedWithPreflightFalseReportsDeniedNotPending() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = false
+        let permission = ScreenRecordingPermission(client: client)
+        var changes: [ScreenRecordingAccess] = []
+        permission.onChange = { changes.append($0) }
+
+        XCTAssertEqual(permission.noteCaptureDenied(), .denied)
+        XCTAssertEqual(permission.access, .denied, "not granted pending")
+        XCTAssertEqual(client.canCaptureCalls, 0)
+        XCTAssertTrue(changes.isEmpty, "denied → denied is not a change")
+    }
+
+    /// Neither observation starts a capture itself: a recording fake proves
+    /// zero captures across both.
+    func testNeitherObservationStartsACaptureProbe() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = true
+        client.canCaptureResult = true  // must never be consulted by an observation
+        let permission = ScreenRecordingPermission(client: client)
+
+        _ = permission.noteCaptureSucceeded()
+        _ = permission.noteCaptureDenied()
+
+        XCTAssertEqual(
+            client.canCaptureCalls, 0,
+            "an observation reports a capture it saw — it never captures")
+        XCTAssertEqual(client.requestCalls, 0)
+        XCTAssertEqual(client.openSettingsCalls, 0)
     }
 
     // MARK: probe — the explicit real-capture operation (screen-permission T1/S3)

@@ -360,6 +360,16 @@ final class OverlayController {
     /// default so the pane can read what the overlay recorded (S4); detached
     /// instances keep tests off it.
     private let history: CaptureHistory
+    /// The ONE Screen Recording model the real captures report themselves to
+    /// (screen-permission T4/S7): the delivery seam `composedOverlayMarks` —
+    /// the one body every whole-display, area and window capture runs through —
+    /// records each real capture's outcome there, so the permission state is
+    /// only ever as fresh as the last capture: success proves `.granted`, a
+    /// permission failure demotes a proven grant. Nil (a detached controller,
+    /// as the tests build) means the observations stay wireless: no capture
+    /// reports anything, exactly as before S7. Production wires
+    /// `AppDelegate.screenRecording`, the model the pane and the guide read.
+    private let permission: ScreenRecordingPermission?
     /// The persisted capture history (T2a/S2a) and its paste-style panel.
     /// The panel's pick routes through `deliverHistoryPick`, the seam T2b
     /// extends with a whiteboard route. Internal so the tests can drive the
@@ -412,13 +422,15 @@ final class OverlayController {
         preferences: PreferencesModel? = nil,
         sessionStore: BootSessionStore? = nil,
         history: CaptureHistory = .shared,
-        editorHandoff: ((CGImage, CapturePreference) -> Void)? = nil
+        editorHandoff: ((CGImage, CapturePreference) -> Void)? = nil,
+        permission: ScreenRecordingPermission? = nil
     ) {
         self.captureService = captureService
         self.liveFrames = liveFrames
         self.preferences = preferences
         self.sessionStore = sessionStore
         self.history = history
+        self.permission = permission
         // The state is created before the editor handoff is wired: the
         // overlay's mirrors no longer seed the editor (S4 withdrew the
         // snapshot, L4), but the state must still exist for the overlay
@@ -2115,8 +2127,26 @@ final class OverlayController {
             // otherwise this opens one — still a single operation for the
             // single capture the tail takes, so no route ever enumerates the
             // shareable content twice or photographs a display twice.
-            let base = try frozenBase ?? (operation ?? captureService.beginCaptureOperation())
-                .captureDisplay(displayID)
+            //
+            // screen-permission S7: a capture that returns pixels is a real
+            // capture that succeeded — the one proof the permission state
+            // reports. It is recorded on the seam exactly once, right here,
+            // where success and the permission denial below are both seen; the
+            // observation itself starts no capture. A delivered frozen base is
+            // no fresh evidence: those pixels are an earlier capture's, so they
+            // prove nothing about capturing now and record nothing.
+            let base: CGImage
+            if let frozenBase {
+                base = frozenBase
+            } else {
+                base = try (operation ?? captureService.beginCaptureOperation())
+                    .captureDisplay(displayID)
+                // The capture seam runs on the main thread only, like every
+                // capture-path caller; the model is main-actor bound.
+                if let permission {
+                    MainActor.assumeIsolated { permission.noteCaptureSucceeded() }
+                }
+            }
             let scale = CGFloat(base.width) / max(canvas.panel.frame.width, 1)
 
             guard let composed = MarkCompositor.composite(
@@ -2129,6 +2159,16 @@ final class OverlayController {
             }
             return composed
         } catch CaptureError.permissionDenied {
+            // screen-permission S7: the system refused the real capture for a
+            // missing Screen Recording grant — the same seam saw the successes
+            // — so the failed capture is reported too. A grant an earlier
+            // capture proved is demoted here, in the same run, and no refresh
+            // can keep claiming "on" while the next capture fails.
+            // The capture seam runs on the main thread only; the model is
+            // main-actor bound.
+            if let permission {
+                MainActor.assumeIsolated { permission.noteCaptureDenied() }
+            }
             canvas.view.showHint("Screen Recording permission needed · System Settings → Privacy", seconds: 3.5)
             Diag.log("capture denied by the system")
             return nil

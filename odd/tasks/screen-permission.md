@@ -58,13 +58,20 @@ S5 (una captura de verdad no cambia). Capturar sigue pidiendo el acceso cuando f
 
 S6 (cierre). Suite completa verde y `swift build -c release` compila.
 
+S7 (una captura real es la prueba). El estado no se queda pegado en `.granted`: la captura de
+verdad es la que prueba el permiso. Cuando una captura real sale bien, el estado pasa a `.granted`;
+cuando falla por falta de permiso, pasa a `.grantedPendingRestart`, aunque una captura anterior
+lo hubiera probado en esta misma corrida. Así el panel no puede decir "on" mientras la próxima
+captura falla, y no hace falta sondear para saber la verdad.
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Estado | Commit |
 | --- | --- | --- | --- | --- | --- |
 | T1 | Modelo: consulta sin pregunta expuesta y sonda explícita separada de `refresh()` | S1, S3 | inline | hecho | ver T2 |
 | T2 | Superficies: `PermissionProbe`, panel y guía sin capturar de más; Check again en la guía | S1, S2, S3, S4 | inline | hecho | ver T3 |
-| T3 | Verificación: tests de que activar no captura, y suite completa | S1–S6 | inline | pendiente | — |
+| T3 | Verificación: tests de que activar no captura, y suite completa | S1–S6 | inline | hecho | `d99823c`, `6ff5a63`, `PermissionHonestyProbes` |
+| T4 | Una captura real prueba el permiso: éxito → `.granted`, falta de permiso → `.grantedPendingRestart`, sin pegado | S7 | inline | pendiente | — |
 
 Riesgo: toca cómo la app reporta un permiso del sistema — **ítem 2 de alto riesgo** (permissions).
 Va en commit propio y con verificador independiente al cerrar T1.
@@ -122,3 +129,12 @@ cumplía** y era bloqueante:
 
 Los 5 probes del verificador quedaron en `PermissionHonestyProbes`, con el de la guía adaptado al
 botón que existe.
+
+L5. El dueño probó en su máquina (2026-12-02): con el permiso concedido, abrir el board **no**
+muestra ningún aviso, y el panel muestra el estado sin pedir nada. Eso cierra la duda que el
+verificador dejó abierta ("¿una captura real con el permiso puesto puede volver a mostrar el aviso
+del picker?"): no puede, así que no hace falta apoyarse en sondas automáticas.
+
+De ahí S7 y T4: el estado pegado (F1 del verificador) se arregla por el lado correcto — la captura
+real es la prueba, y fallar por permiso devuelve el estado a "granted, sin probar" en vez de dejar
+el panel diciendo "on" mientras la próxima captura falla.

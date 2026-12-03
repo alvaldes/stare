@@ -107,21 +107,18 @@ public final class ScreenRecordingPermission {
     ///
     /// Rules:
     /// - `preflight()` false → `.denied`; nothing else is consulted.
-    /// - `preflight()` true and the real capture already proved `.granted` in
-    ///   this instance → `.granted` kept: a per-process grant cannot turn
-    ///   pending again without a restart, so a refresh keeps what the probe
-    ///   proved and must not start a capture to re-prove it.
-    /// - `preflight()` true and no proof of a real capture yet →
-    ///   `.grantedPendingRestart`. Documented rule, applied regardless of the
-    ///   grant's age: preflight true means TCC already granted the permission,
-    ///   so `.denied` would contradict the system, and the only other truthful
-    ///   state is "granted but this process has not proven it can capture
-    ///   yet". The state does not say *why* no capture is proven yet, and
-    ///   after an app update a restart can be the wrong remedy: replacing the
-    ///   binary can leave TCC's stored authorization no longer matching it,
-    ///   and only re-authorizing in System Settings repairs that. The copy
-    ///   therefore names both ways out, and nothing here may claim that a
-    ///   restart alone is enough. The fresh-instance test pins this.
+    /// - `preflight()` true → the state the last real capture evidence
+    ///   established (screen-permission S7): `.granted` while real capture
+    ///   evidence proven it and no later real capture has demoted it, else
+    ///   `.grantedPendingRestart`. The state is only as fresh as its
+    ///   evidence: a refresh cannot re-prove anything without capturing
+    ///   (screen-permission S1) and does not — the proof arrives when the app
+    ///   captures for real (`noteCaptureSucceeded()`, an explicit `probe()`,
+    ///   or observation of a failed capture). `.denied` reports the TCC word
+    ///   whatever the evidence said; a demoted grant is
+    ///   `.grantedPendingRestart`, the state's copy names the honest ways out.
+    ///
+    /// `onChange` fires only when the value actually changes.
     ///
     /// `onChange` fires only when the value actually changes.
     @discardableResult
@@ -135,9 +132,11 @@ public final class ScreenRecordingPermission {
 
     /// The explicit real-capture probe: runs a real capture through the client
     /// (`canCapture()`) and reports what it proved. **Only a user action may
-    /// trigger this** — the Permissions pane's Refresh button today — because a
-    /// real capture with the per-process grant missing is exactly what shows
-    /// macOS's "bypass the system private window picker" dialog.
+    /// trigger this** — the Permissions pane's Refresh button and the guide's
+    /// Check again today — because a real capture with the per-process grant
+    /// missing is exactly what shows macOS's "bypass the system private
+    /// window picker" dialog. Its capture is real capture evidence too, so its
+    /// answer holds until another real capture says otherwise (S7).
     ///
     /// Rules:
     /// - `preflight()` false → `.denied`, the same short-circuit the refresh
@@ -155,6 +154,33 @@ public final class ScreenRecordingPermission {
     public func probe() -> ScreenRecordingAccess {
         guard client.preflight() else { return report(.denied) }
         return report(client.canCapture() ? .granted : .grantedPendingRestart)
+    }
+
+    /// Observes a real capture the app performed and that succeeded: the
+    /// capture succeeded, so Screen Recording is proven for this process
+    /// (screen-permission S7). The observation itself never captures — its
+    /// evidence is a capture that already happened elsewhere — so the state
+    /// passes to `.granted` and later capture-free refreshes keep reporting it.
+    /// `onChange` fires only when the value actually changes.
+    @discardableResult
+    public func noteCaptureSucceeded() -> ScreenRecordingAccess {
+        return report(.granted)
+    }
+
+    /// Observes a real capture the app performed that failed because Screen
+    /// Recording is missing (`CaptureError.permissionDenied` at the delivery
+    /// seam). The observation itself never captures. When TCC still grants the
+    /// permission (`preflight()` true), the failure is the honest per-process
+    /// truth: `.grantedPendingRestart` — even when an earlier capture in this
+    /// run had proven `.granted`, because the state can only be as fresh as
+    /// its evidence (screen-permission S7). When TCC has not granted at all,
+    /// the same failure reads `.denied`, the same short-circuit the refresh
+    /// rule has: a missing grant is never "granted pending". `onChange` fires
+    /// only when the value actually changes.
+    @discardableResult
+    public func noteCaptureDenied() -> ScreenRecordingAccess {
+        guard client.preflight() else { return report(.denied) }
+        return report(.grantedPendingRestart)
     }
 
     /// Publishes the state when it actually changed; a repeated answer fires

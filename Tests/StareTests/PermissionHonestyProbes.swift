@@ -80,11 +80,12 @@ final class PermissionHonestyProbes: XCTestCase {
         XCTAssertEqual(client.requestCalls, 1)
     }
 
-    /// Known gap, documented rather than fixed (verifier's F1): a grant proven
-    /// earlier is kept, so a user who switches Stare off and on in System
-    /// Settings during the same run is still told the grant is on while the
-    /// next real capture fails. Pinned so a change is visible.
-    func testAProvenGrantIsKeptEvenWhenTheCaptureNowFails() {
+    /// screen-permission S7 (the verifier's F1, resolved): a grant an earlier
+    /// real capture proved is demoted by the next real capture that fails for
+    /// permission — even in the same run — and the capture-free refresh
+    /// reports the demotion, so the pane cannot keep saying "on" while the
+    /// next real capture fails.
+    func testADeniedRealCaptureDemotesAProvenGrantEvenInTheSameRun() {
         let client = FakeClient()
         let permission = ScreenRecordingPermission(client: client)
         _ = permission.probe()
@@ -92,7 +93,137 @@ final class PermissionHonestyProbes: XCTestCase {
 
         client.captureResult = false
 
-        XCTAssertEqual(permission.refresh(), .granted, "current behaviour: a proven grant is sticky")
-        XCTAssertEqual(client.captureCalls, 1, "refresh did not re-prove it")
+        XCTAssertEqual(
+            permission.noteCaptureDenied(), .grantedPendingRestart,
+            "the failed real capture is the proof the grant turned stale")
+        XCTAssertEqual(permission.refresh(), .grantedPendingRestart)
+        XCTAssertEqual(
+            client.captureCalls, 1,
+            "the demotion came from the failed capture — refresh never re-proved it")
     }
+
+    // MARK: screen-permission T4/S7 — the delivery seam observes real captures
+
+    /// The capture the controller delivers is the proof: one delivered
+    /// display capture moves the state to `.granted` without the client's
+    /// capture probe ever running — the evidence is the capture itself.
+    func testAScreenCaptureTheControllerDeliversProvesTheGrant() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no screen in this environment")
+        let client = FakeClient()
+        let permission = ScreenRecordingPermission(client: client)
+        let service = CaptureNothingFake()
+
+        let controller = self.makeController(captureService: service, permission: permission)
+        defer { dismissCards(of: controller) }
+
+        controller.captureFullDisplay(displayID: firstDisplayID())
+
+        XCTAssertEqual(service.captureCount, 1, "the delivery seam ran exactly one real capture")
+        XCTAssertEqual(permission.access, .granted, "the delivered capture proved the grant")
+        XCTAssertEqual(
+            client.captureCalls, 0,
+            "the evidence is the capture itself — the client's probe never ran")
+    }
+
+    /// The case that used to lie: a grant proven by an earlier capture is
+    /// demoted by a real capture the system denies for permission — the
+    /// delivery seam sees both outcomes, so the state stops claiming "on"
+    /// while the next capture fails.
+    func testAScreenCaptureTheSystemDeniesDemotesAProvenGrant() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "no screen in this environment")
+        let client = FakeClient()
+        let permission = ScreenRecordingPermission(client: client)
+        _ = permission.probe()
+        XCTAssertEqual(permission.access, .granted)
+        let service = CaptureNothingFake()
+        service.deniesAtCapture = true
+
+        let controller = self.makeController(captureService: service, permission: permission)
+        defer { dismissCards(of: controller) }
+
+        controller.captureFullDisplay(displayID: firstDisplayID())
+
+        XCTAssertEqual(service.captureCount, 1, "a real capture was attempted")
+        XCTAssertEqual(
+            permission.access, .grantedPendingRestart,
+            "the denied real capture demoted the proven grant in the same run")
+        XCTAssertEqual(
+            client.captureCalls, 1,
+            "only the user's explicit probe ever captured through the client")
+    }
+
+    // MARK: S7 helpers — the delivery seam under test
+
+    /// A `ScreenCapturing` fake: the permission gate inside the controller
+    /// sees `hasPermission`, the capture itself either answers with pixels or
+    /// — when `deniesAtCapture` — throws the exact error a real
+    /// `CaptureService` throws for a missing Screen Recording grant.
+    private final class CaptureNothingFake: ScreenCapturing {
+        var hasPermission = true
+        var deniesAtCapture = false
+        private(set) var captureCount = 0
+
+        func requestPermission() {}
+
+        func captureDisplay(_ displayID: CGDirectDisplayID) throws -> CGImage {
+            captureCount += 1
+            if deniesAtCapture { throw CaptureError.permissionDenied }
+            return Self.solidPixels()
+        }
+
+        private static func solidPixels() -> CGImage {
+            let context = CGContext(
+                data: nil, width: 8, height: 8, bitsPerComponent: 8,
+                bytesPerRow: 8 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            return context.makeImage()!
+        }
+    }
+
+    /// The controller with ONE Screen Recording model wired for the delivery
+    /// seam (S7), clipboard-only so no capture writes into the user's folders,
+    /// and a pasteboard of its own so a live drag elsewhere never blocks.
+    private func makeController(
+        captureService: ScreenCapturing,
+        permission: ScreenRecordingPermission
+    ) -> OverlayController {
+        let preferences = PreferencesModel(store: InMemoryPreferenceStore())
+        preferences.capture.destination = CaptureDestination.clipboard
+        let controller = OverlayController(
+            captureService: captureService,
+            preferences: preferences,
+            history: CaptureHistory(capacity: 4),
+            editorHandoff: { _, _ in },
+            permission: permission
+        )
+        controller.pasteboard = NSPasteboard(name: .init("stare.tests.permission-honesty"))
+        return controller
+    }
+
+    /// The display of the first attached screen — the capture seam answers to
+    /// real display ids.
+    private func firstDisplayID() -> CGDirectDisplayID {
+        let screen = NSScreen.screens[0]
+        let key = NSDeviceDescriptionKey("NSScreenNumber")
+        return CGDirectDisplayID((screen.deviceDescription[key] as! NSNumber).uint32Value)
+    }
+
+    /// The capture card a delivered capture leaves on screen; the next test
+    /// must not inherit it.
+    private func dismissCards(of controller: OverlayController) {
+        for card in controller.captureCardsForTesting.openCards {
+            controller.captureCardsForTesting.dismiss(card)
+        }
+    }
+}
+
+/// The same in-memory store the settings render tests use, so the model never
+/// touches the user's real preferences.
+private final class InMemoryPreferenceStore: PreferenceStore {
+    private var values: [String: Any] = [:]
+    func object(forKey key: String) -> Any? { values[key] }
+    func set(_ value: Any?, forKey key: String) { values[key] = value }
 }
