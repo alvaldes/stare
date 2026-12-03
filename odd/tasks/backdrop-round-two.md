@@ -140,3 +140,11 @@ Criterio de aceptación, para el que lo implemente:
 - con la distancia al máximo y la difusión baja, **no hay banda vacía** entre el borde de la captura y su sombra (test de píxeles a resolución completa);
 - la reserva del canvas sigue derivada y el halo agrandado no se recorta en ningún ángulo.
 
+L16. **Ronda cerrada y publicada.** Las seis cosas del reporte del build 6, más los ajustes que el dueño hizo probando cada entrega, quedaron en `main` con la suite completa verde: **2140 tests, 0 fallos** (StareTests 1047 + StareCoreTests 1093), `swift build -c release` compila, y el último build instalado y probado es el 17.
+
+Cierre de las dos cosas que quedaban abiertas:
+- **El test de captura real** (`CaptureIncludesOwnWindowsTests`) fallaba durante las corridas. No era el código ni el permiso: `CGPreflightScreenCaptureAccess()` responde `true` y el test pasa en cuanto la app instalada no está corriendo y capturando en paralelo. Esa fue la causa — la dejé escrita porque es la clase de rojo que hace perder una tarde.
+- **Limpieza**: `feat/backdrop-fixes` mergeada en `main`, el worktree y la rama del gesto de OCR (`fix/ocr-gesture-seam`) borrados después de integrarse, y el worktree temporal de la verificación eliminado. Queda `main` como única rama de esta ronda (más la del otro agente, que no es mía).
+
+Lo que sigue sin ser código: publicar el release (el número de build ya cambió con cada entrega, como pidió L29 de `backlog-v0.8.md`) y, si el dueño quiere el halo "pegado" también en la geometría de fábrica, mover el pin de bytes correspondiente — hoy el spread arranca donde la sombra se despegaría, que es lo que eligió.
+
