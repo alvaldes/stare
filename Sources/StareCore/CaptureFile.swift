@@ -129,8 +129,24 @@ public final class CaptureFileDragSource {
     /// of it.
     let image: CGImage
 
-    public init(image: CGImage) {
+    /// The pasteboard type the capture's durable identity rides in (board
+    /// persistence S5): a payload built with `captureHistoryFileName` sets
+    /// this type, carrying the history file name; the board reads it off the
+    /// drop and so can put the capture back where it belongs after a quit.
+    public static let captureHistorySourceType = NSPasteboard.PasteboardType(
+        "dev.alvaldes.stare.capture-source")
+
+    /// The capture's durable identity (S5): the file name inside the
+    /// persisted capture history, when this capture IS one — Stare's own card
+    /// and history rows set it, so the board a capture drops onto can put it
+    /// back where it belongs after a quit. nil (a payload without one) writes
+    /// no identity type: a receiver then knows the pixels only. Read by the
+    /// tests, which pin the card's identity threading (S5).
+    let captureHistoryFileName: String?
+
+    public init(image: CGImage, captureHistoryFileName: String? = nil) {
         self.image = image
+        self.captureHistoryFileName = captureHistoryFileName
     }
 
     /// The one payload a drag item carries: the capture's bytes and the file
@@ -168,6 +184,12 @@ public final class CaptureFileDragSource {
         }
         if let url = Self.dragFile(png, now: now, calendar: calendar, folder: folder, log: log) {
             item.setString(url.absoluteString, forType: .fileURL)
+        }
+        // The durable identity rides in its own type (S5): a receiver that
+        // knows this app reads the name and finds the capture in the history
+        // it came from; a foreign receiver ignores a type it does not know.
+        if let captureHistoryFileName, !captureHistoryFileName.isEmpty {
+            item.setString(captureHistoryFileName, forType: Self.captureHistorySourceType)
         }
         return item
     }

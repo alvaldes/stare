@@ -141,6 +141,26 @@ final class CaptureHistoryStore {
         return image
     }
 
+    /// The image a stored file NAME resolves to — the route a restored board
+    /// image layer takes (board persistence S3/S4): the layer's archive
+    /// record carries the capture's file name, and the restore asks here for
+    /// the pixels behind it. Answers nil — and the layer is skipped — when
+    /// the name is not one an entry in the index holds (the capture evicted
+    /// past the cap of 50, the history cleared), a name that leaves the
+    /// captures folder, or the file itself is gone. Every miss is logged, so
+    /// a skipped layer names its reason.
+    func image(forFileName fileName: String) -> CGImage? {
+        guard let entry = entries.first(where: { $0.fileName == fileName }) else {
+            Diag.log("capture history: image not in the index; file=\(fileName)")
+            return nil
+        }
+        guard let image = image(for: entry) else {
+            Diag.log("capture history: image file unreadable; file=\(fileName)")
+            return nil
+        }
+        return image
+    }
+
     /// The reduced read a cell draws (S8): a decode of `entry`'s stored file
     /// at `maxPixelSize` — the longest edge in pixels — built with ImageIO's
     /// own downscale (`CGImageSourceCreateThumbnailAtIndex`), so drawing a

@@ -740,7 +740,10 @@ final class WhiteboardPagesTests: XCTestCase {
     func testPersistedBoardRoundTripPreservesEveryPageWhoMarksBackgroundPanZoomAndTheCurrentPage() {
         let board = populatedBoard()
 
-        let restored = WhiteboardPages(restoring: board.persistedBoard(), fallbackBackground: .white)
+        let restored = WhiteboardPages(
+            restoring: board.persistedBoard(), fallbackBackground: .white,
+            resolvingImage: { _ in nil }
+        )
         XCTAssertEqual(restored.count, board.count)
         XCTAssertEqual(restored.currentIndex, board.currentIndex, "the presented page comes back presented")
         for (restoredPage, storedPage) in zip(restored.pages, board.pages) {
@@ -769,7 +772,8 @@ final class WhiteboardPagesTests: XCTestCase {
     func testRestoredBoardFallsBackToAFreshPageWhenNothingWasStored() {
         let restored = WhiteboardPages(
             restoring: PersistedBoard(pages: [], currentIndex: 0),
-            fallbackBackground: .black
+            fallbackBackground: .black,
+            resolvingImage: { _ in nil }
         )
         XCTAssertEqual(restored.count, 1)
         XCTAssertEqual(restored.currentIndex, 0)
@@ -783,7 +787,8 @@ final class WhiteboardPagesTests: XCTestCase {
         let page = PersistedBoardPage(strokes: [], background: .white, offset: .zero, zoom: 1)
         let restored = WhiteboardPages(
             restoring: PersistedBoard(pages: [page], currentIndex: 9),
-            fallbackBackground: .white
+            fallbackBackground: .white,
+            resolvingImage: { _ in nil }
         )
         XCTAssertEqual(restored.currentIndex, 0)
         XCTAssertEqual(restored.count, 1)
@@ -1094,8 +1099,13 @@ final class WhiteboardPagesTests: XCTestCase {
         XCTAssertGreaterThan(pixel(withStack, x: 1, y: 3).green, 0.9)
     }
 
-    // Rule 6: the image layers live as long as the session, like the pages —
-    // they are never written to the boot archive.
+    // The image stack's own rule (board persistence S2/S3): a layer WITH a
+    // durable source is stored as placement only — id, rect, rotation, order
+    // and the source; the pixels are resolved through the restore's
+    // `resolvingImage` on open, and a source it cannot answer skips that one
+    // layer (S4). These pasted layers carry no source, and their default rows
+    // in this suite resolve to nil below, so the restore still brings back
+    // the pages, pan, zoom, marks and indexes exactly as it always did.
     func testPersistedBoardExcludesTheImageLayers() {
         let board = WhiteboardPages()
         board.adopt(drawnSession())
@@ -1103,12 +1113,15 @@ final class WhiteboardPagesTests: XCTestCase {
         _ = board.paste(solidImage(100, 80, 1, 0, 0), inView: CGRect(x: 0, y: 0, width: 800, height: 600))
         _ = board.paste(solidImage(50, 40, 0, 1, 0), inView: CGRect(x: 0, y: 0, width: 800, height: 600))
 
-        let restored = WhiteboardPages(restoring: board.persistedBoard(), fallbackBackground: .white)
+        let restored = WhiteboardPages(
+            restoring: board.persistedBoard(), fallbackBackground: .white,
+            resolvingImage: { _ in nil }
+        )
         XCTAssertEqual(restored.pages.count, board.count, "the pages come back as always")
         XCTAssertEqual(restored.currentPage.offset, board.currentPage.offset, "the pan comes back as always")
         XCTAssertFalse(restored.currentPage.session.isEmpty, "the marks come back as always")
         for page in restored.pages {
-            XCTAssertTrue(page.images.isEmpty, "the image stack is a session value: the archive never stores it")
+            XCTAssertTrue(page.images.isEmpty, "source-less layers stay out of the archive (S6)")
         }
     }
 }

@@ -54,6 +54,15 @@ final class CaptureHistoryPanel: NSPanel {
     /// can return key focus to the surface that was working before it.
     var onHidden: (() -> Void)?
 
+    /// The pick's durable-identity seam (board persistence S5): what picking
+    /// a stored capture carries BEYOND the image — the entry's file name in
+    /// the persisted history, as `BoardImageSource.captureHistory`. The
+    /// overlay wires it into its board route, so a capture picked onto a page
+    /// keeps its identity and survives the quit (S1). nil (unwired, the
+    /// plain single-image contract a pick has always kept) routes the pick
+    /// through `onPick` instead; exactly one of the two runs per pick.
+    var onPickWithSource: ((CGImage, BoardImageSource) -> Void)?
+
     // MARK: The context menu's seams (S2)
 
     /// The editor handoff (S2): what the menu's Edit does. The overlay wires
@@ -82,6 +91,7 @@ final class CaptureHistoryPanel: NSPanel {
         setDateStyle: @escaping (HistoryDateStyle) -> Void = { _ in },
         dateStyleChanges: @escaping () -> AnyPublisher<HistoryDateStyle, Never>? = { nil },
         onPick: @escaping (CGImage) -> Void = CaptureHistoryPanel.copyToPasteboard,
+        onPickWithSource: ((CGImage, BoardImageSource) -> Void)? = nil,
         onEdit: ((CGImage) -> Void)? = nil,
         onFloat: ((CGImage) -> Void)? = nil,
         onReveal: @escaping (URL) -> Void = CaptureHistoryPanel.revealInFinder,
@@ -130,6 +140,7 @@ final class CaptureHistoryPanel: NSPanel {
         // The model outlives nothing: closing routes back to the panel, so
         // picking (or Esc) hides the window it came from.
         model.onClose = { [weak self] in self?.hide() }
+        model.onPickWithSource = onPickWithSource
     }
 
     override var canBecomeKey: Bool { true }
@@ -526,6 +537,15 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// The panel's default is the clipboard; the owner can inject a whiteboard
     /// route (T2b) without reworking the panel.
     var onPick: (CGImage) -> Void
+
+    /// The pick's durable-identity seam (board persistence S5): what picking
+    /// hands the capture's identity to — the entry's file name in the
+    /// persisted history, as `BoardImageSource.captureHistory`, next to the
+    /// image. The overlay wires both; exactly one runs per pick — this one
+    /// when set, `onPick` otherwise (the plain single-image contract).
+    /// Optional, because the model must keep its unwired single-image
+    /// behaviour for whoever wires only `onPick`.
+    var onPickWithSource: ((CGImage, BoardImageSource) -> Void)?
     var onClose: () -> Void
     /// The context menu's seams (S2) — see the panel's own doc comments.
     var onEdit: ((CGImage) -> Void)?
@@ -703,8 +723,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
         Diag.log("history move delta=\(delta) from=\(current) to=\(next) entries=\(entries.count)")
     }
 
-    /// Picks `index`: the capture's image goes through `onPick` and the panel
-    /// closes. An entry without a loadable image is skipped.
+    /// Picks `index`: the capture's image goes through the identity seam
+    /// when one is wired (S5 — the entry's file name rides the pick, so a
+    /// capture picked onto the board survives the quit), through the plain
+    /// `onPick` otherwise, exactly one of the two — and the panel closes. An
+    /// entry without a loadable image is skipped.
     func pick(at index: Int) {
         guard entries.indices.contains(index),
               let image = store.image(for: entries[index])
@@ -712,7 +735,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
         // S5: a pick is a walk away from whatever was armed.
         armedForDelete = nil
         armedForClear = false
-        onPick(image)
+        if let onPickWithSource, !entries[index].fileName.isEmpty {
+            onPickWithSource(image, .captureHistory(fileName: entries[index].fileName))
+        } else {
+            onPick(image)
+        }
         onClose()
     }
 
@@ -1495,6 +1522,13 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     private(set) var lastDragPayload: NSPasteboardItem?
     private(set) var lastDragSource: CaptureFileDragSource?
 
+    /// The row's capture's durable identity (board persistence S5): the file
+    /// name the entry's pixels are stored under, so a capture dragged off
+    /// the row onto the board carries its identity into the page it lands
+    /// on — the same name the card's drag carries, from the same shared
+    /// payload writer. Unset, the payload writes no identity type.
+    var historyFileName: String?
+
     init(image: CGImage?, onPick: @escaping () -> Void) {
         self.image = image
         self.onPick = onPick
@@ -1573,7 +1607,7 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
         guard let image = currentImage else {
             preconditionFailure("a drag off a history row exists where the entry's image reads")
         }
-        let source = CaptureFileDragSource(image: image)
+        let source = CaptureFileDragSource(image: image, captureHistoryFileName: historyFileName)
         let payload = source.pasteboardItem(log: { Diag.log($0) })
         lastDragPayload = payload
         lastDragSource = source
@@ -1741,6 +1775,8 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
     /// row draws (S8: the row paints a reduced thumbnail, and asking for the
     /// whole image here decoded every capture at full size on first open).
     let fullImage: () -> CGImage?
+    /// The durable identity the row's drag carries (board persistence S5).
+    let historyFileName: String?
     let isArmedForDelete: Bool
     let onHoverChange: (Bool) -> Void
     let onDelete: () -> Void
@@ -1749,6 +1785,7 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
     func makeNSView(context: Context) -> CaptureHistoryDragView {
         let view = CaptureHistoryDragView(image: nil, onPick: onPick)
         view.fullImageProvider = fullImage
+        view.historyFileName = historyFileName
         view.isArmedForDelete = isArmedForDelete
         view.onHoverChange = onHoverChange
         view.onDelete = onDelete
@@ -1757,6 +1794,7 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
 
     func updateNSView(_ view: CaptureHistoryDragView, context: Context) {
         view.fullImageProvider = fullImage
+        view.historyFileName = historyFileName
         view.onPick = onPick
         view.onHoverChange = onHoverChange
         view.onDelete = onDelete
@@ -1870,6 +1908,7 @@ struct CaptureHistoryCell: View {
         .overlay {
             CaptureHistoryDragLayer(
                 fullImage: { model.image(for: entry) },
+                historyFileName: entry.fileName,
                 isArmedForDelete: model.isArmedForDelete(entry),
                 onHoverChange: { isHovering = $0 },
                 // S2: the × runs the SAME two-click arming the menu's

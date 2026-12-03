@@ -100,8 +100,11 @@ final class BoardZOrderModelProbeTests: XCTestCase {
         _ = m
     }
 
-    /// S6: the stored form carries no order; the boot path restores without one.
-    func testPersistedFormIsUntouched() throws {
+    /// S1 (board-image-persistence): the stored form carries the order the
+    /// board was left in — an arrange changes what the archive holds — and the
+    /// boot path brings that order back, while a layer whose pixels cannot be
+    /// resolved stays out of the page (persistence S4).
+    func testPersistedFormCarriesTheOrderItWasLeftWith() throws {
         let board = WhiteboardPages()
         let i = paste(board)
         _ = mark(board)
@@ -109,11 +112,15 @@ final class BoardZOrderModelProbeTests: XCTestCase {
         encoder.outputFormatting = [.sortedKeys]
         let before = try encoder.encode(board.currentPage.persisted)
         XCTAssertTrue(board.reorder(.image(i), .bringForward))
-        XCTAssertEqual(before, try encoder.encode(board.currentPage.persisted))
-        let restored = WhiteboardPages(restoring: board.persistedBoard(), fallbackBackground: .white)
-        XCTAssertEqual(restored.currentPage.layerOrder, [])
-        XCTAssertEqual(restored.currentPage.images.count, 0)
-        XCTAssertEqual(restored.zOrder.count, 1)
+        XCTAssertNotEqual(
+            before, try encoder.encode(board.currentPage.persisted),
+            "an arrange is part of the stored form now (persistence S1)")
+        let restored = WhiteboardPages(restoring: board.persistedBoard(), fallbackBackground: .white) { _ in nil }
+        XCTAssertEqual(
+            restored.currentPage.layerOrder, board.currentPage.layerOrder,
+            "the order comes back exactly as it was left")
+        XCTAssertEqual(restored.currentPage.images.count, 0, "pixels that could not be resolved stay out (S4)")
+        XCTAssertEqual(restored.zOrder.count, 1, "and the page still draws what it has")
     }
 
     /// S6: each page keeps its own order.

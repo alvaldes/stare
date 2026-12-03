@@ -480,15 +480,18 @@ class WhiteboardView: OverlayView {
 
     // MARK: - The page image layer (T2b/S2)
 
-    /// A capture picked in the history while the board is open: it becomes a
-    /// NEW layer of the current page's stack, appended on top, centred in the
-    /// visible area and clamped by the model (`WhiteboardPages.paste`). The
-    /// new layer takes the selection so ⌫ can act on it right away — the
-    /// editor's paste convention.
+    /// A capture picked in the history while the board is open (or dropped
+    /// off a card): it becomes a NEW layer of the current page's stack,
+    /// appended on top, centred in the visible area and clamped by the model
+    /// (`WhiteboardPages.paste`). `source` is the capture's durable identity
+    /// (S3): where the layer names its pixels — a history file name, a file
+    /// path — or nil, a session-only layer (S6). The new layer takes the
+    /// selection so ⌫ can act on it right away — the editor's paste
+    /// convention.
     @discardableResult
-    func pasteImage(_ image: CGImage) -> Bool {
+    func pasteImage(_ image: CGImage, source: BoardImageSource? = nil) -> Bool {
         let before = board.currentPage.images
-        guard let layer = board.paste(image, inView: bounds) else {
+        guard let layer = board.paste(image, inView: bounds, source: source) else {
             Diag.log("board image paste refused \(image.width)x\(image.height)")
             return false
         }
@@ -497,20 +500,50 @@ class WhiteboardView: OverlayView {
         needsDisplay = true
         Diag.log(
             "board image pasted \(image.width)x\(image.height) rect=\(layer.rect) "
+                + "source=\(source.map(String.init(describing:)) ?? "nil (session only)") "
                 + "layers=\(board.currentPage.images.count) page=\(board.currentIndex + 1)"
         )
         noteBoardImageEdit(before: before)
         return true
     }
 
-    /// A capture arriving from OUTSIDE — ⌘V, or a drop from the history panel —
-    /// becomes the current page's image layer, through the one `pasteImage`
-    /// route a history pick already takes, so the placement, the clamps and the
-    /// undo step are not written twice.
+    /// A capture arriving from OUTSIDE — ⌘V, or a drop from the history
+    /// panel, a card or Finder — becomes the current page's image layer,
+    /// through the one `pasteImage` route a history pick already takes, so
+    /// the placement, the clamps and the undo step are not written twice.
+    /// The durable source is read off the same pasteboard
+    /// (`captureSource(from:)`): a capture dragged off a card carries the
+    /// history file name (S5), a file dropped from Finder keeps its path
+    /// (S3), and an image that came from NOWHERE — ⌘V of clipboard pixels
+    /// that are not one of those — pastes with source nil. That is the
+    /// clipboard's stated limit (S6): a foreign clipboard image is a layer
+    /// with no durable identity, the archive records nothing for it, and it
+    /// is pasted for the session only.
     @discardableResult
     func pasteFrom(_ pasteboard: NSPasteboard) -> Bool {
         guard let image = Self.image(from: pasteboard) else { return false }
-        return pasteImage(image)
+        return pasteImage(image, source: Self.captureSource(from: pasteboard))
+    }
+
+    /// The durable source the pasteboard names (S5/S6), or nil: the history
+    /// identity type decides FIRST — a card's drag carries it next to a
+    /// temporary file URL that dies within the hour, so that URL must never
+    /// masquerade as the layer's source — then a file URL dropped from
+    /// Finder (S3), and pixels alone are no identity at all (S6). Read
+    /// alongside `image(from:)` on the same pasteboard.
+    static func captureSource(from pasteboard: NSPasteboard) -> BoardImageSource? {
+        if let name = pasteboard.string(forType: CaptureFileDragSource.captureHistorySourceType),
+            !name.isEmpty
+        {
+            return .captureHistory(fileName: name)
+        }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+            let url = urls.first
+        {
+            return .file(path: url.path)
+        }
+        return nil
     }
 
     /// The image a pasteboard carries. The explicit PNG or TIFF data comes

@@ -13,11 +13,12 @@ import Foundation
 /// Everything the board shows includes the whole stack: the layers draw
 /// above the page colour and beneath the marks, in paste order, and they are
 /// composited into the base the capture and a blur mark's beneath-image both
-/// start from, at exactly the pixels the board shows. The stack is a
-/// session value like the pages themselves — the boot archive never stores
-/// it. Pasting again appends a new layer on top instead of taking another
-/// away (see `composited(_:over:transform:scale:)` for how the whole stack
-/// composites).
+/// start from, at exactly the pixels the board shows. A layer's placement and
+/// its durable source survive the quit through the boot archive (see
+/// `BoardImageSource` below), while the pixels live where they always have —
+/// the capture history's own store, so the archive stays small (S2). Pasting
+/// again appends a new layer on top instead of taking another away (see
+/// `composited(_:over:transform:scale:)` for how the whole stack composites).
 public struct BoardImage: Equatable, Sendable {
 
     /// The layer's identity. Contents never identify a layer: a replacement
@@ -33,15 +34,33 @@ public struct BoardImage: Equatable, Sendable {
     /// the page's own top-left space — exactly what a mark's `Stroke.rotation`
     /// is to its anchor, so a capture wears the same convention a mark does.
     /// Zero by default, so every placement that never rotated keeps the exact
-    /// geometry it always had. A session value like the stack itself: the
-    /// archive never sees a layer, so there is nothing to decode.
+    /// geometry it always had; the archive carries it back (S1).
     public var rotation: CGFloat
 
-    public init(image: CGImage, rect: CGRect, rotation: CGFloat = 0) {
+    /// Where the layer's pixels came from (S3): a capture's history file
+    /// name, a dropped file's path — or nil, a layer pasted without any
+    /// durable identity (the ⌘V of an image that came from nowhere, S6).
+    /// The archive records the source and never the pixels, so a layer that
+    /// carries one survives the quit and a layer that does not does not.
+    public var source: BoardImageSource?
+
+    public init(image: CGImage, rect: CGRect, rotation: CGFloat = 0, source: BoardImageSource? = nil) {
         self.id = UUID()
         self.image = image
         self.rect = rect
         self.rotation = rotation
+        self.source = source
+    }
+
+    /// The restore's construction (S1): the archive's OWN id, the resolved
+    /// pixels, and the source that named where to get them. A layer built
+    /// here is the board putting back exactly the layer the save wrote.
+    public init(id: UUID, image: CGImage, rect: CGRect, rotation: CGFloat, source: BoardImageSource? = nil) {
+        self.id = id
+        self.image = image
+        self.rect = rect
+        self.rotation = rotation
+        self.source = source
     }
 
     // MARK: - Rotated geometry
@@ -128,7 +147,8 @@ public struct BoardImage: Equatable, Sendable {
     public static func pasted(
         _ image: CGImage,
         inView visibleViewRect: CGRect,
-        transform: BoardTransform
+        transform: BoardTransform,
+        source: BoardImageSource? = nil
     ) -> BoardImage {
         let own = CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
         let area = visibleViewRect.standardized
@@ -138,7 +158,7 @@ public struct BoardImage: Equatable, Sendable {
             // negative half-size the user could never find, so it lands at
             // the page origin at its own pixel size instead.
             let atOrigin = CGRect(origin: .zero, size: own)
-            return BoardImage(image: image, rect: transform.rect(toPage: atOrigin))
+            return BoardImage(image: image, rect: transform.rect(toPage: atOrigin), source: source)
         }
         // The fit and the clamp both happen in PAGE space, which is where every
         // later clamp of this layer runs (a move and a resize drag). Doing them
@@ -167,7 +187,7 @@ public struct BoardImage: Equatable, Sendable {
         )
         let pageArea = transform.rect(toPage: area)
         let centredPage = transform.rect(toPage: centred)
-        return BoardImage(image: image, rect: CanvasComposition.clampedPlacement(centredPage, in: pageArea))
+        return BoardImage(image: image, rect: CanvasComposition.clampedPlacement(centredPage, in: pageArea), source: source)
     }
 
     /// The most of the visible area a fresh paste may take. A capture bigger
@@ -291,6 +311,23 @@ public struct BoardImage: Equatable, Sendable {
         }
         return current
     }
+}
+
+/// Where an image layer's pixels came from (S3): the durable identity the
+/// archive carries INSTEAD of pixels, so the archive stays one small JSON
+/// blob while the pixels stay where they have always been. Two things are a
+/// source and nothing else is: a capture's file name inside the persisted
+/// capture history — resolved through `CaptureHistoryStore.image(for:)` —
+/// and a file dropped from Finder, kept by its own path. A layer that has
+/// neither (⌘V of a clipboard image that came from nowhere) has no source
+/// and cannot survive the quit (S6).
+public enum BoardImageSource: Codable, Equatable, Sendable {
+    /// The persisted capture history's own file name, inside its
+    /// `captures/` folder.
+    case captureHistory(fileName: String)
+    /// A file dropped from Finder (or pasted from a file URL): the path the
+    /// file itself names.
+    case file(path: String)
 }
 
 /// Where a picked capture-history item goes (T2b/S2): into the open

@@ -452,7 +452,10 @@ final class OverlayController {
         dateStyleChanges: { [weak self] in
             self?.preferences?.$history.map(\.dateStyle).removeDuplicates().eraseToAnyPublisher()
         },
-        onPick: { [weak self] image in self?.deliverHistoryPick(image) },
+        onPick: { [weak self] image in self?.deliverHistoryPick(image, source: nil) },
+        onPickWithSource: { [weak self] image, source in
+            self?.deliverHistoryPick(image, source: source)
+        },
         // The context menu's Edit (S2) goes through the ONE editor handoff
         // the capture card and the session history share — a history re-open
         // from an earlier session reads as no identity, and the handoff's
@@ -1058,13 +1061,38 @@ final class OverlayController {
     /// While the board is open but has no view under the pick (a rebuild in
     /// flight), the pick falls back to the clipboard instead of being
     /// silently dropped. Internal for the tests, which drive it directly.
-    func deliverHistoryPick(_ image: CGImage) {
+    /// `source` is the pick's durable identity (board persistence S5): the
+    /// identity seam passes the entry's file name, so a pick pasted onto the
+    /// board carries it and the layer survives the quit (S1).
+    func deliverHistoryPick(_ image: CGImage, source: BoardImageSource? = nil) {
         let boardView = isBoardActive ? boardCanvasUnderPointer()?.boardView : nil
         switch HistoryPickDestination.destination(isBoardActive: isBoardActive, hasBoardView: boardView != nil) {
         case .whiteboardPage:
-            boardView?.pasteImage(image)
+            boardView?.pasteImage(image, source: source)
         case .clipboard:
             copy(image, to: pasteboard)
+        }
+    }
+
+    /// Where the pixels behind a restored layer's source live (board
+    /// persistence S3/S4): a capture's history file name is resolved through
+    /// the ONE persisted store's own route, a file's path through the file
+    /// itself. A miss is nil AND logged — the layer asking is then skipped
+    /// (S4) —, the page is never built with a half-layer.
+    func boardImagePixels(for source: BoardImageSource) -> CGImage? {
+        switch source {
+        case .captureHistory(let fileName):
+            guard let image = captureHistoryStore.image(forFileName: fileName) else {
+                Diag.log("board restore: capture \(fileName) cannot resolve; its layer is skipped (S4)")
+                return nil
+            }
+            return image
+        case .file(let path):
+            guard let image = NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                Diag.log("board restore: file \(path) cannot resolve; its layer is skipped (S4)")
+                return nil
+            }
+            return image
         }
     }
 
@@ -2622,7 +2650,11 @@ final class OverlayController {
         // ones a later frontmost report would say.
         editorIdentities.register(
             result, identity: CaptureEditorIdentity(app: appName, displayName: displayName))
-        captureHistoryStore.add(result, date: date)
+        // The durable identity the card's drag will carry (board persistence
+        // S5): the file name the capture's own history entry was written
+        // under, so a drag off the card onto the board carries enough to put
+        // the capture back where it was after a quit (S1).
+        let deliveredEntry = captureHistoryStore.add(result, date: date)
         // What this delivery did with the capture, so the card offers what is
         // left (card redesign S3): the clipboard write and the file it wrote.
         var delivery = CaptureCardDelivery(copied: false, savedFile: nil)
@@ -2657,7 +2689,7 @@ final class OverlayController {
         // R6b: the capture is TAKEN — the remembered cards come back first,
         // then the capture's own card joins the stack.
         restoreShotSurfaces()
-        cards.show(result, on: screen(for: displayID), delivery: delivery)
+        cards.show(result, on: screen(for: displayID), delivery: delivery, historyFileName: deliveredEntry.fileName)
         // A capture no longer lands on the board by itself: the owner asked for the
         // insert to be his decision, so what the session produces is the capture —
         // history, card, pasteboard or folder — and putting it on a page is an
@@ -3199,8 +3231,14 @@ final class OverlayController {
             adoptedBoardKey = key
             return archive.boards[key]
         }()
-        let fresh = stored.flatMap { WhiteboardPages(restoring: $0, fallbackBackground: background) }
-            ?? WhiteboardPages(background: background)
+        let fresh = stored.flatMap {
+            // The resolver runs inside the restore, BEFORE the first canvas
+            // exists — the view paints layers by id at draw time, so the
+            // first frame already carries the captures (L4).
+            WhiteboardPages(
+                restoring: $0, fallbackBackground: background,
+                resolvingImage: { source in self.boardImagePixels(for: source) })
+        } ?? WhiteboardPages(background: background)
         if stored == nil {
             for _ in 1..<max(defaults.pagesOnOpen, 1) {
                 _ = fresh.selectNext()

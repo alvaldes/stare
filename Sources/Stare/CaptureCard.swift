@@ -28,6 +28,7 @@ final class CaptureCard: NSPanel {
         onCopy: @escaping (CGImage) -> Void,
         onDownload: @escaping (CGImage) -> Void,
         delivery: CaptureCardDelivery = .clipboard,
+        historyFileName: String? = nil,
         onShowInFinder: @escaping (URL) -> Void = { _ in }
     ) {
         let size = CaptureCardView.preferredSize(for: image)
@@ -40,6 +41,7 @@ final class CaptureCard: NSPanel {
             onCopy: { onCopy(image) },
             onDownload: { onDownload(image) },
             delivery: delivery,
+            historyFileName: historyFileName,
             onShowInFinder: onShowInFinder
         )
         // The lock only flips the card's own state: it never floats the image.
@@ -364,10 +366,15 @@ final class CaptureCardView: NSView, NSDraggingSource {
         onCopy: @escaping () -> Void = {},
         onDownload: @escaping () -> Void = {},
         delivery: CaptureCardDelivery = .clipboard,
+        historyFileName: String? = nil,
         onShowInFinder: @escaping (URL) -> Void = { _ in },
         clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
-        let dragSource = CaptureFileDragSource(image: image)
+        // The card's drag carries the capture's durable identity (board
+        // persistence S5): the file name the capture's own history entry was
+        // written under, so a drag off the card onto the board puts it back
+        // where the page had it after a quit — not just for the session.
+        let dragSource = CaptureFileDragSource(image: image, captureHistoryFileName: historyFileName)
         self.clock = clock
         countdown = CaptureCardCountdown(startedAt: clock())
         self.image = image
@@ -1052,7 +1059,13 @@ final class CaptureCardController {
 
     /// Shows one capture's card. `delivery` says what the capture tail already
     /// did with it, which decides the card's primary and secondary actions.
-    func show(_ image: CGImage, on screen: NSScreen?, delivery: CaptureCardDelivery = .clipboard) {
+    /// `historyFileName` is the capture's durable identity (board persistence
+    /// S5): the history file name the capture was written under, carried by
+    /// the card's own drag payload.
+    func show(
+        _ image: CGImage, on screen: NSScreen?, delivery: CaptureCardDelivery = .clipboard,
+        historyFileName: String? = nil
+    ) {
         var card: CaptureCard!
         card = CaptureCard(
             image: image,
@@ -1062,6 +1075,7 @@ final class CaptureCardController {
             onCopy: { [weak self] image in self?.onCopy?(image) },
             onDownload: { [weak self] image in self?.onDownload?(image) },
             delivery: delivery,
+            historyFileName: historyFileName,
             onShowInFinder: { [weak self] url in self?.onShowInFinder?(url) }
         )
         cards.append(card)

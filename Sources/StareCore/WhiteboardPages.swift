@@ -470,8 +470,9 @@ public struct BoardPage: Equatable, Sendable {
     /// beneath the marks, in page space through `BoardImage`, so they pan and
     /// zoom with the page, and every capture and blur includes them. A
     /// session value like the pages themselves — kept in paste order so the
-    /// undo seam restores the whole stack, and never written to the boot
-    /// archive (see `persisted`).
+    /// undo seam restores the whole stack; a layer WITH a durable source
+    /// (`BoardImage.source`) rides the boot archive back through `persisted`,
+    /// and a layer without one does not (S6).
     public var images: [BoardImage]
 
     /// The stacking order as the user set it (S2): marks and image layers in
@@ -724,12 +725,20 @@ public final class WhiteboardPages {
     /// ON TOP of the stack, centred in the visible view area at the image's
     /// own pixel size, clamped into that area by the editor's own clamp
     /// (`BoardImage.pasted`), stored in page space so it pans and zooms with
-    /// the page. Pasting never takes another layer away. Returns the new
-    /// topmost layer, or nil for a degenerate image.
+    /// the page. `source` is where the pixels came from (S3): a capture
+    /// picked from the history, or dragged off a card, carries its durable
+    /// identity and so survives the quit; a layer pasted WITHOUT one — ⌘V of
+    /// an image that came from nowhere, no history entry and no file —
+    /// carries nil, and that is what makes it session-only (S6): the save
+    /// records nothing for it. Pasting never takes another layer away.
+    /// Returns the new topmost layer, or nil for a degenerate image.
     @discardableResult
-    public func paste(_ image: CGImage, inView visibleViewRect: CGRect) -> BoardImage? {
+    public func paste(
+        _ image: CGImage, inView visibleViewRect: CGRect, source: BoardImageSource? = nil
+    ) -> BoardImage? {
         guard image.width > 0, image.height > 0 else { return nil }
-        let layer = BoardImage.pasted(image, inView: visibleViewRect, transform: pages[currentIndex].transform)
+        let layer = BoardImage.pasted(
+            image, inView: visibleViewRect, transform: pages[currentIndex].transform, source: source)
         pages[currentIndex].images.append(layer)
         return layer
     }
@@ -982,23 +991,60 @@ public final class WhiteboardPages {
     }
 }
 
+/// The persisted form of one image layer (board persistence S2): the layer's
+/// own id, the rect and the rotation it was left in, the `order` it holds in
+/// the page's stack (bottom first — the index `BoardPage.images` keeps), and
+/// the `source` that says where the pixels live — a capture-history file name
+/// or a file's path. The pixels NEVER enter the archive (S2): the layer
+/// resolves through `CaptureHistoryStore.image(for:)` on restore, and a
+/// source the store no longer answers costs exactly that layer (S4).
+public struct PersistedBoardImage: Codable, Equatable, Sendable {
+    public let id: UUID
+    public let rect: CGRect
+    public let rotation: CGFloat
+    public let order: Int
+    public let source: BoardImageSource
+
+    public init(id: UUID, rect: CGRect, rotation: CGFloat, order: Int, source: BoardImageSource) {
+        self.id = id
+        self.rect = rect
+        self.rotation = rotation
+        self.order = order
+        self.source = source
+    }
+}
+
 /// The persisted form of one board page (T10/S11): the page's marks (see
 /// `DrawingSession.persistedStrokes` — already without transient laser marks),
-/// its background, its pan offset and its zoom. The background rides as its
-/// raw value via `Codable`. The page's image layer (T2b/S2) is deliberately
-/// NOT here: it lives as long as the session, like the pages, and is never
-/// written to disk.
+/// its background, its pan offset and its zoom, and its image layers'
+/// records (board persistence S2). The optional `images` is the format's
+/// tolerance: a page an OLDER build stored carries no key, and it decodes as
+/// none — a page with no image layers, what those pages were anyway. The
+/// records carry placement and source, never pixels (S2).
 public struct PersistedBoardPage: Codable, Equatable, Sendable {
     public var strokes: [PersistedStroke]
     public var background: BoardBackground
     public var offset: CGSize
     public var zoom: CGFloat
+    public var images: [PersistedBoardImage]?
+    /// The page's draw order, bottom first — the stack the user arranged (S1),
+    /// as `"mark:<uuid>"` / `"image:<uuid>"` tokens. Mark ids round-trip in
+    /// `PersistedStroke.id`, so the interleaving comes back exactly as it was
+    /// left, not just the images' order among themselves. Optional because a
+    /// document written before this field existed carries none: it decodes as
+    /// none, and the page draws what an unarranged page draws.
+    public var layerOrder: [String]?
 
-    public init(strokes: [PersistedStroke], background: BoardBackground, offset: CGSize, zoom: CGFloat) {
+    public init(
+        strokes: [PersistedStroke], background: BoardBackground, offset: CGSize, zoom: CGFloat,
+        images: [PersistedBoardImage]? = nil, layerOrder: [String]? = nil
+    ) {
         self.strokes = strokes
         self.background = background
         self.offset = offset
         self.zoom = zoom
+        self.images = images
+        self.layerOrder = layerOrder
     }
 }
 
@@ -1077,24 +1123,91 @@ public extension BoardPage {
 /// The stored-form seam for board pages (T10/S11).
 extension BoardPage {
     /// The stored form of the page: its non-transient marks, its background,
-    /// its pan and its zoom.
+    /// its pan, its zoom, and one record per image layer that CARRIES a
+    /// durable source (S2). A layer without one — a foreign clipboard paste,
+    /// S6 — leaves nothing here: it cannot survive the quit, because there is
+    /// nowhere the restore could get its pixels from. A page with NO records
+    /// at all writes nil — the older builds' own shape — so a legacy page
+    /// round-trips value-equal through a save that never had image layers.
     public var persisted: PersistedBoardPage {
-        PersistedBoardPage(
+        let records = images.enumerated().compactMap { order, layer in
+            layer.source.map { source in
+                PersistedBoardImage(
+                    id: layer.id, rect: layer.rect, rotation: layer.rotation,
+                    order: order, source: source)
+            }
+        }
+        return PersistedBoardPage(
             strokes: session.persistedStrokes.map(\.persisted),
             background: background,
             offset: offset,
-            zoom: zoom
+            zoom: zoom,
+            images: records.isEmpty ? nil : records,
+            layerOrder: Self.tokens(for: layerOrder)
         )
     }
 
+    /// The page's order as the persisted tokens, or nil for an empty order —
+    /// the shape an older build wrote, so a page nobody arranged round-trips
+    /// value-equal.
+    private static func tokens(for order: [BoardLayer]) -> [String]? {
+        guard !order.isEmpty else { return nil }
+        return order.map { layer in
+            switch layer {
+            case let .mark(id): return "mark:\(id.uuidString)"
+            case let .image(id): return "image:\(id.uuidString)"
+            }
+        }
+    }
+
+    /// One token back to a layer. An unknown kind or an unusable id drops the
+    /// token: `zOrder` also drops any layer the page no longer has, so a
+    /// foreign document cannot make the page draw a layer it never had.
+    private static func layer(from token: String) -> BoardLayer? {
+        guard let separator = token.firstIndex(of: ":"),
+            let id = UUID(uuidString: String(token[token.index(after: separator)...]))
+        else { return nil }
+        switch token[..<separator] {
+        case "mark": return .mark(id)
+        case "image": return .image(id)
+        default: return nil
+        }
+    }
+
     /// Rebuilds the page from its stored form: marks come back exactly as
-    /// they were saved, with the numbered sequence continuing per page.
-    public init(persisted page: PersistedBoardPage) {
+    /// they were saved, with the numbered sequence continuing per page, and
+    /// every image layer whose `source` the resolver answers comes back too
+    /// (S1) — at its saved rect, rotation and order, under its saved id.
+    /// `resolvingImage` (S3) turns a source into pixels: history capture
+    /// names through the persisted store, file paths through the file itself.
+    /// A source it cannot answer — the capture evicted, the history cleared,
+    /// the file gone — costs that ONE layer (S4): the layer is skipped, its
+    /// neighbours restore, and the page stays usable.
+    public init(persisted page: PersistedBoardPage, resolvingImage: (BoardImageSource) -> CGImage?) {
+        var restoredImages: [BoardImage] = []
+        let records = (page.images ?? []).enumerated().sorted {
+            $0.element.order == $1.element.order
+                ? $0.offset < $1.offset
+                : $0.element.order < $1.element.order
+        }
+        for record in records {
+            guard let image = resolvingImage(record.element.source) else {
+                // S4: missing pixels cost exactly this layer — the failure is
+                // logged by the resolver, and no placeholder or half-built
+                // layer takes the missing capture's place.
+                continue
+            }
+            restoredImages.append(BoardImage(
+                id: record.element.id, image: image, rect: record.element.rect,
+                rotation: record.element.rotation, source: record.element.source))
+        }
         self.init(
             session: .restored(strokes: page.strokes.compactMap(Stroke.init(persisted:))),
             background: page.background,
             offset: page.offset,
-            zoom: page.zoom
+            zoom: page.zoom,
+            images: restoredImages,
+            layerOrder: (page.layerOrder ?? []).compactMap(Self.layer(from:))
         )
     }
 }
@@ -1108,12 +1221,17 @@ public extension WhiteboardPages {
     }
 
     /// Rebuilds a board from its stored form: the same pages, in the same
-    /// order, presenting the page that was presented. A stored board with no
+    /// order, presenting the page that was presented — and the image layers
+    /// too now (S1), through `BoardPage.init(persisted:resolvingImage:)`. A stored board with no
     /// pages — or one whose current index names a page it does not have — is
     /// clamped into a state a fresh board can be: one page, at index 0. A nil
     /// stored board builds a fresh single page on `fallbackBackground`, the
     /// same thing a board without stored state has always opened with.
-    convenience init(restoring stored: PersistedBoard, fallbackBackground: BoardBackground) {
+    convenience init(
+        restoring stored: PersistedBoard,
+        fallbackBackground: BoardBackground,
+        resolvingImage: (BoardImageSource) -> CGImage?
+    ) {
         guard !stored.pages.isEmpty else {
             self.init(background: fallbackBackground)
             return
@@ -1122,7 +1240,7 @@ public extension WhiteboardPages {
         // or foreign document can never trap the board.
         let currentIndex = min(max(stored.currentIndex, 0), stored.pages.count - 1)
         self.init(background: stored.pages[currentIndex].background)
-        pages = stored.pages.map(BoardPage.init(persisted:))
+        pages = stored.pages.map { BoardPage(persisted: $0, resolvingImage: resolvingImage) }
         self.currentIndex = currentIndex
     }
 }
