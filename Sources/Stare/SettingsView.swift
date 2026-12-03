@@ -120,6 +120,15 @@ final class PermissionProbe: ObservableObject {
         access = permission.refresh()
     }
 
+    /// The explicit real-capture probe — only the Permissions pane's Refresh
+    /// button asks for it (screen-permission S3). Everything that refreshes on
+    /// its own (this probe's activation observer, the pane's `onAppear`, the
+    /// guide's poll) stays on `refresh()`, which never captures and so can
+    /// never raise a system dialog.
+    func probe() {
+        access = permission.probe()
+    }
+
     func openSettings() {
         permission.openSettings()
     }
@@ -2317,7 +2326,7 @@ private struct PermissionsPane: View {
                             title: permission.access.title,
                             detail: permission.access.detail,
                             content: HStack(spacing: 8) {
-                                Button("Refresh") { permission.refresh() }
+                                Button("Refresh") { permission.probe() }
                                 Button("Open System Settings…") { permission.openSettings() }
                             }
                         )

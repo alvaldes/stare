@@ -317,6 +317,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if !captureService.hasPermission {
             Diag.log("screen recording missing, asking at launch")
             captureService.requestPermission()
+        } else {
+            // The grant exists, so a real capture here cannot raise a dialog and
+            // is what settles "granted, not proven yet" after a restart. This is
+            // the only probe the app runs without being asked (screen-permission
+            // S1): with the grant missing nothing probes, which is what used to
+            // show the private-window-picker prompt when the board opened.
+            screenRecording.probe()
+            Diag.log("screen recording settled at launch: \(screenRecording.access)")
         }
 
         Diag.log(
