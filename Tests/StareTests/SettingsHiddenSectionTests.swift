@@ -7,7 +7,7 @@ import StareCore
 /// the tools behind the bar's `⁞`, one ordered strip, never a graveyard — and
 /// the preview bar is the draft's whole bar: the `⁞` included, drawing the
 /// draft's hidden tools, not the saved layout's. The card's reading is pinned
-/// through `BarPane`'s own constants and the preview through the very
+/// through `ToolbarPane`'s own constants and the preview through the very
 /// `ToolbarView` the stage renders, so nothing here inspects SwiftUI
 /// internals.
 @MainActor
@@ -26,19 +26,15 @@ final class SettingsHiddenSectionTests: XCTestCase {
     /// S4: the pool is the bar's hidden section, not a "removed" bucket.
     /// The card's title carries the bar's own `⁞`, its symbol is the same
     /// glyph, and its help says what lives there and the two drags that move
-    /// a tool between the sections. Pinned as the exact constants `poolCard`
-    /// renders.
+    /// a tool between the sections. T5/S8 cut the help to ONE line and gave
+    /// it the link to Shortcuts; the reading is pinned as the exact constant
+    /// `poolCard` renders.
     func testThePoolCardReadsAsTheBarsHiddenSection() {
-        XCTAssertEqual(BarPane.poolCardTitle, "More tools")
-        XCTAssertEqual(BarPane.poolCardSymbol, ToolbarOverflowSpec.glyph)
-        XCTAssertEqual(BarPane.poolCardHelp, """
-        These tools are hidden: the bar keeps them, one click away while drawing, \
-        and they keep their shortcuts. Drag one onto the bar to bring it back, and \
-        drag a bar tool onto a spot here to hide it. A tool is never nowhere. A \
-        placed separator comes back off the bar through any spot here, and the \
-        bar's first tool cannot leave — the preview dims it. Right-click a separator \
-        on the bar to remove it.
-        """)
+        XCTAssertEqual(ToolbarPane.poolCardTitle, "More tools")
+        XCTAssertEqual(ToolbarPane.poolCardSymbol, ToolbarOverflowSpec.glyph)
+        XCTAssertEqual(ToolbarPane.poolCardHelp, "The bar's hidden tools, one click away while drawing, and they keep their shortcuts. Drag one onto the bar to bring it back, drag a bar tool onto a spot here to hide it; right-click a separator on the bar to remove it.")
+        XCTAssertFalse(ToolbarPane.poolCardHelp.contains("\n"), "T5/S8: the help is one line")
+        XCTAssertEqual(ToolbarPane.shortcutLinkTitle, "Shortcuts", "T5/S8: the help's link opens Shortcuts")
     }
 
     // MARK: The preview draws the draft's hidden tools (T4/S5)
@@ -53,7 +49,7 @@ final class SettingsHiddenSectionTests: XCTestCase {
     func testThePreviewBarShowsTheShippedOverflowAndTheDraftsPool() {
         let model = PreferencesModel(store: InMemoryPreferenceStore())
         model.toolbarTools = .standard
-        let pane = BarPane(model: model, cardsWidth: 600)
+        let pane = ToolbarPane(model: model, cardsWidth: 600)
 
         let bar = pane.previewToolbar
         XCTAssertTrue(bar.showsOverflow, "S5: with the shipped layout the preview bar offers the ⁞")

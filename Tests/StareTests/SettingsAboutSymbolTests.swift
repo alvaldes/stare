@@ -62,7 +62,7 @@ final class SettingsAboutSymbolTests: XCTestCase {
         /// through a seam the walk cannot see is exactly the hole this test
         /// exists to close.
         var resolvedName: String? {
-            if expression == "Self.poolCardSymbol" { return BarPane.poolCardSymbol }
+            if expression == "Self.poolCardSymbol" { return ToolbarPane.poolCardSymbol }
             if expression.hasPrefix("\""), expression.hasSuffix("\"") {
                 return String(expression.dropFirst().dropLast())
             }

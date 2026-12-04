@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// T4/S4: the bar/pool organiser must actually move items, not just look as
 /// if it does ("la opción 'In the pool' funciona porque no creo que lo haga").
-/// The tests instantiate the real `BarPane` and fire its REAL drop handlers
+/// The tests instantiate the real `ToolbarPane` and fire its REAL drop handlers
 /// (`handleBarDrop`, `handlePoolDrop`, `handlePoolEndDrop`) on a real
 /// `PreferencesModel` over an in-memory store, so what is pinned is the exact
 /// code a drop runs and exactly the draft both zones render from
@@ -42,10 +42,10 @@ final class SettingsOrganiserTransferTests: XCTestCase {
     private func makePane(
         items: [ToolbarLayoutItem],
         pool: [Tool]
-    ) -> (pane: BarPane, model: PreferencesModel) {
+    ) -> (pane: ToolbarPane, model: PreferencesModel) {
         let model = PreferencesModel(store: InMemoryPreferenceStore())
         model.toolbarTools = layout(items: items, pool: pool)
-        let pane = BarPane(model: model, cardsWidth: 600)
+        let pane = ToolbarPane(model: model, cardsWidth: 600)
         return (pane, model)
     }
 
@@ -439,10 +439,10 @@ final class SettingsOrganiserWireTests: XCTestCase {
 
     private func makePane(
         items: [ToolbarLayoutItem], pool: [Tool]
-    ) -> (BarPane, PreferencesModel) {
+    ) -> (ToolbarPane, PreferencesModel) {
         let model = PreferencesModel(store: Store())
         model.toolbarTools = ToolbarToolLayout(items: items, pool: pool)
-        return (BarPane(model: model, cardsWidth: 600), model)
+        return (ToolbarPane(model: model, cardsWidth: 600), model)
     }
 
     private func settle(_ done: @escaping () -> Bool) async throws -> Bool {
@@ -455,7 +455,7 @@ final class SettingsOrganiserWireTests: XCTestCase {
 
     /// The pool chip's delegate, built the way `toolbarPoolChip(_:)` builds it:
     /// no source hook, so a separator source must change nothing.
-    private func poolChipDelegate(_ pane: BarPane, _ tool: Tool) -> ToolbarSlotDropDelegate {
+    private func poolChipDelegate(_ pane: ToolbarPane, _ tool: Tool) -> ToolbarSlotDropDelegate {
         ToolbarSlotDropDelegate(
             target: .tool(tool),
             size: CGSize(width: 80, height: 26),

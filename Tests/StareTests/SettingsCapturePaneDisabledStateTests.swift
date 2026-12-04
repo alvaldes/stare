@@ -26,7 +26,7 @@ import StareCore
 /// T3/S5 restructured the Capture pane onto the v3 model: the two delivery
 /// toggles with their at-least-one refusal, the File card's fold, the live
 /// header chips, the History card and the Open History closure are pinned
-/// here by the pane's own constants and seams (the BarPane pattern), so
+/// here by the pane's own constants and seams (the ToolbarPane pattern), so
 /// nothing inspects SwiftUI internals.
 @MainActor
 final class SettingsCapturePaneDisabledStateTests: XCTestCase {

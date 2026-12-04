@@ -14,7 +14,7 @@ final class SettingsPreviewFitTests: XCTestCase {
 
     func testAHorizontalBarFitsByItsWidth() {
         let cardsWidth: CGFloat = 766
-        let scale = BarPane.previewScale(naturalSize: row, cardsWidth: cardsWidth)
+        let scale = ToolbarPane.previewScale(naturalSize: row, cardsWidth: cardsWidth)
         let available = cardsWidth - SettingsMetrics.stageChrome
         XCTAssertEqual(row.width * scale, available, accuracy: 0.5)
         XCTAssertLessThan(scale, 1)
@@ -22,7 +22,7 @@ final class SettingsPreviewFitTests: XCTestCase {
 
     func testAVerticalBarFitsByItsHeightAndStaysInsideTheStage() {
         let cardsWidth: CGFloat = 766
-        let scale = BarPane.previewScale(naturalSize: column, cardsWidth: cardsWidth)
+        let scale = ToolbarPane.previewScale(naturalSize: column, cardsWidth: cardsWidth)
         XCTAssertLessThanOrEqual(
             column.height * scale, SettingsMetrics.stageMaxPreviewHeight + 0.5,
             "a column that only fitted its width would draw 742 pt tall and break the pane")
@@ -32,7 +32,7 @@ final class SettingsPreviewFitTests: XCTestCase {
 
     func testItNeverEnlargesABarThatAlreadyFits() {
         let small = CGSize(width: 120, height: 30)
-        XCTAssertEqual(BarPane.previewScale(naturalSize: small, cardsWidth: 900), 1)
-        XCTAssertEqual(BarPane.previewScale(naturalSize: .zero, cardsWidth: 900), 1)
+        XCTAssertEqual(ToolbarPane.previewScale(naturalSize: small, cardsWidth: 900), 1)
+        XCTAssertEqual(ToolbarPane.previewScale(naturalSize: .zero, cardsWidth: 900), 1)
     }
 }

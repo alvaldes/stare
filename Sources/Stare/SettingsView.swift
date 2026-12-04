@@ -193,7 +193,8 @@ struct SettingsView: View {
                     model: model,
                     permission: permission,
                     onShowGuide: onShowGuide,
-                    onOpenHistory: onOpenHistory
+                    onOpenHistory: onOpenHistory,
+                    onShowShortcuts: { area = .shortcuts }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -359,7 +360,8 @@ struct SettingsView: View {
         model: PreferencesModel,
         permission: PermissionProbe,
         onShowGuide: @escaping () -> Void = {},
-        onOpenHistory: @escaping () -> Void = {}
+        onOpenHistory: @escaping () -> Void = {},
+        onShowShortcuts: @escaping () -> Void = {}
     ) -> some View {
         switch area {
         case .general:
@@ -373,10 +375,10 @@ struct SettingsView: View {
             CapturePane(model: model, cardsWidth: width, onOpenHistory: onOpenHistory)
         case .backdrop: BackdropPane(model: model, cardsWidth: width)
         case .drawing: DrawingPane(model: model, cardsWidth: width)
-        // The bar pane keeps its struct (the organiser, the pool and the
-        // preview tests pin through `BarPane`); the sidebar names it
-        // Toolbar (T2/S2) until T5 reshapes the pane (S8).
-        case .toolbar: BarPane(model: model, cardsWidth: width)
+        // T5/S8: the live organiser pane, with the palette placement the
+        // Overlay pane moved out of and the keys under the bar preview.
+        case .toolbar:
+            ToolbarPane(model: model, cardsWidth: width, onShowShortcuts: onShowShortcuts)
         case .marker: MarkerPane(model: model, cardsWidth: width)
         case .whiteboard: WhiteboardPane(model: model, cardsWidth: width)
         case .shortcuts: ShortcutsPane(model: model, cardsWidth: width)
@@ -395,11 +397,16 @@ struct SettingsView: View {
 
 // MARK: - Drawing
 
-/// T2/S2: the ONE drawing pane — what the old Overlay and Tools panes
-/// carried, unchanged in content, reachable under the new Drawing row of the
-/// sidebar. T5 (S7) reshapes what sits here; this merge only moves, and
-/// every row below is exactly the row it was.
-private struct DrawingPane: View {
+/// T5/S7: the ONE drawing pane on the IA's two columns of rows of equal
+/// height — row 1 "Where you draw" beside "Starting ink", row 2 "Between
+/// sessions" beside "Tool behaviour". Every row is the row the T2 merge
+/// carried moved, never dropped (S12): the palette placement left for the
+/// Toolbar pane, and the tool-key recorder stays here until T6 moves it to
+/// Shortcuts. The header carries the Draw and Pin chips read LIVE from the
+/// stored bindings — a rebind moves its chip at once.
+/// Internal, not private, so the IA tests pin the copy and read the live
+/// chip seams through it (the ToolbarPane seam).
+struct DrawingPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
     /// The tool whose shortcut is being captured, if any.
@@ -407,119 +414,178 @@ private struct DrawingPane: View {
     /// The last refusal, shown instead of a silent no-op.
     @State private var notice: String?
 
+    // MARK: The pane's copy, pinned by the IA tests (the CapturePane seam)
+
+    /// The header chips in display order (S7): Draw and Pin. The TITLES are
+    /// read from the LIVE bindings in `headerChipSpecs` — never stored,
+    /// never hardcoded; the recorder behind them is T6's.
+    static let headerChipOrder: [(label: String, action: HotkeyAction)] = [
+        ("Draw", .drawOverlay),
+        ("Pin", .pin),
+    ]
+
+    /// The specs the chips render: the label and the binding's
+    /// `displayTitle`, read at call time — rebinding an action moves its
+    /// chip the moment the model changes.
+    static func headerChipSpecs(_ bindings: HotkeyBindings) -> [(label: String, title: String)] {
+        headerChipOrder.map { (label: $0.label, title: bindings[$0.action].displayTitle) }
+    }
+
+    static let whereYouDrawCardTitle = "Where you draw"
+    static let drawOnRowTitle = "Draw on"
+    static let drawingFrameRowTitle = "Show drawing frame"
+    static let whereYouDrawCardCaption = "Marking every display is the default."
+    static let betweenSessionsCardTitle = "Between sessions"
+    static let keepMarksRowTitle = "Keep marks and pages"
+    static let keepMarksRowDetail = "What is drawn and the whiteboard pages survive closing Stare or leaving a mode, until the Mac restarts. Turning it off discards what was stored."
+    static let startingInkCardTitle = "Starting ink"
+    static let startingInkRowTitle = "Start drawing with"
+    static let startingInkRowDetail = "The ink the palette opens with, wherever Stare draws."
+    static let startingInkCardCaption = "The ink persists across launches; while drawing the swatches and the number keys still switch the ink at once."
+    static let toolBehaviourCardTitle = "Tool behaviour"
+    static let redactionRowTitle = "Redaction"
+    static let redactionRowDetail = "What a blur mark paints over what it covers."
+    static let laserRowTitle = "Laser fades after"
+    static let toolBehaviourCardCaption = "The redaction persists across launches. Laser marks fade out and never appear in a capture."
+    static let toolShortcutsCardTitle = "Tool shortcuts"
+
+    /// The two columns' cards, in row order — the layout the S1 canvas draws:
+    /// left "Where you draw" then "Between sessions", right "Starting ink"
+    /// then "Tool behaviour". The recorder card runs full width beneath the
+    /// rows. Pinned so the tests read the pane's whole shape.
+    static let leftColumnCards = [whereYouDrawCardTitle, betweenSessionsCardTitle]
+    static let rightColumnCards = [startingInkCardTitle, toolBehaviourCardTitle]
+
+    /// The Draw on row's picker offers exactly the scope cases.
+    static let scopeOptions = OverlayScope.allCases
+    /// The redaction row's alternatives, both reachable (S12).
+    static let redactionChoices: [RedactionStyle] = [.blur, .randomizedPixelate]
+    /// The laser row's picker offers exactly the lifetime cases.
+    static let lifetimeOptions = LaserLifetime.allCases
+
+    /// The laser row's caption, pinned: the fact the old Laser card carried.
+    static let laserRowCaption = "Laser marks fade out and never appear in a capture."
+
     var body: some View {
         SettingsPane(
             title: "Drawing",
-            subtitle: "What drawing over the screen does, and where it reaches — the ink you start with, and the tool keys."
+            subtitle: "What drawing over the screen does, and where it reaches — the ink you start with, and the tool keys.",
+            chips: AnyView(chipRow)
         ) {
-            // One column (B8, owner's third pass): the short cards in the
-            // Overlay order, then the Tools pane's ink and tool keys
-            // beneath. Two columns put Laser beside Drawing — stretching it
-            // for nothing — and leave Displays alone in a second row with
-            // an empty half.
             VStack(spacing: SettingsMetrics.cardSpacing) {
-                drawingCard
-                displaysCard
-                laserCard
-                inkCard
+                // The IA's two rows of two (S7, S5's rule): the Grid
+                // equalises each row to its taller card, exactly the shape
+                // the Capture and Backdrop panes pin.
+                SettingsColumns(
+                    width: cardsWidth,
+                    left: [AnyView(whereYouDrawCard), AnyView(betweenSessionsCard)],
+                    right: [AnyView(inkCard), AnyView(toolBehaviourCard)]
+                )
+                // The tool-key recorder keeps its full-width card until T6
+                // moves the 21 Record buttons into the Shortcuts pane (S9).
                 toolShortcutsCard
             }
-            .settingsSingleColumn()
+        }
 
-            KeyCaptureField(
-                includesModifiers: false,
-                active: recordingTool != nil,
-                onCapture: { record($0) },
-                onCancel: { recordingTool = nil }
-            )
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
+        KeyCaptureField(
+            includesModifiers: false,
+            active: recordingTool != nil,
+            onCapture: { record($0) },
+            onCancel: { recordingTool = nil }
+        )
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    /// The header chips, read live: a rebind in Shortcuts (or a chip's own
+    /// pane) moves the key the moment the stored map changes.
+    private var chipRow: some View {
+        HStack(spacing: 14) {
+            ForEach(Self.headerChipSpecs(model.hotkeys), id: \.label) { spec in
+                HStack(spacing: 5) {
+                    KeyBadge(title: spec.title)
+                    Text(spec.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(spec.label) shortcut \(spec.title)")
+            }
+            Spacer(minLength: 0)
         }
     }
 
-    private var drawingCard: some View {
-        SettingsCard(title: "Drawing", symbol: "pencil.tip") {
+    // MARK: Row 1, left — where you draw
+
+    private var whereYouDrawCard: some View {
+        SettingsCard(title: Self.whereYouDrawCardTitle, symbol: "display.2") {
             SettingRow(
-                title: "Show drawing frame",
+                title: Self.drawOnRowTitle,
+                content: scopePicker
+            )
+            SettingRow(
+                title: Self.drawingFrameRowTitle,
                 detail: "A thin frame in the active ink marks every display that will take a mark.",
                 content: Toggle("", isOn: $model.showArmedFrame)
                     .labelsHidden()
             )
+            Text(Self.whereYouDrawCardCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The Draw on picker: every OverlayScope case, word for word as the
+    /// old pane's row offered it.
+    private var scopePicker: some View {
+        Picker("", selection: $model.scope) {
+            ForEach(Self.scopeOptions, id: \.self) { scope in
+                Text(scope.title).tag(scope)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 220, alignment: .trailing)
+    }
+
+    // MARK: Row 2, left — between sessions
+
+    private var betweenSessionsCard: some View {
+        SettingsCard(title: Self.betweenSessionsCardTitle, symbol: "arrow.counterclockwise") {
             SettingRow(
-                title: "Keep marks and pages",
-                detail: "What is drawn and the whiteboard pages survive closing Stare or leaving a mode, until the Mac restarts. Turning it off discards what was stored.",
+                title: Self.keepMarksRowTitle,
+                detail: Self.keepMarksRowDetail,
                 content: Toggle("", isOn: $model.persistsSession)
                     .labelsHidden()
             )
         }
     }
 
-    private var displaysCard: some View {
-        SettingsCard(title: "Displays", symbol: "display.2") {
-            SettingRow(
-                title: "Draw on",
-                content: Picker("", selection: $model.scope) {
-                    ForEach(OverlayScope.allCases, id: \.self) { scope in
-                        Text(scope.title).tag(scope)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 220, alignment: .trailing)
-            )
-            SettingRow(
-                title: "Open the palette",
-                content: Picker("", selection: $model.palettePlacement) {
-                    ForEach(PalettePlacement.allCases, id: \.self) { placement in
-                        Text(placement.title).tag(placement)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 220, alignment: .trailing)
-            )
-            Text("Marking every display is the default; the palette follows the pointer unless told otherwise.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
+    // MARK: Row 1, right — starting ink
 
-    private var laserCard: some View {
-        SettingsCard(title: "Laser", symbol: "cursor.rays") {
-            SettingRow(
-                title: "Laser lasts",
-                content: Picker("", selection: $model.laserLifetime) {
-                    ForEach(LaserLifetime.allCases, id: \.self) { lifetime in
-                        Text(lifetime.title).tag(lifetime)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 220, alignment: .trailing)
-            )
-            Text("Laser marks fade out and never appear in a capture.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    // MARK: The provenance the rows keep (T2)
-
-    // The two cards below are the Tools pane's, moved verbatim into this one
-    // drawing pane by T2 (S2/S7): the starting ink, the redaction row, the
-    // tool keys and their recorder are exactly what they were.
     private var inkCard: some View {
-        SettingsCard(title: "Starting ink", symbol: "paintpalette") {
+        SettingsCard(title: Self.startingInkCardTitle, symbol: "paintpalette") {
             SettingRow(
-                title: "Start drawing with",
-                detail: "The ink the palette opens with, wherever Stare draws.",
+                title: Self.startingInkRowTitle,
+                detail: Self.startingInkRowDetail,
                 content: HStack(spacing: 7) {
                     ForEach(Ink.allCases) { ink in
                         swatch(ink)
                     }
                 }
             )
-            // One redaction row for T6b/S13: the blur mark's shared choice.
+            Text(Self.startingInkCardCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Row 2, right — tool behaviour
+
+    private var toolBehaviourCard: some View {
+        SettingsCard(title: Self.toolBehaviourCardTitle, symbol: "slider.horizontal.3") {
             SettingRow(
-                title: "Redaction",
-                detail: "What a blur mark paints over what it covers.",
+                title: Self.redactionRowTitle,
+                detail: Self.redactionRowDetail,
                 content: Picker("", selection: $model.redactionStyle) {
                     Text("Blur").tag(RedactionStyle.blur)
                     Text("Pixelate").tag(RedactionStyle.randomizedPixelate)
@@ -527,14 +593,26 @@ private struct DrawingPane: View {
                 .labelsHidden()
                 .frame(width: 160, alignment: .trailing)
             )
-            Text("The ink and the redaction persist across launches; while drawing the swatches and the number keys still switch the ink at once.")
+            SettingRow(
+                title: Self.laserRowTitle,
+                content: Picker("", selection: $model.laserLifetime) {
+                    ForEach(Self.lifetimeOptions, id: \.self) { lifetime in
+                        Text(lifetime.title).tag(lifetime)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 160, alignment: .trailing)
+            )
+            Text(Self.toolBehaviourCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
+    // MARK: The recorder the pane keeps until T6 (S12)
+
     private var toolShortcutsCard: some View {
-        SettingsCard(title: "Tool shortcuts", symbol: "keyboard") {
+        SettingsCard(title: Self.toolShortcutsCardTitle, symbol: "keyboard") {
             ForEach(Tool.allCases) { tool in
                 SettingRow(
                     title: tool.displayName,
@@ -612,17 +690,37 @@ private struct DrawingPane: View {
     }
 }
 
-// MARK: - Bar
+// MARK: - Toolbar
 
-/// The bar: where it docks, and which tools it carries (T6/S5). The live bar is
-/// the pane's stage — the real `ToolbarView`, not a mock — so the order the
-/// organiser shows is the order the overlay draws.
+/// The Toolbar pane (T5/S8): the live bar organiser — the real `ToolbarView`,
+/// not a mock, so the order the organiser shows is the order the overlay
+/// draws — with each tool's key beneath its icon on the stage, the "one click
+/// away" pool with its + Separator chip and a one-line help whose link opens
+/// Shortcuts, then the Placement card with the rows the canvas names:
+/// Orientation, Docks at, Palette opens and Position Reset. The organiser's
+/// behaviour is UNCHANGED — the handlers, the draft and the pool below are
+/// exactly what they were.
 /// Internal, not private, so the tests can instantiate the pane and drive its
 /// real drop handlers against a real `PreferencesModel` (T4/S4): the handlers
 /// and the draft they write are the organiser's behaviour.
-struct BarPane: View {
+struct ToolbarPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
+    /// Opens the Shortcuts pane (S8): the pool card's one-line help carries a
+    /// link to it, and the shell injects the closure so the pane carries the
+    /// decision and the shell owns the pane. Defaults to nothing (the way the
+    /// shell's other callbacks do), so a detached render still builds.
+    var onShowShortcuts: () -> Void = {}
+
+    /// The Settings link in the pool card's help: the pane it opens is the
+    /// one place the tool keys it mentions are edited (T6's keycap recorder).
+    static let shortcutLinkTitle = "Shortcuts"
+
+    /// The help link's action, the seam the Button runs — the same shape the
+    /// Capture pane's Open History seam takes.
+    func tapShortcutsLink() {
+        onShowShortcuts()
+    }
 
     // MARK: Toolbar edge validity (T3/S4)
 
@@ -742,21 +840,24 @@ struct BarPane: View {
     /// The card's symbol is the bar's own overflow glyph, so the card and
     /// the control it names are one mark.
     static let poolCardSymbol = ToolbarOverflowSpec.glyph
-    /// The card's caption: what lives here — the tools behind the bar's `⁞`,
-    /// one click away while drawing, shortcuts kept — and the two drags that
-    /// move a tool between the sections: onto the bar to bring it back, off
-    /// the bar to hide it here. A tool is never nowhere. The trailing
-    /// sentences keep the mechanics the old caption said: a placed separator
-    /// comes back through any spot here, and the bar's first tool cannot
-    /// leave.
-    static let poolCardHelp = """
-    These tools are hidden: the bar keeps them, one click away while drawing, \
-    and they keep their shortcuts. Drag one onto the bar to bring it back, and \
-    drag a bar tool onto a spot here to hide it. A tool is never nowhere. A \
-    placed separator comes back off the bar through any spot here, and the \
-    bar's first tool cannot leave — the preview dims it. Right-click a separator \
-    on the bar to remove it.
-    """
+    /// The card's caption (T5/S8): ONE line — the bar's hidden section, one
+    /// click away while drawing, the two drags that move a tool between the
+    /// sections and the separator's exit — then the rendered link to
+    /// Shortcuts where every tool key the section mentions is edited. The
+    /// old caption's mechanics all survive: a placed separator comes back
+    /// off the bar, and the bar's first tool cannot leave (the preview dims
+    /// it — the organiser itself says why on the item).
+    static let poolCardHelp = "The bar's hidden tools, one click away while drawing, and they keep their shortcuts. Drag one onto the bar to bring it back, drag a bar tool onto a spot here to hide it; right-click a separator on the bar to remove it."
+
+    /// The keys the stage draws under the bar preview (S8): one icon and key
+    /// per placed tool, in the draft's own order — the strip the pool's chips
+    /// drag under. Same data the live bar holds, re-read on every draft change.
+    var keyStripEntries: [(tool: Tool, key: String)] {
+        model.toolbarTools.items.compactMap { item in
+            guard case .tool(let tool) = item else { return nil }
+            return (tool, String(model.toolShortcuts[tool]))
+        }
+    }
 
     /// The real bar the stage renders (T4/S5): the draft's item list AND the
     /// draft's pool, so the preview is the whole bar — the `⁞` included —
@@ -853,6 +954,11 @@ struct BarPane: View {
         .help(Text(verbatim: "Drag \(tool.displayName) onto the bar"))
     }
 
+    /// The separator chip's word (S8): the canvas names it "+ Separator" —
+    /// the add, not a placed one. The chip's drag still carries the source
+    /// payload ("add a separator"), never a placed separator's identifier.
+    static let separatorChipTitle = "+ Separator"
+
     /// The payload the pool's separator chip drags (S3): a *source* for a new
     /// divider, never a placed one. One property, used by the chip and read by
     /// the tests, so a revert to a placed separator's identifier fails a test
@@ -871,7 +977,7 @@ struct BarPane: View {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("Separator")
+            Text(Self.separatorChipTitle)
                 .font(.system(size: 12))
         }
         .padding(.horizontal, 8)
@@ -1031,30 +1137,37 @@ struct BarPane: View {
             label: "On the bar",
             note: "Drag an item off the bar to hide it with the more tools."
         ) {
-            previewToolbar
-                .fixedSize()
-            .background(
-                GeometryReader { geo in
-                    Color.clear.preference(key: ToolbarPreviewSizeKey.self, value: geo.size)
+            VStack(spacing: 10) {
+                previewToolbar
+                    .fixedSize()
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: ToolbarPreviewSizeKey.self, value: geo.size)
+                    }
+                )
+                .scaleEffect(barPreviewScale, anchor: .center)
+                .frame(
+                    width: max(barNaturalSize.width, 1) * barPreviewScale,
+                    height: max(barNaturalSize.height, 34) * barPreviewScale
+                )
+                // S2: nothing draws before the bar has reported its natural size.
+                // Until the measurement settles the fit factor sits at its neutral
+                // 1 (the `previewScale` rule for an unmeasured bar), and an
+                // unscaled bar would overflow the narrowest stage for a frame.
+                // Opacity keeps the view laid out — its own size report still
+                // flows through the preference above — but hides it before it can
+                // draw oversized.
+                .opacity(barNaturalSize == .zero ? 0 : 1)
+                .onPreferenceChange(ToolbarPreviewSizeKey.self) { size in
+                    barNaturalSize = size
                 }
-            )
-            .scaleEffect(barPreviewScale, anchor: .center)
-            .frame(
-                width: max(barNaturalSize.width, 1) * barPreviewScale,
-                height: max(barNaturalSize.height, 34) * barPreviewScale
-            )
-            // S2: nothing draws before the bar has reported its natural size.
-            // Until the measurement settles the fit factor sits at its neutral
-            // 1 (the `previewScale` rule for an unmeasured bar), and an
-            // unscaled bar would overflow the narrowest stage for a frame.
-            // Opacity keeps the view laid out — its own size report still
-            // flows through the preference above — but hides it before it can
-            // draw oversized.
-            .opacity(barNaturalSize == .zero ? 0 : 1)
-            .onPreferenceChange(ToolbarPreviewSizeKey.self) { size in
-                barNaturalSize = size
+                .padding(.vertical, 8)
+
+                // S8: each tool's key under its icon — the strip sits directly
+                // under the preview, in the draft's own order, so the key a
+                // drag re-arranges is the one the user sees follow the tool.
+                keyStrip
             }
-            .padding(.vertical, 8)
         }
         // The stage is the preview: it follows the model on every change, and
         // starts in step on appear instead of waiting for the first change.
@@ -1066,10 +1179,52 @@ struct BarPane: View {
         .onReceive(model.$ink) { _ in syncToolbarPreview() }
     }
 
+    /// The keys under the icons (S8): one icon-plus-key legend per placed
+    /// tool, in the draft's order, wrapping like the pool's chips do. The key
+    /// reads the stored map live, the same value the router answers to — a
+    /// rebind (in Shortcuts, T6's keycap recorder) moves it at once.
+    private var keyStrip: some View {
+        ToolbarPoolFlowLayout(spacing: 14) {
+            ForEach(keyStripEntries, id: \.tool) { entry in
+                HStack(spacing: 5) {
+                    Image(systemName: entry.tool.symbolName)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    KeyBadge(title: entry.key)
+                }
+                .help(Text(verbatim: "\(entry.tool.displayName) key: \(entry.key)"))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(entry.tool.displayName) key \(entry.key)")
+            }
+        }
+    }
+
+    // MARK: Placement (S8)
+
+    /// The Placement card's rows, pinned by the IA tests (the pool card's
+    /// seam): the four rows the canvas names, in order — Orientation, Docks
+    /// at, Palette opens (the row the old Overlay pane carried, moved here
+    /// where it belongs with the bar it opens) and Position Reset.
+    static let orientationRowTitle = "Orientation"
+    static let docksAtRowTitle = "Docks at"
+    static let paletteOpensRowTitle = "Palette opens"
+    static let positionResetRowTitle = "Position Reset"
+
+    /// The palette row's picker offers exactly the placement cases (S12: the
+    /// values the old Overlay pane carried, reachable here).
+    static let palettePlacementOptions = PalettePlacement.allCases
+
+    /// The docks-at picker's options for a given orientation — the valid
+    /// edges only, the same list the row's `ForEach` offers (one rule, never
+    /// two).
+    func docksAtOptions(for orientation: ToolbarOrientation) -> [ToolbarBorder] {
+        ToolbarBorder.validEdges(for: orientation)
+    }
+
     private var placementCard: some View {
         SettingsCard(title: "Placement", symbol: "rectangle.inset.filled") {
             SettingRow(
-                title: "Bar orientation",
+                title: Self.orientationRowTitle,
                 detail: "Horizontal lays the tools in a row; vertical stacks them in one column.",
                 content: Picker("", selection: toolbarOrientationSelection) {
                     ForEach(ToolbarOrientation.allCases, id: \.self) { orientation in
@@ -1080,7 +1235,7 @@ struct BarPane: View {
                 .frame(width: 220, alignment: .trailing)
             )
             SettingRow(
-                title: "Docked edge",
+                title: Self.docksAtRowTitle,
                 detail: "The edge of the screen the bar rests at when it has not been dragged.",
                 content: Picker("", selection: $model.toolbarBorder) {
                     // Only the edges the chosen orientation can sit on
@@ -1093,13 +1248,24 @@ struct BarPane: View {
                 .frame(width: 220, alignment: .trailing)
             )
             SettingRow(
-                title: "Reset position",
+                title: Self.paletteOpensRowTitle,
+                detail: "Where the palette opens when a drawing session starts.",
+                content: Picker("", selection: $model.palettePlacement) {
+                    ForEach(Self.palettePlacementOptions, id: \.self) { placement in
+                        Text(placement.title).tag(placement)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 220, alignment: .trailing)
+            )
+            SettingRow(
+                title: Self.positionResetRowTitle,
                 detail: "Puts the bar back where a fresh install opens it, and moves it at once if it is on screen.",
                 content: Button("Reset") {
                     ToolbarPanel.requestPositionReset()
                 }
             )
-            Text("The bar moves to the new edge as soon as you pick, and right-clicking the ⠇⠇ handle always returns it there.")
+            Text("The bar moves to the new edge as soon as you pick, and right-clicking the ⠇⠇ handle always returns it there; the palette follows the pointer unless told otherwise.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1108,10 +1274,16 @@ struct BarPane: View {
     private var poolCard: some View {
         SettingsCard(title: Self.poolCardTitle, symbol: Self.poolCardSymbol) {
             toolbarPoolRow
-            Text(Self.poolCardHelp)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(Self.poolCardHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(Self.shortcutLinkTitle) { tapShortcutsLink() }
+                    .buttonStyle(.link)
+                    .controlSize(.small)
+                    .help("Edit the tool keys in Shortcuts")
+            }
         }
     }
 }
@@ -1212,7 +1384,7 @@ private struct ToolbarPoolFlowLayout: Layout {
 /// missing (off, or granted but pending a restart) an orange banner tops the
 /// pane.
 /// Internal, not private, so the sidebar IA tests read the pane's pinned
-/// copy through it (the `BarPane` seam).
+/// copy through it (the `ToolbarPane` seam).
 struct GeneralPane: View {
     /// The pane's copy, pinned by `SettingsSidebarIATests`: the two cards
     /// the removed Permissions pane owned, the one control that refreshes
@@ -1893,7 +2065,7 @@ private struct MarkerPane: View {
 /// LIVE from the stored bindings — the keycap recorder and the shared chip
 /// component are T6's, so T3 ships the read-only live chip.
 /// Internal, not private, so the tests pin the copy and drive the bindings
-/// through the pane's own constants (the BarPane seam).
+/// through the pane's own constants (the ToolbarPane seam).
 struct CapturePane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
@@ -2210,7 +2382,7 @@ struct CapturePane: View {
     }
 
     /// The Open History button's title, a constant so the tests pin it (the
-    /// BarPane seam).
+    /// ToolbarPane seam).
     static let openHistoryButtonTitle = "Open History"
 
     /// The card's Open History — the one line the button's action runs, and

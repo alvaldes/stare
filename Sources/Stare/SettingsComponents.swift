@@ -56,20 +56,37 @@ enum SettingsMetrics {
     }
 }
 
-/// A pane that is its own scroll container: the header stays put and the cards
-/// move under it. Every pane except the ones with a stage uses this, and the
-/// selftest renders a pane whole because the pane owns its scrolling.
+/// One pane's card shell; the header can carry a chip row under it (S5's
+/// header shortcuts, drawn by the Capture and Drawing panes): the chips sit
+/// between the header and the scroll, and a pane without them renders exactly
+/// as before.
 struct SettingsPane<Cards: View>: View {
     let title: String
     let subtitle: String
+    var chips: AnyView?
     @ViewBuilder let cards: Cards
+
+    init(
+        title: String,
+        subtitle: String,
+        chips: AnyView? = nil,
+        @ViewBuilder cards: () -> Cards
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.chips = chips
+        self.cards = cards()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PaneHeader(title: title, subtitle: subtitle)
-                .padding(.horizontal, SettingsMetrics.panePadding)
-                .padding(.top, 18)
-                .padding(.bottom, 14)
+            VStack(alignment: .leading, spacing: 8) {
+                PaneHeader(title: title, subtitle: subtitle)
+                chips
+            }
+            .padding(.horizontal, SettingsMetrics.panePadding)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
 
             ScrollView {
                 cards

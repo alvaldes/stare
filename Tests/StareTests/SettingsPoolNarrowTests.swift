@@ -73,7 +73,7 @@ final class SettingsPoolNarrowTests: XCTestCase {
     /// stage's real chrome (pane padding + stage padding) fails here first.
     func testTheFitFactorFillsTheStageExactlyAtTheRealMinimumWidth() {
         let natural = CGSize(width: 750, height: 42)
-        let scale = BarPane.previewScale(
+        let scale = ToolbarPane.previewScale(
             naturalSize: natural,
             cardsWidth: Self.realMinimumCardsWidth
         )

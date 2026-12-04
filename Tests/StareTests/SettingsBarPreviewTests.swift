@@ -9,7 +9,7 @@ import StareCore
 /// preview's own orientation to `.horizontal` (S1) and the stage scales the
 /// real bar down to `cardsWidth - SettingsMetrics.stageChrome` instead of
 /// scrolling it (S2), so a vertical bar or a minimum-width window still shows
-/// every item. The assertions render the REAL `BarPane` — through
+/// every item. The assertions render the REAL `ToolbarPane` — through
 /// `SettingsView.pane(for:width:model:permission:)`, the same entry the
 /// selftest's fixture render uses — into a hosting view in a real borderless
 /// window of the fixed appearance and scan the pixels: the bar's band is the
@@ -129,7 +129,7 @@ final class SettingsBarPreviewTests: XCTestCase {
     /// hidden tools, and a button that answered there made the pane busier
     /// without teaching anything the card below does not already say.
     func testThePreviewDrawsTheMoreButtonWithoutAnsweringIt() {
-        XCTAssertEqual(BarPane.previewOverflowPresentation, .inert)
+        XCTAssertEqual(ToolbarPane.previewOverflowPresentation, .inert)
     }
 
     /// S2: at the minimum window width (cards 625) the preview keeps every
