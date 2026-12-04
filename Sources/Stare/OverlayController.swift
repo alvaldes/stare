@@ -373,10 +373,17 @@ final class OverlayController {
     /// selftest harness paths that run detached on defaults.
     private let preferences: PreferencesModel?
     /// The boot-scoped session archive store (T10/S11): where the drawing
-    /// sessions and the board pages are written at the mode exits and at
-    /// termination, and read from when a mode opens. nil in the harness paths
-    /// that run detached — nothing is stored there.
+    /// sessions are written at the mode exits and at termination, and read
+    /// from when a mode opens. nil in the harness paths that run detached —
+    /// nothing is stored there.
     private let sessionStore: BootSessionStore?
+    /// The board's DURABLE home (T7/S10): its own non-boot-scoped storage
+    /// key, carried by the same backing store the archive uses, so the white
+    /// board outlives a machine restart. nil exactly when `sessionStore` is
+    /// (they are created together at the wiring), which keeps every detached
+    /// harness path — and every test without an injected store — from
+    /// touching any persistence at all.
+    private let boardStore: BoardDurableStore?
     /// Whether the session archive is active (T10/S11): the persisted switch
     /// reads through the preferences owner, and a detached harness keeps the
     /// shipped default, which is on.
@@ -438,7 +445,12 @@ final class OverlayController {
     /// The panel's pick routes through `deliverHistoryPick`, the seam T2b
     /// extends with a whiteboard route. Internal so the tests can drive the
     /// panel's real event path and observe where its hiding sends focus.
-    private let captureHistoryStore = CaptureHistoryStore.shared
+    /// Injectable (T7/S10): the pin reconcile runs off this same store, and a
+    /// test that seeds a board into an injected session store MUST also
+    /// inject its own throwaway capture store here — the reconcile against
+    /// the shared real store would otherwise write pins (and delete orphan
+    /// files) into somebody's real capture history.
+    private let captureHistoryStore: CaptureHistoryStore
     private(set) lazy var captureHistoryPanel = CaptureHistoryPanel(
         store: captureHistoryStore,
         // Read on every open, so the thumbnail size chosen in Settings (B1)
@@ -488,6 +500,7 @@ final class OverlayController {
         liveFrames: LiveFrameSource = LiveFrameSource(),
         preferences: PreferencesModel? = nil,
         sessionStore: BootSessionStore? = nil,
+        captureHistoryStore: CaptureHistoryStore = CaptureHistoryStore.shared,
         history: CaptureHistory = .shared,
         editorHandoff: ((CGImage, CapturePreference) -> Void)? = nil,
         permission: ScreenRecordingPermission? = nil
@@ -496,6 +509,8 @@ final class OverlayController {
         self.liveFrames = liveFrames
         self.preferences = preferences
         self.sessionStore = sessionStore
+        self.boardStore = sessionStore?.boardStore
+        self.captureHistoryStore = captureHistoryStore
         self.history = history
         self.permission = permission
         // The state is created before the editor handoff is wired: the
@@ -615,13 +630,21 @@ final class OverlayController {
             .sink { [weak self] in self?.repaintBoardCanvases() }
             .store(in: &cancellables)
         // S11: with the switch off nothing is stored, and anything already
-        // stored is dropped, so the next launch is empty. The subscription
-        // also fires once at launch, so stale data behind a switch that has
-        // been off for a while never lingers.
+        // stored is dropped, so the next launch is empty. T7/S10: the board's
+        // durable home goes WITH it — persistence off means nothing survives,
+        // and the board sending nothing back on a relaunch is part of that
+        // — and every pin the board held is released with it (nothing would
+        // restore to name those files). The subscription also fires once at
+        // launch, so stale data behind a switch that has been off for a while
+        // never lingers.
         MainActor.assumeIsolated {
             preferences?.$persistsSession.sink { [weak self] persists in
                 guard let self, !persists else { return }
-                MainActor.assumeIsolated { self.sessionStore?.drop() }
+                MainActor.assumeIsolated {
+                    self.sessionStore?.drop()
+                    self.boardStore?.drop()
+                    self.captureHistoryStore.setPinned(fileNames: [])
+                }
             }
             .store(in: &cancellables)
         }
@@ -646,6 +669,41 @@ final class OverlayController {
             }
             Diag.log("capture refused: \(message)")
         }
+        // T7/S10: the pins are established at launch, before the board ever
+        // opens, from the board a reopen would restore — so the capture
+        // store's cap never evicts a board-named file in the window between
+        // relaunch and the first board open.
+        reconcileBoardPins()
+    }
+
+    // MARK: - The capture store's board pins (T7/S10)
+
+    /// The file names the board names RIGHT NOW, from the one overwrite rule
+    /// the current board has: the board in memory (authoritative while it is
+    /// one), else the board a reopen would restore. That is the set the
+    /// capture store's pins must hold — never more, never less, so the pin
+    /// stays exactly the set of files the board's restore will ask for by
+    /// name.
+    private func boardCaptureFileNames() -> Set<String> {
+        if let board = boardPages {
+            return board.persistedBoard().captureHistoryFileNames
+        }
+        guard sessionPersistenceEnabled else { return [] }
+        if let durable = boardStore?.load() {
+            return durable.captureHistoryFileNames
+        }
+        return legacyArchiveBoard()?.board.captureHistoryFileNames ?? []
+    }
+
+    /// Reconciles the capture store's pins to the current board's names
+    /// (`CaptureHistoryStore.setPinned(fileNames:)`): a replace, so a layer
+    /// removed twice, a page deleted or a board closed over another one all
+    /// shrink the pin set back — pins never accumulate beyond what the board
+    /// actually names. Detached harness paths (no durable home, no board in
+    /// memory) touch nothing.
+    func reconcileBoardPins() {
+        guard boardStore != nil || boardPages != nil else { return }
+        captureHistoryStore.setPinned(fileNames: boardCaptureFileNames())
     }
 
     // MARK: Round four S7: the history close's focus rule (CORRECTED)
@@ -1095,6 +1153,13 @@ final class OverlayController {
         switch HistoryPickDestination.destination(isBoardActive: isBoardActive, hasBoardView: boardView != nil) {
         case .whiteboardPage:
             boardView?.pasteImage(image, source: source)
+            // T7/S10: the layer the pick just pasted names its capture's file
+            // from this moment — pin reconcile happens at the paste, not only
+            // at the next save, so the file cannot be evicted by captures
+            // taken while the board stands open without a save happening.
+            if source != nil {
+                reconcileBoardPins()
+            }
         case .clipboard:
             copy(image, to: pasteboard)
         }
@@ -1142,6 +1207,9 @@ final class OverlayController {
     func deliverEdited(_ composed: CGImage) {
         let date = Date()
         captureHistoryStore.add(composed, date: date)
+        if boardPages != nil {
+            reconcileBoardPins()  // T7/S10: the cap just moved; re-narrow the pins
+        }
         history.record(composed, at: date)
         Diag.log("editor delivered \(composed.width)x\(composed.height)")
     }
@@ -1602,7 +1670,11 @@ final class OverlayController {
         guard storesSessionOnExit else { return }
         guard let sessionStore else { return }
         guard sessionPersistenceEnabled else {
+            // S11: the persisted switch off means NOTHING stored — and since
+            // T7/S10 the board's durable home goes with it (nothing may
+            // survive), exactly as the archive is dropped.
             sessionStore.drop()
+            boardStore?.drop()
             return
         }
         // The stored display map is carried forward, so a save taken while a
@@ -1614,25 +1686,41 @@ final class OverlayController {
         for canvas in canvases.values {
             displays[String(canvas.displayID)] = canvas.view.session.persistedStrokes.map(\.persisted)
         }
-        // S3: the board is stored ONCE, under one stable key — not one entry
-        // per CGDirectDisplayID. Once the board is in memory the map keeps the
-        // stable entry current. The entry adoption consumed is dropped here
-        // (its pages now live under the stable key, so nothing is lost and the
-        // archive does not carry the same board twice). Any legacy entry that
-        // was NEVER adopted is kept untouched: it is the only copy of that
-        // display's pages, and a save is not the place to destroy work nobody
-        // asked to lose.
-        //
-        // A run that never opened the board carries the WHOLE stored map
-        // forward untouched. It must not be reduced to one entry: this save
-        // runs at quit and at every drawing-mode exit, before the owner may
-        // have called the board at all, and picking one of several legacy
-        // boards here would drop the others with no way back. They are read
-        // (and only then collapsed to the adopted one) when the board opens.
         var storedBoards = previous?.boards ?? [:]
         if let board = boardPages {
-            storedBoards[SessionArchive.boardStorageKey] = board.persistedBoard()
+            // T7/S10: the board's real home is its OWN durable key — where it
+            // outlives the machine's restart. A save is never the adoption
+            // moment (that is the first board open); this is every later
+            // version of the same board.
+            let persisted = board.persistedBoard()
+            boardStore?.save(persisted)
+            // T7/S10 fix (the verifier's second advisory, and the save's own
+            // cheap-or-nothing contract grown a read): the write has no failure
+            // signal, so the retirement of the archive's copy is CONDITIONAL on
+            // the durable copy actually landing — read back what was just
+            // stored and compare. A failed encode (or a store that refused the
+            // set) then leaves BOTH copies standing — the archive's board row
+            // and whatever of the durable write happened — instead of leaving
+            // the board with no stored form at all. The next restore at worst
+            // repeats an earlier state; it never meets nothing.
+            let durableVerified = boardStore.map { $0.load() == persisted } ?? false
+            if durableVerified {
+                // And once the durable home owns a board, the archive stops
+                // carrying one: the stable-key entry is set down — including the
+                // one an old build wrote and this run never read again (a
+                // previous boot's archive is dead on load anyway, so nothing was
+                // lost).
+                storedBoards.removeValue(forKey: SessionArchive.boardStorageKey)
+            } else {
+                Diag.log("session save: durable board write could not be verified; the archive keeps its board copy")
+            }
+            reconcileBoardPins()
         }
+        // A run whose owner has not opened the board yet (and no board is in
+        // memory now) carries every legacy board the archive had forward
+        // UNTOUCHED: the adoption at the first board open is what moves ONE
+        // of them to the durable home, and a save beforehand is not the place
+        // to pick one or destroy work nobody asked to lose.
         if let adopted = adoptedBoardKey {
             storedBoards.removeValue(forKey: adopted)
         }
@@ -2741,6 +2829,15 @@ final class OverlayController {
         // under, so a drag off the card onto the board carries enough to put
         // the capture back where it was after a quit (S1).
         let deliveredEntry = captureHistoryStore.add(result, date: date)
+        // T7/S10: the cap just moved — one more capture makes the oldest
+        // unpinned entry the one it deletes. With a board in memory this is
+        // the cheapest correct moment to re-narrow the pins to what it names,
+        // so a capture a layer already dragged onto the board (S5's card drag
+        // never crosses this controller) does not wait for the next save to
+        // become non-evictable.
+        if boardPages != nil {
+            reconcileBoardPins()
+        }
         // What this delivery did with the capture, so the card offers what is
         // left (card redesign S3): the clipboard write and the file it wrote.
         //
@@ -3279,6 +3376,25 @@ final class OverlayController {
         if let boardView = view as? WhiteboardView {
             boardView.onBoardImageEdited = { [weak self] before, after, page in
                 guard let self, before != after else { return }
+                // T7/S10 (the FIX pass): EVERY path that puts a capture-sourced
+                // layer on a page — a drag off a card or a history row, a ⌘V
+                // paste, a history pick — funnels through the one
+                // `WhiteboardView.pasteImage` that reports here, while only two
+                // of those doors reconciled on their own. A capture-history name
+                // the page just gained is pinned NOW, not at the next save or the
+                // next capture: with the history at its cap, the entry an
+                // unpinned layer names is the next eviction, and an eviction
+                // deletes the very pixels the layer lives on.
+                // The other direction needs nothing here: a reconcile is a
+                // REPLACE computed from the current board, so a layer's move or
+                // resize, and a later save or capture, all shrink the pin set
+                // back the same way.
+                if after.contains(where: { image in
+                    guard case let .captureHistory(fileName) = image.source else { return false }
+                    return !before.contains { $0.source == image.source }
+                }) {
+                    reconcileBoardPins()
+                }
                 // The step carries the page's whole stack on both sides, so
                 // ⌘Z and ⇧⌘Z restore every layer at once (S6).
                 historyOrder.append(
@@ -3453,6 +3569,27 @@ final class OverlayController {
     /// Nil while the stable entry answered, and for a board that started fresh.
     private var adoptedBoardKey: String?
 
+    /// The legacy board the boot archive carries for the FIRST-READ adoption
+    /// (T7/S10): the old stable key's entry first, else this display's
+    /// per-display entry, else the smallest key in string order — the same
+    /// preference order `board(for:)` has always used. nil when the archive
+    /// holds none (or is from an earlier boot, which reads as none). This
+    /// NEVER answers the durable home; it is read only while no durable board
+    /// exists yet.
+    private func legacyArchiveBoard(for displayID: CGDirectDisplayID? = nil) -> (board: PersistedBoard, key: String)? {
+        guard let archive = sessionStore?.load(), !archive.boards.isEmpty else { return nil }
+        if let stable = archive.boards[SessionArchive.boardStorageKey] {
+            return (stable, SessionArchive.boardStorageKey)
+        }
+        if let displayID, let mine = archive.boards[String(displayID)] {
+            return (mine, String(displayID))
+        }
+        guard let smallest = archive.boards.keys.sorted().first,
+            let board = archive.boards[smallest]
+        else { return nil }
+        return (board, smallest)
+    }
+
     /// The ONE board's shared pages (S2). The first ask builds and restores
     /// them; every display that asks for the board afterwards gets the same
     /// instance — and since exactly one canvas is ever built (S1), the board
@@ -3469,27 +3606,38 @@ final class OverlayController {
         // defaults and is read while the board is open.
         let defaults = whiteboardDefaults()
         let background = defaults.resolvedBackground(isDarkAppearance: isDarkAppearance())
-        // S3: the pages the app stored earlier in the boot rebuild exactly as
-        // they were — marks, backgrounds, pan, zoom and the presented page —
-        // from the ONE stable-key entry. An older build's per-display entries
-        // are adopted the first time the board opens: this display's entry
-        // first, then the smallest key in string order (deterministic, so the
-        // same board is adopted on every launch, even though it is not the
-        // numerically lowest display id). Only the adopted entry is dropped at
-        // the next save; the others are left in the archive, unread but whole,
-        // because their pages have no other home. Only a board that is not
-        // already in memory restores; a live board keeps being authoritative.
-        let stored: PersistedBoard? = {
-            guard sessionPersistenceEnabled, let archive = sessionStore?.load() else { return nil }
-            if let current = archive.boards[SessionArchive.boardStorageKey] { return current }
-            if let mine = archive.boards[String(displayID)] {
-                adoptedBoardKey = String(displayID)
-                return mine
-            }
-            guard let key = archive.boards.keys.sorted().first else { return nil }
-            adoptedBoardKey = key
-            return archive.boards[key]
+        // T7/S10 — the stored board, from ONE home at a time:
+        //   1. the DURABLE key first: whatever an earlier run left there —
+        //      this boot or any previous one (this is the key a machine
+        //      restart restores from now); and
+        //   2. while NO durable board exists yet, the OLD boot archive's
+        //      ONCE: the stable key's entry if an old build wrote it, else
+        //      this display's per-display entry, else the smallest key in
+        //      string order (deterministic, so the same board is adopted on
+        //      every launch). The adopted entry is recorded in
+        //      `adoptedBoardKey` — its archive row is set down at the next
+        //      save — and the restored pages are COPIED into the durable
+        //      home on this very open: pages, marks, backgrounds, pan, zoom,
+        //      image records and order, nothing lost. From then on the
+        //      durable home answers first and the archive is never visited
+        //      for it again; the unread legacy entries stay archived whole,
+        //      because a save is not the place to destroy work nobody asked
+        //      to lose ("two boards worth of names" never pile up either
+        //      way: the durable home is the only reader these pins ever
+        //      render).
+        // Only a board that is not already in memory restores; a live board
+        // keeps being authoritative.
+        let durableBoard: PersistedBoard? = {
+            guard sessionPersistenceEnabled, let boardStore else { return nil }
+            return boardStore.load()
         }()
+        let legacy: (board: PersistedBoard, key: String)? = durableBoard == nil
+            ? legacyArchiveBoard(for: displayID)
+            : nil
+        if let adopted = legacy {
+            adoptedBoardKey = adopted.key
+        }
+        let stored: PersistedBoard? = durableBoard ?? legacy?.board
         let fresh = stored.flatMap {
             // The resolver runs inside the restore, BEFORE the first canvas
             // exists — the view paints layers by id at draw time, so the
@@ -3504,6 +3652,23 @@ final class OverlayController {
             }
         }
         boardPages = fresh
+        if legacy != nil {
+            // The adoption is committed NOW, not at the next save: the durable
+            // home holds the adopted board from its very first open, so a
+            // quit or a crash right after cannot re-run the adoption (the
+            // archive's row, still standing, is simply shadowed forever). The
+            // form written is the restored board's own re-save — a layer its
+            // pixels could not resolve is already out of the records, exactly
+            // what a later save would persist.
+            boardStore?.save(fresh.persistedBoard())
+        }
+        if stored != nil {
+            // T7/S10: the pins are reconciled against the board that actually
+            // came back — a layer whose pixels are missing is NOT pinned, so
+            // its capture, if the store still holds it, goes back to the
+            // normal rule instead of being pinned forever.
+            reconcileBoardPins()
+        }
         return fresh
     }
 

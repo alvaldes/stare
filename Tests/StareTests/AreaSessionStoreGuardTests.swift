@@ -30,6 +30,10 @@ final class AreaSessionStoreGuardTests: XCTestCase {
         var archive: SessionArchive? {
             archiveData.flatMap { try? JSONDecoder().decode(SessionArchive.self, from: $0) }
         }
+        var durableBoard: PersistedBoard? {
+            (values[BoardDurableStore.storageKey] as? Data)
+                .flatMap { try? JSONDecoder().decode(PersistedBoard.self, from: $0) }
+        }
     }
 
     private var fake: FakeCapture!
@@ -154,8 +158,10 @@ final class AreaSessionStoreGuardTests: XCTestCase {
         controller.toggleBoard()
         drawStroke(controller)
         controller.toggleBoard()
-        let archive = try XCTUnwrap(store.archive, "the board pages were stored")
-        XCTAssertFalse(archive.boards.isEmpty)
+        // T7/S10: the board's DURABLE home is where the pages are stored now;
+        // the archive's board map is legacy-only.
+        XCTAssertNotNil(
+            store.durableBoard, "the board pages were stored in their durable home")
     }
 
     /// T7/S7: a display-parameter change while the gesture is armed must not

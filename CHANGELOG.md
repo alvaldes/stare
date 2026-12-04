@@ -6,6 +6,13 @@ user gets.
 
 ## 0.5.0
 
+- Board: a capture dropped or pasted onto the whiteboard (⌘V, or a drag off a card or a history row) can no longer be erased by the capture history's limit — the history pins the capture the moment its layer lands on the board, the same as a history pick or a fresh capture always did
+- History: the ✕ on a capture a whiteboard layer still uses is no longer offered — the context menu is the one spot that names the reason ("Delete · in use by a whiteboard layer")
+- Board: a save whose durable copy cannot be written and verified now keeps the old stored copy instead of retiring it — the whiteboard never ends up with no stored form at all
+
+- Board: the whiteboard's capture layers survive everything — a capture a board layer names can no longer be erased by the capture history's limit (50 further captures) or by Clear All History: the store pins those files while the board uses them (and refuses to delete one from the history you can still undo); the moment a layer is removed the capture goes back to the normal rule
+- Board: the whiteboard survives a machine restart — its pages (marks, backgrounds, pan, zoom, captures and stacking order) now live in their own storage that is not tied to the current boot, so a restart keeps the board exactly like quitting and reopening always did; the first launch after updating adopts the board the old boot-scoped storage held, once, and the old copy is retired
+
 - Drawing: the drawing overlay covers exactly ONE display and you pick it — the Draw on row now offers the main display, any attached monitor by name (remembered by its internal identifier, so a rename or a reconnect keeps it), the focused app's display, or the display under the pointer; the choice is read when a session starts and the canvas stays there until it ends, and a chosen display that is not attached falls back to the main display (the row says it) instead of failing
 - Settings: "Palette opens" left the Toolbar pane — with one drawing display the palette follows it, and a stored placement still loads so nothing fails after updating
 - Pointer Highlight: "Fade when idle" gains its own amount — a slider beside the switch decides how far the highlight falls while the pointer rests, from barely darkening to fading away, with today's drop to a quarter kept as the default

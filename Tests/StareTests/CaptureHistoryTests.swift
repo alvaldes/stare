@@ -192,6 +192,11 @@ final class CaptureHistoryTests: XCTestCase {
         directory.appendingPathComponent("index.json")
     }
 
+    private func indexEntries(of directory: URL) -> [PersistedCaptureEntry]? {
+        guard let data = try? Data(contentsOf: indexURL(of: directory)) else { return nil }
+        return (try? JSONDecoder().decode(PersistedCaptureIndex.self, from: data))?.entries
+    }
+
     private func storedFileNames(in directory: URL) -> Set<String> {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: capturesDirectory(of: directory).path)) ?? []
         return Set(files)
@@ -239,8 +244,13 @@ final class CaptureHistoryTests: XCTestCase {
         store.clear()
 
         XCTAssertTrue(store.entries.isEmpty)
+        // T7/S10: the captures folder is empty of UNPINNED files (no pin set
+        // has ever been written on this one), and the index itself LIVES — it
+        // is the only home a pin set has, so the next capture's store keeps
+        // the pin bookkeeping instead of inventing a blank one.
         XCTAssertTrue(storedFileNames(in: directory).isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: indexURL(of: directory).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: indexURL(of: directory).path))
+        XCTAssertEqual(indexEntries(of: directory), [], "the cleared store's index lists no entries")
     }
 
     // MARK: Persistence
@@ -371,7 +381,9 @@ final class CaptureHistoryStoreMenuAPITests: XCTestCase {
 
     private func storedIndexIDs(of directory: URL) -> [UUID]? {
         guard let data = try? Data(contentsOf: indexURL(of: directory)) else { return nil }
-        return (try? JSONDecoder().decode([PersistedCaptureEntry].self, from: data))?.map(\.id)
+        // T7/S10: the index is an entry+pin object now; the old bare-array
+        // shape decodes as an empty pin set beside the entries.
+        return (try? JSONDecoder().decode(PersistedCaptureIndex.self, from: data))?.entries.map(\.id)
     }
 
     // MARK: fileURL
@@ -471,5 +483,230 @@ final class CaptureHistoryStoreMenuAPITests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: capturesDirectory(of: store.directory).appendingPathComponent(entries[0].fileName).path
         ), "the real entry's file went with the real entry")
+    }
+}
+
+/// The capture store's BOARD pinning (T7/S10): a file name a board layer
+/// carries (`BoardImageSource.captureHistory`) is PINNED — the cap's eviction
+/// steps over it, a Clear leaves its file, Delete refuses it — and the pin
+/// rides the persisted index, tolerant of the older bare-array shape. The
+/// SAFETY RULE every one of these tests leans on: the whiteboard's pixels are
+/// the board's own work, never the history's tail, so anything the store
+/// would do to its own history must leave a layered board's capture behind.
+final class CaptureHistoryPinTests: XCTestCase {
+    private var temporaryDirectories: [URL] = []
+
+    override func tearDown() {
+        for directory in temporaryDirectories {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        temporaryDirectories = []
+        super.tearDown()
+    }
+
+    private func makeStoreDirectory() -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stare-history-pin-tests-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        temporaryDirectories.append(directory)
+        return directory
+    }
+
+    private func makeImage(width: Int = 8, height: Int = 6) -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func capturesDirectory(of directory: URL) -> URL {
+        directory.appendingPathComponent("captures", isDirectory: true)
+    }
+
+    private func storedFileNames(in directory: URL) -> Set<String> {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: capturesDirectory(of: directory).path)) ?? []
+        return Set(files)
+    }
+
+    /// The cap's eviction: 50 further captures evict history tail entries, but
+    /// the PINNED one keeps its list row and its file.
+    func testEvictionStepsOverAPinnedEntry() {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let pinned = store.add(makeImage(), date: Date(timeIntervalSince1970: 1))
+        let second = store.add(makeImage(), date: Date(timeIntervalSince1970: 2))
+        store.setPinned(fileNames: [pinned.fileName])
+
+        for index in 0..<50 {
+            _ = store.add(makeImage(width: 6 + index, height: 4), date: Date(timeIntervalSince1970: TimeInterval(10 + index)))
+        }
+
+        XCTAssertEqual(store.entries.count, 51, "a pinned entry past the cap is kept — the cap rules the unpinned")
+        XCTAssertTrue(store.entries.contains(where: { $0.id == pinned.id }), "the pinned entry keeps its list row")
+        XCTAssertFalse(store.entries.contains(where: { $0.id == second.id }), "the unpinned evictions went as usual")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: capturesDirectory(of: directory).appendingPathComponent(pinned.fileName).path
+        ), "the pinned file is still on disk")
+        XCTAssertTrue(store.isPinned(pinned))
+        XCTAssertNotNil(store.image(forFileName: pinned.fileName), "the layer's restore route still resolves")
+        // The normal rule returns the moment the board stops naming it: an
+        // add re-prunes, and the now-over-cap unpinned entry goes with it.
+        store.setPinned(fileNames: [])
+        _ = store.add(makeImage(), date: Date(timeIntervalSince1970: 100))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: capturesDirectory(of: directory).appendingPathComponent(pinned.fileName).path
+        ), "unpinned again, the entry is under the cap's normal rule")
+        XCTAssertFalse(store.entries.contains(where: { $0.id == pinned.id }))
+    }
+
+    /// A Clear empties the panel's list but keeps the pinned files — and the
+    /// fresh store still resolves the names through the pin.
+    func testAClearEmptiesTheListButKeepsThePinnedFilesAndTheirResolution() {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let keep = store.add(makeImage(), date: Date(timeIntervalSince1970: 1))
+        let drop = store.add(makeImage(), date: Date(timeIntervalSince1970: 2))
+        store.setPinned(fileNames: [keep.fileName])
+
+        store.clear()
+
+        XCTAssertTrue(store.entries.isEmpty, "the panel really does empty")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: capturesDirectory(of: directory).appendingPathComponent(drop.fileName).path
+        ), "the unpinned capture's file went with the Clear")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: capturesDirectory(of: directory).appendingPathComponent(keep.fileName).path
+        ), "the pinned capture's file survived the Clear")
+
+        // A next session's store: no entries, and the pin still answers.
+        let fresh = CaptureHistoryStore(directory: directory)
+        XCTAssertTrue(fresh.entries.isEmpty)
+        XCTAssertNil(fresh.image(for: drop), "an unpinned capture is unreachable, as a Clear means")
+        XCTAssertNotNil(
+            fresh.image(forFileName: keep.fileName),
+            "the pinned file's name still resolves through the pin — the board need never lose its layer")
+        XCTAssertNil(fresh.image(forFileName: "\(UUID().uuidString).png"), "a foreign name still answers nil")
+        XCTAssertTrue(fresh.isPinned(keep), "the pin rides the index, not the session")
+    }
+
+    /// Delete — the history's own context-menu and cell delete — refuses a
+    /// pinned entry and takes an unpinned one as always.
+    func testRemoveRefusesAPinnedEntryAndTakesAnUnpinnedOne() throws {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let pinned = store.add(makeImage(), date: Date(timeIntervalSince1970: 1))
+        store.setPinned(fileNames: [pinned.fileName])
+
+        XCTAssertFalse(store.remove(pinned), "the store refuses to delete what the board names")
+        XCTAssertEqual(store.entries.map(\.id), [pinned.id], "the entry stays listed")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: capturesDirectory(of: directory).appendingPathComponent(pinned.fileName).path
+        ))
+
+        store.setPinned(fileNames: [])
+        XCTAssertTrue(store.remove(pinned), "unpinned, the normal Delete works")
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(storedFileNames(in: directory).isEmpty)
+    }
+
+    /// Reconcile is a REPLACE — the safety rule the reconcile contract is: a
+    /// layer removed twice, a page deleted, a board closed over another one,
+    /// and the pins shrink to exactly what the CURRENT board names.
+    func testSetPinnedReplacesTheWholeSetNotAccumulates() throws {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let first = store.add(makeImage(), date: Date(timeIntervalSince1970: 1))
+        let second = store.add(makeImage(), date: Date(timeIntervalSince1970: 2))
+        let third = store.add(makeImage(), date: Date(timeIntervalSince1970: 3))
+
+        store.setPinned(fileNames: [first.fileName, second.fileName])
+        XCTAssertTrue(store.isPinned(first) && store.isPinned(second))
+        XCTAssertFalse(store.isPinned(third))
+
+        // The board now names only `third` (a layer replaced by another
+        // capture): the old names drop, including an entry-less one — and a
+        // listed entry goes back under the normal rule.
+        store.setPinned(fileNames: [third.fileName])
+        XCTAssertTrue(store.isPinned(third))
+        XCTAssertFalse(store.isPinned(first))
+        XCTAssertFalse(store.isPinned(second))
+        XCTAssertTrue(storedFileNames(in: directory) == [first.fileName, second.fileName, third.fileName] as Set,
+                      "entries still listed keep their files whatever pins do")
+
+        // A name that is not the store's learns nothing from the reconcile.
+        store.setPinned(fileNames: ["../outside.png", third.fileName])
+        XCTAssertTrue(store.isPinned(third), "the honest name stays pinned")
+        XCTAssertEqual(
+            Set((try! XCTUnwrap(JSONDecoder().decode(
+                PersistedCaptureIndex.self,
+                from: try! Data(contentsOf: directory.appendingPathComponent("index.json"))
+            ).pinnedFileNames))),
+            [third.fileName],
+            "a hostile name never enters the persisted pin set")
+    }
+
+    /// The persisted index: pins survive a restart with the board they serve,
+    /// and a shape the older build wrote decodes as nothing pinned and loses
+    /// no entry over the new field.
+    func testThePinRidesTheIndexAndAnOlderShapeDecodesAsNothingPinned() throws {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let entry = store.add(makeImage(), date: Date(timeIntervalSince1970: 1))
+        store.setPinned(fileNames: [entry.fileName])
+
+        let data = try Data(contentsOf: directory.appendingPathComponent("index.json"))
+        let decoded = try JSONDecoder().decode(PersistedCaptureIndex.self, from: data)
+        XCTAssertEqual(decoded.entries.map(\.id), [entry.id])
+        XCTAssertEqual(decoded.pinnedFileNames, [entry.fileName])
+        XCTAssertEqual(
+            CaptureHistoryStore(directory: directory).isPinned(entry), true,
+            "a fresh store reads the pin back")
+
+        // An OLD index — a bare array, the shape before pinning existed.
+        let oldShape = try JSONEncoder().encode([decoded.entries[0]])
+        let olderParse = try JSONDecoder().decode(PersistedCaptureIndex.self, from: oldShape)
+        XCTAssertNil(olderParse.pinnedFileNames.first, "an index without pins pins nothing")
+        XCTAssertEqual(olderParse.entries.map(\.id), [entry.id], "and loses no entry over the new field")
+
+        // A store opening over that older file: nothing pinned, nothing lost.
+        try! oldShape.write(to: directory.appendingPathComponent("index.json"))
+        let oldStore = CaptureHistoryStore(directory: directory)
+        XCTAssertEqual(oldStore.entries.map(\.id), [entry.id])
+        XCTAssertFalse(oldStore.isPinned(entry), "nothing pinned: the normal rule everywhere")
+        // And the next save rewrites the index in the CURRENT shape, without
+        // losing the entry (the store never loses an entry over the field).
+        oldStore.setPinned(fileNames: [entry.fileName])
+        let rewritten = try JSONDecoder().decode(
+            PersistedCaptureIndex.self,
+            from: try! Data(contentsOf: directory.appendingPathComponent("index.json")))
+        XCTAssertEqual(rewritten.entries.map(\.id), [entry.id])
+        XCTAssertEqual(rewritten.pinnedFileNames, [entry.fileName])
+    }
+
+    /// A pinned name whose file is missing (a vanished file) answers nil and
+    /// never deletes anything — and the restore route is the one that decides.
+    func testAMissingPinnedFileAnswersNilThroughTheRestoreRoute() {
+        let directory = makeStoreDirectory()
+        let store = CaptureHistoryStore(directory: directory)
+        let gone = store.add(makeImage(), date: Date(timeIntervalSince1970: 1))
+        store.setPinned(fileNames: [gone.fileName])
+        try! FileManager.default.removeItem(at: capturesDirectory(of: directory).appendingPathComponent(gone.fileName))
+
+        let fresh = CaptureHistoryStore(directory: directory)
+        XCTAssertNil(fresh.image(forFileName: gone.fileName), "nothing to resolve: nil, the layer is skipped")
+        XCTAssertTrue(fresh.isPinned(gone), "the name is still pinned — the board still names it, until it restores and stops")
+        // The board's reconcile (setPinned without the name) is the only unpin.
+        fresh.setPinned(fileNames: [])
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: capturesDirectory(of: directory).appendingPathComponent(gone.fileName).path
+        ), "and nothing was recreated either")
     }
 }

@@ -110,9 +110,13 @@ public struct SessionArchive: Codable, Equatable, Sendable {
     /// Drawing marks per display, keyed by the display's decimal id.
     public var displays: [String: [PersistedStroke]]
     /// The board's pages. Since the single-board rule (board-single-display)
-    /// there is one board entry under `boardStorageKey`; older builds wrote
-    /// one entry per display id, which the reader adopts and the next save
-    /// drops.
+    /// one board entry sat under `boardStorageKey`, and older builds wrote one
+    /// entry per display id. SINCE T7/S10 the board's real home is the
+    /// DURABLE key (`BoardDurableStore`); the map here is only ever a
+    /// LEGACY home now — read once for the first-read adoption, and never
+    /// written by the current save (the save leaves unadopted legacy entries
+    /// untouched and takes the adopted ones out as their durable copies
+    /// land).
     public var boards: [String: PersistedBoard]
 
     /// The stable key the one board entry is stored under — never a display
@@ -138,6 +142,12 @@ public final class BootSessionStore {
 
     private let store: PreferenceStore
     private let bootTime: () -> Date?
+    /// The DURABLE board store (T7/S10): the one non-boot-scoped home the
+    /// board's pages live in. Backed by the SAME `PreferenceStore` this
+    /// archive uses, under its own storage key — an in-memory test store
+    /// keeps both isolated together, and the production standard domain
+    /// keeps them neighbours.
+    public let boardStore: BoardDurableStore
 
     /// Reads and writes the archive through `store`, tagging and gating by
     /// `bootTime`. The defaults are the production path: the app's standard
@@ -145,6 +155,7 @@ public final class BootSessionStore {
     public init(store: PreferenceStore = UserDefaultsPreferenceStore(), bootTime: @escaping () -> Date? = BootClock.current) {
         self.store = store
         self.bootTime = bootTime
+        self.boardStore = BoardDurableStore(store: store)
     }
 
     /// The archive stored for the running boot, or nil when nothing is valid:
@@ -171,7 +182,72 @@ public final class BootSessionStore {
     }
 
     /// Removes the stored archive entirely, so the next launch starts empty.
+    /// The board's DURABLE home is NOT touched here: the archive's lifetime is
+    /// one boot, but the board must outlive the machine's restart (T7/S10).
+    /// A caller that wants both gone — which the controller's own
+    /// exclusion path runs against each store directly.
     public func drop() {
         store.set(nil, forKey: SessionArchive.storageKey)
+    }
+}
+
+/// The board's durable home (S10/T7): the board's stored form — pages, marks,
+/// backgrounds, pan, zoom, image records and layer order, one `PersistedBoard`
+/// — lives under a key that is NOT boot-scoped, so a machine restart starts
+/// the whiteboard where the last boot left it, exactly like a quit already
+/// did. Before this key existed the board was written inside the boot archive
+/// and a restart could never see it again; the ONE adoption from that archive
+/// key is the controller's job (`OverlayController.board(for:)` and its
+/// `saveSession`), and this store is only the plain seam under it.
+///
+/// SAFETY RULES the reader and writer rely on:
+///   - This store is INDEPENDENT of the boot archive's decode: a corrupt or
+///     foreign board payload decodes as nil — one fresh board — and can
+///     never make the drawing overlay's own restore
+///     (`BootSessionStore.load`) fail. The archive stays all-or-nothing
+///     about itself.
+///   - A fresh install holds no key and opens exactly the fresh board every
+///     earlier build opened.
+///   - Writes are the same cheap-or-nothing contract the archive has: a
+///     failed encode leaves whatever was stored, and the in-memory board the
+///     session holds is never escalated out of it.
+public final class BoardDurableStore {
+    /// Versioned storage key, given deliberately its own number: the
+    /// archive's `session.archive.v1` and its `board` entry are different
+    /// documents, and this one has a different lifetime (no boot gate).
+    public static let storageKey = "board.durable.v1"
+
+    private let store: PreferenceStore
+
+    /// Reads and writes the durable board through `store`; the production
+    /// default is the app's standard domain.
+    public init(store: PreferenceStore = UserDefaultsPreferenceStore()) {
+        self.store = store
+    }
+
+    /// The stored board, or nil when nothing valid lives under the key: no
+    /// data, or a payload that does not decode. nil always builds a fresh
+    /// board and never poisons the drawing overlay's own restore.
+    public func load() -> PersistedBoard? {
+        guard let data = store.data(forKey: Self.storageKey),
+            let board = try? JSONDecoder().decode(PersistedBoard.self, from: data)
+        else { return nil }
+        return board
+    }
+
+    /// Stores `board` under the durable key. Skipped, never thrown, when the
+    /// board cannot be encoded: a failed save keeps the in-memory board
+    /// exactly as it was and leaves the stored one standing, so the next
+    /// restore at worst repeats the previous state.
+    public func save(_ board: PersistedBoard) {
+        guard let data = try? JSONEncoder().encode(board) else { return }
+        store.set(data, forKey: Self.storageKey)
+    }
+
+    /// Removes the durable board — the disable path of the persisted switch.
+    /// Nothing else drops this key: the archive's `drop` deliberately does
+    /// not.
+    public func drop() {
+        store.set(nil, forKey: Self.storageKey)
     }
 }

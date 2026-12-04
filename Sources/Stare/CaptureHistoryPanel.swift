@@ -883,6 +883,15 @@ final class CaptureHistoryPanelModel: ObservableObject {
         armedForDelete == entry.id
     }
 
+    /// T7/S10 (the verifier's first advisory): whether `entry` is pinned by a
+    /// board layer — the read the cell's × offer runs. A pinned row offers NO
+    /// × at all: the control's every click is refused, so the honest one-click
+    /// answer is to not offer it; the context menu stays the surface that
+    /// names the reason ("Delete · in use by a whiteboard layer").
+    func isPinned(_ entry: PersistedCaptureEntry) -> Bool {
+        store.isPinned(entry)
+    }
+
     /// The context menu's actions, in the order the menu shows them.
     enum CaptureHistoryContextAction: CaseIterable, Equatable {
         case edit
@@ -951,8 +960,18 @@ final class CaptureHistoryPanelModel: ObservableObject {
                 title = CaptureHistoryContextAction.saveCopy.title
                 isEnabled = image != nil
             case .delete:
-                title = armedForDelete == entry.id ? "Confirm Delete" : "Delete"
-                isEnabled = true
+                // T7/S10: a capture a board layer pins refuses the Delete —
+                // its pixels are still somebody's whiteboard work. Disabled,
+                // not absent, per the same honesty the file actions have:
+                // the menu never offers an item that would fail after being
+                // offered, and the reason is named on the item itself.
+                if store.isPinned(entry) {
+                    title = "Delete · in use by a whiteboard layer"
+                    isEnabled = false
+                } else {
+                    title = armedForDelete == entry.id ? "Confirm Delete" : "Delete"
+                    isEnabled = true
+                }
             }
             return CaptureHistoryMenuItem(
                 action: action,
@@ -1022,6 +1041,11 @@ final class CaptureHistoryPanelModel: ObservableObject {
     /// and the model refreshes so the count follows. Returns whether the
     /// removal ran (true) or the click only armed (false): the caller reads
     /// it as \"an action happened\", which is what closes the sheet (S1).
+    ///
+    /// T7/S10: a PINNED entry never reaches the store's remove — the entry's
+    /// pixels are what a board layer names — so neither road into the delete
+    /// even arms for it (the context menu item is disabled for exactly that
+    /// reason, and the cell's × answers the same refusal here).
     @discardableResult
     private func performDelete(at index: Int, entry: PersistedCaptureEntry) -> Bool {
         // S5: a click on a cell disarms the header's armed Clear — one
@@ -1029,6 +1053,7 @@ final class CaptureHistoryPanelModel: ObservableObject {
         // roads into a cell's Delete run this, so the menu's first Delete
         // click cannot leave a Clear armed behind it.
         armedForClear = false
+        guard !store.isPinned(entry) else { return false }
         if armedForDelete == entry.id {
             armedForDelete = nil
             store.remove(entry)
@@ -1503,6 +1528,17 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
             refreshDeleteButton()
         }
     }
+    /// T7/S10 (the verifier's first advisory): whether the row offers its ×
+    /// at all. Off — a PINNED row — the × is never offered, not on hover and
+    /// not armed: the control used to sit there doing nothing while the
+    /// context menu named the reason; the two now agree by the × being
+    /// absent, since every click at it was refused anyway.
+    var offersDeleteControl = true {
+        didSet {
+            guard offersDeleteControl != oldValue else { return }
+            refreshDeleteButton()
+        }
+    }
     private var isHovering = false {
         didSet {
             guard isHovering != oldValue else { return }
@@ -1588,9 +1624,21 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
     /// S2: the × appears on hover and STAYS once the entry is armed — the
     /// second click has to be possible after the pointer drifted away.
     private func refreshDeleteButton() {
-        deleteButton.isHidden = !(isHovering || isArmedForDelete)
+        deleteButton.isHidden = !isDeleteControlOffered
         deleteButton.isArmed = isArmedForDelete
     }
+
+    /// Whether the × sits on the screen right now: offered only on a row
+    /// that offers delete at all, and then only under the pointer or armed.
+    /// T7/S10 (the verifier's first advisory): the offer gate came first —
+    /// a pinned row has no × to reveal, whatever the pointer does.
+    private var isDeleteControlOffered: Bool {
+        offersDeleteControl && (isHovering || isArmedForDelete)
+    }
+
+    /// Read by the tests: the rule above as the screen shows it (the button
+    /// itself stays private).
+    var isDeleteControlOnScreen: Bool { !deleteButton.isHidden }
 
     /// Keeps the row's drag on the entry's current pixels (the re-read after
     /// an in-place save).
@@ -1778,6 +1826,10 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
     /// The durable identity the row's drag carries (board persistence S5).
     let historyFileName: String?
     let isArmedForDelete: Bool
+    /// T7/S10 (the verifier's first advisory): a pinned row offers no × at
+    /// all — its every click is refused, and the context menu is the door
+    /// that names the reason.
+    let offersDeleteControl: Bool
     let onHoverChange: (Bool) -> Void
     let onDelete: () -> Void
     let onPick: () -> Void
@@ -1787,6 +1839,7 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
         view.fullImageProvider = fullImage
         view.historyFileName = historyFileName
         view.isArmedForDelete = isArmedForDelete
+        view.offersDeleteControl = offersDeleteControl
         view.onHoverChange = onHoverChange
         view.onDelete = onDelete
         return view
@@ -1799,6 +1852,7 @@ struct CaptureHistoryDragLayer: NSViewRepresentable {
         view.onHoverChange = onHoverChange
         view.onDelete = onDelete
         view.isArmedForDelete = isArmedForDelete
+        view.offersDeleteControl = offersDeleteControl
     }
 }
 
@@ -1910,6 +1964,11 @@ struct CaptureHistoryCell: View {
                 fullImage: { model.image(for: entry) },
                 historyFileName: entry.fileName,
                 isArmedForDelete: model.isArmedForDelete(entry),
+                // T7/S10 (the verifier's first advisory): a pinned row
+                // offers NO × — the control's every click is refused, and
+                // the context menu is the door that names the reason, so
+                // the two agree by the × simply not being there.
+                offersDeleteControl: !model.isPinned(entry),
                 onHoverChange: { isHovering = $0 },
                 // S2: the × runs the SAME two-click arming the menu's
                 // Delete runs, and the sheet stays open over it.

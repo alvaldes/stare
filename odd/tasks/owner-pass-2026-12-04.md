@@ -151,3 +151,17 @@ captura no agregar tamanno del bg."*
   `.autoHideMenuBar`, not a window level; Recognise Text is registered outside the
   action map (`StatusBarController.swift:107`) by an earlier decision (`:98-100`);
   the idle fade is a hardcoded drop to 25 % (`OverlayView.swift:2077-2084`).
+- **L9 (verification, 2026-12-04):** the independent verifier held the whole adoption
+  matrix (stable key only, legacy per-display only, both, neither), the crash-right-after-
+  adoption case, the second open that must NOT re-adopt, the archive teardown that leaves
+  the drawing overlay's marks intact, a corrupt durable payload healing from the archive,
+  and the missing-pinned-file case. It found ONE blocker: a capture dropped onto the board
+  (card drag or ⌘V) was never pinned, so the 50-capture cap still deleted its pixels and
+  the next restart opened the page empty. Fixed by reconciling on the one seam every
+  layer-creating door reports through, with the verifier's own scenario as the test; the
+  × on a pinned history row is no longer offered, and the archive's board row is retired
+  only after the durable write is read back and compared.
+- **L10 (accepted, recorded not fixed):** two windows remain and are not regressions —
+  an older build reading a durable-only board opens empty (inherent to moving the store),
+  and a legacy board that is never opened before a machine restart is still lost, exactly
+  as it was before this change.

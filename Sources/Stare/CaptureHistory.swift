@@ -16,6 +16,41 @@ struct PersistedCaptureEntry: Codable, Equatable, Identifiable {
     let fileName: String
 }
 
+/// The stored form of `index.json` (T7/S10, pinning): the entries the panel
+/// lists, and the PINNED file names — every capture-history file name a
+/// board layer names — whose PNG files must outlive the cap and a Clear.
+///
+/// The decode is tolerant of the older shape, which was a BARE array of
+/// entries (T2a's codec): an index written before pinning existed decodes as
+/// `pinnedFileNames = []` — nothing pinned — and loses no entry over the new
+/// field. That is the safety rule the reader relies on: the pin bookkeeping
+/// is additive, so an app that just took T7 can never make an older index
+/// unreadable-by-us nor read its entries differently.
+struct PersistedCaptureIndex: Codable, Equatable {
+    /// Every capture the panel lists, newest first.
+    var entries: [PersistedCaptureEntry]
+    /// The capture-history file names a board layer names.
+    var pinnedFileNames: Set<String>
+
+    init(entries: [PersistedCaptureEntry], pinnedFileNames: Set<String> = []) {
+        self.entries = entries
+        self.pinnedFileNames = pinnedFileNames
+    }
+
+    init(from decoder: Decoder) throws {
+        // The old shape: one array of entries, nothing else. It decodes with
+        // nothing pinned, then the store operates on it like any other index.
+        if let entries = try? decoder.singleValueContainer().decode([PersistedCaptureEntry].self) {
+            self.init(entries: entries, pinnedFileNames: [])
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            entries: try container.decode([PersistedCaptureEntry].self, forKey: .entries),
+            pinnedFileNames: (try? container.decode(Set<String>.self, forKey: .pinnedFileNames)) ?? [])
+    }
+}
+
 /// The persisted capture history (T2a/S2a): every finished capture, newest
 /// first, capped at 50, stored under a Stare-owned folder in Application
 /// Support — one `index.json` beside a `captures/` folder of PNG files.
@@ -51,6 +86,23 @@ final class CaptureHistoryStore {
 
     /// Every capture, newest first.
     private(set) var entries: [PersistedCaptureEntry] = []
+    /// SAFETY RULE (T7/S10) — the pin: a board layer names its pixels by file
+    /// name (`BoardImageSource.captureHistory`), and that file must outlive
+    /// everything that would otherwise delete it. A PINNED file name
+    ///   - is skipped by the cap's eviction (`pruneToCap` steps over it —
+    ///     unpinned entries past it give way instead),
+    ///   - survives `clear()` (its PNG stays on disk with the name recorded
+    ///     here, even though the entry left the list),
+    ///   - refuses `remove(_:)` (the panel's Delete — the pixels are still
+    ///     somebody's work),
+    ///   - and is dropped ONLY by the board's own reconciliation
+    ///     (`setPinned(fileNames:)` with the current board's names), which is
+    ///     how a layer that went away stops holding its capture.
+    ///
+    /// The set rides the persisted index (`PersistedCaptureIndex`), so pinning
+    /// survives a restart together with the board it serves; an index without
+    /// the field decodes as nothing pinned and loses no entry over it.
+    private var pinnedFileNames: Set<String> = []
     /// Images of captures added this session (and lazily loaded ones), so a
     /// capture whose file write failed still has an image to hand out and a
     /// re-open panel does not re-read every file at once.
@@ -123,8 +175,11 @@ final class CaptureHistoryStore {
 
         entries.insert(entry, at: 0)
         if persisted {
-            persistIndex()
+            // The cap runs BEFORE the write, so the index on disk is the one
+            // the in-memory list already is (the eviction deleted its files;
+            // listing them would rely solely on load's self-healing).
             pruneToCap()
+            persistIndex()
         }
         return entry
     }
@@ -142,22 +197,37 @@ final class CaptureHistoryStore {
     }
 
     /// The image a stored file NAME resolves to — the route a restored board
-    /// image layer takes (board persistence S3/S4): the layer's archive
-    /// record carries the capture's file name, and the restore asks here for
-    /// the pixels behind it. Answers nil — and the layer is skipped — when
-    /// the name is not one an entry in the index holds (the capture evicted
-    /// past the cap of 50, the history cleared), a name that leaves the
-    /// captures folder, or the file itself is gone. Every miss is logged, so
-    /// a skipped layer names its reason.
+    /// image layer takes (board persistence S3/S4): the layer's record
+    /// carries the capture's file name, and the restore asks here for
+    /// the pixels behind it. Two answers:
+    ///   - the normal one, an entry in the index whose file decodes; and
+    ///   - the PIN fallback (T7/S10): a name a Clear already took out of the
+    ///     list but whose file still sits in the captures folder because a
+    ///     board layer pins it. Decoded straight from the file — the panel
+    ///     never lists it, so it never gains a thumbnail, and the decode is
+    ///     not cached (an entry-less name has no per-id cache slot).
+    /// Answers nil — and the layer is skipped — when the name is not one an
+    /// entry holds AND is not pinned (the capture evicted past the cap of 50,
+    /// never pinned, the history cleared without a pin), a name that leaves
+    /// the captures folder, or the file is gone. Every miss is logged, so a
+    /// skipped layer names its reason.
     func image(forFileName fileName: String) -> CGImage? {
-        guard let entry = entries.first(where: { $0.fileName == fileName }) else {
+        if let entry = entries.first(where: { $0.fileName == fileName }) {
+            guard let image = image(for: entry) else {
+                Diag.log("capture history: image file unreadable; file=\(fileName)")
+                return nil
+            }
+            return image
+        }
+        guard pinnedFileNames.contains(fileName),
+            let url = capturedFileURL(for: fileName),
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else {
             Diag.log("capture history: image not in the index; file=\(fileName)")
             return nil
         }
-        guard let image = image(for: entry) else {
-            Diag.log("capture history: image file unreadable; file=\(fileName)")
-            return nil
-        }
+        Diag.log("capture history: image resolved through the pin; file=\(fileName)")
         return image
     }
 
@@ -226,10 +296,20 @@ final class CaptureHistoryStore {
     /// lists it. The deletion goes through `capturedFileURL` and operates on
     /// the store's OWN in-list copy — a fake or hostile argument can only
     /// ever delete a file directly inside the captures folder.
+    ///
+    /// SAFETY RULE (T7/S10): a PINNED entry refuses. Its pixels are what a
+    /// board layer names, so a Delete click that took them would kill the
+    /// layer's work while its page still stands — the panel offers Delete
+    /// disabled exactly for that reason. It comes back to normal rule as soon
+    /// as the board stops naming it (the board's own reconciliation).
     @discardableResult
     func remove(_ entry: PersistedCaptureEntry) -> Bool {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else {
             Diag.log("capture history: remove ignored; not stored")
+            return false
+        }
+        guard !pinnedFileNames.contains(entries[index].fileName) else {
+            Diag.log("capture history: remove refused; pinned by a board layer; file=\(entries[index].fileName)")
             return false
         }
         let removed = entries.remove(at: index)
@@ -243,7 +323,17 @@ final class CaptureHistoryStore {
 
     /// Empties the history and deletes the stored captures with it (S2a):
     /// every file in the captures folder, the index, and the session cache.
+    ///
+    /// SAFETY RULE (T7/S10), the one exception that keeps a board's work
+    /// alive: a PINNED file does NOT go — its entry leaves the list (the
+    /// panel and the Settings pane really do empty), but its PNG stays in the
+    /// captures folder and its name stays recorded in the persisted index, so
+    /// the board's restore still finds pixels behind the layer that names it.
+    /// The file's day comes when the board stops naming the layer, which is
+    /// `setPinned(fileNames:)`'s own work. The index itself must therefore
+    /// LIVE through a clear now — it is the only home the pin set has.
     func clear() {
+        let pinned = pinnedFileNames
         entries.removeAll()
         imageCache.removeAll()
         thumbnailCache.removeAll()
@@ -252,10 +342,57 @@ final class CaptureHistoryStore {
             includingPropertiesForKeys: nil
         )) ?? []
         for url in contents {
+            guard !pinned.contains(url.lastPathComponent) else { continue }
             try? FileManager.default.removeItem(at: url)
         }
-        try? FileManager.default.removeItem(at: indexURL)
+        persistIndex()
     }
+
+    // MARK: Board pinning (T7/S10)
+
+    /// Whether `entry`'s file is pinned by a board layer right now — the read
+    /// the panel's Delete affordances run before offering a destructive
+    /// action on a capture the board still names.
+    func isPinned(_ entry: PersistedCaptureEntry) -> Bool {
+        pinnedFileNames.contains(entry.fileName)
+    }
+
+    /// Reconciles the pin set with the file names the CURRENT board names.
+    /// This is a REPLACE, never an accumulate: the set ends exactly `names`,
+    /// so a layer that went away (removed, its page deleted, the board closed
+    /// over a different board, its restore skipped the layer) stops holding
+    /// its capture, and pins a board carried two generations of sources can
+    /// never pile up (two boards worth of names). Names both sides agree on
+    /// change nothing.
+    ///
+    /// A name going UNPINNED whose entry is still listed goes back to the
+    /// normal rule on the next state change (nothing else is touched). One
+    /// whose entry is NOT listed — a capture already cleared by the user —
+    /// has its now-orphaned file deleted, so the captures folder never
+    /// accumulates files nobody can see. The deletion goes through
+    /// `capturedFileURL`, so a name that cannot live inside the captures
+    /// folder never gets a URL and is dropped from the pin set instead.
+    func setPinned(fileNames: Set<String>) {
+        // Only names that can resolve INSIDE the captures folder are held:
+        // the hostile-name rule is the store's own, applied at the door.
+        let admitted = Set(fileNames.compactMap { fileName -> String? in
+            capturedFileURL(for: fileName) != nil ? fileName : nil
+        })
+        guard admitted != pinnedFileNames else { return }
+        let unpinned = pinnedFileNames.subtracting(admitted)
+        pinnedFileNames = admitted
+        persistIndex()
+        for orphan in unpinned where !entries.contains(where: { $0.fileName == orphan }) {
+            // An entry-less orphan: a file the panel can never list but the
+            // captures folder still holds. It served its board; gone now.
+            if let url = capturedFileURL(for: orphan), FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+                Diag.log("capture history: unpinned orphan file deleted; file=\(orphan)")
+            }
+        }
+        Diag.log("capture history: pins reconciled pinned=\(pinnedFileNames.count) unpinned=\(unpinned.count)")
+    }
+
 
     // MARK: In-place rewrite (editor-save-in-place S2)
 
@@ -374,24 +511,35 @@ final class CaptureHistoryStore {
 
     private func loadIndex() {
         guard let data = try? Data(contentsOf: indexURL) else { return }
-        guard let loaded = try? JSONDecoder().decode([PersistedCaptureEntry].self, from: data) else {
-            // Corrupt or partial index: behave like a fresh store; the next
-            // add rewrites the index.
+        // Tolerant load over BOTH index shapes (T2a's bare array and T7/S10's
+        // entry+pin object): corrupt or partial behaves like a fresh store;
+        // the next add rewrites the index. A pin the older shape never had
+        // decodes as an empty set — nothing pinned — and loses no entry over
+        // the new field (the safety rule the codec exists for).
+        guard let loaded = try? JSONDecoder().decode(PersistedCaptureIndex.self, from: data) else {
             Diag.log("capture history: index unreadable; starting empty")
             return
         }
         // Tolerant load: an entry whose file went missing (a partial write,
         // a manual deletion) cannot hand out an image, so it leaves; an
         // entry whose `fileName` leaves the captures folder is hostile and
-        // leaves with it.
-        let valid = loaded.filter { entry in
+        // leaves with it. Hostile names are also dropped from the pin set:
+        // the set is only ever admitted names.
+        let valid = loaded.entries.filter { entry in
             guard let url = capturedFileURL(for: entry.fileName) else { return false }
             return FileManager.default.fileExists(atPath: url.path)
         }
+        pinnedFileNames = loaded.pinnedFileNames.filter { capturedFileURL(for: $0) != nil }
+        // The cap is enforced at load too, and it already steps over pins
+        // (T7/S10): unpinned entries past the 50 drop with their files, a
+        // pinned one keeps its place and its file — it is somebody's live
+        // board layer, not old history.
         entries = Array(valid.prefix(Self.maxEntries))
-        // The cap is enforced at load too: the entries `prefix` drops leave
-        // no orphan files behind, the same way `pruneToCap` evicts.
         for entry in valid.dropFirst(Self.maxEntries) {
+            guard !pinnedFileNames.contains(entry.fileName) else {
+                entries.append(entry)
+                continue
+            }
             imageCache.removeValue(forKey: entry.id)
             thumbnailCache[entry.id] = nil
             deleteStoredFile(for: entry)
@@ -399,7 +547,12 @@ final class CaptureHistoryStore {
     }
 
     private func persistIndex() {
-        guard let data = try? JSONEncoder().encode(entries) else {
+        // The index carries BOTH halves the store operates on: the entries
+        // the panel lists and the pin set a board's layers rely on (T7/S10).
+        guard let data = try? JSONEncoder().encode(PersistedCaptureIndex(
+            entries: entries,
+            pinnedFileNames: pinnedFileNames))
+        else {
             Diag.log("capture history: index encoding failed")
             return
         }
@@ -410,12 +563,34 @@ final class CaptureHistoryStore {
         }
     }
 
+    /// Evicts the OLDEST UNPINNED entries past the cap of 50 (T7/S10): the
+    /// tail is walked and deletion only ever takes a name no board layer
+    /// pins, so an entry past the cap that a board still names keeps both its
+    /// list row and its file (the list may run past 50 while pins hold — a
+    /// pinned capture is live work, not old history, and unpinning by the
+    /// board's reconciliation puts it back under the normal rule).
     private func pruneToCap() {
-        guard entries.count > Self.maxEntries else { return }
-        // Entries are newest first, so the oldest ones sit at the tail: the
-        // cap evicts from the back, never from the front.
-        let evicted = entries[Self.maxEntries...]
-        entries.removeLast(entries.count - Self.maxEntries)
+        var survivors: [PersistedCaptureEntry] = []
+        var evicted: [PersistedCaptureEntry] = []
+        // Walk from the oldest back, step over pinned ones, evict unpinned
+        // ones until the cap is met.
+        var dropped = 0
+        for entry in entries.enumerated().reversed() {
+            let position = entry.offset
+            if position < Self.maxEntries {
+                survivors.append(entry.element)
+                continue
+            }
+            if pinnedFileNames.contains(entry.element.fileName) {
+                survivors.append(entry.element)
+                continue
+            }
+            evicted.append(entry.element)
+            dropped += 1
+        }
+        guard dropped > 0 || survivors.count != entries.count else { return }
+        guard dropped > 0 else { return }
+        entries = survivors.reversed()
         for entry in evicted {
             imageCache.removeValue(forKey: entry.id)
             thumbnailCache[entry.id] = nil

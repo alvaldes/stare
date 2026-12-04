@@ -966,7 +966,7 @@ final class CaptureHistoryContextMenuTests: XCTestCase {
     private func indexIDs(of store: CaptureHistoryStore) -> [UUID] {
         let url = store.directory.appendingPathComponent("index.json")
         guard let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([PersistedCaptureEntry].self, from: data))?.map(\.id) ?? []
+        return (try? JSONDecoder().decode(PersistedCaptureIndex.self, from: data))?.entries.map(\.id) ?? []
     }
 
     // MARK: The menu exists, seven actions, Edit first
@@ -1527,5 +1527,110 @@ final class CaptureHistoryCellShapeTests: XCTestCase {
         context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()!
+    }
+}
+
+/// T7/S10: the menu and the cell delete meet a PINNED capture honestly — the
+/// pixels still belong to a whiteboard layer, so the Delete is disabled (and
+/// the reason is named on the item), and the cell's '× never arms for it.
+@MainActor
+final class CaptureHistoryPinMenuTests: XCTestCase {
+    private var temporaryDirectories: [URL] = []
+
+    override func tearDown() {
+        for directory in temporaryDirectories {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        temporaryDirectories = []
+        super.tearDown()
+    }
+
+    private func makeStoreDirectory() -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stare-history-pin-menu-tests-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        temporaryDirectories.append(directory)
+        return directory
+    }
+
+    private func makeImage(width: Int = 8, height: Int = 6) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func makeModel(entries: Int) -> (CaptureHistoryPanelModel, CaptureHistoryStore) {
+        let store = CaptureHistoryStore(directory: makeStoreDirectory())
+        for index in 0..<entries {
+            _ = store.add(makeImage(width: 10 + index), date: Date(timeIntervalSince1970: TimeInterval(index + 1)))
+        }
+        let model = CaptureHistoryPanelModel(store: store, onPick: { _ in }, onClose: {})
+        model.refresh()
+        return (model, store)
+    }
+
+    func testAPinnedEntryOffersADisabledDeleteThatNamesItsReasonAndTheCellNeverArms() throws {
+        let (model, store) = makeModel(entries: 2)
+        let deleteOfUnpinned = try XCTUnwrap(model.menuItems(for: 0).first { $0.action == .delete })
+        XCTAssertEqual(deleteOfUnpinned.title, "Delete")
+        XCTAssertTrue(deleteOfUnpinned.isEnabled, "an unpinned entry offers the working Delete")
+
+        store.setPinned(fileNames: [store.entries[0].fileName])
+        model.refresh()
+        let pinnedItem = try XCTUnwrap(model.menuItems(for: 0).first { $0.action == .delete })
+        XCTAssertFalse(pinnedItem.isEnabled, "the menu never offers a Delete that would be refused")
+        XCTAssertTrue(pinnedItem.title.contains("whiteboard"), "the item says why: \(pinnedItem.title)")
+
+        // The cell's × shares the refusal: it neither arms nor removes.
+        XCTAssertFalse(
+            model.armOrConfirmCellDelete(at: 0),
+            "a pinned row's × goes nowhere — not even the arming half")
+        XCTAssertNil(model.armedForDelete, "and nothing was armed either")
+
+        store.setPinned(fileNames: [])  // the board let the layer go again
+        model.refresh()
+        let restored = try XCTUnwrap(model.menuItems(for: 0).first { $0.action == .delete })
+        XCTAssertEqual(restored.title, "Delete", "the moment the layer goes, the delete is a delete again")
+        XCTAssertTrue(restored.isEnabled)
+    }
+
+    /// T7/S10 (the verifier's first advisory, the FIX pass): the × and the
+    /// menu item agree about a pinned row. The × used to sit there doing
+    /// nothing and saying nothing, while the menu item named the reason —
+    /// so the honest one-click answer was picked: a pinned row offers NO ×
+    /// AT ALL (hover or not), and the context menu is the one surface that
+    /// names the reason. Menu side pinned in the test above; this pins the
+    /// cell side at the drag view, where the × really lives.
+    func testAPinnedRowOffersNoDeleteControlWhileAnUnpinnedRowOffersItOnHover() throws {
+        func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.enterExitEvent(
+                with: type, location: CGPoint(x: 10, y: 10),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: 0, context: nil, eventNumber: 1,
+                trackingNumber: 0, userData: nil))
+        }
+
+        // Pinned: no hover reveals the × — there is nothing to click.
+        let pinned = CaptureHistoryDragView(image: nil, onPick: {})
+        pinned.offersDeleteControl = false
+        XCTAssertFalse(pinned.isDeleteControlOnScreen, "resting: a pinned row offers no ×")
+        pinned.mouseEntered(with: try mouseEvent(.mouseEntered))
+        XCTAssertFalse(pinned.isDeleteControlOnScreen,
+                       "hover: a pinned row STILL offers no × — it never had a click that worked")
+        pinned.mouseExited(with: try mouseEvent(.mouseExited))
+        XCTAssertFalse(pinned.isDeleteControlOnScreen)
+
+        // Unpinned: the × is still there, exactly as before.
+        let unpinned = CaptureHistoryDragView(image: nil, onPick: {})
+        XCTAssertFalse(unpinned.isDeleteControlOnScreen, "resting: the × hides until the hover, as always")
+        unpinned.mouseEntered(with: try mouseEvent(.mouseEntered))
+        XCTAssertTrue(unpinned.isDeleteControlOnScreen, "hover: the unpinned row offers its working ×")
+        unpinned.mouseExited(with: try mouseEvent(.mouseExited))
+        XCTAssertFalse(unpinned.isDeleteControlOnScreen)
     }
 }

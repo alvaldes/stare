@@ -1260,3 +1260,33 @@ public extension WhiteboardPages {
         self.currentIndex = currentIndex
     }
 }
+
+/// The board's share of the capture store's pinning (T7/S10): every
+/// capture-history file name the board's layers name, across every page, in
+/// no particular order. This is the ONE derivation both ends of the safety
+/// rule read:
+///
+///   - the controller reconciles the store's pins to exactly this set, so the
+///     pin never accumulates beyond what the board actually holds (a layer
+///     removed twice, a page deleted, a board closed over a different one all
+///     shrink the set back); and
+///   - eviction, `remove` and `clear` in the capture store protect precisely
+///     these files, because they are the ones a board's restore will ask for
+///     by name through `BoardImageSource.captureHistory`.
+///
+/// Only records are asked, so the answer is exactly what a save persists and
+/// a restore resolves — a layer without a durable source cannot name a file
+/// in the first place.
+public extension PersistedBoard {
+    var captureHistoryFileNames: Set<String> {
+        var names: Set<String> = []
+        for page in pages {
+            for record in page.images ?? [] {
+                if case let .captureHistory(fileName) = record.source {
+                    names.insert(fileName)
+                }
+            }
+        }
+        return names
+    }
+}
