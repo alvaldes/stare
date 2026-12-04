@@ -6,6 +6,9 @@ user gets.
 
 ## 0.5.0
 
+- Settings: the Screen Recording banner and the General sidebar dot update themselves — a grant proven by a capture or by the setup guide lands the moment it happens, without the Refresh press
+- Settings: turning "Save a file" off keeps the File card on the screen — its format, name template and size stay readable while disabled with the note of when they apply, and the folder row stays visible the same way; turning the save on again brings everything back changed nothing
+- Settings: the Setup Guide card in General shows only in a development build — the guide itself and the Settings route to it stay where they were
 - Settings: the copy pass — every row keeps one short detail line and every multi-line caption shrank to one; the Pointer Highlight card no longer names a hardcoded `⌥⇧M` (its header chip carries the live binding), and the tool-key caption that described the recorder while it lived in Drawing names the Shortcuts pane that owns it now
 - Settings: the Drawing pane is the drawing workflow, two equal columns — "Where you draw" (displays, frame) beside "Starting ink" (swatches), then "Between sessions" (what survives) beside "Tool behaviour" (redaction, laser) — its header carries the Draw and Pin shortcut chips read from the stored bindings, and the palette placement moved to the Toolbar pane where the bar lives
 - Settings: the Toolbar pane keeps the live organiser unchanged and completes the placement — each tool's key shows beneath its icon in the bar preview, the pool's separator chip reads "+ Separator", the hidden-tools help is one line with a link to Shortcuts, and the Placement card is Orientation, Docks at, Palette opens and Position Reset

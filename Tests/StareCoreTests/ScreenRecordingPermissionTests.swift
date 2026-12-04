@@ -411,6 +411,77 @@ final class ScreenRecordingPermissionTests: XCTestCase {
         XCTAssertEqual(client.requestCalls, 0)
     }
 
+    // MARK: observer list (owner pass 2026-12-04, S1)
+
+    /// The permission's change reaches the registered observations alongside
+    /// `onChange`, which keeps firing for the onboarding exactly as it always
+    /// did. A grant proven by ANY consumer — the guide's own probe, a capture
+    /// the app delivered — is observable the same way.
+    func testAnObservationHearsChangesAlongsideChangeCallback() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = true
+        let permission = ScreenRecordingPermission(client: client)
+        var changes: [ScreenRecordingAccess] = []
+        permission.onChange = { changes.append($0) }
+        var observed: [ScreenRecordingAccess] = []
+        permission.addObservation { observed.append($0) }
+
+        _ = permission.noteCaptureSucceeded()
+        XCTAssertEqual(permission.access, .granted)
+        XCTAssertEqual(
+            changes, [.granted],
+            "onChange keeps its single-callback contract for the onboarding guide")
+        XCTAssertEqual(
+            observed, [.granted],
+            "the registered observation heard the same change")
+
+        client.preflightResult = false
+        _ = permission.noteCaptureDenied()
+        XCTAssertEqual(permission.access, .denied)
+        XCTAssertEqual(changes, [.granted, .denied])
+        XCTAssertEqual(observed, [.granted, .denied])
+    }
+
+    /// A released observation hears no more, and `onChange` keeps working
+    /// for the onboarding: the release drains the list, it never touches the
+    /// single callback.
+    func testAReleasedObservationHearsNoMoreAndOnChangeKeepsFiring() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = true
+        let permission = ScreenRecordingPermission(client: client)
+        var changes: [ScreenRecordingAccess] = []
+        permission.onChange = { changes.append($0) }
+        var observed: [ScreenRecordingAccess] = []
+        let observation = permission.addObservation { observed.append($0) }
+        permission.removeObservation(observation)
+
+        _ = permission.noteCaptureSucceeded()
+
+        XCTAssertEqual(
+            changes, [.granted],
+            "onChange still fires after an observation was released")
+        XCTAssertEqual(observed, [], "the released observation heard nothing")
+    }
+
+    /// A registered observation is a change listener only: a state the
+    /// permission already held, and any repeated answer, fires nothing at
+    /// all — the rule `onChange` already lives by.
+    func testObservationsFireOnlyOnAnActualChange() {
+        let client = FakeScreenRecordingClient()
+        client.preflightResult = true
+        let permission = ScreenRecordingPermission(client: client)
+        _ = permission.refresh()  // denied → grantedPendingRestart, before anyone listens
+        XCTAssertEqual(permission.access, .grantedPendingRestart)
+
+        var observed: [ScreenRecordingAccess] = []
+        permission.addObservation { observed.append($0) }
+
+        XCTAssertEqual(permission.refresh(), .grantedPendingRestart)
+        XCTAssertEqual(
+            observed, [],
+            "the unchanged state fired nothing — a listener fed stale states would stay permanently behind")
+    }
+
     // MARK: isGranted
 
     /// `isGranted` is true only for `.granted`: a pending-restart state can

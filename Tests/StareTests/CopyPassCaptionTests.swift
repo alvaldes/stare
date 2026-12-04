@@ -84,9 +84,9 @@ final class CopyPassCaptionTests: XCTestCase {
 
     func testTheOneLineCaptionsStayAsThePanesRenderThem() {
         XCTAssertEqual(
-            CapturePane.fileFoldNote,
+            CapturePane.fileSaveNote,
             "Format, name and size apply when Save a file is on.",
-            "S5's fold, untouched"
+            "S3's save note, untouched by the copy pass"
         )
         XCTAssertEqual(
             ToolbarPane.poolCardHelp,

@@ -89,4 +89,33 @@ final class ScreenRecordingProbeGatingTests: XCTestCase {
 
         XCTAssertEqual(client.captureCalls, 0, "TCC says no: the probe has nothing to prove")
     }
+
+    /// owner pass 2026-12-04, S1: the pane listens to the permission's own
+    /// change signal. A grant proven by another consumer — a capture the app
+    /// delivered, the guide's Check again — lands in the probe without the
+    /// owner pressing Refresh, and the banner and the sidebar dot follow it.
+    func testAChangeProvenByAnotherConsumerLandsInTheProbeWithoutARefresh() {
+        let client = RecordingClient()
+        let permission = ScreenRecordingPermission(client: client)
+        let probe = PermissionProbe(permission: permission)
+        XCTAssertEqual(probe.access, .denied, "fixture: the fresh probe reads the unproven state")
+
+        // The delivery seam proves the grant from a capture the app performed
+        // (S7) — nobody touches the settings probe.
+        XCTAssertEqual(permission.noteCaptureSucceeded(), .granted)
+        XCTAssertEqual(
+            probe.access, .granted,
+            "the delivered capture reached the pane — the owner had no Refresh press to make")
+
+        // A real capture that fails for permission demotes it; the pane
+        // follows again, and the listening itself never captured anything.
+        client.preflightResult = false
+        XCTAssertEqual(permission.noteCaptureDenied(), .denied, "fixture: TCC also dropped the grant")
+        XCTAssertEqual(
+            probe.access, .denied,
+            "the change lands in the pane too, without anyone calling refresh()")
+        XCTAssertEqual(
+            client.captureCalls, 0,
+            "listening is an echo of real evidence — it never starts its own capture")
+    }
 }

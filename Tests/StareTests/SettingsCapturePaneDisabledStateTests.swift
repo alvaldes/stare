@@ -24,10 +24,11 @@ import StareCore
 /// reading the Capture pane, the backdrop fields read the Backdrop pane,
 /// and the destination condition both sets share is asserted on each.
 /// T3/S5 restructured the Capture pane onto the v3 model: the two delivery
-/// toggles with their at-least-one refusal, the File card's fold, the live
-/// header chips, the History card and the Open History closure are pinned
-/// here by the pane's own constants and seams (the ToolbarPane pattern), so
-/// nothing inspects SwiftUI internals.
+/// toggles with their at-least-one refusal, the saved-file card's reader-and-
+/// disabled rule (owner pass 2026-12-04, S3 — the card keeps its data when
+/// saving is off), the live header chips, the History card and the Open
+/// History closure are pinned here by the pane's own constants and seams
+/// (the ToolbarPane pattern), so nothing inspects SwiftUI internals.
 @MainActor
 final class SettingsCapturePaneDisabledStateTests: XCTestCase {
 
@@ -50,15 +51,20 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
 
     // MARK: The assertions
 
-    /// S5 re-derived from the disabled rule: with only the clipboard as the
-    /// delivery (`saveToFile` off) the File card FOLDS — the template field
-    /// is not rendered at all, which is stronger than disabled — and the
-    /// prefix canary and the chain's name field stay absent.
-    func testALoggedClipboardOnlyDeliveryFoldsTheFileCard() throws {
+    /// owner pass 2026-12-04, S3: with only the clipboard as the delivery
+    /// (`saveToFile` off) the File card KEEPS its data on screen — readable,
+    /// disabled, with the note that says when they apply — instead of folding
+    /// to the note alone. No stored value is touched: the pane only stands
+    /// its controls down, and the chain's rendered name stays a static text.
+    func testALoggedClipboardOnlyDeliveryKeepsTheFileCardReadableButDisabled() throws {
         let pane = try Self.read(destination: .clipboard)
-        XCTAssertNil(
+        let template = try XCTUnwrap(
             pane.template,
-            "save off: the File card folds to the note — the template field is not rendered, not merely disabled"
+            "save off: the template field is rendered, not gone — the card keeps its data (owner pass S3)"
+        )
+        XCTAssertFalse(
+            template.isEnabled,
+            "save off: the saved-file controls stand down but stay readable"
         )
         let segment = try XCTUnwrap(
             pane.segment,
@@ -66,7 +72,7 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         )
         XCTAssertFalse(
             segment.isEnabled,
-            "the backdrop controls keep their own condition and stand down alongside the folded File card — the segment is the one control the AppKit tree materializes"
+            "the backdrop controls keep their own condition and stand down alongside the File card — the segment is the one control the AppKit tree materializes"
         )
         XCTAssertFalse(
             pane.hasPrefixRow,
@@ -74,7 +80,7 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         )
         XCTAssertFalse(
             pane.hasChainNameField,
-            "the folded File card carries no editable name field"
+            "the chain's rendered name is a static text, never an editable field, while the save is off"
         )
     }
 
@@ -181,12 +187,39 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         XCTAssertNil(bothPane.refusal.message, "a successful change clears the refusal")
     }
 
-    // MARK: - T3/S5: the File card's fold (exact wording)
+    // MARK: - T3/S5: the File card's note (exact wording)
 
-    func testTheFoldNoteSaysExactlyWhereTheControlsApply() {
+    /// The one line the card shows while the save is off, naming where its
+    /// controls apply. Owner pass 2026-12-04, S3 pins the text exactly.
+    func testTheSaveNoteSaysExactlyWhereTheControlsApply() {
         XCTAssertEqual(
-            CapturePane.fileFoldNote,
+            CapturePane.fileSaveNote,
             "Format, name and size apply when Save a file is on."
+        )
+    }
+
+    /// owner pass 2026-12-04, S3: the saved-file data the save used to take
+    /// off the screen — the File card's rows and the folder row — share the
+    /// ONE disabled condition, pinned at the source the way the backdrop
+    /// cards pin theirs: SwiftUI's pickers and buttons carry no NSView
+    /// backing a walk could read, so the condition itself is the assertion.
+    /// The folder row is no longer conditional on the save either, and the
+    /// note renders while the save is off.
+    func testTheSavedFileDataStandsDownOnTheOneConditionAtTheSource() throws {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/SettingsView.swift"), encoding: .utf8)
+        XCTAssertEqual(
+            source.components(separatedBy: ".disabled(!model.capture.saveToFile)").count - 1, 2,
+            "the File card's rows and the folder row carry the SAME `!saveToFile` condition — exactly two, none beside them"
+        )
+        XCTAssertEqual(
+            source.components(separatedBy: "Text(Self.fileSaveNote)").count - 1, 1,
+            "the note renders exactly once, beside the disabled data"
+        )
+        XCTAssertFalse(
+            source.contains("if model.capture.saveToFile {\n                SettingRow(\n                    title: \"Folder\""),
+            "the folder row is no longer conditional on the save: its data stays, disabled where it cannot apply (owner pass 2026-12-04, S3)"
         )
     }
 
@@ -381,8 +414,9 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
     // MARK: - The render the assertions read
 
     /// What the two panes' controls look like at one delivery: the template
-    /// field (named by its on-screen string) from the Capture pane — nil
-    /// while the File card is folded — and the ONE control the Backdrop
+    /// field (named by its on-screen string) from the Capture pane — keeps
+    /// rendering while the File card stands down (owner pass S3) — and the
+    /// ONE control the Backdrop
     /// pane's AppKit tree materializes: the kind segment (T4/S6), whose
     /// `isEnabled` carries the pane's shared delivery condition. The pane's
     /// sliders are drawn by SwiftUI with no NSView backing on this SDK (the

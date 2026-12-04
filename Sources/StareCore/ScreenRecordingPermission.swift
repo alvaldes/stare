@@ -69,6 +69,14 @@ public enum ScreenRecordingAccess: Equatable, Sendable {
     }
 }
 
+/// Observes a state change reported by `ScreenRecordingPermission`. Tag a
+/// registration from `addObservation(_:)` with it, and release it with
+/// `removeObservation(_:)` — an observation the caller drops this way hears
+/// no more.
+public struct ScreenRecordingObservation: Hashable, Sendable {
+    fileprivate let id: UUID
+}
+
 /// Observable state machine over the injected `ScreenRecordingClient`
 /// (T4/S1–S2). This class is **`@MainActor`-confined**: the app reads and
 /// drives it from AppKit callbacks on the main thread, so `onChange` always
@@ -100,7 +108,46 @@ public final class ScreenRecordingPermission {
 
     /// Called on the main thread whenever `access` actually changes; a
     /// repeated `refresh()` with the same answers fires nothing.
+    
+    /// The onboarding guide owns this single callback (`OnboardingModel.init`),
+    /// so every OTHER consumer — today the settings probe (`PermissionProbe`),
+    /// owner pass 2026-12-04, S1 — registers on the observer list instead with
+    /// ``addObservation(_:)``, and releases with
+    /// ``removeObservation(_:)``.
     public var onChange: ((ScreenRecordingAccess) -> Void)?
+
+    /// The small observer list beside the single `onChange`: every consumer
+    /// beyond the onboarding guide registers here and holds its entry until
+    /// it releases it.
+    ///
+    /// Stored nonisolated so a consumer can still release its entry from its
+    /// own `deinit` — which runs nonisolated even for a `@MainActor` class.
+    /// In practice every register, release and report happens on the main
+    /// thread: the whole permission is main-actor-confined, and its callers
+    /// — the guide and the settings probe — live and die on the main thread
+    /// with it.
+    nonisolated(unsafe) private var observations: [UUID: (ScreenRecordingAccess) -> Void] = [:]
+
+    /// Registers an observer that is called on the main thread whenever
+    /// `access` actually changes — the same rule `onChange` lives by, and a
+    /// state the permission already held fires nothing. Returns the
+    /// observation to release with ``removeObservation(_:)`` when the
+    /// consumer goes away.
+    @discardableResult
+    public nonisolated func addObservation(
+        _ observe: @escaping (ScreenRecordingAccess) -> Void
+    ) -> ScreenRecordingObservation {
+        let id = UUID()
+        observations[id] = observe
+        return ScreenRecordingObservation(id: id)
+    }
+
+    /// Releases an observation: the permission drops the handler and never
+    /// calls it again. `onChange` is unaffected. Nonisolated so a consumer
+    /// can release from its own `deinit` (see the list's note above).
+    public nonisolated func removeObservation(_ observation: ScreenRecordingObservation) {
+        observations[observation.id] = nil
+    }
 
     /// - Parameter client: the system-backed answers (`ScreenRecordingClient`
     ///   documents which TCC query each method stands for).
@@ -194,11 +241,15 @@ public final class ScreenRecordingPermission {
     }
 
     /// Publishes the state when it actually changed; a repeated answer fires
-    /// nothing.
+    /// nothing. `onChange` fires first — the onboarding guide's own callback —
+    /// then the registered observations (owner pass 2026-12-04, S1).
     private func report(_ newState: ScreenRecordingAccess) -> ScreenRecordingAccess {
         if newState != access {
             access = newState
             onChange?(newState)
+            for observe in observations.values {
+                observe(newState)
+            }
         }
         return access
     }

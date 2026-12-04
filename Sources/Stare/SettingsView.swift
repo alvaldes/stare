@@ -82,20 +82,33 @@ enum SettingsArea: String, CaseIterable, Identifiable {
     }
 }
 
-/// Publishes the shared `ScreenRecordingPermission` for the Permissions pane.
-/// The permission model is a plain `@MainActor` class whose single `onChange`
-/// callback belongs to the onboarding guide, so this shell does not take the
-/// callback: it publishes the state it reads with `refresh()` — on appear,
-/// on activation (back from System Settings) and on the pane's Refresh button.
+/// Publishes the shared `ScreenRecordingPermission` for the Permissions pane
+/// (General). The permission model is a plain `@MainActor` class whose single
+/// `onChange` callback belongs to the onboarding guide, so this shell does
+/// not take that callback: it registers on the permission's own observer
+/// list (``addObservation``) instead — owner pass 2026-12-04, S1 — so a grant
+/// proven by a capture the app delivered, by the guide's Check again, or by
+/// any other consumer lands here, and the banner and the sidebar dot move
+/// without the user pressing Refresh (a plain `refresh()` alone can never
+/// promote a pending-restart grant to `.granted`). The probe still publishes
+/// the state it reads with `refresh()` — on appear,
+/// on activation (back from System Settings) and on the pane's Refresh
+/// button — and releases its observation when it goes away.
 @MainActor
 final class PermissionProbe: ObservableObject {
     let permission: ScreenRecordingPermission
     @Published private(set) var access: ScreenRecordingAccess = .denied
     private var activeObserver: NSObjectProtocol?
+    /// The entry the permission reports this shell through (S1).
+    private var changeObservation: ScreenRecordingObservation?
 
     init(permission: ScreenRecordingPermission) {
         self.permission = permission
         access = permission.access
+        changeObservation = permission.addObservation { [weak self] access in
+            // The permission reports from the main thread it is confined to.
+            MainActor.assumeIsolated { self?.access = access }
+        }
         activeObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
@@ -108,6 +121,9 @@ final class PermissionProbe: ObservableObject {
     deinit {
         if let activeObserver {
             NotificationCenter.default.removeObserver(activeObserver)
+        }
+        if let changeObservation {
+            permission.removeObservation(changeObservation)
         }
     }
 
@@ -1374,7 +1390,16 @@ struct GeneralPane: View {
                 startupCard
                 updatesCard
                 permissionsCard
+                // S2: the Setup Guide card is a development door — the owner
+                // can reach the guide that is otherwise lost after the first
+                // launch, and a shipped build never shows it. The guide
+                // itself and its route stay reachable in production exactly
+                // as they are. The wrap sits under the comment, and the
+                // sidebar tests pin the exact `#if DEBUG` / use / `#endif`
+                // adjacency.
+#if DEBUG
                 setupGuideCard
+#endif
             }
             .settingsSingleColumn()
         }
@@ -1521,8 +1546,12 @@ struct GeneralPane: View {
 
     /// The setup guide's only home now that the menu does not carry it: the
     /// first-run tour of what Stare does, the shortcuts it uses and the
-    /// Screen Recording grant. Moved verbatim from the old Permissions
-    /// pane.
+    /// Screen Recording grant. Moved verbatim from the old Permissions pane.
+    /// A development door (owner pass 2026-12-04, S2): the card renders only
+    /// in a DEBUG build — so a shipped build never shows it — while the
+    /// guide itself and its route stay reachable in production exactly as
+    /// they are.
+#if DEBUG
     private var setupGuideCard: some View {
         SettingsCard(title: Self.guideCardTitle, symbol: "sparkles") {
             SettingRow(
@@ -1532,6 +1561,7 @@ struct GeneralPane: View {
             )
         }
     }
+#endif
 }
 
 /// The orange banner that tops the General pane while Screen Recording is
@@ -2271,8 +2301,10 @@ struct MarkerPane: View {
 /// EQUAL height — the owner's own clause (L4): "falta que los card en 2 col
 /// esten bien dibujados porque no estan simetricos". Row 1 is "After a
 /// capture" beside "While framing an area"; row 2 is "File" beside
-/// "History". The File card FOLDS to one note while `saveToFile` is off —
-/// controls that cannot apply stand aside instead of sitting disabled.
+/// "History". The File card keeps its data while `saveToFile` is off —
+/// readable but disabled, the note names when they apply (owner pass
+/// 2026-12-04, S3) — and the folder row beside the save toggle stands down
+/// the same way instead of leaving the screen.
 /// The History card is the Settings home the removed History pane left open
 /// (L6): thumbnail size, the count the store remembers, Open History through
 /// the shell's injected closure, and the two-step Clear — the SAME store the
@@ -2467,13 +2499,16 @@ struct CapturePane: View {
                 content: Toggle("", isOn: saveToggleBinding)
                     .labelsHidden()
             )
-            if model.capture.saveToFile {
-                SettingRow(
-                    title: "Folder",
-                    detail: model.capture.folder,
-                    content: Button("Choose…") { chooseFolder() }
-                )
-            }
+            // Owner pass 2026-12-04, S3: the folder stays with the File
+            // card's data — visible and disabled where it cannot apply — so
+            // turning the save off does not take the destination off the
+            // screen. No value changes: the row simply stands down.
+            SettingRow(
+                title: "Folder",
+                detail: model.capture.folder,
+                content: Button("Choose…") { chooseFolder() }
+            )
+            .disabled(!model.capture.saveToFile)
             if let message = refusal.message {
                 RefusalNote(text: message)
             }
@@ -2510,8 +2545,9 @@ struct CapturePane: View {
 
     // MARK: Row 2, left — file
 
-    /// The fold's exact wording (S5, pinned).
-    static let fileFoldNote = "Format, name and size apply when Save a file is on."
+    /// The save note's exact wording (owner pass 2026-12-04, S3, pinned): the
+    /// one line beside the disabled data that says when they apply.
+    static let fileSaveNote = "Format, name and size apply when Save a file is on."
 
     /// The Area card's caption (T7/S11): the one fact neither row's detail
     /// carries. Pinned by ``CopyPassCaptionTests``.
@@ -2519,14 +2555,13 @@ struct CapturePane: View {
         "Both are view chrome while you frame a capture; they never appear in the saved image."
 
     /// Format, the name template with its saved-name preview, and the save
-    /// size — while the capture is saved to a file. With the save off the
-    /// card FOLDS to the note: controls that cannot apply stand aside
-    /// instead of sitting disabled, which is why the format, template and
-    /// size rows carry no disabled state of their own any more.
-    @ViewBuilder
+    /// size — and they stay ON the screen while the capture is not saved
+    /// to a file (owner pass 2026-12-04, S3): the rows stand down — readable
+    /// but disabled — and the note says when they apply. No stored value is
+    /// touched: nothing resets, the save simply does not apply.
     private var fileCard: some View {
-        if model.capture.saveToFile {
-            SettingsCard(title: "File", symbol: "doc.text") {
+        SettingsCard(title: "File", symbol: "doc.text") {
+            Group {
                 SettingRow(
                     title: "Format",
                     detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
@@ -2578,9 +2613,9 @@ struct CapturePane: View {
                     )
                 }
             }
-        } else {
-            SettingsCard(title: "File", symbol: "doc.text") {
-                Text(Self.fileFoldNote)
+            .disabled(!model.capture.saveToFile)
+            if !model.capture.saveToFile {
+                Text(Self.fileSaveNote)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

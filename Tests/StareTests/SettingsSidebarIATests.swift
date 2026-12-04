@@ -152,6 +152,48 @@ final class SettingsSidebarIATests: XCTestCase {
         )
     }
 
+    /// owner pass 2026-12-04, S2: the Setup Guide card is a development door —
+    /// the General pane renders it only in a DEBUG build, so a shipped build
+    /// never shows it while the guide itself and its memory route stay
+    /// reachable in production. The suite runs in DEBUG, so the non-DEBUG half
+    /// cannot be observed by running it: the wrap itself is pinned at the
+    /// source, the way the shell's button seams are pinned.
+    func testTheSetupGuideCardIsADevelopmentDoor() throws {
+        #if DEBUG
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/SettingsView.swift"), encoding: .utf8)
+
+        // The body's use of the card sits inside the flag.
+        XCTAssertTrue(
+            source.contains("#if DEBUG\n                setupGuideCard\n#endif"),
+            "the General pane's setupGuideCard must render only through a DEBUG build flag"
+        )
+
+        // And the card's own property sits inside one too: above the property
+        // definition, the nearest build flag must be an opened `#if DEBUG`,
+        // not a closed `#endif`.
+        let property = "private var setupGuideCard"
+        let propertyIndex = try XCTUnwrap(
+            source.range(of: property)?.lowerBound,
+            "fixture: the General pane's setup guide card property lost its name"
+        )
+        let before = source[source.startIndex..<propertyIndex]
+        let lastIfDebug = before.range(of: "#if DEBUG", options: .backwards)
+        let lastEndif = before.range(of: "#endif", options: .backwards)
+        let openWrap = try XCTUnwrap(
+            lastIfDebug,
+            "the setup guide card's property must sit inside `#if DEBUG`(owner pass 2026-12-04, S2)"
+        )
+        XCTAssertTrue(
+            lastEndif.map { $0.lowerBound < openWrap.lowerBound } ?? true,
+            "the setup guide card's property must sit inside `#if DEBUG`(owner pass 2026-12-04, S2)"
+        )
+        #else
+        throw XCTSkip("the suite builds DEBUG; the release half is pinned by the source itself")
+        #endif
+    }
+
     /// The banner's height is observed, not reasoned: the same pane rendered
     /// headless with a proven permission and with a missing one — the missing
     /// one is one banner taller. This is the conditional in the real render
