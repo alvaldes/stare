@@ -358,6 +358,18 @@ struct SettingsCard<Content: View>: View {
 /// own box inside the width it is given, so a centred frame leaves that box
 /// short of the column the toggles, the segmented controls and the slider
 /// values already share.
+///
+/// S12 (owner pass round two): the TEXT side must take the width the row has.
+/// Both the text `VStack` and the old `Spacer(minLength: 8)` were flexible at
+/// the same priority, so the row's slack was SPLIT between them — a long
+/// detail wrapped inside a narrow column while an empty band sat before the
+/// control, and a control with no width of its own (a picker without a
+/// `.frame`) was squeezed to a sliver. The fix makes the text column the one
+/// flexible side with an explicit `frame(maxWidth: .infinity, alignment:
+/// .leading)`: it absorbs ALL the slack up to the control's own compact width,
+/// and the control keeps exactly the width it declares. That idiom — no
+/// `layoutPriority` (which did not exist anywhere in the app before this)
+/// — is the single one every row inherits.
 struct SettingRow<Control: View>: View {
     let title: String
     var detail: String?
@@ -375,7 +387,7 @@ struct SettingRow<Control: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             content
         }
     }

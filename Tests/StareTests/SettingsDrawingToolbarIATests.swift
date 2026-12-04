@@ -124,7 +124,8 @@ final class SettingsDrawingToolbarIATests: XCTestCase {
     func testTheDrawOnRowStatesTheIdentityAndTheFallback() {
         XCTAssertEqual(
             DrawingPane.drawOnRowDetail,
-            "The one display a drawing session covers; a chosen display is remembered by its internal identifier, so the pick survives a rename or a reconnect."
+            "Remembered by its internal identifier; a rename or reconnect keeps the pick.",
+            "S12 round two: one short line — the identifier rule, never padded"
         )
         XCTAssertEqual(
             DrawingPane.drawOnMissingLegend,

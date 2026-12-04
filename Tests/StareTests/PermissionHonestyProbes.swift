@@ -102,6 +102,59 @@ final class PermissionHonestyProbes: XCTestCase {
             "the demotion came from the failed capture — refresh never re-proved it")
     }
 
+    // MARK: - owner pass round two, S14 — the state resolves on the way back
+
+    /// S14: "Open System Settings…" marks the proof stale because WE sent the
+    /// user there; the activation right after the trip then runs the real
+    /// probe once, so a grant made in System Settings lands as `.granted`
+    /// without a manual Refresh. The probe is bounded: exactly one capture
+    /// per trip, and the next activation is capture-free again.
+    func testComingBackFromOpenSettingsProbesOnceAndLandsGranted() {
+        let client = FakeClient()
+        let probe = PermissionProbe(permission: ScreenRecordingPermission(client: client))
+
+        // The starting point is the owner's spot: TCC grants, this process
+        // has no real-capture evidence yet — the capture-free refresh answers
+        // pending-restart and captures nothing.
+        probe.refresh()
+        XCTAssertEqual(probe.access, .grantedPendingRestart)
+        XCTAssertEqual(client.captureCalls, 0)
+
+        probe.openSettings()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(
+            client.captureCalls, 1,
+            "the activation after the trip runs the real probe exactly once")
+        XCTAssertEqual(
+            probe.access, .granted,
+            "the grant made in System Settings proves itself on the way back")
+
+        // The bound: the flag is spent. The next ordinary activation keeps
+        // the capture-free refresh.
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(
+            client.captureCalls, 1,
+            "the probe runs once per System Settings trip, never per activation")
+    }
+
+    /// S14: an ordinary activation — coming back from anything else — keeps
+    /// the capture-free refresh and never captures.
+    func testAnActivationWithoutTheTripNeverCaptures() {
+        let client = FakeClient()
+        let probe = PermissionProbe(permission: ScreenRecordingPermission(client: client))
+
+        probe.refresh()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(client.captureCalls, 0, "an activation without the trip captures nothing")
+        XCTAssertGreaterThan(client.preflightCalls, 0, "it asks the non-prompting question instead")
+        XCTAssertEqual(probe.access, .grantedPendingRestart, "the state does not change behind the user's back")
+    }
+
     // MARK: screen-permission T4/S7 — the delivery seam observes real captures
 
     /// The capture the controller delivers is the proof: one delivered

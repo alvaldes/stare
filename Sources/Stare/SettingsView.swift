@@ -94,6 +94,14 @@ enum SettingsArea: String, CaseIterable, Identifiable {
 /// the state it reads with `refresh()` — on appear,
 /// on activation (back from System Settings) and on the pane's Refresh
 /// button — and releases its observation when it goes away.
+///
+/// owner pass round two, S14: when *we* sent the user to System Settings
+/// (`openSettings()`), the proof this process holds is stale by construction
+/// and only `probe()` — a real capture — can promote the grant, so the FIRST
+/// activation after the trip runs the real probe ONCE and spends the flag;
+/// every later activation keeps the capture-free `refresh()`, so an ordinary
+/// activation (a Space switch, returning to any other app) never captures
+/// and can never raise macOS's bypass dialog.
 @MainActor
 final class PermissionProbe: ObservableObject {
     let permission: ScreenRecordingPermission
@@ -101,6 +109,10 @@ final class PermissionProbe: ObservableObject {
     private var activeObserver: NSObjectProtocol?
     /// The entry the permission reports this shell through (S1).
     private var changeObservation: ScreenRecordingObservation?
+    /// Set by `openSettings()`, spent by the first activation after it: only
+    /// a trip WE started may promote an activation into a real-capture probe
+    /// (owner pass round two, S14).
+    private var sentToSystemSettings = false
 
     init(permission: ScreenRecordingPermission) {
         self.permission = permission
@@ -114,7 +126,7 @@ final class PermissionProbe: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated { self?.activation() }
         }
     }
 
@@ -131,16 +143,34 @@ final class PermissionProbe: ObservableObject {
         access = permission.refresh()
     }
 
+    /// One activation: the ordinary read stays capture-free (screen-permission
+    /// S2). Only the first activation after a trip WE sent the user on runs
+    /// the real probe — that is the one moment a grant made in System
+    /// Settings can land (S14) — and the flag spends there, so the probe is
+    /// bounded to exactly one capture per System Settings trip.
+    private func activation() {
+        guard sentToSystemSettings else {
+            refresh()
+            return
+        }
+        sentToSystemSettings = false
+        probe()
+    }
+
     /// The explicit real-capture probe — only the Permissions pane's Refresh
-    /// button asks for it (screen-permission S3). Everything that refreshes on
-    /// its own (this probe's activation observer, the pane's `onAppear`, the
-    /// guide's poll) stays on `refresh()`, which never captures and so can
-    /// never raise a system dialog.
+    /// button asks for it on its own (screen-permission S3), plus the ONE
+    /// bounded return-from-System-Settings probe (owner pass round two,
+    /// S14). Everything else that refreshes on its own (the pane's
+    /// `onAppear`, the guide's poll) stays on `refresh()`, which never
+    /// captures and so can never raise a system dialog.
     func probe() {
         access = permission.probe()
     }
 
     func openSettings() {
+        // The trip is ours: the next activation may prove the grant with the
+        // one bounded real-capture probe (owner pass round two, S14).
+        sentToSystemSettings = true
         permission.openSettings()
     }
 }
@@ -447,10 +477,10 @@ struct DrawingPane: View {
 
     static let whereYouDrawCardTitle = "Where you draw"
     static let drawOnRowTitle = "Draw on"
-    /// The Draw on row's detail (T6/S8): the identity rule the card's own
-    /// Display row states, in its language.
+    /// The Draw on row's detail (T6/S8, S12 round two: ONE short line — the
+    /// identity rule the card's own Display row states, in its language).
     static let drawOnRowDetail =
-        "The one display a drawing session covers; a chosen display is remembered by its internal identifier, so the pick survives a rename or a reconnect."
+        "Remembered by its internal identifier; a rename or reconnect keeps the pick."
     static let drawingFrameRowTitle = "Show drawing frame"
     /// The card's caption (T6/S8): resolution timing — the rule the row's
     /// own detail does not carry. Pinned by ``CopyPassCaptionTests``.
@@ -565,25 +595,30 @@ struct DrawingPane: View {
         }
     }
 
-    /// The Draw on picker (T6/S8): the capture card's Display row shape, not
-    /// a second idiom — main, the attached monitors by name, a missing one's
-    /// retained tag, then the two follow-like choices. Tags are plain
-    /// strings; a stored UUID for a missing display never disappears.
+    /// The Draw on picker (T6/S8, S13 of owner pass round two): the capture
+    /// card's Display row shape, not a second idiom — main, the attached
+    /// monitors by name, a missing one's retained tag, then the two
+    /// follow-like choices. The tags carry OverlayDisplay ITSELF (not `String`
+    /// tokens — a `String` tag can never equal the `OverlayDisplay` selection
+    /// because the enum is not raw-representable, which is why the menu
+    /// rendered with no selected item and a click wrote nothing); a stored
+    /// UUID for a missing display still gets its own tag, so it never
+    /// disappears.
     private var drawOnPicker: some View {
         Picker("", selection: drawOnSelection) {
-            Text(Self.drawOnMainChoiceLabel).tag("main")
+            Text(Self.drawOnMainChoiceLabel).tag(OverlayDisplay.main)
             ForEach(attachedDisplayOptions, id: \.uuid) { option in
-                Text(option.name).tag(option.uuid)
+                Text(option.name).tag(OverlayDisplay.chosen(uuid: option.uuid))
             }
             // A chosen display that is NOT attached keeps its tag, so it is
             // still one honest selection the picker can show while the
             // fallback legend above says what really holds.
             if case .chosen(let missing) = model.drawingDisplay,
                 !attachedDisplayOptions.contains(where: { $0.uuid == missing }) {
-                Text(Self.drawOnFallbackChoiceLabel).tag(missing)
+                Text(Self.drawOnFallbackChoiceLabel).tag(OverlayDisplay.chosen(uuid: missing))
             }
-            Text(Self.drawOnFocusChoiceLabel).tag("focus")
-            Text(Self.drawOnPointerChoiceLabel).tag("pointer")
+            Text(Self.drawOnFocusChoiceLabel).tag(OverlayDisplay.focus)
+            Text(Self.drawOnPointerChoiceLabel).tag(OverlayDisplay.pointer)
         }
         .labelsHidden()
         .frame(width: 220, alignment: .trailing)
@@ -596,10 +631,11 @@ struct DrawingPane: View {
         CaptureCardController.attachedDisplayOptions()
     }
 
-    /// The Draw on row's selection as plain strings — the card's
-    /// `displaySelection` binding shape: a tag no menu item carries still
-    /// reads back through the getter, so a stored choice never disappears.
-    private var drawOnSelection: Binding<OverlayDisplay> {
+    /// The Draw on row's selection binding: internal so the picker-selection
+    /// tests (S13) drive the same binding the rendered picker follows — the
+    /// pane-seam pattern. A tag no menu item carries still reads back through
+    /// the getter, so a stored choice never disappears.
+    var drawOnSelection: Binding<OverlayDisplay> {
         Binding(
             get: { model.drawingDisplay },
             set: { model.drawingDisplay = $0 }
@@ -1426,7 +1462,8 @@ struct GeneralPane: View {
                 if SettingsPermissionBanner.isNeeded(for: permission.access) {
                     SettingsPermissionBanner(
                         access: permission.access,
-                        onOpenSettings: { permission.openSettings() }
+                        onOpenSettings: { permission.openSettings() },
+                        onRefresh: { permission.probe() }
                     )
                 }
                 startupCard
@@ -1622,6 +1659,12 @@ struct SettingsPermissionBanner: View {
     /// The button's word, the same one the Permissions card offers.
     static let openSettingsButtonTitle = "Open System Settings…"
 
+    /// The banner's own Refresh (owner pass round two, S14): the state's
+    /// proven path — the real-capture probe — stays in reach without
+    /// scrolling to the Permissions card, for the case the trip did not
+    /// start here.
+    static let refreshButtonTitle = "Refresh"
+
     /// When the banner shows: the app cannot capture while Screen Recording
     /// is off, and a grant still pending a restart leaves this Stare capture-
     /// blind too — both are missing, and both get the banner and the sidebar
@@ -1644,6 +1687,9 @@ struct SettingsPermissionBanner: View {
     let access: ScreenRecordingAccess
     /// The pane's open-settings callback — `permission.openSettings()`.
     let onOpenSettings: () -> Void
+    /// The banner's own Refresh — `permission.probe()`, the real-capture
+    /// probe (owner pass round two, S14).
+    let onRefresh: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1656,6 +1702,8 @@ struct SettingsPermissionBanner: View {
                     .font(.caption)
             }
             Spacer(minLength: 8)
+            Button(Self.refreshButtonTitle) { onRefresh() }
+                .controlSize(.small)
             Button(Self.openSettingsButtonTitle) { onOpenSettings() }
                 .controlSize(.small)
         }
@@ -2634,7 +2682,7 @@ struct CapturePane: View {
                 }
                 SettingRow(
                     title: "Size",
-                    detail: "Shrinks a Retina capture to its logical size, or to a width limit, when the file is written. Never upscales.",
+                    detail: "Shrinks a Retina capture when written — logical size or a width limit; never upscales.",
                     content: Picker("", selection: $model.capture.downscaleMode) {
                         ForEach(CaptureDownscale.Mode.allCases, id: \.self) { mode in
                             Text(mode.title).tag(mode)
@@ -2776,7 +2824,7 @@ struct CapturePane: View {
             )
             SettingRow(
                 title: "Display",
-                detail: "Where a new capture's card appears; a chosen display is remembered by its internal identifier, so the pick survives a rename or a reconnect.",
+                detail: "Remembered by its internal identifier; a rename or reconnect keeps the pick.",
                 content: Picker("", selection: displaySelection) {
                     Text("Main display").tag("main")
                     Text("The capture's display").tag("captured")
@@ -2804,7 +2852,7 @@ struct CapturePane: View {
             }
             SettingRow(
                 title: "Follow",
-                detail: "Optional: the stack moves to the display of the focused app, or to the display under the pointer, keeping its order and corner.",
+                detail: "Optional: it follows the focused app's display or the one under the pointer, keeping order and corner.",
                 content: Picker("", selection: followSelection) {
                     ForEach(CardFollow.allCases, id: \.self) { follow in
                         Text(follow.title).tag(follow)
@@ -2858,12 +2906,13 @@ struct CapturePane: View {
 
     /// The template row's detail, cut from the old four-block prose to what a
     /// user needs before typing: the tokens, the safe characters and the
-    /// extension rule. The rule lives in `templateRuleCaption`, the
-    /// {app}/{display} refusal in `tokenFallbackHint`.
+    /// extension rule (S12 round two: ONE short line at the owner's wide
+    /// Settings width; the token list stays complete — where a wrap remains
+    /// at a narrower column, it is a real wrap, not padding). The {app}/
+    /// {display} refusal lives in `tokenFallbackHint`.
     static let templateRowDetail = """
     Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, \
-    hyphen, underscore and dot. The .png or .jpg extension is added \
-    automatically.
+    hyphen, underscore and dot. The extension is added automatically.
     """
 
     /// The fallback rule: with the prefix row gone — the template supersedes

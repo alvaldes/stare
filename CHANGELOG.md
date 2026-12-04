@@ -6,6 +6,9 @@ user gets.
 
 ## 0.5.0
 
+- Settings: a row's help text now uses the width the row has — long details wrapped inside a narrow column with an empty band before the control (worst in Pointer Highlight's segmented Colour picker, squeezed to a sliver); the text takes the space, the control keeps its own, and the widest help lines were cut to one short line each (the name-template token list stays complete)
+- Settings: every picker selects — the Drawing pane's Draw on row rendered with no selected item and a click wrote nothing because its tags carried the wrong type; the tags now carry the choice itself, and a chosen display that is not attached still keeps its row
+- Settings: the permission resolves itself when you come back from System Settings — a grant made there lands without the manual Refresh, ordinary activations never capture, and the orange banner gains its own Refresh beside "Open System Settings…"
 - Board: a capture dropped or pasted onto the whiteboard (⌘V, or a drag off a card or a history row) can no longer be erased by the capture history's limit — the history pins the capture the moment its layer lands on the board, the same as a history pick or a fresh capture always did
 - History: the ✕ on a capture a whiteboard layer still uses is no longer offered — the context menu is the one spot that names the reason ("Delete · in use by a whiteboard layer")
 - Board: a save whose durable copy cannot be written and verified now keeps the old stored copy instead of retiring it — the whiteboard never ends up with no stored form at all

@@ -125,6 +125,13 @@ final class SettingsSidebarIATests: XCTestCase {
             "Open System Settings…",
             "the banner's one button goes to the System Settings pane the grant lives in"
         )
+        // owner pass round two, S14: the banner carries its own Refresh — the
+        // real-capture probe stays in reach without scrolling to the
+        // Permissions card.
+        XCTAssertEqual(
+            SettingsPermissionBanner.refreshButtonTitle,
+            "Refresh",
+            "the banner's state has its own proven path in reach")
         XCTAssertEqual(SettingsPermissionBanner.title, "Screen Recording is needed")
         XCTAssertEqual(
             SettingsPermissionBanner.message(for: .denied),

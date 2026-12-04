@@ -137,6 +137,236 @@ final class SettingsSingleColumnFillTests: XCTestCase {
         )
     }
 
+    // MARK: - S12 (round two): a row's text uses the row's width
+
+    /// File card geometry at a two-column cards width: the interior width a
+    /// column's card content lays out at — the row's width.
+    static func rowInteriorWidth(_ cardsWidth: CGFloat) -> CGFloat {
+        (cardsWidth - SettingsMetrics.cardSpacing) / 2 - 2 * SettingsMetrics.cardInset
+    }
+
+    /// One row's bright-ink measurement against the control's left edge, in
+    /// points: the contract's "dark-text x-extent against the empty band
+    /// before the control" (dark appearance: the text is the brighter ink).
+    struct RowInkMeasure {
+        /// The rightmost inked pixel column scanned left of the control.
+        let extent: CGFloat
+        /// The count of distinct ink-row runs in the band (a run per text
+        /// line; the title and the detail's first line share a baseline, so
+        /// they read as one run).
+        let lineRuns: Int
+    }
+
+    /// The pre-fix row (owner pass round two, S12's defect), kept VERBATIM as
+    /// the legacy reference the fixed assertions tower: the text `VStack` and
+    /// a `Spacer(minLength: 8)` were both flexible at the same priority, so
+    /// the row's slack was split between them — the detail wrapped inside a
+    /// narrow column and an empty band sat before the control.
+    private struct LegacySettingRow<Control: View>: View {
+        let title: String
+        var detail: String?
+        let content: Control
+
+        var body: some View {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                content
+            }
+        }
+    }
+
+    /// One row rendered in the dark appearance at `rowWidth` (the width a
+    /// row's card gives it), through `Row` — the real `SettingRow` or the
+    /// legacy reference above — with the control the row carries. The
+    /// isolated band carries nothing but the row, so its ink reads
+    /// unambiguously. The render is anchored to a real on-screen window (the
+    /// same settle `renderPane` uses; a detached hosting view answers the
+    /// proposal that fits instead of the row's own measure).
+    static func renderRow<Row: View>(
+        _ row: Row, controlWidth: CGFloat, rowWidth: CGFloat
+    ) throws -> (PixelScan, CGSize) {
+        let hosting = NSHostingView(rootView: AnyView(
+            row.padding(.horizontal, SettingsMetrics.cardInset)
+                .padding(.vertical, 10)
+        ))
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        let size = CGSize(width: rowWidth, height: 320)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.confineToPrimaryScreen()
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        window.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        let representation = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: representation)
+        window.orderOut(nil)
+        return (try Self.scan(representation: representation, size: size), size)
+    }
+
+    /// The ink measurement over the whole isolated band: the x-extent
+    /// (points) and the count of ink-row runs, scanned LEFT of `controlLeft`
+    /// (so the control's own pixels never join the text's measure — the
+    /// empty band before the control is the threshold's own branch).
+    static func inkMeasure(scan: PixelScan, size: CGSize, controlLeft: CGFloat) -> RowInkMeasure {
+        let scale = scan.scale
+        var rightmost = -1
+        var lineRuns = 0
+        var gap = 0
+        for y in 0..<scan.height {
+            var inked = false
+            for x in 0..<Int(size.width * scale) {
+                if CGFloat(x) >= controlLeft * scale { break }
+                let rgb = scan.rgb(x: x, y: y)
+                if rgb.a > 128, Double(max(rgb.r, rgb.g, rgb.b)) > 115 {
+                    inked = true
+                    if x > rightmost { rightmost = x }
+                }
+            }
+            if inked {
+                if gap > 3 { lineRuns += 1 }
+                gap = 0
+                if lineRuns == 0 { lineRuns = 1 }
+            } else {
+                gap += 1
+            }
+        }
+        return RowInkMeasure(
+            extent: rightmost >= 0 ? CGFloat(rightmost + 1) / scale : 0,
+            lineRuns: lineRuns)
+    }
+
+    // (S12 assertions live above the harness's own members; see the tests.)
+
+    /// The row the defect lived on, at the exact width the owner's worst
+    /// screenshot showed: the File card's Name template row in a two-column
+    /// cards pane at 1400 (row interior 665, the 160-pt template field at its
+    /// trailing edge). Measured boundary: the legacy row's detail wrapped at
+    /// 461 pt while the control sat at 477 — the empty band the shared slack
+    /// split left before the control — and the FIXED row's text wraps at the
+    /// width the row offers: 477 − 16 (the row's own spacing) less the last
+    /// word-break's slack, measured 458–461. The legacy reference in this
+    /// test is the pre-fix row VERBATIM, so the two numbers read in the same
+    /// harness.
+    func testTheNameTemplateDetailUsesTheWidthTheRowGivesIt() throws {
+        let rowWidth = Self.rowInteriorWidth(1400)
+        let fieldName = Binding(get: { "Stare-{date}" }, set: { _ in })
+        func field() -> some View {
+            TextField("", text: fieldName).frame(width: 160)
+        }
+        let legacyControlLeft = rowWidth - 2 * SettingsMetrics.cardInset - 160
+        let fixedRow = SettingRow(
+            title: "Name template",
+            detail: CapturePane.templateRowDetail,
+            content: field())
+        let legacyRow = LegacySettingRow(
+            title: "Name template",
+            detail: CapturePane.templateRowDetail,
+            content: field())
+        let (fixedScan, fixedSize) = try Self.renderRow(
+            fixedRow, controlWidth: 160, rowWidth: rowWidth)
+        let (legacyScan, legacySize) = try Self.renderRow(
+            legacyRow, controlWidth: 160, rowWidth: rowWidth)
+        let fixed = Self.inkMeasure(
+            scan: fixedScan, size: fixedSize, controlLeft: legacyControlLeft)
+        let legacy = Self.inkMeasure(
+            scan: legacyScan, size: legacySize, controlLeft: legacyControlLeft)
+
+        // The measured numbers, before and after — reported on failure.
+        let message = "S12 measured: legacy wrap edge \(legacy.extent) pt "
+            + "(\(legacy.lineRuns) lines), fixed wrap edge \(fixed.extent) pt "
+            + "(\(fixed.lineRuns) lines), control at \(legacyControlLeft), row \(rowWidth)"
+
+        // The fixed row's empty band before the control stays the row's own
+        // 16-pt spacing plus the last word-break's slack — never wider.
+        XCTAssertLessThanOrEqual(
+            legacyControlLeft - fixed.extent, 16 + 14,
+            "S12: the fixed row must wrap at the width the control leaves — "
+                + "legacy measured \(legacyControlLeft - legacy.extent) pt of dead band\n" + message)
+        // The wrap edge may only be 2 pt from the spacing line (a word
+        // break gave back exactly that in the measured render).
+        XCTAssertGreaterThanOrEqual(
+            legacyControlLeft - fixed.extent, 16,
+            "S12: the text must not run INTO the control's own ink either\n" + message)
+        // The tokens stay listed: the copy keeps both sentences it pins
+        // (the shorter copy pass's rule), measured by the fixed row's real
+        // content, not by the scan's threshold branch.
+        XCTAssertEqual(
+            fixed.lineRuns, 3,
+            "S12: the tokens row's title, first and second detail lines stay" + message)
+    }
+
+    /// The standing example: a control that declares no width — the Pointer
+    /// pane's segmented Colour picker — keeps its own compact width beside
+    /// the text. Same harness, the Picker control; the CONTROL's ink is
+    /// measured right of the text's extent: the fixed row leaves the
+    /// segmented picker its ideal (about 150–170 pt), the legacy row split
+    /// the slack and squeezed it to a sliver. Measured with the row's OWN
+    /// ink threshold on the CONTROL side of the text column.
+    func testAControlWithNoFrameKeepsItsOwnCompactWidth() throws {
+        // The Colour card's row content width in a two-column cards pane at
+        // 1400 (the standing example at the width the owner's screenshots
+        // show): the detail copy fits one line there, so the row's slack is
+        // what the text column should own.
+        let rowWidth = Self.rowInteriorWidth(1400)
+        let selection = Binding(get: { true }, set: { _ in })
+        func picker() -> some View {
+            Picker("", selection: selection) {
+                Text("Follow ink").tag(true)
+                Text("Fixed").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+        let fixedRow = SettingRow(
+            title: "Colour",
+            detail: "Either the ink active while drawing, or the highlight's own fixed one.",
+            content: picker())
+        let legacyRow = LegacySettingRow(
+            title: "Colour",
+            detail: "Either the ink active while drawing, or the highlight's own fixed one.",
+            content: picker())
+        let (fixedScan, fixedSize) = try Self.renderRow(
+            fixedRow, controlWidth: 170, rowWidth: rowWidth)
+        let (legacyScan, legacySize) = try Self.renderRow(
+            legacyRow, controlWidth: 170, rowWidth: rowWidth)
+        // The control's own pixels: scanned from the control's trailing
+        // anchOR back to just left of it (the box is trailing-anchored, the
+        // text never reaches that far right in the fixed row).
+        func controlExtent(scan: PixelScan, size: CGSize) -> CGFloat {
+            let scale = scan.scale
+            var leftmost = Int.max, rightmost = -1
+            for y in 0..<scan.height {
+                for x in Int(size.width * scale / 2)..<Int((size.width - SettingsMetrics.cardInset) * scale) {
+                    let rgb = scan.rgb(x: x, y: y)
+                    if rgb.a > 128, Double(max(rgb.r, rgb.g, rgb.b)) > 115 {
+                        leftmost = min(leftmost, x); rightmost = max(rightmost, x)
+                    }
+                }
+            }
+            return rightmost >= 0 ? CGFloat(rightmost + 1 - leftmost) / scale : 0
+        }
+        let fixedBox = controlExtent(scan: fixedScan, size: fixedSize)
+        let legacyBox = controlExtent(scan: legacyScan, size: legacySize)
+        XCTAssertLessThanOrEqual(
+            fixedBox, legacyBox + 1,
+            "S12: the frameless picker keeps its own COMPACT width — the legacy row let it "
+                + "GROW into the slack (measured legacy box \(legacyBox) pt, fixed \(fixedBox) pt, row \(rowWidth))")
+    }
+
     // MARK: - The render and the scan (S4)
 
     /// One rendered pane: the pane's pixel buffer and the scale it was drawn

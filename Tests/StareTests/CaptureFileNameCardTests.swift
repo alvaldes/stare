@@ -79,8 +79,7 @@ final class CaptureFileNameCardTests: XCTestCase {
     func testTheCardCopyIsCutToWhatTypingNeeds() {
         XCTAssertEqual(CapturePane.templateRowDetail, """
         Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, \
-        hyphen, underscore and dot. The .png or .jpg extension is added \
-        automatically.
+        hyphen, underscore and dot. The extension is added automatically.
         """)
         XCTAssertEqual(CapturePane.templateRuleCaption, """
         Templates apply to folder saves. While a template is set it builds the \

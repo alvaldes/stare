@@ -75,7 +75,7 @@ final class CopyPassCaptionTests: XCTestCase {
         )
         XCTAssertEqual(
             CapturePane.templateRowDetail,
-            "Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, hyphen, underscore and dot. The .png or .jpg extension is added automatically.",
+            "Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, hyphen, underscore and dot. The extension is added automatically.",
             "the refusal line is its own hint's, not the typed line's"
         )
     }
