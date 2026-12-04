@@ -7,6 +7,11 @@ build 19 in /Applications, in his words.
 Backdrop refinement is deliberately NOT built here: he asked for it to be saved
 and analysed later.
 
+**State: T1-T7 are all landed and verified** on this branch, seven commits, with the
+headless suite green and `--selftest` reporting 48 PASS lines. Only S11 (the Backdrop
+refinement) is open, and it is open on purpose: it lives in the backlog as its own
+analysis.
+
 ## Specs
 
 **S1 — The permission banner tells the truth by itself.** When the grant exists,
@@ -97,15 +102,15 @@ captura no agregar tamanno del bg."*
 
 ## Tasks
 
-| ID | Specs | Task | Commit |
-| --- | --- | --- | --- |
-| T1 | S1, S2, S3 | Attention signal on the permission, a DEBUG-only guide card, and the File card that stops disappearing | `fix(settings): the banner updates itself, and the File card keeps its data` |
-| T2 | S4 | The board hides the menu bar while it is open, and the Dock stays | `fix(board): the menu bar gets out of the board's way` |
-| T3 | S5 | Suspending the live global shortcuts while a keycap records | `fix(settings): a keycap can record a combination the app already uses` |
-| T4 | S6 | The idle fade's strength, stored and offered next to its switch | `feat(pointer): the idle fade has an amount` |
-| T5 | S7 | Recognise Text becomes one of the rebindable actions | `feat(shortcuts): Recognise Text joins the map` |
-| T6 | S8, S9 | One display for drawing, chosen four ways; "Palette opens" leaves | `feat(draw): the drawing overlay covers one display, the one you pick` |
-| T7 | S10 | Pinned history entries and a durable board | `feat(board): the board outlives a reboot, and its captures are pinned` |
+| ID | Specs | Task | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S1, S2, S3 | Attention signal on the permission, a DEBUG-only guide card, and the File card that stops disappearing | **done** | `d340819` |
+| T2 | S4 | The board hides the menu bar while it is open, and the Dock stays | **done** | `c37697d` — junto con T3, mismo commit (comparten el app delegate) |
+| T3 | S5 | Suspending the live global shortcuts while a keycap records | **done** | `c37697d` — junto con T2, mismo commit |
+| T4 | S6 | The idle fade's strength, stored and offered next to its switch | **done** | `c4e8347` — junto con T5, mismo commit (comparten el panel) |
+| T5 | S7 | Recognise Text becomes one of the rebindable actions | **done** | `c4e8347` — junto con T4, mismo commit |
+| T6 | S8, S9 | One display for drawing, chosen four ways; "Palette opens" leaves | **done** | `c02202f` |
+| T7 | S10 | Pinned history entries and a durable board | **done** | `98f069f` — incluye el arreglo del bloqueante que encontró el verificador |
 
 ## Log
 

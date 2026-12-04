@@ -73,7 +73,7 @@ off `main`. Runner: `swift test` + `Scripts/bundle.sh` + `.build/debug/Stare --s
 | T4 | S6 | Backdrop pane: pinned preview + presets, kind segmented + swatch grid, px sliders, single shadow slider | inline | done | 9c74aef |
 | T5 | S7, S8 | Drawing and Toolbar panes: move controls, keys under the bar preview, one-line help | inline | done | 8bd455a |
 | T6 | S9, S10 | Keycap recorder component; Shortcuts pane; live chips in Capture, Drawing, Pointer, Whiteboard headers | inline | done | b7ab9ed |
-| T7 | S11, S12 | Copy pass, `--selftest` renders for the 8 panes, update `SettingsAreaTests` and pane tests, CHANGELOG, help text | inline | done | pendiente de hash |
+| T7 | S11, S12 | Copy pass, `--selftest` renders for the 8 panes, update `SettingsAreaTests` and pane tests, CHANGELOG, help text | inline | done | 1a295c7 |
 
 Route evidence: no writer trigger holds. The panes share `SettingsView.swift` and `SettingsComponents.swift`,
 so T2–T7 are not disjoint edit surfaces; T1 is a dependency of T3. T1's Risk line names item 1 (persisted
