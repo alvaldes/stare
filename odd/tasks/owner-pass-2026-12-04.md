@@ -170,3 +170,35 @@ captura no agregar tamanno del bg."*
   an older build reading a durable-only board opens empty (inherent to moving the store),
   and a legacy board that is never opened before a machine restart is still lost, exactly
   as it was before this change.
+
+## Round two — what re-testing build 20 turned up
+
+**S12 — A row's text uses the row's width.** A long detail (the name template's token
+list, the format note, the ink note) wraps inside a narrow column with an empty band
+before the control. The row's text side takes the available width; the control keeps its
+own compact width. Every pane inherits it, and the worst offenders shrink to one line the
+way the copy pass intended. Owner: *"hay textos de ayuda como el de name template que
+dice: 'Tokens: {date}...' que se ven mal y rompen la card porque no ocupan quizas todo el
+ancho que pueden dejando espacios en blanco sin utilizar"* and *"lo que te comente en el
+pto 3 pasa en mas lugares de los que pense y es un error grave"*.
+
+**S13 — Every picker selects.** "Draw on" shows its options and writes the choice:
+its tags carry the value's own type instead of a `String`, so the menu has a selected
+item and a click lands. Every other picker is audited for the same mismatch. Owner:
+*"no lo pude probar porque al hacer click no se selecciona nada y sigue teniendo el
+comportamiento de antes al parecer"*.
+
+**S14 — The permission state resolves itself when the owner comes back from System
+Settings.** Pressing "Open System Settings…" marks the grant as unproven; the next
+activation runs the real probe once, so a grant made in that trip lands without a
+manual Refresh. Ordinary activations keep using the capture-free refresh, and the
+banner carries its own Refresh for the case where the trip did not start there. Owner:
+*"tuve que hacer el refresh manual otra vez asi que el auto no funciono"*.
+
+**S15 — The idle fade is explained, not changed yet.** Its rule as it stands: it only
+lives in pointer-highlight mode, it needs 1.2 s without the pointer moving, it ramps
+over 0.8 s and it drops to `1 − amount` (default 25 %). The owner never saw it because
+the mode was not on. He decides on a time control after reading the analysis.
+
+**S16 — The reboot half of the board's durability is pending his own test.** He asked
+for a half-green light, not a full one, until he restarts the Mac.
