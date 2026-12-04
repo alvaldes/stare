@@ -1,0 +1,97 @@
+import AppKit
+import SwiftUI
+
+// The keycap is the recorder (T6/S9): every shortcut row and every feature
+// pane's header chip shows its binding inside the cap, and CLICKING THE CAP
+// starts a recording — the next keystroke replaces the binding, esc cancels.
+// The 21 Record buttons the panes carried are this click; the validation is
+// never the cap's, it stays in the map's own `assigning` paths.
+
+/// The keycap a shortcut row or a chip draws: the binding's display title
+/// inside a key face. While it records, the face says so and the caption
+/// beside it names the exit; while another recording holds the capture — or
+/// the row is read-only, like the Recognise Text row — the cap is inert.
+struct SettingsKeycap: View {
+    /// The recording face's word (the old Record button's "Recording…").
+    static let recordingTitle = "Recording…"
+
+    /// The caption shown beside a recording cap: what to type and how to
+    /// stop — the recording instructions the old pane's caption carried,
+    /// now with the cap that takes them.
+    static let recordingHint = "Press the new key — esc cancels"
+
+    /// The binding's display title, read live by the caller.
+    let title: String
+    /// This cap is the one recording.
+    var recording: Bool = false
+    /// Another recording holds the capture, or the cap is read-only: no tap.
+    var inactive: Bool = false
+    /// Starts the recording; the pane behind it owns the validation.
+    var start: () -> Void
+
+    var body: some View {
+        Button(action: start) {
+            HStack(spacing: 5) {
+                Text(verbatim: recording ? Self.recordingTitle : title)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    // The key face on its rim: the rim is the same shape
+                    // offset a step down, so the cap reads as pressable
+                    // without a soft shadow anywhere.
+                    .background(
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(nsColor: .separatorColor).opacity(0.55))
+                                .offset(y: 1.5)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(nsColor: .controlBackgroundColor))
+                        }
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                recording ? Color(nsColor: .controlAccentColor) : Color(nsColor: .separatorColor),
+                                lineWidth: recording ? 2 : 1
+                            )
+                    )
+                if recording {
+                    Text(Self.recordingHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(inactive)
+        .help(Text(verbatim: inactive ? title : "Click, then press the new combination — esc cancels"))
+        .accessibilityLabel(Text(verbatim: recording ? "\(title) recording" : "Shortcut \(title), click to record"))
+    }
+}
+
+/// The header chip a feature pane draws: the keycap (the recorder) beside
+/// the shortcut's word, reading the live binding the Shortcuts pane edits.
+struct ShortcutChip: View {
+    let label: String
+    let title: String
+    var recording: Bool = false
+    var inactive: Bool = false
+    var start: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            SettingsKeycap(
+                title: title,
+                recording: recording,
+                inactive: inactive,
+                start: start
+            )
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: "\(label) shortcut \(title)\(recording ? ", recording" : "")"))
+    }
+}

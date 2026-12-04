@@ -397,22 +397,20 @@ struct SettingsView: View {
 
 // MARK: - Drawing
 
-/// T5/S7: the ONE drawing pane on the IA's two columns of rows of equal
+/// T5/S7 + T6/S10: the ONE drawing pane on the IA's two columns of rows of equal
 /// height — row 1 "Where you draw" beside "Starting ink", row 2 "Between
 /// sessions" beside "Tool behaviour". Every row is the row the T2 merge
 /// carried moved, never dropped (S12): the palette placement left for the
-/// Toolbar pane, and the tool-key recorder stays here until T6 moves it to
-/// Shortcuts. The header carries the Draw and Pin chips read LIVE from the
-/// stored bindings — a rebind moves its chip at once.
+/// Toolbar pane, and the tool-key recorder left for the Shortcuts pane's
+/// While drawing card (T6/S9). The header carries the Draw and Pin keycaps
+/// read LIVE from the stored bindings — a rebind moves its chip at once —
+/// and each keycap IS the recorder (click, type, esc cancels), editing the
+/// SAME stored binding the Shortcuts pane's row edits (S10).
 /// Internal, not private, so the IA tests pin the copy and read the live
 /// chip seams through it (the ToolbarPane seam).
 struct DrawingPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
-    /// The tool whose shortcut is being captured, if any.
-    @State private var recordingTool: Tool?
-    /// The last refusal, shown instead of a silent no-op.
-    @State private var notice: String?
 
     // MARK: The pane's copy, pinned by the IA tests (the CapturePane seam)
 
@@ -447,7 +445,6 @@ struct DrawingPane: View {
     static let redactionRowDetail = "What a blur mark paints over what it covers."
     static let laserRowTitle = "Laser fades after"
     static let toolBehaviourCardCaption = "The redaction persists across launches. Laser marks fade out and never appear in a capture."
-    static let toolShortcutsCardTitle = "Tool shortcuts"
 
     /// The two columns' cards, in row order — the layout the S1 canvas draws:
     /// left "Where you draw" then "Between sessions", right "Starting ink"
@@ -481,38 +478,15 @@ struct DrawingPane: View {
                     left: [AnyView(whereYouDrawCard), AnyView(betweenSessionsCard)],
                     right: [AnyView(inkCard), AnyView(toolBehaviourCard)]
                 )
-                // The tool-key recorder keeps its full-width card until T6
-                // moves the 21 Record buttons into the Shortcuts pane (S9).
-                toolShortcutsCard
             }
         }
-
-        KeyCaptureField(
-            includesModifiers: false,
-            active: recordingTool != nil,
-            onCapture: { record($0) },
-            onCancel: { recordingTool = nil }
-        )
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 
-    /// The header chips, read live: a rebind in Shortcuts (or a chip's own
-    /// pane) moves the key the moment the stored map changes.
+    /// The header chips, read live: the keycap IS the recorder (T6/S10), a
+    /// rebind in Shortcuts — or a recording started from the chip itself —
+    /// moves or edits the key the moment the stored map changes.
     private var chipRow: some View {
-        HStack(spacing: 14) {
-            ForEach(Self.headerChipSpecs(model.hotkeys), id: \.label) { spec in
-                HStack(spacing: 5) {
-                    KeyBadge(title: spec.title)
-                    Text(spec.label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(spec.label) shortcut \(spec.title)")
-            }
-            Spacer(minLength: 0)
-        }
+        ShortcutChipRow(model: model, chips: Self.headerChipOrder)
     }
 
     // MARK: Row 1, left — where you draw
@@ -606,66 +580,6 @@ struct DrawingPane: View {
             Text(Self.toolBehaviourCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-        }
-    }
-
-    // MARK: The recorder the pane keeps until T6 (S12)
-
-    private var toolShortcutsCard: some View {
-        SettingsCard(title: Self.toolShortcutsCardTitle, symbol: "keyboard") {
-            ForEach(Tool.allCases) { tool in
-                SettingRow(
-                    title: tool.displayName,
-                    content: HStack(spacing: 10) {
-                        KeyBadge(title: String(model.toolShortcuts[tool]))
-                        Button(recordingTool == tool ? "Recording…" : "Record") {
-                            startRecording(tool)
-                        }
-                        .disabled(recordingTool != nil && recordingTool != tool)
-                    }
-                )
-            }
-            if let notice {
-                RefusalNote(text: notice)
-            }
-            HStack {
-                Spacer()
-                Button("Restore defaults") {
-                    model.toolShortcuts = .standard
-                    notice = nil
-                }
-            }
-            Text("One key per tool: assigning a key another tool already holds is refused, so every tool stays reachable while drawing.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func startRecording(_ tool: Tool) {
-        notice = nil
-        recordingTool = tool
-    }
-
-    /// Runs the captured key through the map's own assignment, so the same
-    /// validation the router relies on refuses it here: a taken key names the
-    /// tool that holds it and an unsupported character explains why, and a
-    /// refusal leaves the map exactly as it was.
-    private func record(_ binding: HotkeyBinding?) {
-        defer { recordingTool = nil }
-        guard let tool = recordingTool else { return }
-        guard let binding else {
-            notice = "That key can't be a tool shortcut."
-            return
-        }
-        var map = model.toolShortcuts
-        switch map.assigning(binding.key.character, to: tool) {
-        case .success:
-            model.toolShortcuts = map
-            notice = nil
-        case .failure(.conflict(let holder)):
-            notice = "“\(binding.key.character)” is already assigned to \(holder.displayName); the map is unchanged."
-        case .failure(.unsupportedCharacter):
-            notice = "Only letters and numbers can be tool shortcuts."
         }
     }
 
@@ -1671,8 +1585,9 @@ private struct KeyBadge: View {
 }
 
 /// A visible refusal (T8/T9/S6): the map is left unchanged, and the pane says
-/// why instead of failing silently.
-private struct RefusalNote: View {
+/// why instead of failing silently. Internal, so the chip rows the feature
+/// panes share show the same note shape (T6/S10).
+struct RefusalNote: View {
     let text: String
 
     var body: some View {
@@ -1688,63 +1603,111 @@ private struct RefusalNote: View {
 /// its Reset control lives there instead of riding along here.
 // MARK: - Shortcuts
 
-/// The five global hotkeys (T9/S6, T2a/S2): each row shows its binding and
-/// offers Record. The recording runs through `ShortcutRecording` (v0.8 R8):
-/// macOS answers its own Screenshots combinations before any app sees the
-/// keystroke, so while a global hotkey records, the reserved combinations
-/// are probed for its length — a press of ⇧⌘3 and friends reaches the
-/// recorder — and an accepted macOS-owned binding carries the line saying
-/// which macOS entry also answers and where that entry is unticked. The
-/// captured binding still goes through `HotkeyBindings.assigning` —
-/// conflicts with another action and modifier-less keys refuse visibly —
-/// and then through the AppDelegate's registration path, which reports a
-/// system rejection (usually another app owning the shortcut) while the
-/// previous binding stays registered — for a reserved binding, with the
-/// place its macOS twin is unticked.
+/// The Shortcuts pane (T6/S9): the ONE place every shortcut is edited. "In
+/// any app" carries the global bindings grouped DRAW, CAPTURE and FIXED
+/// (Recognise Text ⇧⌘0, read-only); "While drawing" carries the 13 tool keys
+/// in two columns over the SAME stored map the overlay's router reads;
+/// Restore Defaults resets both. THE KEYCAP IS THE RECORDER: a row's cap is
+/// clicked, the next keystroke replaces the binding, esc cancels — the 21
+/// Record buttons the panes carried are gone, and every press runs through
+/// the SAME validation as before: `ShortcutRecording`'s own state machine
+/// for the global bindings and the tool map's own `assigning` for the tool
+/// keys, so conflict and macOS-owned refusals keep their exact messages.
+/// This is a change of control, never of validation.
+///
+/// An accepted binding macOS itself also answers says the line saying which
+/// macOS entry also answers and where that entry is unticked, and a
+/// registration the system refused keeps the "another app owns … kept …"
+/// explanation while the previous binding stays registered.
 internal struct ShortcutsPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
-    @StateObject private var recorder: ShortcutRecording
+    /// The global recording the keycaps drive. Injectable on purpose: a
+    /// `@StateObject` only materialises inside a view hierarchy, so the
+    /// tests hand their own instance in and drive the very capture the
+    /// keycaps run (the same injection the chip rows take).
+    @StateObject var recorder: ShortcutRecording
+    /// The tool-key recording the While drawing grid drives.
+    @StateObject var toolRecording: ToolKeyRecording
 
-    init(model: PreferencesModel, cardsWidth: CGFloat) {
+    init(
+        model: PreferencesModel,
+        cardsWidth: CGFloat,
+        recorder recorderOverride: ShortcutRecording? = nil,
+        toolRecording toolRecordingOverride: ToolKeyRecording? = nil
+    ) {
         self.model = model
         self.cardsWidth = cardsWidth
-        _recorder = StateObject(wrappedValue: ShortcutRecording(model: model))
+        _recorder = StateObject(wrappedValue: recorderOverride ?? ShortcutRecording(model: model))
+        _toolRecording = StateObject(wrappedValue: toolRecordingOverride ?? ToolKeyRecording())
     }
+
+    // MARK: The pane's copy, pinned by SettingsShortcutsKeycapTests
+
+    static let inAnyAppCardTitle = "In any app"
+    static let drawGroupLabel = "DRAW"
+    static let captureGroupLabel = "CAPTURE"
+    static let fixedGroupLabel = "FIXED"
+
+    /// The DRAW group's rows, in the order the spec names them.
+    static let drawRowActions: [HotkeyAction] = [
+        .drawOverlay, .pointerHighlight, .pin, .whiteboard,
+    ]
+
+    /// The CAPTURE group's rows: Display, App, Area, History.
+    static let captureRowActions: [HotkeyAction] = [
+        .captureFullDisplay, .captureApp, .captureArea, .captureHistory,
+    ]
+
+    /// The FIXED row: Stare's Recognise Text gesture, whose combination is
+    /// not Stare's to edit — the row is read-only, so its keycap takes no
+    /// recording while it still shows the live constant.
+    static let fixedRowTitle = "Recognise Text"
+    static let fixedRowBinding = TextRecognitionHotkeyDefaults.binding
+    static let fixedRowDetail = "Drag an area and Stare copies its text to the clipboard. The combination is fixed."
+    static let fixedRowIsEditable = false
+
+    static let whileDrawingCardTitle = "While drawing"
+
+    static let toolGridOrder: [Tool] = [
+        .select, .pen, .highlighter, .arrow, .line, .rectangle, .ellipse,
+        .text, .number, .eraser, .blur, .spotlight, .laser,
+    ]
+
+    /// The tool grid's two columns: the first seven tools of the grid order,
+    /// then the last six — together every tool exactly once, reading
+    /// V P H A L R O | T C E B D F.
+    static let toolColumns: [[Tool]] = [
+        Array(toolGridOrder.prefix(7)),
+        Array(toolGridOrder.suffix(6)),
+    ]
+
+    static let restoreDefaultsButtonTitle = "Restore defaults"
+
+    /// The caption the In any app card carries.
+    static let inAnyAppCaption = "These shortcuts work in any app, without extra permissions."
+
+    /// The caption the While drawing card carries, verbatim from the card
+    /// the Drawing pane kept until the recorder moved here.
+    static let whileDrawingCaption = "One key per tool: assigning a key another tool already holds is refused, so every tool stays reachable while drawing."
 
     var body: some View {
         SettingsPane(title: "Shortcuts", subtitle: "The system-wide shortcuts Stare answers to.") {
-            SettingsCard(title: "Global shortcuts", symbol: "keyboard") {
-                ForEach(HotkeyAction.allCases, id: \.self) { action in
-                    SettingRow(
-                        title: action.title,
-                        detail: detail(for: action),
-                        content: HStack(spacing: 10) {
-                            KeyBadge(title: model.hotkeys[action].displayTitle)
-                            Button(recorder.recording == action ? "Recording…" : "Record") {
-                                recorder.start(action)
-                            }
-                            .disabled(recorder.recording != nil && recorder.recording != action)
-                        }
-                    )
+            VStack(spacing: SettingsMetrics.cardSpacing) {
+                inAnyAppCard
+                whileDrawingCard
+                HStack {
+                    Spacer()
+                    Button(Self.restoreDefaultsButtonTitle) { restoreDefaults() }
                 }
-                if let rejection = model.hotkeyRejection {
-                    RefusalNote(text: rejectionText(rejection))
-                }
-                if let notice = recorder.notice {
-                    RefusalNote(text: notice)
-                }
-                Text("These shortcuts work in any app, without extra permissions. While recording, press a key together with at least one modifier; esc cancels.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .settingsSingleColumn()
 
             KeyCaptureField(
                 includesModifiers: true,
-                active: recorder.recording != nil,
-                onCapture: { recorder.captured($0) },
-                onCancel: { recorder.cancel() }
+                active: recorder.recording != nil || recordingTool != nil,
+                onCapture: { record($0) },
+                onCancel: { cancelRecording() }
             )
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
@@ -1752,23 +1715,136 @@ internal struct ShortcutsPane: View {
         // Leaving the pane (or closing Settings) ends any recording, so the
         // probe's temporary registrations never linger routing presses of
         // the reserved combinations into a dead recording.
-        .onDisappear { recorder.cancel() }
+        .onDisappear { cancelRecording() }
     }
 
-    /// The refusal the registration path reported for this pane's last
-    /// attempt: the system refused the binding, the model went back to the
-    /// previous one, and that previous binding is still armed. A binding
-    /// macOS itself also answers says where its own twin is unticked as
-    /// well (v0.8 R8): the refusal must never be the only word he gets.
-    func rejectionText(_ rejection: HotkeyRejection) -> String {
-        var text = "Another app owns \(rejection.binding.displayTitle); \(rejection.action.title) kept \(model.hotkeys[rejection.action].displayTitle)."
-        if let owner = ReservedMacOSShortcut.owner(for: rejection.binding) {
-            text += " macOS's own “\(owner.menuEntry)” may be holding the combination — untick it in \(ReservedMacOSShortcut.settingsPath) to free it."
+    /// The In any app card: the global bindings in their three groups, and
+    /// the two refusal lines — the recorder's own (a conflict, a modifier-
+    /// less key, or the macOS-owned reminder) and the registration path's
+    /// system rejection — keeping their words from the Record-button pane.
+    private var inAnyAppCard: some View {
+        SettingsCard(title: Self.inAnyAppCardTitle, symbol: "globe") {
+            VStack(alignment: .leading, spacing: 12) {
+                groupLabel(Self.drawGroupLabel)
+                actionRows(Self.drawRowActions)
+                groupLabel(Self.captureGroupLabel)
+                actionRows(Self.captureRowActions)
+                groupLabel(Self.fixedGroupLabel)
+                fixedRow
+                Text(Self.inAnyAppCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let rejection = model.hotkeyRejection {
+                    RefusalNote(text: Self.rejectionText(rejection, model: model))
+                }
+                if let notice = recorder.notice {
+                    RefusalNote(text: notice)
+                }
+            }
+            .settingsSingleColumn()
         }
-        return text
     }
 
-    private func detail(for action: HotkeyAction) -> String {
+    /// One group's label, drawn like the sidebar's group headings: small,
+    /// bold, tracked.
+    private func groupLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold))
+            .tracking(0.7)
+            .foregroundStyle(.secondary)
+    }
+
+    /// One group of editable rows: title and detail on the left, the LIVE
+    /// binding inside a keycap that records on the right.
+    private func actionRows(_ actions: [HotkeyAction]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(actions, id: \.self) { action in
+                SettingRow(
+                    title: action.title,
+                    detail: rowDetail(for: action),
+                    content: SettingsKeycap(
+                        title: bindingTitle(for: action),
+                        recording: recorder.recording == action,
+                        inactive: isRecording && recorder.recording != action,
+                        start: { startRecording(action) }
+                    )
+                )
+            }
+        }
+    }
+
+    /// The FIXED row: Recognise Text with its constant binding — the cap
+    /// shows it, and nothing records behind it.
+    private var fixedRow: some View {
+        SettingRow(
+            title: Self.fixedRowTitle,
+            detail: Self.fixedRowDetail,
+            content: SettingsKeycap(
+                title: Self.fixedRowBinding.displayTitle,
+                recording: false,
+                inactive: true,
+                start: {}
+            )
+        )
+    }
+
+    /// The While drawing card: the 13 tool keys in two columns, each row's
+    /// keycap a recorder over the ONE stored map — the same map the router
+    /// resolves with and the one the old Drawing pane's recorders edited.
+    private var whileDrawingCard: some View {
+        SettingsCard(title: Self.whileDrawingCardTitle, symbol: "keyboard") {
+            HStack(alignment: .top, spacing: 28) {
+                ForEach(Self.toolColumns.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Self.toolColumns[index], id: \.rawValue) { tool in
+                            SettingRow(
+                                title: tool.displayName,
+                                content: SettingsKeycap(
+                                    title: String(model.toolShortcuts[tool]),
+                                    recording: recordingTool == tool,
+                                    inactive: isRecording && recordingTool != tool,
+                                    start: { startToolRecording(tool) }
+                                )
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+            if let toolNotice {
+                RefusalNote(text: toolNotice)
+            }
+            Text(Self.whileDrawingCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Whether any capture is mid-flight in this pane — a global row's, or a
+    /// tool key's. One at a time, so the other keycaps go inert (the rule
+    /// the old disabled Record buttons kept).
+    private var isRecording: Bool {
+        recorder.recording != nil || toolRecording.tool != nil
+    }
+
+    /// The tool key the While drawing grid is capturing, if any.
+    var recordingTool: Tool? {
+        toolRecording.tool
+    }
+
+    /// The last tool-capture refusal, shown instead of a silent no-op.
+    var toolNotice: String? {
+        toolRecording.notice
+    }
+
+    /// The title a global row's keycap shows: the binding's canonical display
+    /// form, read live from the ONE stored map the chips edit too.
+    func bindingTitle(for action: HotkeyAction) -> String {
+        model.hotkeys[action].displayTitle
+    }
+
+    /// The row detail texts, verbatim from the Record-button pane.
+    func rowDetail(for action: HotkeyAction) -> String {
         switch action {
         case .drawOverlay: "Arms and disarms drawing over the screen."
         case .pointerHighlight: "Shows the highlight that follows the pointer."
@@ -1780,6 +1856,80 @@ internal struct ShortcutsPane: View {
         case .captureArea: "Frames an area with a drag, like drawing's ⇧S; Esc cancels."
         }
     }
+
+    // MARK: The recording the keycaps drive
+
+    /// Starts (or re-arms) one global binding's recording. Arming a global
+    /// recording ends any tool key recording first: one capture at a time,
+    /// the rule the old disabled buttons kept.
+    func startRecording(_ action: HotkeyAction) {
+        guard recorder.recording != action else { return }
+        toolRecording.tool = nil
+        toolRecording.notice = nil
+        recorder.start(action)
+    }
+
+    /// Starts one tool key's recording, ending any global recording first.
+    func startToolRecording(_ tool: Tool) {
+        guard toolRecording.tool != tool else { return }
+        recorder.cancel()
+        toolRecording.notice = nil
+        toolRecording.tool = tool
+    }
+
+    /// Ends any recording (esc, or the pane going away) without touching
+    /// either stored map, exactly as the panes always did.
+    func cancelRecording() {
+        recorder.cancel()
+        toolRecording.tool = nil
+    }
+
+    /// Restore Defaults: both maps back to the shipped values and any
+    /// recording ended. The hotkey write re-registers through the app's own
+    /// subscription, the same path every rebind travels.
+    func restoreDefaults() {
+        cancelRecording()
+        toolRecording.notice = nil
+        model.hotkeys = .standard
+        model.toolShortcuts = .standard
+    }
+
+    /// One captured keystroke, routed to whichever recording the pane holds:
+    /// a global row's press into `ShortcutRecording`'s own state machine
+    /// (the same one the feature panes' chips run), a tool key's into the
+    /// map's own assignment — the same validation the router relies on, with
+    /// the same refusal messages.
+    func record(_ binding: HotkeyBinding?) {
+        if recorder.recording != nil {
+            recorder.captured(binding)
+            return
+        }
+        guard let tool = toolRecording.tool else { return }
+        toolRecording.tool = nil
+        let outcome = ToolShortcutRecording.assigning(binding, to: tool, in: model.toolShortcuts)
+        model.toolShortcuts = outcome.map
+        toolRecording.notice = outcome.notice
+    }
+
+    /// The refusal the registration path reported for this pane's last
+    /// attempt: the system refused the binding, the model went back to the
+    /// previous one, and that previous binding is still armed. A binding
+    /// macOS itself also answers says where its own twin is unticked as
+    /// well (v0.8 R8): the refusal must never be the only word one gets.
+    func rejectionText(_ rejection: HotkeyRejection) -> String {
+        Self.rejectionText(rejection, model: model)
+    }
+
+    /// The instance method's reading, shared with the feature panes' chip
+    /// rows so the same rejection never grows a second spelling.
+    @MainActor
+    static func rejectionText(_ rejection: HotkeyRejection, model: PreferencesModel) -> String {
+        var text = "Another app owns \(rejection.binding.displayTitle); \(rejection.action.title) kept \(model.hotkeys[rejection.action].displayTitle)."
+        if let owner = ReservedMacOSShortcut.owner(for: rejection.binding) {
+            text += " macOS's own “\(owner.menuEntry)” may be holding the combination — untick it in \(ReservedMacOSShortcut.settingsPath) to free it."
+        }
+        return text
+    }
 }
 
 // MARK: - Pointer Highlight
@@ -1788,13 +1938,36 @@ internal struct ShortcutsPane: View {
 /// through the one preferences blob, and the preview draws the highlight with
 /// the production renderer (`PointerHighlightRenderer`) at the real chosen
 /// size over a light and a dark background, so what the user configures is
-/// exactly what ⌥⇧M shows.
-private struct MarkerPane: View {
+/// exactly what the bound combination shows (T6/S10: the header carries the
+/// LIVE binding in its recorder keycap, instead of the hardcoded "(⌥⇧M)"
+/// the subtitle used to carry).
+/// Internal, not private, so the T6 tests pin the copy and read the live
+/// chip seams through it (the DrawingPane pattern).
+struct MarkerPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
     /// Representative ink for the preview and the swatch-less case: the real
     /// highlight follows the active ink while drawing.
     private let sampleInk: Ink = .red
+
+    /// The pane's copy, pinned by SettingsShortcutsKeycapTests (S10): the
+    /// header's chip carries the live key, so the subtitle no longer repeats
+    /// a hardcoded one — a rebind keeps the header honest.
+    static let subtitle = "The highlight that follows the pointer."
+
+    /// The header's chip in display order, exactly one: the pane's own
+    /// shortcut. The TITLES are read from the LIVE bindings in
+    /// `headerChipSpecs` — never stored, never hardcoded.
+    static let headerChipOrder: [(label: String, action: HotkeyAction)] = [
+        ("Pointer Highlight", .pointerHighlight),
+    ]
+
+    /// The specs the chips render: the label and the binding's
+    /// `displayTitle`, read at call time — rebinding the action moves the
+    /// chip the moment the model changes.
+    static func headerChipSpecs(_ bindings: HotkeyBindings) -> [(label: String, title: String)] {
+        headerChipOrder.map { (label: $0.label, title: bindings[$0.action].displayTitle) }
+    }
 
     /// Where the highlight's colour comes from, as the picker sees it.
     private enum ColourMode {
@@ -1804,7 +1977,8 @@ private struct MarkerPane: View {
     var body: some View {
         StageSettingsPane(
             title: "Pointer Highlight",
-            subtitle: "The highlight that follows the pointer (⌥⇧M)."
+            subtitle: Self.subtitle,
+            chips: AnyView(ShortcutChipRow(model: model, chips: Self.headerChipOrder))
         ) {
             pointerStage
         } cards: {
@@ -2172,19 +2346,10 @@ struct CapturePane: View {
     }
 
     private var chipRow: some View {
-        HStack(spacing: 14) {
-            ForEach(Self.headerChipSpecs(model.hotkeys), id: \.label) { spec in
-                HStack(spacing: 5) {
-                    KeyBadge(title: spec.title)
-                    Text(spec.label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(spec.label) shortcut \(spec.title)")
-            }
-            Spacer(minLength: 0)
-        }
+        // The recorder-enabled chip row (T6/S10): the SAME component the
+        // feature panes share — each keycap a recorder over the stored
+        // binding the Shortcuts pane's row edits.
+        ShortcutChipRow(model: model, chips: Self.headerChipOrder)
     }
 
     // MARK: Row 1, left — after a capture
@@ -3299,13 +3464,40 @@ struct FileNameChain: View {
 /// What a new whiteboard opens with (T11/S6): background and page count. The
 /// overlay's board creation reads the same blob, so a fresh session really
 /// starts with these. Pages beyond 10 are what the core model opens ahead —
-/// the stepper names the cap instead of faking a bigger one.
-private struct WhiteboardPane: View {
+/// the stepper names the cap instead of faking a bigger one. The header
+/// carries the pane's live shortcut as a recorder keycap (T6/S10) instead of
+/// the hardcoded "(⌥⇧W)" the subtitle used to carry.
+/// Internal, not private, so the T6 tests pin the copy and read the live
+/// chip seams through it (the DrawingPane pattern).
+struct WhiteboardPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
 
+    /// The pane's copy, pinned by SettingsShortcutsKeycapTests (S10): the
+    /// header's chip carries the live key, so the subtitle no longer repeats
+    /// a hardcoded one — a rebind keeps the header honest.
+    static let subtitle = "What a new board opens with."
+
+    /// The header's chip in display order, exactly one: the pane's own
+    /// shortcut. The TITLES are read from the LIVE bindings in
+    /// `headerChipSpecs` — never stored, never hardcoded.
+    static let headerChipOrder: [(label: String, action: HotkeyAction)] = [
+        ("Whiteboard", .whiteboard),
+    ]
+
+    /// The specs the chips render: the label and the binding's
+    /// `displayTitle`, read at call time — rebinding the action moves the
+    /// chip the moment the model changes.
+    static func headerChipSpecs(_ bindings: HotkeyBindings) -> [(label: String, title: String)] {
+        headerChipOrder.map { (label: $0.label, title: bindings[$0.action].displayTitle) }
+    }
+
     var body: some View {
-        SettingsPane(title: "Whiteboard", subtitle: "What a new board opens with (⌥⇧W).") {
+        SettingsPane(
+            title: "Whiteboard",
+            subtitle: Self.subtitle,
+            chips: AnyView(ShortcutChipRow(model: model, chips: Self.headerChipOrder))
+        ) {
             // One column (B8): Background and Pages against a lone Board is
             // the same 2-vs-1 shape Overlay had — a hole in the second row.
             VStack(spacing: SettingsMetrics.cardSpacing) {

@@ -102,19 +102,39 @@ struct SettingsPane<Cards: View>: View {
 
 /// A pane with a live stage: the header and the stage never scroll, so what
 /// the user is changing stays in view while the cards below move. This is the
-/// shape the previews take — never a card at the end of a long pane.
+/// shape the previews take — never a card at the end of a long pane. The
+/// header can carry a chip row under it (T6/S10: Pointer Highlight's live
+/// shortcut keycap); a pane without chips renders exactly as before.
 struct StageSettingsPane<Stage: View, Cards: View>: View {
     let title: String
     let subtitle: String
+    var chips: AnyView?
     @ViewBuilder let stage: Stage
     @ViewBuilder let cards: Cards
 
+    init(
+        title: String,
+        subtitle: String,
+        chips: AnyView? = nil,
+        @ViewBuilder stage: () -> Stage,
+        @ViewBuilder cards: () -> Cards
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.chips = chips
+        self.stage = stage()
+        self.cards = cards()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PaneHeader(title: title, subtitle: subtitle)
-                .padding(.horizontal, SettingsMetrics.panePadding)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
+            VStack(alignment: .leading, spacing: 8) {
+                PaneHeader(title: title, subtitle: subtitle)
+                chips
+            }
+            .padding(.horizontal, SettingsMetrics.panePadding)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
 
             stage
                 .padding(.horizontal, SettingsMetrics.panePadding)

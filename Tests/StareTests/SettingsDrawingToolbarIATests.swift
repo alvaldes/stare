@@ -148,10 +148,18 @@ final class SettingsDrawingToolbarIATests: XCTestCase {
         )
     }
 
-    func testTheToolShortcutsCardStaysReachableUntilTheRecorderMoves() {
+    /// S9 (T6): the tool-key recorder moved into the Shortcuts pane's While
+    /// drawing card, over the SAME stored map — the Drawing pane no longer
+    /// carries the recorder card, its header chips ARE the recorders, and the
+    /// While drawing card still offers every tool key.
+    func testTheToolShortcutsRecorderMovedToShortcuts() {
         XCTAssertEqual(
-            DrawingPane.toolShortcutsCardTitle, "Tool shortcuts",
-            "S12: the tool-key recorder is T6's to move; until then the card keeps its home"
+            ShortcutsPane.whileDrawingCardTitle, "While drawing",
+            "S9: the 13 tool keys live in the Shortcuts pane's While drawing card"
+        )
+        XCTAssertEqual(
+            ShortcutsPane.toolColumns.flatMap { $0 }, ShortcutsPane.toolGridOrder,
+            "the While drawing card keeps every tool key reachable, in the spec's own order"
         )
     }
 
