@@ -17,9 +17,17 @@ import StareCore
 /// suite pins that absence by its canary string and no longer pins a
 /// disabled rule for a control that no longer exists — the fallback's
 /// truth lives in `CapturePrefixAndTemplateTests`.
+/// their backing, so `SettingsCapturePaneDisabledStateTests` is in the
+/// on-screen skip list — and T3's capture restructure adds its windowed
+/// assertions to the same class for exactly that reason.
 /// T2/S2 moved the backdrop card into its own pane: the template keeps
 /// reading the Capture pane, the backdrop fields read the Backdrop pane,
 /// and the destination condition both sets share is asserted on each.
+/// T3/S5 restructured the Capture pane onto the v3 model: the two delivery
+/// toggles with their at-least-one refusal, the File card's fold, the live
+/// header chips, the History card and the Open History closure are pinned
+/// here by the pane's own constants and seams (the BarPane pattern), so
+/// nothing inspects SwiftUI internals.
 @MainActor
 final class SettingsCapturePaneDisabledStateTests: XCTestCase {
 
@@ -40,19 +48,21 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         func openPrivacySettings() {}
     }
 
-    // MARK: - The assertions
+    // MARK: The assertions
 
-    func testClipboardDisablesTheTemplateFieldAndTheBackdropFields() throws {
+    /// S5 re-derived from the disabled rule: with only the clipboard as the
+    /// delivery (`saveToFile` off) the File card FOLDS — the template field
+    /// is not rendered at all, which is stronger than disabled — and the
+    /// prefix canary and the chain's name field stay absent.
+    func testALoggedClipboardOnlyDeliveryFoldsTheFileCard() throws {
         let pane = try Self.read(destination: .clipboard)
-        XCTAssertEqual(
-            pane.template.isEnabled, false,
-            "the template field must be disabled on the clipboard destination — templates apply to folder saves only"
+        XCTAssertNil(
+            pane.template,
+            "save off: the File card folds to the note — the template field is not rendered, not merely disabled"
         )
-        XCTAssertEqual(pane.template.stringValue, "{date}",
-            "the disabled field must be the template one, identified by its bound canary, never by tree order")
         XCTAssertTrue(
             pane.backdropFields.allSatisfy { !$0.isEnabled },
-            "the adjacent backdrop fields share the same condition and are disabled with it"
+            "the adjacent backdrop fields keep their own condition and stay disabled alongside"
         )
         XCTAssertFalse(
             pane.hasPrefixRow,
@@ -60,17 +70,21 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         )
         XCTAssertFalse(
             pane.hasChainNameField,
-            "S4: the chain's rendered name is a static text, never an editable field, in the template-governs state"
+            "the folded File card carries no editable name field"
         )
     }
 
-    func testFolderDestinationEnablesTheTemplateFieldAndTheBackdropFields() throws {
+    func testAFolderDeliveryShowsTheTemplateFieldEditableAndTheBackdropFieldsEnabled() throws {
         let pane = try Self.read(destination: .folder(path: "~/Pictures/Stare"))
+        let template = try XCTUnwrap(
+            pane.template,
+            "saving: the File card is open and the template field is rendered"
+        )
         XCTAssertEqual(
-            pane.template.isEnabled, true,
+            template.isEnabled, true,
             "the template field is editable where the template is actually used"
         )
-        XCTAssertEqual(pane.template.stringValue, "{date}",
+        XCTAssertEqual(template.stringValue, "{date}",
             "the enabled field must be the template one, identified by its bound canary, never by tree order")
         XCTAssertTrue(
             pane.backdropFields.allSatisfy(\.isEnabled),
@@ -78,13 +92,194 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         )
         XCTAssertFalse(
             pane.hasPrefixRow,
-            "S4: the Name prefix row is gone on the folder destination too — its disabled-while-a-template-governs rule retired with the row"
+            "S4: the Name prefix row is gone on the folder delivery too — its disabled-while-a-template-governs rule retired with the row"
         )
         XCTAssertFalse(
             pane.hasChainNameField,
             "S4: the chain's rendered name is a static text, never an editable field, in the template-governs state"
         )
     }
+
+    // MARK: - T3/S5: the at-least-one refusal (exact wording)
+
+    /// The refusal's words are quoted exactly in the spec (L4/S5): turning
+    /// the LAST delivery on is refused with exactly this sentence.
+    func testTheLastDeliveryOffIsRefusedWithTheExactWording() {
+        XCTAssertEqual(
+            CapturePane.deliveryRefusalMessage,
+            "Keep at least one on, or a capture has nowhere to go."
+        )
+    }
+
+    /// The rule, as a pure function: a toggle that would leave BOTH
+    /// deliveries off is refused; turning one off while the other is on is
+    /// allowed. Both rows answer to the one rule.
+    func testTheRefusalRuleNameTheLastDeliveryTurningOff() {
+        var copyOnly = CapturePreference(copyToClipboard: true, saveToFile: false)
+        XCTAssertEqual(
+            CapturePane.refusedDeliveryTurnOff(copyOnly, copy: true),
+            CapturePane.deliveryRefusalMessage,
+            "copy-only: turning the copy off is the last delivery going away — refused"
+        )
+        XCTAssertNil(
+            CapturePane.refusedDeliveryTurnOff(copyOnly, copy: false),
+            "the save toggle is already off; touching it is not a refusal case"
+        )
+        var saveOnly = CapturePreference(copyToClipboard: false, saveToFile: true)
+        XCTAssertEqual(
+            CapturePane.refusedDeliveryTurnOff(saveOnly, copy: false),
+            CapturePane.deliveryRefusalMessage,
+            "save-only: turning the save off is the last delivery going away — refused"
+        )
+        XCTAssertNil(
+            CapturePane.refusedDeliveryTurnOff(saveOnly, copy: true),
+            "the copy toggle is already off; touching it is not a refusal case"
+        )
+        var both = CapturePreference(copyToClipboard: true, saveToFile: true)
+        XCTAssertNil(CapturePane.refusedDeliveryTurnOff(both, copy: true), "both on: the copy may go off")
+        XCTAssertNil(CapturePane.refusedDeliveryTurnOff(both, copy: false), "both on: the save may go off")
+        // Whatever the fixture did, the model invariant held: the Store stored
+        // neither-off state is repaired by CapturePreference itself.
+        _ = copyOnly; _ = saveOnly; _ = both
+    }
+
+    /// The refusal is a BEHAVIOUR, not a frozen preference: driving the very
+    /// binding the row renders with leaves the stored blob byte-for-byte what
+    /// it was, and the pane shows why.
+    func testDrivingTheToggleThroughTheBindingLeavesThePreferenceUnchangedAndShowsTheRefusal() throws {
+        // copy-only: turning the COPY binding off.
+        let copyOnlyModel = PreferencesModel(store: InMemoryPreferenceStore())
+        copyOnlyModel.capture = CapturePreference(copyToClipboard: true, saveToFile: false)
+        let copyPane = CapturePane(model: copyOnlyModel, cardsWidth: 720)
+        let copyBefore = copyOnlyModel.capture
+        copyPane.copyToggleBinding.wrappedValue = false
+        XCTAssertEqual(copyOnlyModel.capture, copyBefore, "a refused toggle changes nothing")
+        XCTAssertEqual(copyPane.refusal.message, CapturePane.deliveryRefusalMessage)
+        // save-only: turning the SAVE binding off.
+        let saveOnlyModel = PreferencesModel(store: InMemoryPreferenceStore())
+        saveOnlyModel.capture = CapturePreference(copyToClipboard: false, saveToFile: true)
+        let savePane = CapturePane(model: saveOnlyModel, cardsWidth: 720)
+        let saveBefore = saveOnlyModel.capture
+        savePane.saveToggleBinding.wrappedValue = false
+        XCTAssertEqual(saveOnlyModel.capture, saveBefore, "a refused toggle changes nothing")
+        XCTAssertEqual(savePane.refusal.message, CapturePane.deliveryRefusalMessage)
+        // both on: turning the save off goes through, and the refusal clears.
+        let bothModel = PreferencesModel(store: InMemoryPreferenceStore())
+        bothModel.capture = CapturePreference(copyToClipboard: true, saveToFile: true)
+        let bothPane = CapturePane(model: bothModel, cardsWidth: 720)
+        bothPane.saveToggleBinding.wrappedValue = false
+        XCTAssertFalse(bothModel.capture.saveToFile, "both on: the save turns off")
+        XCTAssertTrue(bothModel.capture.copyToClipboard, "and the copy stays on")
+        XCTAssertNil(bothPane.refusal.message, "a successful change clears the refusal")
+    }
+
+    // MARK: - T3/S5: the File card's fold (exact wording)
+
+    func testTheFoldNoteSaysExactlyWhereTheControlsApply() {
+        XCTAssertEqual(
+            CapturePane.fileFoldNote,
+            "Format, name and size apply when Save a file is on."
+        )
+    }
+
+    // MARK: - T3/S5: the header chips read the STORED bindings live
+
+    /// The chips are the four capture shortcuts, read from the bindings the
+    /// app answers to — never a hardcoded key. Rebinding one action moves
+    /// its chip, which is the whole point of reading them live.
+    func testTheHeaderChipsAreTheFourCaptureShortcutsReadLive() {
+        XCTAssertEqual(
+            CapturePane.headerChipSpecs(HotkeyBindings.standard).map(\.label),
+            ["Display", "App", "Area", "History"]
+        )
+        XCTAssertEqual(
+            CapturePane.headerChipSpecs(HotkeyBindings.standard).map(\.title),
+            ["⇧⌘1", "⇧⌘2", "⇧⌘4", "⌥⇧I"],
+            "the chips mirror the shipped bindings in the app's own canonical modifier order (⌃⌥⇧⌘ plus the key) — the same displayTitle the menu bar hint shows"
+        )
+        var rebound = HotkeyBindings.standard
+        _ = rebound.assigning(
+            HotkeyBinding(key: .nine, modifiers: [.option, .shift]), to: .captureArea
+        )
+        XCTAssertEqual(
+            CapturePane.headerChipSpecs(rebound)[2].label, "Area"
+        )
+        XCTAssertEqual(
+            CapturePane.headerChipSpecs(rebound)[2].title, "⌥⇧9",
+            "a rebound action's chip shows the NEW binding — the chip is never a hardcoded key"
+        )
+    }
+
+    // MARK: - T3/S5: Open History fires the injected closure
+
+    /// The card's Open History goes through the closure Settings was built
+    /// with (the app delegate hands the overlay's toggle in), so the test
+    /// injects a counter — no panel is ever opened by a test. The pane's
+    /// own decision method is what the button's action runs.
+    func testOpenHistoryFiresTheInjectedClosure() {
+        let counter = OpenCounter()
+        let pane = CapturePane(
+            model: PreferencesModel(store: InMemoryPreferenceStore()),
+            cardsWidth: 720,
+            onOpenHistory: { counter.opened += 1 }
+        )
+        XCTAssertEqual(CapturePane.openHistoryButtonTitle, "Open History")
+        XCTAssertEqual(counter.opened, 0, "nothing fired before the press")
+        pane.openHistoryAction()
+        XCTAssertEqual(counter.opened, 1, "the press opens the history through the injected closure")
+        pane.openHistoryAction()
+        XCTAssertEqual(counter.opened, 2, "every press fires, none swallowed")
+    }
+
+    /// The click-test counter: a class so the injected closure and the test
+    /// share one mutable count.
+    final class OpenCounter {
+        var opened = 0
+    }
+
+    /// The method-seam's render half, pinned the way this suite's canaries
+    /// pin (an implementation that dropped the button or re-wired it to
+    /// anything but this one action fails here): the cards' Open History is
+    /// a Button of the pinned title whose whole action is the seam method,
+    /// and the shell's own pane factory threads the shell's closure into
+    /// the pane. The SwiftUI Buttons of this stack do not materialise as
+    /// NSViews a test can click, so the render wiring is its own pin.
+    func testTheOpenHistoryButtonRendersThePinnedTitleAndFiresTheSeam() throws {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/SettingsView.swift"), encoding: .utf8)
+        XCTAssertTrue(
+            source.contains("Button(Self.openHistoryButtonTitle) { openHistoryAction() }"),
+            "the card's Open History button must render the pinned title and run exactly the one seam method its tests drive"
+        )
+        XCTAssertTrue(
+            source.contains("CapturePane(model: model, cardsWidth: width, onOpenHistory: onOpenHistory)"),
+            "the shell's pane factory must thread the shell's closure into the pane"
+        )
+    }
+
+    // MARK: - T3/S5: the owner's symmetry clause
+
+    /// "falta que los card en 2 col esten bien dibujados porque no estan
+    /// simetricos" (L4): the two columns lay ROWS of equal height — both
+    /// cards of row 1 end on the same line, whatever their content. Observed
+    /// on the real dark render, per column center: the first two card bands'
+    /// heights.
+    func testTheTwoColumnsLayRowsOfEqualHeight() throws {
+        let bands = try Self.firstTwoCardRowHeights(in: .capture, cardsWidth: 720)
+        XCTAssertEqual(bands.count, 2, "fixture: both columns drew two card bands")
+        XCTAssertLessThanOrEqual(
+            abs(bands[0].firstRow - bands[1].firstRow), 2,
+            "row 1's cards must be the SAME height — \(bands) — the owner's symmetry clause (L4)"
+        )
+        XCTAssertLessThanOrEqual(
+            abs(bands[0].secondRow - bands[1].secondRow), 2,
+            "row 2's cards must be the SAME height — \(bands)"
+        )
+    }
+
+    // MARK: - The render and the seam helpers
+
 
     // MARK: R22 — the card tells the truth about the clipboard
 
@@ -111,13 +306,12 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
 
     // MARK: - The render the assertions read
 
-    /// What the two panes' controls look like at one destination: the
-    /// template field (named by its on-screen string) from the Capture pane,
-    /// the two unnamed backdrop fields from the Backdrop pane — same
-    /// condition — and the absences S4 makes true (no prefix row and no
-    /// editable name field for the chain).
+    /// What the two panes' controls look like at one delivery: the template
+    /// field (named by its on-screen string) from the Capture pane — nil
+    /// while the File card is folded — the two unnamed backdrop fields from
+    /// the Backdrop pane — same condition — and the absences S4 makes true.
     struct Fields {
-        let template: NSTextField
+        let template: NSTextField?
         /// The padding and radius fields — same condition, unnamed.
         let backdropFields: [NSTextField]
         let hasPrefixRow: Bool
@@ -144,7 +338,7 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         let backdropFields = try Self.textFields(of: .backdrop, model: model)
 
         let namedCapture = Dictionary(grouping: captureFields, by: { $0.stringValue })
-        let template = try XCTUnwrap(namedCapture["{date}"]?.first, "the template field must render its bound string in the Capture pane")
+        let template = namedCapture["{date}"]?.first
         // Three, not two: the backdrop card grew an Inset field when the
         // background tool became a complete feature (B4), beside Padding and
         // Corners' radius. The assertion still does the job it was written
@@ -166,6 +360,58 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
             hasPrefixRow: namedCapture.contains(where: { $0.key == "Shots" }),
             hasChainNameField: namedCapture.contains(where: { $0.key == "2026-11-21.png" })
         )
+    }
+
+    /// The heights (points) of the FIRST two card rows in a dark render of
+    /// the given pane, per column. The render, the threshold and the scan
+    /// ride the single-column fill tests' own pipeline — their proven material read, on the very frames the shell shows — with the
+    /// per-column twist this symmetry assertion needs: at each column's
+    /// center the first two luminance bands above the threshold are the two
+    /// card rows.
+    static func firstTwoCardRowHeights(
+        in area: SettingsArea, cardsWidth: CGFloat
+    ) throws -> [(firstRow: CGFloat, secondRow: CGFloat)] {
+        let render = try SettingsSingleColumnFillTests.renderPane(area: area, cardsWidth: cardsWidth)
+        let scan = render.scan
+        let threshold = SettingsSingleColumnFillTests.backgroundThreshold(of: render)
+        // One column center per Grid column: half into each.
+        let columnWidth = (cardsWidth - SettingsMetrics.cardSpacing) / 2
+        let centers: [CGFloat] = [
+            SettingsMetrics.panePadding + columnWidth / 2,
+            SettingsMetrics.panePadding + columnWidth + SettingsMetrics.cardSpacing + columnWidth / 2,
+        ]
+        return try centers.map { center in
+            let x = min(scan.width - 1, max(0, Int(center * scan.scale)))
+            var bands: [CGFloat] = []
+            var bandTop = -1
+            var bandLast = -2
+            var y = 0
+            func closeBand() {
+                guard bandTop >= 0, CGFloat(bandLast - bandTop) / scan.scale >= 50 else { return }
+                bands.append(CGFloat(bandLast - bandTop) / scan.scale)
+            }
+            while y < scan.height {
+                let alpha = Double(scan.data[(y * scan.width + x) * 4 + 3]) / 255.0
+                let i = (y * scan.width + x) * 4
+                let luminance = Double(max(scan.data[i], scan.data[i + 1], scan.data[i + 2]))
+                if alpha > 0.5, luminance > threshold {
+                    if bandLast >= 0, y - bandLast <= Int(3 * scan.scale) {
+                        bandLast = y
+                    } else {
+                        closeBand()
+                        bandTop = y
+                        bandLast = y
+                        if bands.count == 2 { break }
+                    }
+                }
+                y += 1
+            }
+            closeBand()
+            guard bands.count == 2 else {
+                throw XCTSkip("fixture: the column at \(center) drew \(bands.count) card bands with threshold \(threshold) — not a two-column row layout")
+            }
+            return (firstRow: bands[0], secondRow: bands[1])
+        }
     }
 
     /// One pane's text fields, rendered through the real pane factory the

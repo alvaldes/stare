@@ -98,6 +98,73 @@ final class SettingsHistoryPaneStoreTests: XCTestCase {
         XCTAssertEqual(store.entries.first?.id, entry.id, "the announced entry sits at the front the move gave it")
     }
 
+    // MARK: - T3/S5: the History card's two-step Clear, driven on a real temp store
+
+    /// The card's Clear step wiring, driven directly: the value type is the
+    /// SAME `HistoryClearConfirmation` the ⌥⇧I panel runs, so the two
+    /// surfaces share the wording and the steps; what this test drives is
+    /// the card's own half — the same call the button makes, against the
+    /// SAME store the card reads. (A note for the reader: the SwiftUI
+    /// Buttons of this stack do not materialise as NSViews a test can
+    /// click, so the render wiring is pinned next to the value's own tests.)
+    @MainActor
+    func testTheCardClearIsTheTwoStepConfirmation() throws {
+        let store = try makeStore([(10, 10), (12, 8)])
+        let pane = paneWithInjectedHistory(store: store)
+        var confirmation = HistoryClearConfirmation()
+        XCTAssertFalse(pane.tapClear(&confirmation), "the first tap only arms — nothing is deleted yet")
+        XCTAssertEqual(store.entries.count, 2, "the armed state costs the store nothing")
+        XCTAssertTrue(pane.tapClear(&confirmation), "the second tap is the confirming one")
+        XCTAssertEqual(store.entries.count, 0, "the confirming tap clears the SAME store the card reads")
+        XCTAssertFalse(confirmation.isArmed, "the spent confirmation walks back to arm-again-on-next")
+    }
+
+    // MARK: - T3/S5: the History card inside the Capture pane (the shared store seam)
+
+    /// An in-memory preference store, so the pane fixture never touches the
+    /// user's real preferences.
+    private final class InMemoryPreferenceStore: PreferenceStore {
+        private var values: [String: Any] = [:]
+        func object(forKey key: String) -> Any? { values[key] }
+        func set(_ value: Any?, forKey key: String) { values[key] = value }
+    }
+
+    /// R3-001, restated for the card (T3/S5): the History card reads the SAME
+    /// `CaptureHistoryStore.shared` the ⌥⇧I panel reads — identity only, the
+    /// test never mutates the real history.
+    @MainActor
+    func testTheHistoryCardDefaultsToTheOneStoreThePanelReads() throws {
+        let pane = CapturePane(
+            model: PreferencesModel(store: InMemoryPreferenceStore()),
+            cardsWidth: 720
+        )
+        XCTAssertTrue(
+            pane.store === CaptureHistoryStore.shared,
+            "the card and the ⌥⇧I panel must read the same store, or a Clear in one is invisible to the other"
+        )
+    }
+
+    /// The count's wording, pinned (T3/S5): the card shows how many captures
+    /// the history remembers, singular for one.
+    func testTheHistoryCardCountsWhatTheStoreHolds() {
+        XCTAssertEqual(CapturePane.rememberedCapturesLabel(count: 0), "0 captures remembered")
+        XCTAssertEqual(CapturePane.rememberedCapturesLabel(count: 1), "1 capture remembered")
+        XCTAssertEqual(CapturePane.rememberedCapturesLabel(count: 50), "50 captures remembered")
+    }
+
+    /// The History card driven on a real TEMP store: the two-step Clear is
+    /// the shared `HistoryClearConfirmation` behaviour, and it clears exactly
+    /// the store it was handed.
+    @MainActor
+    private func paneWithInjectedHistory(store: CaptureHistoryStore) -> CapturePane {
+        CapturePane(
+            model: PreferencesModel(store: InMemoryPreferenceStore()),
+            cardsWidth: 720,
+            store: store,
+            history: CaptureHistory(capacity: 2)
+        )
+    }
+
     // MARK: A standing-open pane follows a rewrite (editor-save-in-place)
 
     /// The pane's whole rendered content, one RGBA channel per pixel.

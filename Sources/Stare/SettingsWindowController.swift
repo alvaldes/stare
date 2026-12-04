@@ -13,6 +13,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// the menu stopped carrying a first-run tour. Supplied by the app
     /// delegate, which owns the guide and its first-run flag.
     private let onShowGuide: () -> Void
+    /// Opens the capture history panel from the Capture pane's History card
+    /// (T3/S5). Supplied by the app delegate, which owns the overlay that
+    /// owns the panel — threading only, exactly the way `onShowGuide` is.
+    private let onOpenHistory: () -> Void
 
     /// The title the window carries. Owned by the capture filter (`ScreenContent`,
     /// S8), whose exclusion keys on the title the window server reports for the
@@ -56,11 +60,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     init(
         model: PreferencesModel,
         permission: ScreenRecordingPermission,
-        onShowGuide: @escaping () -> Void = {}
+        onShowGuide: @escaping () -> Void = {},
+        onOpenHistory: @escaping () -> Void = {}
     ) {
         self.model = model
         self.permissionProbe = PermissionProbe(permission: permission)
         self.onShowGuide = onShowGuide
+        self.onOpenHistory = onOpenHistory
         super.init()
     }
 
@@ -216,7 +222,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             model: model,
             permission: permissionProbe,
             minimumContentSize: Self.minimumContentSize,
-            onShowGuide: onShowGuide
+            onShowGuide: onShowGuide,
+            onOpenHistory: onOpenHistory
         ))
         hosting.sizingOptions = []
         hosting.autoresizingMask = [.width, .height]

@@ -152,18 +152,25 @@ struct SettingsView: View {
     /// stays reachable after the menu stopped offering it; the selftest renders
     /// panes without one, which is why it defaults to nothing.
     let onShowGuide: () -> Void
+    /// Opens the capture history panel (T3/S5): the Capture pane's History
+    /// card fires this. The app delegate hands the overlay's own toggle in —
+    /// the pane carries the decision, the overlay owns the panel. Defaults to
+    /// nothing like `onShowGuide`, so a detached render still builds.
+    let onOpenHistory: () -> Void
 
     init(
         model: PreferencesModel,
         permission: PermissionProbe,
         initialArea: SettingsArea = .general,
         minimumContentSize: CGSize = SettingsWindowController.minimumContentSize,
-        onShowGuide: @escaping () -> Void = {}
+        onShowGuide: @escaping () -> Void = {},
+        onOpenHistory: @escaping () -> Void = {}
     ) {
         self.model = model
         self.permission = permission
         self.minimumContentSize = minimumContentSize
         self.onShowGuide = onShowGuide
+        self.onOpenHistory = onOpenHistory
         _area = State(initialValue: initialArea)
     }
 
@@ -185,7 +192,8 @@ struct SettingsView: View {
                     width: cardsWidth(in: proxy.size.width),
                     model: model,
                     permission: permission,
-                    onShowGuide: onShowGuide
+                    onShowGuide: onShowGuide,
+                    onOpenHistory: onOpenHistory
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
@@ -350,7 +358,8 @@ struct SettingsView: View {
         width: CGFloat,
         model: PreferencesModel,
         permission: PermissionProbe,
-        onShowGuide: @escaping () -> Void = {}
+        onShowGuide: @escaping () -> Void = {},
+        onOpenHistory: @escaping () -> Void = {}
     ) -> some View {
         switch area {
         case .general:
@@ -360,7 +369,8 @@ struct SettingsView: View {
                 permission: permission,
                 onShowGuide: onShowGuide
             )
-        case .capture: CapturePane(model: model, cardsWidth: width)
+        case .capture:
+            CapturePane(model: model, cardsWidth: width, onOpenHistory: onOpenHistory)
         case .backdrop: BackdropPane(model: model, cardsWidth: width)
         case .drawing: DrawingPane(model: model, cardsWidth: width)
         // The bar pane keeps its struct (the organiser, the pool and the
@@ -1867,51 +1877,217 @@ private struct MarkerPane: View {
     }
 }
 
+
 // MARK: - Capture
 
-/// Capture destination and format (T11/S6), wired to the delivery tail the
-/// overlay's hotkey and toolbar capture actually use: clipboard behaves
-/// exactly as before (PNG+TIFF on the pasteboard), a folder writes the file
-/// named by `CapturePreference.fileName(at:)` in the chosen format and the
-/// in-overlay pill says where it went.
-/// Internal, not private, so the tests can pin the file-name card's copy and
-/// chain through the pane's own constants (T1 of D4), the way `BarPane` is
-/// pinned for the pool card.
+/// The capture pane on the v3 model (T3/S5): TWO columns laid as ROWS of
+/// EQUAL height — the owner's own clause (L4): "falta que los card en 2 col
+/// esten bien dibujados porque no estan simetricos". Row 1 is "After a
+/// capture" beside "While framing an area"; row 2 is "File" beside
+/// "History". The File card FOLDS to one note while `saveToFile` is off —
+/// controls that cannot apply stand aside instead of sitting disabled.
+/// The History card is the Settings home the removed History pane left open
+/// (L6): thumbnail size, the count the store remembers, Open History through
+/// the shell's injected closure, and the two-step Clear — the SAME store the
+/// ⌥⇧I panel reads. The capture LIST itself is not rendered here: it stays
+/// in the panel (S5). The header chips are the four capture shortcuts read
+/// LIVE from the stored bindings — the keycap recorder and the shared chip
+/// component are T6's, so T3 ships the read-only live chip.
+/// Internal, not private, so the tests pin the copy and drive the bindings
+/// through the pane's own constants (the BarPane seam).
 struct CapturePane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
+    /// The persisted store the History card reads: the ONE store the ⌥⇧I
+    /// panel reads, so a Clear here is a Clear there (the R3-001 rule the
+    /// old Settings History pane pinned). Tests inject a detached one.
+    let store: CaptureHistoryStore
+    /// The session history, observed so a capture that lands while the pane
+    /// stands open re-renders the count row: every real delivery records
+    /// into BOTH the store and the session list (the delivery tail's rule).
+    @ObservedObject var history: CaptureHistory
+    /// Opens the ⌥⇧I panel, wired by the shell (the app delegate hands the
+    /// overlay's toggle in — the pane carries the decision, the overlay
+    /// owns the panel). Defaults to nothing the way `onShowGuide` does, so
+    /// a detached render still builds.
+    let onOpenHistory: () -> Void
+
+    /// The clear's two-step state: the SAME value type the ⌥⇧I panel uses,
+    /// so the wording and the steps cannot drift between the surfaces.
+    @State private var clearConfirmation = HistoryClearConfirmation()
+
+    /// The refusal the at-least-one rule is showing. A class the pane observes,
+    /// not a `@State`: a `@State` write made OUTSIDE a render tree — exactly
+    /// what the tests' direct binding drives are — is lost, while a write
+    /// into an observed object's published field lands wherever the object
+    /// lives, rendered or not.
+    final class DeliveryRefusal: ObservableObject {
+        @Published var message: String?
+    }
+    /// Owned by the pane instance, created with it. A Settings body
+    /// re-evaluation that has changed the model rebuilds the pane and the
+    /// box clears with it — a successful change clears the refusal, which
+    /// is the behaviour the toggle flow wants.
+    @ObservedObject var refusal: DeliveryRefusal = DeliveryRefusal()
+
+    init(
+        model: PreferencesModel,
+        cardsWidth: CGFloat,
+        store: CaptureHistoryStore = .shared,
+        history: CaptureHistory = .shared,
+        onOpenHistory: @escaping () -> Void = {}
+    ) {
+        self.model = model
+        self.cardsWidth = cardsWidth
+        self.store = store
+        self.onOpenHistory = onOpenHistory
+        _history = ObservedObject(wrappedValue: history)
+        _refusal = ObservedObject(wrappedValue: DeliveryRefusal())
+    }
 
     var body: some View {
-        SettingsPane(title: "Capture", subtitle: "How captures are encoded and where they go.") {
-            // One column (B8): File name carries a paragraph of helper text,
-            // so in a 376 pt column it wrapped to fourteen lines and towered
-            // over whatever sat beside it — Destination ended up 80 % empty.
-            // At the single-column width the paragraph takes half the lines and
-            // every card sits at its own height.
-            VStack(spacing: SettingsMetrics.cardSpacing) {
-                destinationCard
-                cardPlacementCard
-                areaChromeCard
-                formatCard
-                fileNameCard
-                saveSizeCard
-                // The Backdrop card moved to its own pane (T2/S2); the
-                // redesign is T4's.
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                PaneHeader(
+                    title: "Capture",
+                    subtitle: "Where captures go, and what framing an area shows while you drag."
+                )
+                chipRow
             }
-            .settingsSingleColumn()
+            .padding(.horizontal, SettingsMetrics.panePadding)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                VStack(spacing: SettingsMetrics.cardSpacing) {
+                    // The IA's four cards, two rows of two (S5): the Grid
+                    // equalises each row to its taller card, so both cards of
+                    // a row end on the same line — the owner's symmetry clause.
+                    SettingsColumns(
+                        width: cardsWidth,
+                        left: [AnyView(deliveringCard), AnyView(fileCard)],
+                        right: [AnyView(areaCard), AnyView(historyCard)]
+                    )
+                    // The capture cards' placement: its own card, full width —
+                    // the fifth object of this pane, unchanged from its rows.
+                    cardPlacementCard
+                }
+                .padding(.horizontal, SettingsMetrics.panePadding)
+                .padding(.bottom, 22)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .toggleStyle(.switch)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    // MARK: The header chips (S5)
+
+    /// The chips' four actions in display order, with the word each carries.
+    /// Pure metadata: the TITLES are read from the LIVE bindings in
+    /// `headerChipSpecs` — never stored here, never hardcoded.
+    static let headerChipOrder: [(label: String, action: HotkeyAction)] = [
+        ("Display", .captureFullDisplay),
+        ("App", .captureApp),
+        ("Area", .captureArea),
+        ("History", .captureHistory),
+    ]
+
+    /// The specs the chips render: the label and the binding's
+    /// `displayTitle`, read at call time — rebinding an action moves its
+    /// chip the moment the model changes.
+    static func headerChipSpecs(_ bindings: HotkeyBindings) -> [(label: String, title: String)] {
+        headerChipOrder.map { (label: $0.label, title: bindings[$0.action].displayTitle) }
+    }
+
+    private var chipRow: some View {
+        HStack(spacing: 14) {
+            ForEach(Self.headerChipSpecs(model.hotkeys), id: \.label) { spec in
+                HStack(spacing: 5) {
+                    KeyBadge(title: spec.title)
+                    Text(spec.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(spec.label) shortcut \(spec.title)")
+            }
+            Spacer(minLength: 0)
         }
     }
 
-    private var destinationCard: some View {
-        SettingsCard(title: "Destination", symbol: "tray.full") {
+    // MARK: Row 1, left — after a capture
+
+    /// The refusal's exact wording (S5): turning the LAST delivery off is
+    /// refused, and the pane says so instead of leaving the repair to the
+    /// model's silent didSet.
+    static let deliveryRefusalMessage = "Keep at least one on, or a capture has nowhere to go."
+
+    /// The rule as a pure function. `copy == true` means the Copy row's
+    /// toggle asked to turn ITSELF off, `false` the Save row's; the refusal
+    /// fires exactly when the OTHER delivery is already off. The model's own
+    /// didSets repair a both-off blob regardless; this rule keeps the refusal
+    /// visible and the blob untouched.
+    static func refusedDeliveryTurnOff(_ preference: CapturePreference, copy: Bool) -> String? {
+        let thisOne = copy ? preference.copyToClipboard : preference.saveToFile
+        guard thisOne else { return nil }
+        let otherOn = copy ? preference.saveToFile : preference.copyToClipboard
+        return otherOn ? nil : deliveryRefusalMessage
+    }
+
+    /// The Copy row's binding — internal, so the tests drive the very
+    /// binding the toggle renders with (the seam `destinationSelection` was).
+    var copyToggleBinding: Binding<Bool> {
+        Binding(
+            get: { model.capture.copyToClipboard },
+            set: { on in setDelivery(copy: true, on: on) }
+        )
+    }
+
+    /// The Save row's binding — internal like the copy one.
+    var saveToggleBinding: Binding<Bool> {
+        Binding(
+            get: { model.capture.saveToFile },
+            set: { on in setDelivery(copy: false, on: on) }
+        )
+    }
+
+    /// Both delivery toggles come through here: turning off the last
+    /// delivery is refused and shown; turning the save ON onto an unusable
+    /// folder prefills the folder a fresh install really writes into (S6 —
+    /// the exact rule the removed destination picker's setter carried); any
+    /// accepted change clears the refusal.
+    private func setDelivery(copy: Bool, on: Bool) {
+        refusal.message = nil
+        if !on {
+            if let message = Self.refusedDeliveryTurnOff(model.capture, copy: copy) {
+                refusal.message = message
+                return
+            }
+        }
+        if copy {
+            model.capture.copyToClipboard = on
+        } else {
+            if on, !model.capture.isUsableFolder {
+                model.capture.folder = CapturePreference.defaultDestinationFolder
+            }
+            model.capture.saveToFile = on
+        }
+    }
+
+    private var deliveringCard: some View {
+        SettingsCard(title: "After a capture", symbol: "tray.full") {
             SettingRow(
-                title: "Capture goes to",
-                content: Picker("", selection: destinationSelection) {
-                    Text("Clipboard").tag(0)
-                    Text("Folder").tag(1)
-                }
-                .labelsHidden()
-                .frame(width: 180, alignment: .trailing)
+                title: "Copy to clipboard",
+                detail: "Copies the capture onto the pasteboard, wherever it is saved.",
+                content: Toggle("", isOn: copyToggleBinding)
+                    .labelsHidden()
+            )
+            SettingRow(
+                title: "Save a file",
+                detail: "Writes the capture into the folder below, in the chosen format.",
+                content: Toggle("", isOn: saveToggleBinding)
+                    .labelsHidden()
             )
             if model.capture.saveToFile {
                 SettingRow(
@@ -1919,45 +2095,213 @@ struct CapturePane: View {
                     detail: model.capture.folder,
                     content: Button("Choose…") { chooseFolder() }
                 )
-                Text(
-                    "The capture is written into this folder in the chosen format and its in-overlay "
-                        + "confirmation names the file; the corner card still shows it."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            } else {
-                Text(
-                    "The capture lands on the pasteboard as PNG and TIFF, ready to paste into "
-                        + "another app, and its in-overlay confirmation says so."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
-            // The two after-capture options (B9/S1): both OFF by default, and
-            // they apply wherever the capture goes — save-after lines up with
-            // the destination's own folder when the capture goes to the
-            // clipboard.
-            SettingRow(
-                title: "Copy to Clipboard After Capture",
-                detail: "Copies the capture to the clipboard as well as the folder above, so it stays ready to paste.",
-                content: Toggle("", isOn: $model.capture.copyToClipboard)
-                    .labelsHidden()
-                    .accessibilityIdentifier("capture.copyAfterCapture")
-            )
-            SettingRow(
-                title: "Download After Capture",
-                detail: "Also downloads a file for every capture. With a folder destination the delivery already saves it there; otherwise the fresh-install folder is used.",
-                content: Toggle("", isOn: $model.capture.saveToFile)
-                    .labelsHidden()
-                    .accessibilityIdentifier("capture.saveAfterCapture")
-            )
+            if let message = refusal.message {
+                RefusalNote(text: message)
+            }
+            Text("One delivery is always on: a capture always has somewhere to go.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
+    // MARK: Row 1, right — while framing an area
+
+    /// Area drag chrome (S1/S2), exactly the rows the old Area drag card
+    /// carried: the magnifier and the dotted edge guides, both ON by
+    /// default. View chrome only: they never appear in the capture.
+    private var areaCard: some View {
+        SettingsCard(title: "While framing an area", symbol: "plus.magnifyingglass") {
+            SettingRow(
+                title: "Loupe",
+                detail: "While an area drag runs, a magnifier follows the pointer showing the pixel being chosen. It appears only when the frame is frozen, so it never magnifies what is not real.",
+                content: Toggle("", isOn: $model.capture.showAreaLoupe)
+                    .labelsHidden()
+            )
+            SettingRow(
+                title: "Edge guides",
+                detail: "While an area drag runs, dotted lines run from the selection's edges out to the display's edges.",
+                content: Toggle("", isOn: $model.capture.showAreaGuides)
+                    .labelsHidden()
+            )
+            Text("Both are view chrome while you frame a capture; they never appear in the saved image.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Row 2, left — file
+
+    /// The fold's exact wording (S5, pinned).
+    static let fileFoldNote = "Format, name and size apply when Save a file is on."
+
+    /// Format, the name template with its saved-name preview, and the save
+    /// size — while the capture is saved to a file. With the save off the
+    /// card FOLDS to the note: controls that cannot apply stand aside
+    /// instead of sitting disabled, which is why the format, template and
+    /// size rows carry no disabled state of their own any more.
+    @ViewBuilder
+    private var fileCard: some View {
+        if model.capture.saveToFile {
+            SettingsCard(title: "File", symbol: "doc.text") {
+                SettingRow(
+                    title: "Format",
+                    detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
+                    content: Picker("", selection: $model.capture.format) {
+                        ForEach(CaptureFormat.allCases, id: \.self) { format in
+                            Text(format.title).tag(format)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140, alignment: .trailing)
+                )
+                SettingRow(
+                    title: "Name template",
+                    detail: Self.templateRowDetail,
+                    content: TextField("", text: $model.capture.fileNameTemplate)
+                        .frame(width: 160)
+                )
+                Text(Self.templateRuleCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                FileNameChain(
+                    source: Self.fileNameSource(fileNameTemplate: model.capture.fileNameTemplate),
+                    name: exampleName
+                )
+                if Self.templateCanBeRefused(model.capture.fileNameTemplate) {
+                    Text(Self.tokenFallbackHint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                SettingRow(
+                    title: "Size",
+                    detail: "Shrinks a Retina capture to its logical size, or to a width limit, when the file is written. Never upscales.",
+                    content: Picker("", selection: $model.capture.downscaleMode) {
+                        ForEach(CaptureDownscale.Mode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140, alignment: .trailing)
+                )
+                if model.capture.downscaleMode == .maxWidth {
+                    SettingRow(
+                        title: "Max width",
+                        detail: "Wider captures are scaled down to this many pixels; narrower ones are left alone.",
+                        content: TextField("", value: $model.capture.maxSaveWidth, format: .number)
+                            .frame(width: 140)
+                    )
+                }
+            }
+        } else {
+            SettingsCard(title: "File", symbol: "doc.text") {
+                Text(Self.fileFoldNote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: Row 2, right — history
+
+    /// The count's line, pinned by the tests (S5): how many captures the
+    /// store remembers, singular for one.
+    static func rememberedCapturesLabel(count: Int) -> String {
+        "\(count) \(count == 1 ? "capture" : "captures") remembered"
+    }
+
+    /// The Open History button's title, a constant so the tests pin it (the
+    /// BarPane seam).
+    static let openHistoryButtonTitle = "Open History"
+
+    /// The card's Open History — the one line the button's action runs, and
+    /// the seam the tests drive: the shell's closure fires exactly once per
+    /// press, and the overlay owns what opens.
+    func openHistoryAction() {
+        onOpenHistory()
+    }
+
+    /// The card's Clear decision — the same two steps (first arms, second
+    /// clears) through the SAME value type the ⌥⇧I panel runs, taken on the
+    /// store the card reads. Non-mutating in self and inout in the
+    /// confirmation, so the rendered button and the tests drive the ONE rule:
+    /// the tests hand a confirmation of their own and check the store.
+    func tapClear(_ confirmation: inout HistoryClearConfirmation) -> Bool {
+        let confirmed = confirmation.tap(count: store.entries.count)
+        if confirmed {
+            store.clear()
+        }
+        return confirmed
+    }
+
+    /// The Settings home the removed History pane left open (L6): the
+    /// thumbnail size B1 governed, the count the on-disk store remembers,
+    /// the panel itself through Open History, and the two-step Clear on the
+    /// SAME store — a Clear here is a Clear at ⌥⇧I. The capture list is NOT
+    /// rendered here: it stays in the panel.
+    private var historyCard: some View {
+        SettingsCard(title: "History", symbol: "clock.arrow.circlepath") {
+            SettingRow(
+                title: "Thumbnail size",
+                detail: "How wide each capture is in the history grid. Bigger previews mean fewer per row.",
+                content: HStack(spacing: 8) {
+                    Slider(value: $model.history.thumbnailSize, in: HistoryPreference.thumbnailSizeRange)
+                        .frame(width: 130)
+                    Text("\(Int(model.history.thumbnailSize)) pt")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 46, alignment: .trailing)
+                }
+            )
+            SettingRow(
+                title: "Remembered captures",
+                content: Text(verbatim: Self.rememberedCapturesLabel(count: store.entries.count))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            )
+            SettingRow(
+                title: "Open History",
+                detail: "The capture list lives in the history panel — the same list this counts.",
+                content: Button(Self.openHistoryButtonTitle) { openHistoryAction() }
+            )
+            SettingRow(
+                title: "Clear the history",
+                detail: "Removes every remembered capture, from this session and every earlier one.",
+                content: Button(
+                    HistoryClearConfirmation.title(
+                        armed: clearConfirmation.isArmed,
+                        count: store.entries.count
+                    )
+                ) {
+                    var confirmation = clearConfirmation
+                    _ = tapClear(&confirmation)
+                    clearConfirmation = confirmation
+                }
+                .foregroundStyle(clearConfirmation.isArmed ? Color.red : Color.accentColor)
+                .disabled(store.entries.isEmpty)
+                .help(
+                    clearConfirmation.isArmed
+                        ? "Click again to delete every capture"
+                        : "Clear the whole history"
+                )
+            )
+            Text("The history lives on disk and survives quitting Stare; the clipboard and the saved files are never touched by a clear.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        // A walk away drops the armed confirmation, the same rule the old
+        // pane and the panel keep.
+        .onDisappear { clearConfirmation.disarm() }
+    }
+
+    // MARK: The capture cards' placement (S1–S5 of the card IA)
+
     /// The capture card's placement (S1-S3, S5): the corner the stack hangs
     /// from, the display it first appears on (chosen by UUID, shown by
-    /// name) and what — if anything — it follows. One card, three rows, in
-    /// the Capture pane; each write is the model's own persist.
+    /// name) and what — if anything — it follows. One card, three rows; each
+    /// write is the model's own persist. The card is unchanged from its old
+    /// rows — full width beneath the paired cards, its own object.
     private var cardPlacementCard: some View {
         SettingsCard(title: "Card placement", symbol: "rectangle.stack") {
             SettingRow(
@@ -2051,157 +2395,29 @@ struct CapturePane: View {
         )
     }
 
-    /// Area drag chrome (S1/S2): the magnifier and the dotted edge guides,
-    /// both ON by default — a user who dislikes them turns them off; nobody
-    /// has to discover them to get the good default. View chrome only: they
-    /// never appear in the capture.
-    private var areaChromeCard: some View {
-        SettingsCard(title: "Area drag", symbol: "plus.magnifyingglass") {
-            SettingRow(
-                title: "Loupe",
-                detail: "While an area drag runs, a magnifier follows the pointer showing the pixel being chosen. It appears only when the frame is frozen, so it never magnifies what is not real.",
-                content: Toggle("", isOn: $model.capture.showAreaLoupe)
-                    .labelsHidden()
-            )
-            SettingRow(
-                title: "Edge guides",
-                detail: "While an area drag runs, dotted lines run from the selection's edges out to the display's edges.",
-                content: Toggle("", isOn: $model.capture.showAreaGuides)
-                    .labelsHidden()
-            )
-            Text("Both are view chrome while you frame a capture; they never appear in the saved image.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var formatCard: some View {
-        SettingsCard(title: "Format", symbol: "photo") {
-            SettingRow(
-                title: "File format",
-                detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
-                content: Picker("", selection: $model.capture.format) {
-                    ForEach(CaptureFormat.allCases, id: \.self) { format in
-                        Text(format.title).tag(format)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 140, alignment: .trailing)
-                .disabled(isClipboard)
-            )
-            if isClipboard {
-                Text("The clipboard carries PNG and TIFF only; the format applies to folder saves.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    /// Save-time downscaling (T7/S14): off by default, so every capture is
-    /// written exactly as captured. Applies to the folder save only — the
-    /// clipboard always carries the full capture.
-    private var saveSizeCard: some View {
-        SettingsCard(title: "Save size", symbol: "arrow.down.forward.and.arrow.up.backward") {
-            SettingRow(
-                title: "Downscale on save",
-                detail: "Shrinks a Retina capture to its logical size, or to a width limit, when the file is written. Never upscales.",
-                content: Picker("", selection: $model.capture.downscaleMode) {
-                    ForEach(CaptureDownscale.Mode.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 140, alignment: .trailing)
-                .disabled(isClipboard)
-            )
-            if model.capture.downscaleMode == .maxWidth {
-                SettingRow(
-                    title: "Max width",
-                    detail: "Wider captures are scaled down to this many pixels; narrower ones are left alone.",
-                    content: TextField("", value: $model.capture.maxSaveWidth, format: .number)
-                        .frame(width: 140)
-                )
-            }
-            if isClipboard {
-                Text("The clipboard always carries the full capture; downscaling applies to folder saves.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    /// The File name card (T1/S1–S3 of D4; S4 removes the prefix row): one
-    /// visible chain from the control that governs to the name that gets
-    /// written, instead of four blocks of prose with the rule explained in a
-    /// sentence. The template row keeps the tokens, the safe characters
-    /// and the extension rule; the Name prefix row is GONE (S4 — the
-    /// template supersedes it, and a control the template always overrides
-    /// has no business here), but the fallback state stays real and the
-    /// card keeps saying what name will be written when the template is
-    /// cleared: the chain's source chip already names the governing stored
-    /// prefix, and the caption tells the same rule without pointing at a
-    /// control that is no longer there. The {app}/{display} fallback hint
-    /// lives under the chain, read at the moment a refusal shows.
-    /// Presentation only: the template row keeps its exact behaviour — the
-    /// clipboard disable — and the name the chain shows is still the same
-    /// `CaptureEditorCanvas.savePanelFileName` call at the same fixed
-    /// instant, rendering exactly the name the save path writes with the
-    /// pane's inputs (a real capture's editor save panel renders through
-    /// the same call with its threaded identity — S5).
-    private var fileNameCard: some View {
-        SettingsCard(title: "File name", symbol: "doc.text") {
-            SettingRow(
-                title: "Name template",
-                detail: Self.templateRowDetail,
-                content: TextField("", text: $model.capture.fileNameTemplate)
-                    .frame(width: 180)
-                    .disabled(isClipboard)
-            )
-            Text(Self.templateRuleCaption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            FileNameChain(
-                source: FileNameSource.source(fileNameTemplate: model.capture.fileNameTemplate),
-                name: exampleName
-            )
-            if Self.templateCanBeRefused(model.capture.fileNameTemplate) {
-                Text(Self.tokenFallbackHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
     // MARK: The file-name card's copy (T1/S3, pinned by CaptureFileNameCardTests)
 
     /// The template row's detail, cut from the old four-block prose to what a
     /// user needs before typing: the tokens, the safe characters and the
-    /// extension rule. The rest moved where it is read at the moment it
-    /// matters — the rule into `templateRuleCaption` (S4), the
-    /// {app}/{display} refusal into `tokenFallbackHint`. The removed prefix
-    /// row's detail went with the row (S4): the template supersedes what it
-    /// governed.
+    /// extension rule. The rule lives in `templateRuleCaption`, the
+    /// {app}/{display} refusal in `tokenFallbackHint`.
     static let templateRowDetail = """
     Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, \
     hyphen, underscore and dot — anything else isn't kept. The .png or \
     .jpg extension is added automatically.
     """
 
-    /// The fallback rule, kept from its previous wording once (S4): with
-    /// the Name prefix row gone — the template supersedes it — the caption
-    /// names the stored prefix, the value that keeps working exactly as
-    /// before when the template is cleared, so the wording never refers to
-    /// a control that is no longer in the pane. The chain's source chip
-    /// names the same governor with its row's word.
+    /// The fallback rule: with the prefix row gone — the template supersedes
+    /// it — the caption names the stored prefix, the value that keeps
+    /// working when the template is cleared.
     static let templateRuleCaption = """
     Templates apply to folder saves. While a template is set it builds the \
     whole file name; clear it and the stored prefix names the files again.
     """
 
-    /// The {app}/{display} refusal, moved out of the old detail to sit under
-    /// the chain, on the line where the user sees the name fall back — the
-    /// moment it matters, shown only when the typed template actually uses
-    /// one of the two tokens.
+    /// The {app}/{display} refusal, under the chain, where the user sees the
+    /// name fall back — shown only when the typed template uses one of the
+    /// two tokens.
     static let tokenFallbackHint = """
     {app} and {display} come from the capture itself; when they aren't \
     known, as in this preview, the name falls back to the prefix.
@@ -2217,51 +2433,10 @@ struct CapturePane: View {
     /// preview nor an editor save has — so the fallback hint shows exactly
     /// when the typed template uses one of them. An unknown token or an
     /// unsafe character cannot be stored at all (the field keeps only what
-    /// it can honour — `sanitisedTemplate`), so “anything else isn't kept”
-    /// in the detail is the whole of that fact; it needs no hint of its own.
+    /// it can honour — `sanitisedTemplate`), so "anything else isn't kept"
+    /// in the detail is the whole of that fact.
     static func templateCanBeRefused(_ template: String) -> Bool {
         template.contains("{app}") || template.contains("{display}")
-    }
-
-    private var isClipboard: Bool {
-        !model.capture.saveToFile
-    }
-
-    /// The remembered folder is a path string, not a picker tag, so the
-    /// picker speaks in indices; "folder" is exactly `saveToFile` (v3
-    /// S4/IA). Internal so the tests drive the very binding the picker
-    /// writes with (S4's leftover): the folder row must be the destination a
-    /// fresh install really writes into, never the folder an earlier build
-    /// baked in.
-    var destinationSelection: Binding<Int> {
-        Binding(
-            get: {
-                model.capture.saveToFile ? 1 : 0
-            },
-            set: { newValue in
-                if newValue == 1 {
-                    // The remembered folder stays what it holds; a copy-only
-                    // preference prefilling it gets the folder a fresh
-                    // install really writes into (S6), never the `~/Documents`
-                    // an earlier build shipped — the pane never states a
-                    // folder the app does not use.
-                    if !model.capture.isUsableFolder {
-                        model.capture.folder = CapturePreference.defaultDestinationFolder
-                    }
-                    model.capture.saveToFile = true
-                } else {
-                    // A clipboard choice copies: the v2 shape copied with the
-                    // destination alone, and the guard keeps at least one
-                    // delivery on anyway.
-                    model.capture.copyToClipboard = true
-                    model.capture.saveToFile = false
-                }
-            }
-        )
-    }
-
-    private var folderPath: String {
-        model.capture.folder
     }
 
     private func chooseFolder() {
@@ -2269,7 +2444,7 @@ struct CapturePane: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.directoryURL = URL(fileURLWithPath: (folderPath as NSString).expandingTildeInPath, isDirectory: true)
+        panel.directoryURL = URL(fileURLWithPath: (model.capture.folder as NSString).expandingTildeInPath, isDirectory: true)
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             model.capture.folder = url.path
@@ -2295,7 +2470,6 @@ struct CapturePane: View {
         return CaptureEditorCanvas.savePanelFileName(preference: model.capture, at: sample)
     }
 }
-
 // MARK: - Backdrop
 
 /// The backdrop's own pane (T2/S2): the Capture pane's Backdrop card,

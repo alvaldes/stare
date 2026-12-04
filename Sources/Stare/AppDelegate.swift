@@ -169,7 +169,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permission: screenRecording,
         // The setup guide lost its menu entry (the menu carries commands, not
         // a first-run tour), so Settings is where it reopens from.
-        onShowGuide: { [weak self] in self?.onboarding.show() }
+        onShowGuide: { [weak self] in self?.onboarding.show() },
+        // T3/S5: the History card's Open History opens the overlay's own
+        // ⌥⇧I panel — the pane carries the decision, the overlay owns the
+        // panel, which is why this is threaded and not a Settings feature.
+        onOpenHistory: { [weak self] in self?.overlay.toggleCaptureHistory() }
     )
     /// One permission model for the whole app; the onboarding guide drives it.
     @MainActor private lazy var screenRecording = ScreenRecordingPermission(

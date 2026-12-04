@@ -171,14 +171,21 @@ final class CapturePrefixAndTemplateTests: XCTestCase {
         return Rendered(pane: pane, model: model, fields: Fields(allTextFields: textFields))
     }
 
-    // MARK: - The folder prefill's own render (S4 leftover)
+    // MARK: - The folder prefill's own render (S4 leftover, T3/S5)
 
-    func testSwitchingToAFolderPrefillsTheFolderAFreshInstallActuallyWritesInto() throws {
+    /// The prefill rides the Save toggle now (T3/S5: the destination picker
+    /// is the v3 shape's two toggles): turning the save ON onto an unusable
+    /// folder still prefills the folder a fresh install really writes into
+    /// — the exact rule the old picker's setter carried, driven through the
+    /// very binding the row renders with.
+    func testTurningTheSaveOnPrefillsTheFolderAFreshInstallReallyWritesInto() throws {
         let model = Self.model(destination: .clipboard)
+        // An unusable folder (a relative path): turning the save on must not
+        // save into whatever it was.
+        model.capture.folder = "not-a-path"
         let rendered = try Self.render(model: model, template: "{date}")
-        let request = rendered.pane.destinationSelection
-        request.wrappedValue = 1
-        XCTAssertTrue(model.capture.saveToFile, "the picker's folder choice is the v3 save")
+        rendered.pane.saveToggleBinding.wrappedValue = true
+        XCTAssertTrue(model.capture.saveToFile, "the toggle's on choice is the v3 save")
         XCTAssertEqual(
             model.capture.folder,
             CapturePreference.defaultDestinationFolder,
