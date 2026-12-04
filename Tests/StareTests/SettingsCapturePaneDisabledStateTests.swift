@@ -60,9 +60,13 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
             pane.template,
             "save off: the File card folds to the note — the template field is not rendered, not merely disabled"
         )
-        XCTAssertTrue(
-            pane.backdropFields.allSatisfy { !$0.isEnabled },
-            "the adjacent backdrop fields keep their own condition and stay disabled alongside"
+        let segment = try XCTUnwrap(
+            pane.segment,
+            "the kind segment is rendered"
+        )
+        XCTAssertFalse(
+            segment.isEnabled,
+            "the backdrop controls keep their own condition and stand down alongside the folded File card — the segment is the one control the AppKit tree materializes"
         )
         XCTAssertFalse(
             pane.hasPrefixRow,
@@ -86,9 +90,13 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         )
         XCTAssertEqual(template.stringValue, "{date}",
             "the enabled field must be the template one, identified by its bound canary, never by tree order")
+        let segment = try XCTUnwrap(
+            pane.segment,
+            "the kind segment is rendered"
+        )
         XCTAssertTrue(
-            pane.backdropFields.allSatisfy(\.isEnabled),
-            "the adjacent backdrop fields share the same condition and are enabled with it"
+            segment.isEnabled,
+            "the backdrop controls share the same condition and are enabled with it — the segment is the one control the AppKit tree materializes"
         )
         XCTAssertFalse(
             pane.hasPrefixRow,
@@ -281,47 +289,118 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
     // MARK: - The render and the seam helpers
 
 
-    // MARK: R22 — the card tells the truth about the clipboard
+    // MARK: - The note (S6)
 
-    /// The backdrop is composed onto the editor's clipboard copy too
-    /// (`CaptureEditorCanvas.copyToPasteboard` takes `composedImage()`),
-    /// so the card may not promise that the clipboard carries the capture
-    /// "as is". The meaning is pinned, not just the string: the caption
-    /// must speak of the clipboard AND deny the old exclusivity claim.
-    func testTheBackdropCardTellsTheTruthAboutTheClipboard() {
-        let caption = BackdropPane.clipboardCaption
-        XCTAssertFalse(
-            caption.lowercased().contains("as is"),
-            "R22: the old wording claimed the clipboard never carries the backdrop — it does (copyToPasteboard composes it) — so the lie must be gone from the caption"
+    /// The pane's note is the spec's own sentence (S6), pinned character for
+    /// character: the backdrop applies to saved files, and the copy to the
+    /// clipboard stays the plain capture. The two carry their places with
+    /// them: the copy the delivery makes is the delivered image
+    /// (`OverlayController.deliver`'s `copy(_:to:)`, never the backdrop
+    /// rendition — the compose happens inside `CaptureFile.write`), and the
+    /// editor's own copy composes only when the user explicitly asks it to.
+    func testTheBackdropPaneCarriesTheVerbatimSaveNote() {
+        XCTAssertEqual(
+            BackdropPane.savesNote,
+            "Applies to saved files. A copy to the clipboard stays the plain capture."
         )
-        XCTAssertTrue(
-            caption.lowercased().contains("clipboard"),
-            "R22: the caption must talk about the clipboard copy directly, pinning the meaning: folder saves and the clipboard copy alike carry the backdrop"
+    }
+
+    // MARK: - S5's rule on S6: the two columns stretch to the same height
+
+    /// The pane's own layout clause (S6: "the two columns stretch to the
+    /// same height — S5's rule"): the Background and Frame cards run as two
+    /// columns of one row, the row the shell's `SettingsColumns` equalises.
+    /// The fixture keeps the selected background None so no swatch's ink
+    /// cuts a card band into fragments; the second span of the last card
+    /// band parses the two columns; each column's centre reads the card
+    /// band from the BOTTOM up, so the pinned stage above never joins the
+    /// measurement.
+    func testTheBackdropPaneStretchesItsTwoColumnsToTheSameHeight() throws {
+        let render = try SettingsSingleColumnFillTests.renderPane(area: .backdrop, cardsWidth: 720)
+        let profile = try SettingsSingleColumnFillTests.lastCardProfile(in: render)
+        XCTAssertEqual(
+            profile.cardSpans.count, 2,
+            "S6: the Backdrop pane lays Background and Frame as two columns — found \(profile.cardSpans) card spans"
         )
-        XCTAssertTrue(
-            caption.lowercased().contains("backdrop"),
-            "R22: and it must name the thing the copy carries — the backdrop"
+        let left = try Self.bottomCardBandHeight(x: Self.columnCentre(.left, cardsWidth: 720), in: render)
+        let right = try Self.bottomCardBandHeight(x: Self.columnCentre(.right, cardsWidth: 720), in: render)
+        XCTAssertEqual(
+            left, right,
+            accuracy: 2,
+            "S5's rule: the Background and Frame cards end on the same line — the row is as tall as the taller card"
         )
+    }
+
+    /// One column's centre at the two-column width.
+    private enum BackdropColumn {
+        case left, right
+    }
+
+    private static func columnCentre(
+        _ column: BackdropColumn, cardsWidth: CGFloat
+    ) -> CGFloat {
+        let columnWidth = (cardsWidth - SettingsMetrics.cardSpacing) / 2
+        let start = SettingsMetrics.panePadding + (column == .left ? 0 : columnWidth + SettingsMetrics.cardSpacing)
+        return start + columnWidth / 2
+    }
+
+    /// The height of the bottom-most card-material band at one x, read
+    /// upward from the render's bottom edge: the first lit row opens the
+    /// band, short runs of unlit rows (control ink, antialias) bridge over,
+    /// and the first long gap closes it — the gap to the staged preview
+    /// above the cards is wider than that tolerance, so the stage never
+    /// joins the measurement. Nil means the column shows no card band at
+    /// all, which the caller fails on.
+    private static func bottomCardBandHeight(
+        x: CGFloat, in render: SettingsSingleColumnFillTests.RenderedPane
+    ) throws -> CGFloat {
+        let scan = render.scan
+        let threshold = SettingsSingleColumnFillTests.backgroundThreshold(of: render)
+        let xi = min(scan.width - 1, max(0, Int(x * scan.scale)))
+        func lit(_ y: Int) -> Bool {
+            let i = (y * scan.width + xi) * 4
+            let alpha = Double(scan.data[i + 3]) / 255
+            let luminance = Double(max(scan.data[i], scan.data[i + 1], scan.data[i + 2]))
+            return alpha > 0.5 && luminance > threshold
+        }
+        var y = scan.height - 1
+        while y >= 0, !lit(y) { y -= 1 }
+        guard y >= 0 else {
+            XCTFail("the column at \(x) pt shows no card material at all")
+            return 0
+        }
+        let bandBottom = y
+        var bandTop = y
+        while y >= 0, bandBottom - y <= Int(8 * scan.scale) {
+            if lit(y) { bandTop = y }
+            y -= 1
+        }
+        return CGFloat(bandBottom - bandTop) / scan.scale
     }
 
     // MARK: - The render the assertions read
 
     /// What the two panes' controls look like at one delivery: the template
     /// field (named by its on-screen string) from the Capture pane — nil
-    /// while the File card is folded — the two unnamed backdrop fields from
-    /// the Backdrop pane — same condition — and the absences S4 makes true.
+    /// while the File card is folded — and the ONE control the Backdrop
+    /// pane's AppKit tree materializes: the kind segment (T4/S6), whose
+    /// `isEnabled` carries the pane's shared delivery condition. The pane's
+    /// sliders are drawn by SwiftUI with no NSView backing on this SDK (the
+    /// tree carries no NSSlider), so their shared condition is pinned at the
+    /// source, the way the Open History button's wiring is.
     struct Fields {
         let template: NSTextField?
-        /// The padding and radius fields — same condition, unnamed.
-        let backdropFields: [NSTextField]
+        /// The kind segment — the pane's one materialized control, same
+        /// condition as the sliders beside it.
+        let segment: NSSegmentedControl?
         let hasPrefixRow: Bool
         let hasChainNameField: Bool
     }
 
-    /// The template field from the CAPTURE pane and the backdrop fields from
-    /// the BACKDROP pane (T2/S2), both rendered offscreen at the given
-    /// destination, their text fields located by their on-screen strings and
-    /// the shadow switch by its control type.
+    /// The template field from the CAPTURE pane and the kind segment from
+    /// the BACKDROP pane (T4/S6), both rendered offscreen at the given
+    /// destination: the template field located by its on-screen string, the
+    /// segment by its control type.
     static func read(destination: CaptureDestination) throws -> Fields {
         let model = PreferencesModel(store: InMemoryPreferenceStore())
         model.capture = CapturePreference(
@@ -335,28 +414,13 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         model.capture.fileNameTemplate = "{date}"
 
         let captureFields = try Self.textFields(of: .capture, model: model)
-        let backdropFields = try Self.textFields(of: .backdrop, model: model)
+        let segment = try Self.kindSegment(of: .backdrop, model: model)
 
         let namedCapture = Dictionary(grouping: captureFields, by: { $0.stringValue })
         let template = namedCapture["{date}"]?.first
-        // Three, not two: the backdrop card grew an Inset field when the
-        // background tool became a complete feature (B4), beside Padding and
-        // Corners' radius. The assertion still does the job it was written
-        // for — a third UNNAMED field would be a leftover name row, so the
-        // set is counted rather than trusted — it now counts the set the
-        // card really carries, on the pane it now owns.
-        XCTAssertEqual(
-            backdropFields.count, 3,
-            "the Backdrop pane carries exactly the padding, inset and radius fields — S4: the prefix row is gone, so no unnamed name field exists"
-        )
-        // The adjacent backdrop fields share the destination condition; their
-        // enabled states are what the assertions above compare. The shadow
-        // toggle needs no separate identity here: the fixture's job is the
-        // template field, and the backdrop text fields carry the shared
-        // condition already.
         return Fields(
             template: template,
-            backdropFields: backdropFields,
+            segment: segment,
             hasPrefixRow: namedCapture.contains(where: { $0.key == "Shots" }),
             hasChainNameField: namedCapture.contains(where: { $0.key == "2026-11-21.png" })
         )
@@ -452,5 +516,60 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         }
         walk(hosting)
         return textFields
+    }
+
+    /// The Backdrop pane's kind segment, rendered the same way: the one
+    /// control this SDK's AppKit tree materializes for the pane, whose
+    /// `isEnabled` carries the pane's shared delivery condition.
+    static func kindSegment(
+        of area: SettingsArea, model: PreferencesModel
+    ) throws -> NSSegmentedControl? {
+        let permission = PermissionProbe(
+            permission: ScreenRecordingPermission(client: StubScreenRecordingClient())
+        )
+        let pane = SettingsView.pane(for: area, width: 766, model: model, permission: permission)
+        let hosting = NSHostingView(rootView: pane)
+        let size = CGSize(width: 766 + 2 * SettingsMetrics.panePadding, height: 760)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        hosting.layoutSubtreeIfNeeded()
+
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.contentView = hosting
+        window.appearance = NSAppearance(named: NSAppearance.Name.aqua)
+        window.confineToPrimaryScreen()
+        window.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        window.orderOut(nil)
+
+        var segments: [NSSegmentedControl] = []
+        func walk(_ view: NSView) {
+            if let segment = view as? NSSegmentedControl {
+                segments.append(segment)
+            }
+            for child in view.subviews { walk(child) }
+        }
+        walk(hosting)
+        // Exactly one segmented control: the five kinds. Anything else
+        // segment-shaped would be a control nobody named.
+        XCTAssertEqual(segments.count, 1, "the Backdrop pane carries exactly the one kind segment")
+        return segments.first
+    }
+
+    /// The sliders' shared condition, pinned at the source the way the Open
+    /// History button's wiring is (this SDK draws SwiftUI sliders with no
+    /// NSView backing, so no AppKit walk can read them): both cards of the
+    /// pane carry the SAME `.disabled(isClipboard)` modifier, so the frame's
+    /// sliders stand down with the background exactly when the segment does.
+    func testBothBackdropCardsShareTheDeliveryConditionInTheSource() throws {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/SettingsView.swift"), encoding: .utf8)
+        XCTAssertEqual(
+            source.components(separatedBy: ".disabled(isClipboard)").count - 1, 2,
+            "the Background and Frame cards must each carry the SAME disabled condition — the one isClipboard the segment's isEnabled reads"
+        )
     }
 }

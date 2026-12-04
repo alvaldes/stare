@@ -389,10 +389,9 @@ struct SettingsView: View {
 /// What drawing over the screen does: the frame that arms it, the displays it
 /// reaches, and how long a laser mark lives. These rode along inside General
 /// until the settings grew enough for each object to own a pane.
-// (The backdrop card's pinned constants — `presetsRowTitle`,
-// `presetsRowDetail`, `clipboardCaption` — live on `BackdropPane` itself
-// since T2, which promoted the card into its own pane unchanged; the tests
-// read them from the pane they render.)
+// (The backdrop pane's pinned constants — `presetsRowTitle`,
+// `presetsRowDetail`, the verbatim `savesNote` — live on `BackdropPane`
+// itself, which the tests read from the pane they render.)
 
 // MARK: - Drawing
 
@@ -2472,169 +2471,555 @@ struct CapturePane: View {
 }
 // MARK: - Backdrop
 
-/// The backdrop's own pane (T2/S2): the Capture pane's Backdrop card,
-/// promoted into the pane it describes — the redesign is T4's (S6). Every
-/// row below is exactly the row the card carried, in the same order, with
-/// the same editor-blind condition: the controls stay disabled while only
-/// the clipboard is the delivery, because the backdrop reaches files.
-/// Internal, not private, so the copy tests (R22, the presets row) read the
-/// pane's own constants — the pattern `BarPane` pinned first.
+/// The Backdrop pane (T4/S6): a PINNED live preview of the production
+/// backdrop renderer — `CaptureBackdrop.composed`, the compose `CaptureFile`
+/// writes into every saved file — with the saved looks (presets) as chips
+/// beside it; below, a Background card (a segmented control of the five kinds
+/// and a swatch grid of THAT kind's samples) beside a Frame card (Padding,
+/// Corner radius, Inset and ONE Shadow slider, where 0 means off), the two
+/// columns of one row stretched to the same height (S5's rule).
+///
+/// Everything below binds the stored default the editor's background tool
+/// seeds from — the same fields the old card's nine controls wrote — moved,
+/// never dropped (S12): the flat 44-item picker became the kind's own grid,
+/// the Padding/Inset/Radius fields became px sliders, the Shadow switch and
+/// its strength slider became the one Shadow slider, and the wallpapers
+/// Manage… menu became the wallpaper grid's own Add… tile with a Remove
+/// context menu; the presets Manage… menu became the chips (click applies,
+/// the context menu removes), still the ONE list both surfaces read.
+/// Internal, not private, so the tests read the pane's own seams and pinned
+/// strings — the pattern `CapturePane` pinned first.
 struct BackdropPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
 
-    /// The presets row, pinned by the strings the tests read (T1/S2) — the
-    /// pool card's pattern (T3/S4): the row exists by these constants
-    /// rendering, and "one list for both surfaces" is the sentence a
-    /// person reads about it.
+    /// The presets' name on the stage, pinned by the strings the tests read
+    /// (T1/S2) — the pool card's pattern: the row exists by these constants
+    /// rendering, and "one list for both surfaces" is the sentence a person
+    /// reads about it. A chip applies the saved look; its context menu
+    /// removes it from the one list.
     static let presetsRowTitle = "Presets"
     static let presetsRowDetail =
         "The saved presets the editor's panel lists — one list both surfaces read. Removing one here drops it from the editor's next opening."
 
-    /// The card's closing caption (R22): it tells the truth about the
-    /// clipboard — the editor's copy composes the backdrop too, so the copy
-    /// carries it exactly like a folder save. The old wording claimed the
-    /// clipboard always carried the capture as is; that was false.
-    static let clipboardCaption = """
-    The backdrop is composed before any downscale and its sizes are clamped. \\
-    It applies to folder saves, and the editor's clipboard copy carries it \\
-    too.
-    """
+    /// The pane's note, verbatim (S6): the backdrop reaches saved files, and
+    /// the copy to the clipboard is the plain capture. The editor's own copy
+    /// still composes the look the user explicitly asked to copy — a user
+    /// action on an opened capture, not this default — and the saved-file
+    /// claim here is about exactly what the capture of the moment writes.
+    static let savesNote = "Applies to saved files. A copy to the clipboard stays the plain capture."
 
-    var body: some View {
-        SettingsPane(title: "Backdrop", subtitle: "The picture behind a saved capture.") {
-            VStack(spacing: SettingsMetrics.cardSpacing) {
-                backdropCard
-            }
-            .settingsSingleColumn()
+    /// The kind segments in the order the spec names them: None, Gradient,
+    /// Blurred, Colour, Wallpaper (S6).
+    static let backgroundKinds: [CaptureBackdropBackground.Kind] = [
+        .none, .gradient, .blurred, .plainColour, .wallpaper,
+    ]
+
+    /// The segment's word for a kind. One spelling for both surfaces — the
+    /// words the pane and the editor's panel share (the panel's own grid
+    /// titles differ where its categories fold, and that is the panel's own
+    /// copy pass, not this default's).
+    static func kindTitle(for kind: CaptureBackdropBackground.Kind) -> String {
+        switch kind {
+        case .none: return "None"
+        case .gradient: return "Gradient"
+        case .blurred: return "Blurred"
+        case .plainColour: return "Colour"
+        case .wallpaper: return "Wallpaper"
         }
     }
 
-    /// Save backdrop (T11/S18, T4/S1-S6; presets' persistence T1/S1-S4): the
-    /// STORED default the editor's background tool seeds from — the
-    /// reference's background, its Padding and Inset dials, the corners and
-    /// the Shadow dial (R21: the inset is the frame's inner thickness on all
-    /// four sides; the Auto-balance row is gone) — plus the
-    /// wallpaper library both surfaces read, and the presets list (T1): the
-    /// ONE stored list the editor's panel saves into and Settings shows to
-    /// delete from, so the two surfaces are one list, never two copies that
-    /// sync sometimes (S2). The look itself stays per capture in the editor:
-    /// nothing here writes it back to a capture, and a capture's edit never
-    /// writes back here.
-    private var backdropCard: some View {
-        SettingsCard(title: "Backdrop", symbol: "rectangle.on.rectangle") {
-            SettingRow(
-                title: "Background",
-                detail: "The picture behind the capture. The editor's background tool starts from this default.",
-                content: Picker("", selection: $model.capture.backdropBackground) {
-                    ForEach(backdropOptions, id: \.self) { option in
-                        Text(option.displayName).tag(option)
+    /// The library samples a kind's grid draws, straight from the shared
+    /// library — the SAME list the renderer paints and the editor's panel
+    /// grid reads (20 gradients, 3 blurs, 20 colours). `none` and `wallpaper`
+    /// carry none: the wallpapers are the person's own images.
+    static func samples(for kind: CaptureBackdropBackground.Kind) -> [CaptureBackdropLibrary.Fill] {
+        CaptureBackdropLibrary.fills(for: kind)
+    }
+
+    /// The stand-in capture the preview composes around and the Blurred
+    /// row's swatches blur: the pane has no capture of its own, so it draws
+    /// one that reads as one — a light page with a window and its own
+    /// content bars, pure CoreGraphics, deterministic byte for byte. The
+    /// draw cannot fail at these fixed dimensions; if a context ever
+    /// refused anyway, the fallback is ONE plain light pixel — the smallest
+    /// honest picture, never a blank stage.
+    static let sampleCapture: CGImage = {
+        func singlePixel() -> CGImage {
+            let context = CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.setFillColor(CGColor(red: 0.9, green: 0.9, blue: 0.9, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            return context.makeImage()!
+        }
+        let width = 480
+        let height = 320
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return singlePixel() }
+
+        // The page the capture is of: a light desktop with one window.
+        context.setFillColor(CGColor(red: 0.90, green: 0.91, blue: 0.93, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let window = CGRect(x: 62, y: 42, width: 356, height: 236)
+        let windowPath = CGPath(
+            roundedRect: window, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        context.addPath(windowPath)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fillPath()
+        context.setStrokeColor(CGColor(red: 0.75, green: 0.76, blue: 0.80, alpha: 1))
+        context.setLineWidth(1)
+        context.addPath(windowPath)
+        context.strokePath()
+
+        // The window's title strip and its traffic lights.
+        let header = CGRect(x: window.minX, y: window.maxY - 38, width: window.width, height: 38)
+        let headerPath = CGPath(
+            roundedRect: header, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        context.addPath(headerPath)
+        context.setFillColor(CGColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1))
+        context.fillPath()
+        let lightY = header.midY - 2
+        let lightColors: [CGColor] = [
+            CGColor(red: 1, green: 0.37, blue: 0.34, alpha: 1),
+            CGColor(red: 1, green: 0.75, blue: 0.20, alpha: 1),
+            CGColor(red: 0.33, green: 0.86, blue: 0.30, alpha: 1),
+        ]
+        for (index, colour) in lightColors.enumerated() {
+            context.setFillColor(colour)
+            context.fillEllipse(in: CGRect(
+                x: window.minX + 18 + CGFloat(index) * 18 - 5,
+                y: lightY - 5, width: 10, height: 10))
+        }
+
+        // The window's own content: three rounded bars, the picture a
+        // capture is honest about, never text that cannot be delivered in
+        // every typeface this machine ships.
+        let bars: [CGRect] = [
+            CGRect(x: window.minX + 22, y: window.maxY - 78, width: 264, height: 20),
+            CGRect(x: window.minX + 22, y: window.maxY - 120, width: 196, height: 20),
+            CGRect(x: window.minX + 22, y: window.maxY - 162, width: 142, height: 20),
+        ]
+        let barColors: [CGColor] = [
+            CGColor(red: 0.16, green: 0.52, blue: 0.94, alpha: 1),
+            CGColor(red: 0.20, green: 0.72, blue: 0.38, alpha: 1),
+            CGColor(red: 1, green: 0.55, blue: 0.16, alpha: 1),
+        ]
+        for (bar, colour) in zip(bars, barColors) {
+            context.setFillColor(colour)
+            context.addPath(CGPath(
+                roundedRect: bar, cornerWidth: 5, cornerHeight: 5, transform: nil))
+            context.fillPath()
+        }
+        return context.makeImage() ?? singlePixel()
+    }()
+
+    var body: some View {
+        StageSettingsPane(
+            title: "Backdrop",
+            subtitle: "The picture behind a saved capture."
+        ) {
+            backdropStage
+        } cards: {
+            // S6's layout rule, S5's own: Background beside Frame in one row
+            // of columns whose heights stretch to the taller card. At the
+            // narrow widths the columns fold to a single stack, the way
+            // every two-column pane does.
+            SettingsColumns(
+                width: cardsWidth,
+                left: [AnyView(backgroundCard)],
+                right: [AnyView(frameCard)]
+            )
+        }
+    }
+
+    // MARK: The pinned stage
+
+    /// The stage (S6): the note verbatim above a preview of what a save
+    /// would carry — `CaptureBackdrop.composed` at the stored look, or the
+    /// capture as it is when the look composes nothing — with the presets as
+    /// chips beside it.
+    private var backdropStage: some View {
+        SettingsStage(
+            label: "Live preview",
+            note: BackdropPane.savesNote
+        ) {
+            HStack(alignment: .center, spacing: 18) {
+                Image(decorative: previewImage, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 380, maxHeight: SettingsMetrics.stageMaxPreviewHeight)
+                    .accessibilityLabel("Preview of the backdrop a saved capture would carry")
+                presetChips
+            }
+        }
+    }
+
+    /// Whatever a save would write with the stored look: the production
+    /// composition, or the plain capture when the look composes nothing —
+    /// the same images each delivery path produces (S12: values apply
+    /// live, and the preview answers live with them).
+    private var previewImage: CGImage {
+        Self.previewImage(for: model.capture, capture: Self.sampleCapture) ?? Self.sampleCapture
+    }
+
+    /// The saved looks as chips beside the preview: click applies every dial
+    /// of the look it was saved from; the context menu removes it from the
+    /// ONE list both surfaces read (T1/S2 — the editor's panel and this
+    /// pane never hold two copies that sync sometimes).
+    @ViewBuilder
+    private var presetChips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(BackdropPane.presetsRowTitle.uppercased())
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+            if model.capture.backdropPresets.isEmpty {
+                Text("No presets yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ToolbarPoolFlowLayout(spacing: 6) {
+                    ForEach(Array(model.capture.backdropPresets.enumerated()), id: \.offset) {
+                        index, preset in
+                        chip(preset, index: index)
                     }
                 }
-                .labelsHidden()
-                .frame(width: 140, alignment: .trailing)
-                .disabled(isClipboard)
-            )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .explicitAccessibility(label: BackdropPane.presetsRowTitle, hint: BackdropPane.presetsRowDetail)
+    }
+
+    private func chip(_ preset: CaptureBackdropPreset, index: Int) -> some View {
+        Button {
+            apply(preset)
+        } label: {
+            Text(preset.name)
+                .font(.system(size: 11, weight: .medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
+                )
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .help("Apply this saved look to everything the next save carries")
+        .accessibilityLabel("Apply preset \(preset.name)")
+        .contextMenu {
+            Button("Remove \(preset.name)") {
+                removePreset(at: index)
+            }
+        }
+    }
+
+    // MARK: The Background card
+
+    /// The five kinds as a segmented control, and beneath it a swatch grid
+    /// of THAT kind's samples — the person's own wallpapers with an Add…
+    /// tile for the wallpaper kind — replacing the flat 44-item picker (S6).
+    @ViewBuilder
+    private var backgroundCard: some View {
+        SettingsCard(title: "Background", symbol: "paintpalette") {
+            // The five segments must fit a half-width column at the shell's
+            // fold (325 pt of card interior at 720 cards): the compact size
+            // is what keeps the control's own width inside the column — a
+            // regular-size five-way picker draws wider than the column and
+            // its last segment bled across the seam towards the Frame card.
+            Picker("", selection: kindSelection) {
+                ForEach(Self.backgroundKinds, id: \.self) { kind in
+                    Text(Self.kindTitle(for: kind)).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.mini)
+            .labelsHidden()
+            switch kindSelection.wrappedValue {
+            case .none:
+                Text("The capture as it is.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .wallpaper:
+                wallpaperGrid
+            default:
+                swatchGrid(kind: kindSelection.wrappedValue)
+            }
+        }
+        .disabled(isClipboard)
+    }
+
+    /// Which kind the segment shows. The stored look decides when the person
+    /// has not clicked yet; a click chooses which grid IS shown and stays a
+    /// display decision until a swatch is picked — picking the Wallpaper
+    /// segment with an empty list must not write a wallpaper nobody chose,
+    /// and the Add… tile under the same segment is how the list grows.
+    private var kindSelection: Binding<CaptureBackdropBackground.Kind> {
+        Binding(
+            get: { selectedKind ?? model.capture.backdropBackground.kind },
+            set: { selectedKind = $0 }
+        )
+    }
+    @State private var selectedKind: CaptureBackdropBackground.Kind?
+
+    /// One kind's swatches in the editor panel's own grid idiom — the SAME
+    /// `SampleSwatch` surface, the system's accent ring on the stored look.
+    private func swatchGrid(kind: CaptureBackdropBackground.Kind) -> some View {
+        let columns = kind == .plainColour ? 10 : kind == .blurred ? 3 : 5
+        let fills = Self.samples(for: kind)
+        return LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: columns),
+            spacing: 5
+        ) {
+            ForEach(Array(fills.enumerated()), id: \.offset) { index, fill in
+                swatchButton(fill, index: index, kind: kind, total: fills.count)
+            }
+        }
+    }
+
+    private func swatchButton(
+        _ fill: CaptureBackdropLibrary.Fill,
+        index: Int,
+        kind: CaptureBackdropBackground.Kind,
+        total: Int
+    ) -> some View {
+        let selected = model.capture.backdropBackground
+            == CaptureBackdropBackground(kind: kind, index: index)
+        let label = EditorAccessibility.swatchLabel(kind: kind, index: index, total: total)
+        return Button {
+            model.capture.backdropBackground = CaptureBackdropBackground(kind: kind, index: index)
+        } label: {
+            SampleSwatch(fill: fill, capture: Self.sampleCapture)
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: selected ? 2 : 0)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: label))
+        .explicitAccessibility(label: label, hint: nil)
+    }
+
+    /// The person's wallpapers: a thumbnail each, then the editor panel's own
+    /// dashed Add… tile, and a Remove in the context menu so every value
+    /// today's Manage… menu carried stays reachable (S12).
+    private var wallpaperGrid: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5),
+            spacing: 5
+        ) {
+            ForEach(Array(model.capture.backdropWallpapers.enumerated()), id: \.offset) {
+                _, path in
+                wallpaperButton(path)
+            }
+            addWallpaperButton
+        }
+    }
+
+    private func wallpaperButton(_ path: String) -> some View {
+        let selected = model.capture.backdropBackground
+            == CaptureBackdropBackground(kind: .wallpaper, path: path)
+        return Button {
+            model.capture.backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: path)
+        } label: {
+            wallpaperThumbnail(path)
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: selected ? 2 : 0)
+                )
+        }
+        .buttonStyle(.plain)
+        .help((path as NSString).lastPathComponent)
+        .contextMenu {
+            Button("Remove \((path as NSString).lastPathComponent)") {
+                removeWallpaper(path)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func wallpaperThumbnail(_ path: String) -> some View {
+        if let image = CaptureBackdropImage.load(path: path) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .scaledToFill()
+        } else {
+            RoundedRectangle(cornerRadius: 5)
+                .fill(Color.secondary.opacity(0.2))
+        }
+    }
+
+    private var addWallpaperButton: some View {
+        Button {
+            addBackdropWallpaper()
+        } label: {
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(
+                    Color.secondary.opacity(0.6),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 2])
+                )
+                .overlay(Image(systemName: "plus").font(.system(size: 11)).foregroundStyle(.secondary))
+                .aspectRatio(1, contentMode: .fit)
+                .contentShape(RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .help("Add a wallpaper")
+        .explicitAccessibility(label: "Add…", hint: nil)
+    }
+
+    // MARK: The Frame card
+
+    /// Padding, Corner radius, Inset and ONE Shadow slider where 0 means off
+    /// (S6) — today's separate shadow controls are folded into it: the
+    /// slider's 0 writes the switch off, anything above it writes the switch
+    /// on with that strength.
+    private var frameCard: some View {
+        SettingsCard(title: "Frame", symbol: "rectangle.inset.filled") {
             SettingRow(
                 title: "Padding",
                 detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
-                content: TextField("", value: $model.capture.backdropPadding, format: .number)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Inset",
-                detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
-                content: TextField("", value: $model.capture.backdropInset, format: .number)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
+                content: pxSlider(paddingBinding, range: 0...Double(CaptureBackdrop.maxPadding))
             )
             SettingRow(
                 title: "Corner radius",
                 detail: "Rounds the capture's corners. 0 keeps them square.",
-                content: TextField("", value: $model.capture.backdropCornerRadius, format: .number)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
+                content: pxSlider(cornerRadiusBinding, range: 0...Double(CaptureBackdrop.maxCornerRadius))
+            )
+            SettingRow(
+                title: "Inset",
+                detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
+                content: pxSlider(insetBinding, range: 0...Double(CaptureBackdrop.maxInset))
             )
             SettingRow(
                 title: "Shadow",
-                detail: "Draws a soft shadow behind the capture.",
-                content: Toggle("", isOn: $model.capture.backdropShadow)
-                    .labelsHidden()
-                    .disabled(isClipboard)
+                detail: "Draws a soft shadow behind the capture. 0 turns it off; 100% is the strength the look always drew.",
+                content: strengthSlider(shadowBinding)
             )
-            SettingRow(
-                title: "Shadow strength",
-                detail: "How strong the shadow is, from faint to the full one this default always drew.",
-                content: Slider(value: $model.capture.backdropShadowStrength, in: 0...1)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Wallpapers",
-                detail: "Your own pictures for the background list, shared with the editor's tool.",
-                content: Menu("Manage…") {
-                    Button("Add…") { addBackdropWallpaper() }
-                    if !model.capture.backdropWallpapers.isEmpty {
-                        Divider()
-                        ForEach(model.capture.backdropWallpapers, id: \.self) { path in
-                            Button("Remove \((path as NSString).lastPathComponent)") {
-                                model.capture.backdropWallpapers.removeAll { $0 == path }
-                            }
-                        }
-                    }
-                }
-                .frame(width: 140, alignment: .trailing)
-                .disabled(isClipboard)
-            )
-            SettingRow(
-                title: BackdropPane.presetsRowTitle,
-                detail: BackdropPane.presetsRowDetail,
-                content: Menu("Manage…") {
-                    if model.capture.backdropPresets.isEmpty {
-                        Text("No presets yet")
-                    } else {
-                        ForEach(model.capture.backdropPresets.indices, id: \.self) { index in
-                            Button("Remove \(model.capture.backdropPresets[index].name)") {
-                                // The SAME mutation the editor's save seam
-                                // carries: through the one capture mirror,
-                                // which persists the whole blob — one list,
-                                // never a second store (T1/S2).
-                                model.capture.backdropPresets.remove(at: index)
-                            }
-                        }
-                    }
-                }
-                .frame(width: 140, alignment: .trailing)
-            )
-            Text(BackdropPane.clipboardCaption)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        }
+        .disabled(isClipboard)
+    }
+
+    private func pxSlider(_ binding: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 8) {
+            Slider(value: binding, in: range)
+                .frame(width: 130)
+            Text("\(Int(binding.wrappedValue.rounded())) px")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 54, alignment: .trailing)
         }
     }
 
-    /// Every background the card's picker offers: the reference's `None`, its
-    /// three libraries in the order its panel lists them, and the person's own
-    /// wallpapers — the same `displayName` the editor's tool shows.
-    private var backdropOptions: [CaptureBackdropBackground] {
-        var options: [CaptureBackdropBackground] = [.none]
-        for kind in [
-            CaptureBackdropBackground.Kind.gradient,
-            .blurred,
-            .plainColour,
-        ] {
-            for index in CaptureBackdropLibrary.fills(for: kind).indices {
-                options.append(CaptureBackdropBackground(kind: kind, index: index))
+    private func strengthSlider(_ binding: Binding<Double>) -> some View {
+        HStack(spacing: 8) {
+            Slider(value: binding, in: 0...1)
+                .frame(width: 130)
+            Text("\(Int((binding.wrappedValue * 100).rounded())) %")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 54, alignment: .trailing)
+        }
+    }
+
+    /// The three px dials, in the Double a slider speaks and back into the
+    /// Int the preference stores — the whole-number round the editor's dials
+    /// carry, and the clamp the stored fields enforce again.
+    private func pxRound(_ value: Double) -> Int { Int(value.rounded()) }
+
+    var paddingBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.capture.backdropPadding) },
+            set: { model.capture.backdropPadding = pxRound($0) }
+        )
+    }
+
+    var cornerRadiusBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.capture.backdropCornerRadius) },
+            set: { model.capture.backdropCornerRadius = pxRound($0) }
+        )
+    }
+
+    var insetBinding: Binding<Double> {
+        Binding(
+            get: { Double(model.capture.backdropInset) },
+            set: { model.capture.backdropInset = pxRound($0) }
+        )
+    }
+
+    /// The one Shadow slider's binding: 0 reads and writes off — the stored
+    /// switch and its strength carry today's two controls' meaning between
+    /// them, and an old blob with the switch on still reads its strength.
+    var shadowBinding: Binding<Double> {
+        Binding(
+            get: { model.capture.backdropShadow ? model.capture.backdropShadowStrength : 0 },
+            set: { value in
+                let pooled = max(0, min(1, value))
+                model.capture.backdropShadow = pooled > 0
+                model.capture.backdropShadowStrength = pooled
             }
-        }
-        for path in model.capture.backdropWallpapers {
-            options.append(CaptureBackdropBackground(kind: .wallpaper, path: path))
-        }
-        return options
+        )
     }
 
-    /// Asks for an image and appends it to the stored wallpaper library, the
-    /// one list the card owns for both surfaces.
+    // MARK: The seams the bindings and menus run
+
+    /// Writes every dial of the preset, which is what it was saved from: a
+    /// preset that moved only some of them would not be the look it names —
+    /// the same whole-style apply the editor's panel runs.
+    func apply(_ preset: CaptureBackdropPreset) {
+        Self.applying(preset.style, to: &model.capture)
+        // The kinds the segment shows follow the look it just restored.
+        selectedKind = nil
+    }
+
+    /// The preset's whole style into the stored default, one field per
+    /// feature. The stored fields re-clamp on assign; a preset blob decodes
+    /// clamped already, so this normalises instead of degrading.
+    static func applying(_ style: CaptureBackdropStyle, to preference: inout CapturePreference) {
+        preference.backdropBackground = style.background
+        preference.backdropPadding = style.padding
+        preference.backdropInset = style.inset
+        preference.backdropCornerRadius = style.cornerRadius
+        // The one shadow: its strength IS the dial, and the off line turns
+        // the stored switch off, the exact folds the pane's slider makes.
+        preference.backdropShadowStrength = style.shadowStrength
+        preference.backdropShadow = style.shadowStrength > 0
+        preference.backdropShadowAngle = style.shadowAngle
+        preference.backdropShadowDistance = style.shadowDistance
+        preference.backdropShadowDiffusion = style.shadowDiffusion
+        preference.backdropBackgroundBlur = style.backgroundBlur
+    }
+
+    /// Removes the chip's preset from the ONE stored list — the same
+    /// mutation the editor's save seam settles into (T1/S2).
+    func removePreset(at index: Int) {
+        guard model.capture.backdropPresets.indices.contains(index) else { return }
+        model.capture.backdropPresets.remove(at: index)
+    }
+
+    /// Removes a wallpaper from the stored list, the one list the editor's
+    /// tool seeds from.
+    func removeWallpaper(_ path: String) {
+        model.capture.backdropWallpapers.removeAll { $0 == path }
+    }
+
+    /// Asks for an image and appends it to the stored wallpaper library —
+    /// the same panel, the same words, the same one list the card owned.
     private func addBackdropWallpaper() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
@@ -2647,7 +3032,22 @@ struct BackdropPane: View {
         model.capture.backdropWallpapers = wallpapers
     }
 
-    /// The condition the rows share: the backdrop reaches folder saves (and
+    /// The production composition a save would carry (S6): the renderer's
+    /// own compose — the one `CaptureFile.write` rides — with the wallpaper
+    /// resolved by the caller, because StareCore's renderer never opens a
+    /// file. Nil when the look composes nothing: the caller then shows the
+    /// plain capture, which is exactly what such a save writes.
+    static func previewImage(
+        for preference: CapturePreference,
+        capture: CGImage
+    ) -> CGImage? {
+        let style = preference.backdropStyle
+        let wallpaper = style.background.kind == .wallpaper
+            ? CaptureBackdropImage.load(path: style.background.path) : nil
+        return CaptureBackdrop.composed(capture, style: style, wallpaper: wallpaper)
+    }
+
+    /// The condition the cards share: the backdrop reaches folder saves (and
     /// the editor's composed clipboard copy), so while only the clipboard is
     /// the delivery the controls stand down exactly as the card did.
     private var isClipboard: Bool {

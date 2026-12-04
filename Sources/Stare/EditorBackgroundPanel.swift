@@ -563,8 +563,13 @@ struct EditorBackgroundControl: View {
 
 /// One sample of the reference's grids: a gradient, a flat colour, or the
 /// capture itself blurred. Drawn, never loaded — the library ships no assets.
-private struct SampleSwatch: View {
+/// Internal since T4/S6: the Settings pane's own swatch grid draws with it —
+/// the SAME swatch surface both panels use, never a look-alike.
+struct SampleSwatch: View {
     let fill: CaptureBackdropLibrary.Fill
+    /// The capture the backdrop is composed around: the Blurred row's own
+    /// pixels. Settings passes its stand-in capture; every other caller keeps
+    /// passing its own.
     let capture: CGImage?
 
     /// The swatch's SwiftUI blur for a sample's compose factor, scaled down
@@ -614,10 +619,12 @@ private struct SampleSwatch: View {
     }
 }
 
-private extension CaptureBackdropLibrary.RGB {
-    /// The same colour in SwiftUI's own terms.
-    var color: Color {
-        Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
+extension CaptureBackdropLibrary.RGB {
+    /// The same colour in SwiftUI's own terms. Internal since T4/S6: the
+    /// pane's swatch grid paints the plain colours with the SAME colour this
+    /// panel paints, never a second spelling.
+    var color: SwiftUI.Color {
+        SwiftUI.Color(.sRGB, red: red, green: green, blue: blue, opacity: 1)
     }
 }
 

@@ -25,7 +25,9 @@ final class SettingsPaneLayoutTests: XCTestCase {
         func openPrivacySettings() {}
     }
 
-    private func render(_ area: SettingsArea, cardsWidth: CGFloat) throws -> NSHostingView<AnyView> {
+    private func render(
+        _ area: SettingsArea, cardsWidth: CGFloat, viewportHeight: CGFloat = 900
+    ) throws -> NSHostingView<AnyView> {
         let model = PreferencesModel(store: InMemoryPreferenceStore())
         let permission = PermissionProbe(
             permission: ScreenRecordingPermission(client: StubClient())
@@ -35,7 +37,7 @@ final class SettingsPaneLayoutTests: XCTestCase {
         ))
         hosting.frame = CGRect(
             origin: .zero,
-            size: CGSize(width: cardsWidth + 2 * SettingsMetrics.panePadding, height: 900)
+            size: CGSize(width: cardsWidth + 2 * SettingsMetrics.panePadding, height: viewportHeight)
         )
         hosting.layoutSubtreeIfNeeded()
         return hosting
@@ -82,14 +84,33 @@ final class SettingsPaneLayoutTests: XCTestCase {
         // The regression the equalisation caused: a column stretched past its
         // content pushed the pane's height to the whole viewport and the cards
         // spread over it. Each column now ends where its own cards do.
-        // The render is the Backdrop pane (T2/S2 — its one card is the short
-        // content this guard was calibrated against; the Drawing pane merged
-        // the Overlay and Tools content in the same round and is 1300+ pt of
-        // real cards now, taller than any viewport).
-        let hosting = try render(.backdrop, cardsWidth: 720)
+        // The canary is the Whiteboard pane — the shortest single-column
+        // content left. (The Backdrop pane was the calibrated short fixture
+        // until T4/S6 gave it a pinned stage and a swatch grid; its ideal
+        // now legitimately exceeds a 900-pt viewport the way the Drawing
+        // pane's always has, and it keeps its own pin below.)
+        let hosting = try render(.whiteboard, cardsWidth: 720)
         XCTAssertLessThan(
             hosting.fittingSize.height, 900,
-            "the backdrop pane must size to its cards, not to the viewport it is scrolled in"
+            "the whiteboard pane must size to its cards, not to the viewport it is scrolled in"
+        )
+    }
+
+    /// T4/S6, the original fixture's rule on the pane it was written for:
+    /// the Backdrop pane's ideal height is its own cards' — the SAME ideal
+    /// whatever the viewport allows — never the viewport's height feeding
+    /// back into the measurement, which was the equalisation bug's exact
+    /// shape. At a viewport taller than the content the ideal must not grow.
+    func testTheBackdropPaneSizesToItsCardsWhateverTheViewportAllows() throws {
+        let shortViewport = try render(.backdrop, cardsWidth: 720, viewportHeight: 900)
+        let tallViewport = try render(.backdrop, cardsWidth: 720, viewportHeight: 1400)
+        XCTAssertEqual(
+            shortViewport.fittingSize.height, tallViewport.fittingSize.height, accuracy: 1,
+            "the backdrop pane's ideal height must be its cards' (\(shortViewport.fittingSize.height) at a 900-pt viewport), never the viewport's (\(tallViewport.fittingSize.height) at 1400)"
+        )
+        XCTAssertGreaterThan(
+            tallViewport.fittingSize.height, 0,
+            "fixture: the pane must have a real ideal to compare"
         )
     }
 }
