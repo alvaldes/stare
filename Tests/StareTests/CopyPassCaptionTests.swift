@@ -105,8 +105,8 @@ final class CopyPassCaptionTests: XCTestCase {
         )
         XCTAssertEqual(
             DrawingPane.whereYouDrawCardCaption,
-            "Marking every display is the default.",
-            "allowed to run one line"
+            "One display per session — Focused app and Under the pointer are read when it starts, and the canvas stays there until it ends.",
+            "the one-display resolution timing in one line (T6/S8)"
         )
         XCTAssertEqual(
             CapturePane.areaCardCaption,

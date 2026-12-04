@@ -1,10 +1,14 @@
 import Foundation
 import CoreGraphics
 
-/// Where the drawing overlay draws: every display or only the one under the
-/// pointer. Raw values are what the versioned preferences blob persists and
-/// the strings today's picker has always used; decoding an unknown raw value
-/// falls back to the default instead of failing the document.
+/// Where the board's legacy scope decoded before the single-board rule — and
+/// where the DRAWING overlay's legacy scope decoded before T6/S8. Kept: the
+/// retired fields (`WhiteboardDefaults.scope`, `GeneralPreferences.scope`)
+/// still decode and encode their raw value so old documents keep loading and
+/// this build's documents still load in an older one (the board's retirement
+/// discipline), and the legacy per-key migration returns it. The pane's Draw
+/// on row no longer offers it: the drawing overlay covers exactly ONE display
+/// (`OverlayDisplay`), the one the owner picks.
 public enum OverlayScope: String, Codable, CaseIterable, Sendable {
     /// Draw on every display.
     case all
@@ -40,6 +44,137 @@ public enum PalettePlacement: String, Codable, CaseIterable, Sendable {
         case .cursor: "Under the pointer"
         case .frontWindow: "On the display of the front window"
         case .fixed: "On the last used display"
+        }
+    }
+}
+
+/// Which display the drawing overlay covers (T6/S8): ONE canvas — the
+/// capture card's own rule in its own language (`CardDisplay`). The owner
+/// picks the Mac's main display, one attached display (shown by name in the
+/// row, stored BY ITS UUID — never by name or index, so the pick survives
+/// reconnection, rearrangement and a rename), the display of the focused
+/// app, or the display under the pointer.
+///
+/// The last two resolve WHEN A DRAWING SESSION STARTS, never while it runs:
+/// a display change or a hardware rebuild keeps the canvas on the display
+/// it already covers (the board's S7 rule, mirrored), and only a chosen
+/// display that is no longer attached hands the canvas to the main display
+/// — a fallback `rowState(in:)` names, the way the card's row does. An
+/// unresolvable focus or pointer still lands a canvas on the main display,
+/// like every capture-card fallback.
+///
+/// Raw values are what the versioned preferences blob persists (`kind` plus
+/// the UUID beside `.chosen`); decoding an unknown value falls back to the
+/// shipped default instead of failing the document.
+public enum OverlayDisplay: Hashable, Equatable, Sendable {
+    /// The Mac's own main display: the first attached screen, the one with
+    /// the menu bar — never `NSScreen.main`, which follows the key window
+    /// (the `CardDisplay.main` doc's rule, mirrored).
+    case main
+    /// One attached display, named by its UUID string
+    /// (`CGDisplayCreateUUIDFromDisplayID`) — the card's storage rule.
+    case chosen(uuid: String)
+    /// The display of the focused app: the front window's screen, read
+    /// through the same permission-free route the app already uses
+    /// (`FrontWindowLocator` / `FrontWindowDisplay`).
+    case focus
+    /// The display under the pointer when the session starts — the shipped
+    /// default, so a second monitor the person is watching is never
+    /// suddenly covered (the retired scope's `.active` reasoning, kept).
+    case pointer
+
+    /// The choice a fresh install gets — the display under the pointer,
+    /// today's shipped behaviour walks into it unchanged.
+    public static let standard: OverlayDisplay = .pointer
+
+    /// The plain `kind` token the blob stores, with the UUID beside it for
+    /// `.chosen` — the same document shape `CardDisplay` encodes.
+    var encodedKind: String {
+        switch self {
+        case .main: "main"
+        case .chosen: "chosen"
+        case .focus: "focus"
+        case .pointer: "pointer"
+        }
+    }
+
+    var encodedUUID: String? {
+        guard case .chosen(let uuid) = self else { return nil }
+        return uuid
+    }
+
+    /// Rebuilds one choice from the stored kind and optional UUID: nil when
+    /// the value is not one this build can honour — an unknown kind, or a
+    /// `.chosen` with no UUID beside it — and the decoder falls back to the
+    /// shipped default instead of failing the document (the card's rule).
+    static func from(kind: String, uuid: String?) -> OverlayDisplay? {
+        switch (kind, uuid ?? "") {
+        case ("main", _): .main
+        case ("chosen", let uuid) where !uuid.isEmpty: .chosen(uuid: uuid)
+        case ("focus", _): .focus
+        case ("pointer", _): .pointer
+        default: nil
+        }
+    }
+}
+
+/// What the Settings Draw on row presents for one stored choice against the
+/// attached display list — the card's `CardDisplayRowState` in the drawing
+/// row's language: the named display while it holds, or the fallback when
+/// the chosen display is not attached, shown AS a fallback, never pretended
+/// to still hold. The follow-like choices (focus, pointer) need the row to
+/// say nothing: they resolve when a session starts.
+public enum OverlayDisplayRowState: Equatable, Sendable {
+    /// The main display is chosen.
+    case main
+    /// The focused app's display is chosen.
+    case focus
+    /// The display under the pointer is chosen.
+    case pointer
+    /// A chosen attached display, shown by its name.
+    case attached(name: String)
+    /// A chosen display that is not attached: the row says the drawing
+    /// covers the Mac's own main display until it reconnects.
+    case missing(fallbackName: String)
+}
+
+extension OverlayDisplay {
+    /// The row's state for this choice against the attached display list
+    /// (the card's S3 rule, mirrored).
+    public func rowState(in options: [CardDisplayOption]) -> OverlayDisplayRowState {
+        switch self {
+        case .main: return .main
+        case .focus: return .focus
+        case .pointer: return .pointer
+        case .chosen(let uuid):
+            if let name = options.first(where: { $0.uuid == uuid })?.name {
+                return .attached(name: name)
+            }
+            return .missing(fallbackName: options.first?.name ?? "")
+        }
+    }
+}
+
+extension OverlayDisplay: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case kind, uuid
+    }
+
+    /// Lenient decoding: an unknown `kind`, a missing field or a `chosen`
+    /// without its UUID decodes to the shipped default — never fails the
+    /// blob (the capture card's document rule, mirrored).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = (try? container.decode(String.self, forKey: .kind)) ?? ""
+        let uuid = try? container.decode(String.self, forKey: .uuid)
+        self = Self.from(kind: kind, uuid: uuid) ?? Self.standard
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(encodedKind, forKey: .kind)
+        if let uuid = encodedUUID {
+            try container.encode(uuid, forKey: .uuid)
         }
     }
 }
@@ -685,17 +820,30 @@ public enum ToolbarGripperSpec {
 }
 
 /// The drawing preferences that are not the pointer style: the armed frame,
-/// where the overlay draws, where the palette opens, how long the laser lasts
-/// and how the toolbar lays out and docks (T9/S12). Everything here used to
-/// be a lone UserDefaults key; it now lives in the single versioned
-/// `AppPreferences` blob. Decoding is lenient: an unknown raw value falls
-/// back to the default of that field and never fails the document.
+/// the ONE display the overlay draws on (T6/S8, the retired scope and palette
+/// placement kept decodable), how long the laser lasts and how the toolbar
+/// lays out and docks (T9/S12). Everything here used to be a lone UserDefaults
+/// key; it now lives in the single versioned `AppPreferences` blob. Decoding
+/// is lenient: an unknown raw value falls back to the default of that field
+/// and never fails the document.
 public struct GeneralPreferences: Codable, Equatable, Sendable {
     /// Whether the armed frame is drawn around displays before the first mark.
     public var showArmedFrame: Bool
-    /// Which displays the overlay draws on.
+    /// Which display the drawing overlay covers (T6/S8): one canvas, the
+    /// choice the Draw on row offers (`OverlayDisplay`).
+    public var drawingDisplay: OverlayDisplay
+    /// RETIRED from the Draw on row (T6/S8): "every display" and "active"
+    /// are one canvas now — the one `drawingDisplay` names. Same retirement
+    /// discipline the board's scope keeps: the field is still encoded and
+    /// decoded so old documents keep loading, and this build's documents
+    /// still load in an older one. Nothing reads it to build the drawing
+    /// canvases any more.
     public var scope: OverlayScope
-    /// Where the palette opens.
+    /// RETIRED with the "Palette opens" row (T6/S9): with one drawing display
+    /// the palette follows it, so the placement has no meaning. The field
+    /// stays encoded and decoded exactly as before so old preference
+    /// documents keep loading; nothing reads it to place the palette any
+    /// more.
     public var palettePlacement: PalettePlacement
     /// How long a laser mark stays on screen.
     public var laserLifetime: LaserLifetime
@@ -720,9 +868,12 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
     public static let standard = GeneralPreferences()
 
     /// Creates the general preferences; each unset parameter takes its
-    /// shipped default.
+    /// shipped default. The two retired choices keep their parameters for
+    /// the legacy migration and the retirement's decode tests — nothing in
+    /// the live settings path writes them any more.
     public init(
         showArmedFrame: Bool = true,
+        drawingDisplay: OverlayDisplay = .pointer,
         scope: OverlayScope = .active,
         palettePlacement: PalettePlacement = .cursor,
         laserLifetime: LaserLifetime = .twoPointFive,
@@ -732,6 +883,7 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
         persistsSession: Bool = true
     ) {
         self.showArmedFrame = showArmedFrame
+        self.drawingDisplay = drawingDisplay
         self.scope = scope
         self.palettePlacement = palettePlacement
         self.laserLifetime = laserLifetime
@@ -742,7 +894,7 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case showArmedFrame, scope, palettePlacement, laserLifetime
+        case showArmedFrame, drawingDisplay, scope, palettePlacement, laserLifetime
         case toolbarOrientation, toolbarBorder, toolbarTools
         case persistsSession
     }
@@ -752,6 +904,10 @@ public struct GeneralPreferences: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.showArmedFrame = (try? container.decode(Bool.self, forKey: .showArmedFrame)) ?? true
+        // T6/S8: the drawing choice — a document written before it existed
+        // keeps the shipped pointer default, and its retired `scope` stays
+        // exactly as the old document carried it (the line below).
+        self.drawingDisplay = (try? container.decode(OverlayDisplay.self, forKey: .drawingDisplay)) ?? .pointer
         let rawScope = try? container.decode(String.self, forKey: .scope)
         self.scope = rawScope.flatMap(OverlayScope.init(rawValue:)) ?? .active
         let rawPlacement = try? container.decode(String.self, forKey: .palettePlacement)

@@ -115,7 +115,7 @@ final class ToolbarPlacementChangeTests: XCTestCase {
         panel.orderOut(nil)
         state.toolbarOrientation = .vertical
         runLoopTurns(6)
-        panel.positionNearPointerDisplay(placement: state.palettePlacementValue)
+        panel.positionNearDisplay(nil)
         panel.orderFront(nil)
         runLoopTurns(6)
 

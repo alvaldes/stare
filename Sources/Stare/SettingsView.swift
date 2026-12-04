@@ -447,8 +447,24 @@ struct DrawingPane: View {
 
     static let whereYouDrawCardTitle = "Where you draw"
     static let drawOnRowTitle = "Draw on"
+    /// The Draw on row's detail (T6/S8): the identity rule the card's own
+    /// Display row states, in its language.
+    static let drawOnRowDetail =
+        "The one display a drawing session covers; a chosen display is remembered by its internal identifier, so the pick survives a rename or a reconnect."
     static let drawingFrameRowTitle = "Show drawing frame"
-    static let whereYouDrawCardCaption = "Marking every display is the default."
+    /// The card's caption (T6/S8): resolution timing — the rule the row's
+    /// own detail does not carry. Pinned by ``CopyPassCaptionTests``.
+    static let whereYouDrawCardCaption =
+        "One display per session — Focused app and Under the pointer are read when it starts, and the canvas stays there until it ends."
+    /// The fallback choice's tag for a display that left, kept selectable so
+    /// a stored UUID never disappears from the picker (the card's Display
+    /// row keeps the same keep-the-tag rule).
+    static let drawOnFallbackChoiceLabel = "A display that is not attached"
+    /// The fallback legend (T6/S8): the chosen display that left, shown as a
+    /// fallback exactly the way the capture card's row says it. Pinned by
+    /// ``DrawingDisplayChoiceTests`` via `drawOnMissingLegend`.
+    static let drawOnMissingLegend =
+        "The chosen display is not attached; the drawing session covers the Mac's own main display until it reconnects."
     static let betweenSessionsCardTitle = "Between sessions"
     static let keepMarksRowTitle = "Keep marks and pages"
     /// The row's detail (T7/S11): one line. Pinned by ``CopyPassCaptionTests``.
@@ -478,8 +494,15 @@ struct DrawingPane: View {
     static let leftColumnCards = [whereYouDrawCardTitle, betweenSessionsCardTitle]
     static let rightColumnCards = [startingInkCardTitle, toolBehaviourCardTitle]
 
-    /// The Draw on row's picker offers exactly the scope cases.
-    static let scopeOptions = OverlayScope.allCases
+    /// The Draw on picker's own labels (T6/S8): the capture card's Display
+    /// row language — the Mac's main display, the FOCUSED app's display and
+    /// the display UNDER THE POINTER carry the card's Follow-row strings
+    /// verbatim, and the attached displays show their own names (`Card
+    /// DisplayOption`, stored by UUID, shown by name). Order is the owner's
+    /// own: main, the monitors, focus, pointer (L4).
+    static let drawOnMainChoiceLabel = "Main display"
+    static let drawOnFocusChoiceLabel = "Focused app"
+    static let drawOnPointerChoiceLabel = "Display under the pointer"
     /// The redaction row's alternatives, both reachable (S12).
     static let redactionChoices: [RedactionStyle] = [.blur, .randomizedPixelate]
     /// The laser row's picker offers exactly the lifetime cases.
@@ -517,11 +540,19 @@ struct DrawingPane: View {
     // MARK: Row 1, left — where you draw
 
     private var whereYouDrawCard: some View {
-        SettingsCard(title: Self.whereYouDrawCardTitle, symbol: "display.2") {
+        SettingsCard(title: Self.whereYouDrawCardTitle, symbol: "display") {
             SettingRow(
                 title: Self.drawOnRowTitle,
-                content: scopePicker
+                detail: Self.drawOnRowDetail,
+                content: drawOnPicker
             )
+            // T6/S8: the fallback legend, the card's missing rule mirrored
+            // — a chosen display that left is a fallback, never an error.
+            if case .missing = model.drawingDisplay.rowState(in: attachedDisplayOptions) {
+                Text(Self.drawOnMissingLegend)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             SettingRow(
                 title: Self.drawingFrameRowTitle,
                 detail: "A thin frame in the active ink marks every display that will take a mark.",
@@ -534,16 +565,45 @@ struct DrawingPane: View {
         }
     }
 
-    /// The Draw on picker: every OverlayScope case, word for word as the
-    /// old pane's row offered it.
-    private var scopePicker: some View {
-        Picker("", selection: $model.scope) {
-            ForEach(Self.scopeOptions, id: \.self) { scope in
-                Text(scope.title).tag(scope)
+    /// The Draw on picker (T6/S8): the capture card's Display row shape, not
+    /// a second idiom — main, the attached monitors by name, a missing one's
+    /// retained tag, then the two follow-like choices. Tags are plain
+    /// strings; a stored UUID for a missing display never disappears.
+    private var drawOnPicker: some View {
+        Picker("", selection: drawOnSelection) {
+            Text(Self.drawOnMainChoiceLabel).tag("main")
+            ForEach(attachedDisplayOptions, id: \.uuid) { option in
+                Text(option.name).tag(option.uuid)
             }
+            // A chosen display that is NOT attached keeps its tag, so it is
+            // still one honest selection the picker can show while the
+            // fallback legend above says what really holds.
+            if case .chosen(let missing) = model.drawingDisplay,
+                !attachedDisplayOptions.contains(where: { $0.uuid == missing }) {
+                Text(Self.drawOnFallbackChoiceLabel).tag(missing)
+            }
+            Text(Self.drawOnFocusChoiceLabel).tag("focus")
+            Text(Self.drawOnPointerChoiceLabel).tag("pointer")
         }
         .labelsHidden()
         .frame(width: 220, alignment: .trailing)
+    }
+
+    /// The attached displays as the row lists them: UUID for the picker's
+    /// tag, name for the menu item — never stored by name (the card's S2). The
+    /// same list `CaptureCardController` builds for the capture card's row.
+    private var attachedDisplayOptions: [CardDisplayOption] {
+        CaptureCardController.attachedDisplayOptions()
+    }
+
+    /// The Draw on row's selection as plain strings — the card's
+    /// `displaySelection` binding shape: a tag no menu item carries still
+    /// reads back through the getter, so a stored choice never disappears.
+    private var drawOnSelection: Binding<OverlayDisplay> {
+        Binding(
+            get: { model.drawingDisplay },
+            set: { model.drawingDisplay = $0 }
+        )
     }
 
     // MARK: Row 2, left — between sessions
@@ -641,9 +701,10 @@ struct DrawingPane: View {
 /// draws — with each tool's key beneath its icon on the stage, the "one click
 /// away" pool with its + Separator chip and a one-line help whose link opens
 /// Shortcuts, then the Placement card with the rows the canvas names:
-/// Orientation, Docks at, Palette opens and Position Reset. The organiser's
-/// behaviour is UNCHANGED — the handlers, the draft and the pool below are
-/// exactly what they were.
+/// Orientation, Docks at and Position Reset. The organiser's behaviour is
+/// UNCHANGED — the handlers, the draft and the pool below are exactly what
+/// they were — and since T6/S9 the card is three rows: the palette follows
+/// the ONE drawing display, so "Palette opens" is retired.
 /// Internal, not private, so the tests can instantiate the pane and drive its
 /// real drop handlers against a real `PreferencesModel` (T4/S4): the handlers
 /// and the draft they write are the organiser's behaviour.
@@ -1151,28 +1212,20 @@ struct ToolbarPane: View {
     // MARK: Placement (S8)
 
     /// The Placement card's rows, pinned by the IA tests (the pool card's
-    /// seam): the four rows the canvas names, in order — Orientation, Docks
-    /// at, Palette opens (the row the old Overlay pane carried, moved here
-    /// where it belongs with the bar it opens) and Position Reset.
+    /// seam): the three rows the canvas names, in order — Orientation, Docks
+    /// at and Position Reset. The Palette opens row is RETIRED (T6/S9): with
+    /// ONE drawing display the palette follows it (the mode's canvas), so
+    /// the choice has no meaning and its row and stored value left Settings
+    /// (the board's retired scope, the same keepsake in the blob).
     static let orientationRowTitle = "Orientation"
     static let docksAtRowTitle = "Docks at"
-    static let paletteOpensRowTitle = "Palette opens"
     static let positionResetRowTitle = "Position Reset"
-
-    /// The palette row's detail (T7/S11): its one line, told where its
-    /// control is. Pinned by ``CopyPassCaptionTests``.
-    static let paletteOpensRowDetail = "Where the palette opens when a drawing session starts."
 
     /// The card's caption (T7/S11): the two facts neither row's own detail
     /// carries — the edge applies at once, and the handle is always the way
-    /// back. The palette clause left for the Palette opens row above.
-    /// Pinned by ``CopyPassCaptionTests``.
+    /// back. Pinned by ``CopyPassCaptionTests``.
     static let placementCardCaption =
         "The bar moves the moment you pick, and right-clicking the ⠇⠇ handle always returns it."
-
-    /// The palette row's picker offers exactly the placement cases (S12: the
-    /// values the old Overlay pane carried, reachable here).
-    static let palettePlacementOptions = PalettePlacement.allCases
 
     /// The docks-at picker's options for a given orientation — the valid
     /// edges only, the same list the row's `ForEach` offers (one rule, never
@@ -1202,17 +1255,6 @@ struct ToolbarPane: View {
                     // (T3/S4): horizontal → top/bottom, vertical → left/right.
                     ForEach(ToolbarBorder.validEdges(for: model.toolbarOrientation), id: \.self) { border in
                         Text(border.title).tag(border)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 220, alignment: .trailing)
-            )
-            SettingRow(
-                title: Self.paletteOpensRowTitle,
-                detail: Self.paletteOpensRowDetail,
-                content: Picker("", selection: $model.palettePlacement) {
-                    ForEach(Self.palettePlacementOptions, id: \.self) { placement in
-                        Text(placement.title).tag(placement)
                     }
                 }
                 .labelsHidden()

@@ -24,6 +24,13 @@ final class PreferencesModel: ObservableObject {
 
     /// The persisted document the mirrors project from and persist into.
     private(set) var preferences: AppPreferences
+    /// The retired choices' stored values (T6/S8, S9): no mirror publishes
+    /// them any more — the Draw on row's scope and the Toolbar pane's
+    /// Palette opens row are gone — but a save must not turn a document's
+    /// stored value into a default, so the loaded value rides home on every
+    /// save untouched (the board's retired scope, the same keepsake).
+    private let retiredScope: OverlayScope
+    private let retiredPalettePlacement: PalettePlacement
 
     /// Mirror of the pointer style; writing it persists the whole blob.
     @Published var pointer: PointerStyle {
@@ -33,12 +40,10 @@ final class PreferencesModel: ObservableObject {
     @Published var showArmedFrame: Bool {
         didSet { persist() }
     }
-    /// Mirror of where the overlay draws; writing it persists the whole blob.
-    @Published var scope: OverlayScope {
-        didSet { persist() }
-    }
-    /// Mirror of where the palette opens; writing it persists the whole blob.
-    @Published var palettePlacement: PalettePlacement {
+    /// Mirror of the ONE display the drawing overlay covers (T6/S8): the
+    /// choice the Draw on row edits and the overlay controller resolves when
+    /// a session starts. Writing it persists the whole blob.
+    @Published var drawingDisplay: OverlayDisplay {
         didSet { persist() }
     }
     /// Mirror of the laser lifetime; writing it persists the whole blob.
@@ -154,8 +159,9 @@ final class PreferencesModel: ObservableObject {
         self.preferences = loaded
         self.pointer = loaded.pointer
         self.showArmedFrame = loaded.general.showArmedFrame
-        self.scope = loaded.general.scope
-        self.palettePlacement = loaded.general.palettePlacement
+        self.drawingDisplay = loaded.general.drawingDisplay
+        self.retiredScope = loaded.general.scope
+        self.retiredPalettePlacement = loaded.general.palettePlacement
         self.laserLifetime = loaded.general.laserLifetime
         self.toolbarOrientation = loaded.general.toolbarOrientation
         self.toolbarBorder = loaded.general.toolbarBorder
@@ -182,8 +188,9 @@ final class PreferencesModel: ObservableObject {
         preferences.pointer = pointer
         preferences.general = GeneralPreferences(
             showArmedFrame: showArmedFrame,
-            scope: scope,
-            palettePlacement: palettePlacement,
+            drawingDisplay: drawingDisplay,
+            scope: retiredScope,
+            palettePlacement: retiredPalettePlacement,
             laserLifetime: laserLifetime,
             toolbarOrientation: toolbarOrientation,
             toolbarBorder: toolbarBorder,

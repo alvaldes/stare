@@ -1362,7 +1362,11 @@ final class OverlayController {
         isPointerActive = true
         state.pointerActive = true
 
-        buildCanvases()
+        // The pointer highlight is not a drawing session: nothing is ever
+        // drawn on it, so the drawing choice never gates its canvases (T1's
+        // rule, kept) — presentation follows the pointer across every
+        // attached display.
+        buildCanvases(plan: .everyScreen)
         for canvas in canvases.values {
             canvas.view.showsOnlyPointer = true
             canvas.panel.ignoresMouseEvents = true
@@ -1433,7 +1437,10 @@ final class OverlayController {
         rememberFrontmostApplication()
         NSApp.activate(ignoringOtherApps: true)
 
-        buildCanvases()
+        // T6/S8: the ONE display the choice names is resolved NOW — when
+        // the session starts, never while it runs — and the canvas stays
+        // there until drawing ends.
+        buildCanvases(plan: .drawing())
         restoreDrawingSessions()
         for canvas in canvases.values {
             canvas.view.syncPreferences()
@@ -1971,7 +1978,7 @@ final class OverlayController {
         // reading the display's pixels, the picker close, or the delivery
         // tail (which writes the file). Only Diag builds read them.
         let pressStarted = Date()
-        buildCanvases(forceAllScreens: true)
+        buildCanvases(plan: .everyScreen)
         Diag.log("capture timing canvases=\(Self.timing(since: pressStarted))")
         defer { tearDownCanvases() }
         guard let canvas = canvases[displayID] else {
@@ -2340,7 +2347,7 @@ final class OverlayController {
         // a delivery restores them before the new card, making this a no-op).
         hideShotSurfacesForCapture()
         defer { restoreShotSurfaces() }
-        buildCanvases(forceAllScreens: true)
+        buildCanvases(plan: .everyScreen)
         defer { tearDownCanvases() }
         runWindowCapture(target)
     }
@@ -2394,7 +2401,10 @@ final class OverlayController {
         NSApp.activate(ignoringOtherApps: true)
         isActive = true
         storesSessionOnExit = false
-        buildCanvases()
+        // The lean arm is ONE gesture aimed at the press's display: not a
+        // drawing session, so the stored choice never gates the canvas — it
+        // opens wherever the pointer is (the canvas plan's `.pointerScreen`).
+        buildCanvases(plan: .pointerScreen)
         for canvas in canvases.values {
             canvas.view.syncPreferences()
             canvas.panel.orderFrontRegardless()
@@ -2985,8 +2995,14 @@ final class OverlayController {
             rebuildBoardCanvases()
             return
         }
+        // T6/S8: a display change mid-session keeps the canvas on the
+        // display it covers while that display still answers — the board's
+        // S7 rebuild rule, mirrored — and a choice display that left hands
+        // the canvas to the fallback, its history riding along with it
+        // (the F1 remap, inside `buildCanvases`).
+        let keeping = canvases.keys.first
         tearDownCanvases()
-        buildCanvases()
+        buildCanvases(plan: .drawing(keeping: keeping))
         for canvas in canvases.values {
             canvas.panel.orderFrontRegardless()
             canvas.panel.makeFirstResponder(canvas.view)
@@ -3033,16 +3049,91 @@ final class OverlayController {
         return MainActor.assumeIsolated { preferences.card }
     }
 
-    private func buildCanvases(forceAllScreens: Bool = false) {
-        // "active" limits drawing to the display the pointer is on when the
-        // session starts; "all" is the documented default. The one-shot display
-        // capture (T1) ignores the drawing scope: the hotkeys pick any display,
-        // so the scope's pointer rule must never gate their canvas.
+    /// How a canvas-building turn decides its screens (T6/S8): the ONE
+    /// drawing display the choice names, every attached display, or the
+    /// pointer's. The board has its own build (`buildBoardCanvases`).
+    enum CanvasPlan {
+        /// ONE drawing canvas on the display the stored choice resolves. A
+        /// mid-session rebuild passes `keeping` — the display the canvas
+        /// already covers — so a display change or focus run can never move
+        /// the canvas under the owner's hand: it stays while its display
+        /// still answers, and only a display that left hands it to the
+        /// fallback (the board's S7 rule, mirrored).
+        case drawing(keeping: CGDirectDisplayID? = nil)
+        /// Every attached display: the consumers that never draw — the one
+        /// shot display capture (T1) and the app-window capture, whose
+        /// hotkeys pick any display, and the pointer highlight (⌥⇧M), whose
+        /// presentation follows the pointer wherever it goes. The drawing
+        /// choice never gates their canvases (T1's rule, kept verbatim).
+        case everyScreen
+        /// ONE canvas on the display under the pointer: the lean ⌘⇧4 area
+        /// arm, aimed at the press's display whatever the drawing choice
+        /// says — the hotkey picks the display, the choice never gates it
+        /// (the same T1 rule).
+        case pointerScreen
+    }
+
+    /// The drawing overlay's display resolution (T6/S8 — the capture card's
+    /// rule in ONE place, `CaptureCardController.resolve` mirrored): a
+    /// chosen attached display by its UUID, the Mac's own main display
+    /// otherwise, and every unresolvable answer escaping to the main display
+    /// like the card's every fallback. `pointer`/`focused` are injected so
+    /// the order is pinneable without a window; production reads them
+    /// through the same route the card and the toolbar read (`followTarget`,
+    /// `FrontWindowLocator`).
+    static func resolveDrawingDisplay(
+        choice: OverlayDisplay,
+        attached: [NSScreen],
+        pointer: NSScreen?,
+        focused: NSScreen?
+    ) -> NSScreen? {
+        switch choice {
+        case .main:
+            return attached.first
+        case .chosen(let stored):
+            return attached.first { CaptureCardController.uuid(of: $0) == stored } ?? attached.first
+        case .focus:
+            return focused ?? attached.first ?? pointer
+        case .pointer:
+            return pointer ?? attached.first
+        }
+    }
+
+    /// The follow routes the drawing choice's orientation needs: focus reads
+    /// the front window's screen through the permission-free window list
+    /// (the same route the capture card and the toolbar palette read,
+    /// `CaptureCardController.followTarget`), and the pointer the display
+    /// the pointer is over. Injected for the tests.
+    var pointerDisplayTarget: () -> NSScreen? = { CaptureCardController.followTarget(for: .pointer) }
+    var focusedDisplayTarget: () -> NSScreen? = { CaptureCardController.followTarget(for: .focus) }
+
+    /// Resolves the screen the ONE drawing canvas covers. `keeping` is the
+    /// display the canvas already covers, passed by a mid-session rebuild:
+    /// it keeps that display while it still answers (never a move under the
+    /// owner's hand), and only the fallback answers when the display left.
+    func drawingScreen(keeping displayID: CGDirectDisplayID?) -> NSScreen? {
+        if let displayID, let kept = screen(for: displayID) { return kept }
+        return Self.resolveDrawingDisplay(
+            choice: state.drawingDisplay,
+            attached: NSScreen.screens,
+            pointer: pointerDisplayTarget(),
+            focused: focusedDisplayTarget()
+        )
+    }
+
+    private func buildCanvases(plan: CanvasPlan) {
+        // The screens this plan covers: ONE display for a drawing session
+        // (T6/S8 — "every display" is gone), every attached display for the
+        // never-drawing consumers, the pointer's display for the lean area
+        // gesture. See `CanvasPlan` for which is which and why.
         let screens: [NSScreen]
-        if !forceAllScreens, state.overlayScopeValue == .active, let active = screenUnderPointer() {
-            screens = [active]
-        } else {
+        switch plan {
+        case .drawing(let kept):
+            screens = drawingScreen(keeping: kept).map { [$0] } ?? []
+        case .everyScreen:
             screens = NSScreen.screens
+        case .pointerScreen:
+            screens = (screenUnderPointer() ?? NSScreen.screens.first).map { [$0] } ?? []
         }
 
         for screen in screens {
@@ -3095,6 +3186,41 @@ final class OverlayController {
             }
             canvases[displayID] = canvas
         }
+
+        // The F1 lesson (and the board's S6 remap, mirrored): the drawing
+        // entries are keyed by display id, so a canvas that moved — a chosen
+        // display that left handed it to the fallback display at a mid-session
+        // rebuild — remaps its entries onto the display it now covers instead
+        // of stranding them under a display the canvas no longer answers. A
+        // fresh session start resolves here with a nil `keeping` and does not
+        // remap: the previous session's entries under another display's id
+        // are that display's stored session, not a strand.
+        if case let .drawing(kept) = plan, let kept, let displayID = canvases.keys.first,
+            kept != displayID {
+            remapOverlayHistory(from: kept, to: displayID)
+        }
+    }
+
+    /// Moves the drawing history's entries and page records onto the display
+    /// id the one drawing canvas now covers (T6/S8, the board's `remap
+    /// BoardHistory` mirrored): the entries' strokes travel in the display's
+    /// stored session, so only the key changes; routing by the old id could
+    /// never find the canvas again once the canvas answers another display.
+    /// Internal so the tests can drive the real rerouting without hardware
+    /// changes.
+    func remapOverlayHistory(from old: CGDirectDisplayID, to new: CGDirectDisplayID) {
+        guard old != new else { return }
+        historyOrder = historyOrder.map { $0.remappingDisplay(from: old, to: new) }
+        redoOrder = redoOrder.map { $0.remappingDisplay(from: old, to: new) }
+        guard pageOfMark.contains(where: { $0.key.displayID == old }) else { return }
+        var remapped: [MarkLocation: Int] = [:]
+        for (location, page) in pageOfMark {
+            let key = location.displayID == old
+                ? MarkLocation(displayID: new, strokeID: location.strokeID)
+                : location
+            remapped[key] = page
+        }
+        pageOfMark = remapped
     }
 
     /// One wiring for the global history and the single-selection rule, shared
@@ -3593,7 +3719,15 @@ final class OverlayController {
                 onOverflowToggle: { [weak self] in self?.toggleOverflowPanel() }
             ))
         self.toolbar = toolbar
-        toolbar.positionNearPointerDisplay(placement: state.palettePlacementValue)
+        // S9 (T6): the palette follows the ONE display the mode's canvas
+        // covers — the drawing display, whatever the stored choice says and
+        // wherever the pointer happened to drift — so the "Palette opens"
+        // placement has no meaning and its row is retired. A canvas that is
+        // not live (which happens only in detached test harnesses) keeps the
+        // panel's own pointer fallback.
+        toolbar.positionNearDisplay(activeCanvases.values.first.flatMap { canvas in
+            canvas.panel.screen ?? screen(for: canvas.displayID)
+        })
         toolbar.orderFrontRegardless()
         // The bar's cursor monitor needs the move events the panel receives;
         // panels do not accept them by default (the overlay window opts in

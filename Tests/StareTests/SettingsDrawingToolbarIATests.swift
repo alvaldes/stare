@@ -108,10 +108,27 @@ final class SettingsDrawingToolbarIATests: XCTestCase {
         XCTAssertEqual(DrawingPane.whereYouDrawCardTitle, "Where you draw")
         XCTAssertEqual(DrawingPane.drawOnRowTitle, "Draw on")
         XCTAssertEqual(DrawingPane.drawingFrameRowTitle, "Show drawing frame")
+        // S8 (T6): the Draw on row is the capture card's Display row in the
+        // card's own language — main display, the monitors by name, the
+        // focused app's display, the display under the pointer — and "every
+        // display" (the retired OverlayScope cases) is no longer offered.
+        XCTAssertEqual(DrawingPane.drawOnMainChoiceLabel, "Main display")
+        XCTAssertEqual(DrawingPane.drawOnFocusChoiceLabel, "Focused app")
+        XCTAssertEqual(DrawingPane.drawOnPointerChoiceLabel, "Display under the pointer")
+        XCTAssertEqual(DrawingPane.drawOnFallbackChoiceLabel, "A display that is not attached")
+    }
+
+    /// S8 (T6): the row states the identity rule in the card's own words,
+    /// and a chosen display that left is shown AS the fallback it is — never
+    /// pretended to still hold.
+    func testTheDrawOnRowStatesTheIdentityAndTheFallback() {
         XCTAssertEqual(
-            DrawingPane.scopeOptions,
-            OverlayScope.allCases,
-            "S12: every Draw on value stays reachable — the picker offers exactly the cases"
+            DrawingPane.drawOnRowDetail,
+            "The one display a drawing session covers; a chosen display is remembered by its internal identifier, so the pick survives a rename or a reconnect."
+        )
+        XCTAssertEqual(
+            DrawingPane.drawOnMissingLegend,
+            "The chosen display is not attached; the drawing session covers the Mac's own main display until it reconnects."
         )
     }
 
@@ -244,19 +261,27 @@ final class SettingsDrawingToolbarIATests: XCTestCase {
 
     // MARK: - S8: the Placement rows
 
-    func testThePlacementRowsAreTheCanvasFour() {
+    func testThePlacementRowsAreTheCanvasThreeAfterTheRetirement() {
+        // S9 (T6): the palette follows the ONE drawing display the choice
+        // resolves, so the four-row canvas is three — the Palette opens row
+        // and its stored placement left the Toolbar pane with it.
         XCTAssertEqual(ToolbarPane.orientationRowTitle, "Orientation")
         XCTAssertEqual(ToolbarPane.docksAtRowTitle, "Docks at")
-        XCTAssertEqual(ToolbarPane.paletteOpensRowTitle, "Palette opens")
         XCTAssertEqual(ToolbarPane.positionResetRowTitle, "Position Reset")
     }
 
-    func testThePaletteRowKeepsEveryPlacementReachable() {
-        XCTAssertEqual(
-            ToolbarPane.palettePlacementOptions,
-            PalettePlacement.allCases,
-            "S12: the palette placement the old Overlay pane carried is reachable on the Toolbar pane now"
-        )
+    /// S9 (T6) reachability: the stored placement choice keeps LOADING (the
+    /// board's retired scope keepsake — old documents never fail), but the
+    /// pane no longer offers it: the Toolbar pane carries no palette-opens
+    /// row, and the two retired choice types survive only as retired, still
+    /// decodable fields (pinned in StareCore by the retirement decode tests).
+    func testTheRetiredChoicesKeepLoadingButAreNotOffered() throws {
+        let json =
+            #"{"pointer":{"preset":"ring"},"general":{"scope":"active","palettePlacement":"frontWindow","drawingDisplay":{"kind":"pointer"}}}"#
+        let blob = try JSONDecoder().decode(AppPreferences.self, from: Data(json.utf8))
+        XCTAssertEqual(blob.general.palettePlacement, .frontWindow, "the retired placement loads as it was stored")
+        XCTAssertEqual(blob.general.scope, .active, "the retired scope loads as it was stored")
+        XCTAssertEqual(blob.general.drawingDisplay, .pointer, "the drawing choice loads beside them")
     }
 
     func testTheDocksAtRowKeepsTheOrientationValidEdges() {

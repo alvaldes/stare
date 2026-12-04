@@ -43,12 +43,12 @@ final class ToolbarPanelLiveResizeTests: XCTestCase {
         }
     }
 
-    /// Places the bar on the primary screen and shows it there. The placement
-    /// the bar runs on its own — `positionNearPointerDisplay` targets the
-    /// pointer's display — follows the human's cursor, which may sit on a
-    /// secondary monitor they are watching while the tests run, so this probe
-    /// never asks AppKit where the window belongs: it pins the primary screen
-    /// (see `PrimaryScreenTestWindow`).
+    /// Places the bar on the primary screen and shows it there. The display
+    /// the bar runs on its own — `positionNearDisplay` targets the display
+    /// the caller passes (the mode's canvas) — follows it, which may sit on a
+    /// secondary monitor the human is watching while the tests run, so this
+    /// probe never asks AppKit where the window belongs: it pins the primary
+    /// screen (see `PrimaryScreenTestWindow`).
     private func makeOnScreenPanel(_ state: EditorState) throws -> ToolbarPanel {
         let panel = ToolbarPanel(
             state: state,

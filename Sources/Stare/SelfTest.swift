@@ -158,7 +158,7 @@ enum SelfTest {
         report.append(contentsOf: boardBlurReport())
 
         // Board preferences (T2/T3/T4): the page colour follows the system
-        // theme, the scope opens the expected canvases while keeping pages,
+        // theme, the board stays ONE canvas — the scope choice is retired —
         // and the border is its own preference, independent of the drawing
         // frame in both directions.
         report.append(contentsOf: boardPreferencesReport())
@@ -313,7 +313,7 @@ enum SelfTest {
                 state: liveState,
                 onUndo: {}, onRedo: {}, onClear: {}, onDone: {}
             )
-            livePanel.positionNearPointerDisplay(placement: .cursor)
+            livePanel.positionNearDisplay(nil)
             livePanel.orderFront(nil)
             for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
             let hosting = livePanel.contentView
@@ -1295,9 +1295,10 @@ enum SelfTest {
     ///   light appearance and black under a dark one, keeps following (its
     ///   stored value never becomes explicit), and ⌘B resolves the visible
     ///   colour and lands on the opposite explicit choice.
-    /// - S3: the scope opens one canvas on the pointer's display or one per
-    ///   display, and switching while the board is open keeps the pages of the
-    ///   displays that stay — the same board object, marks included.
+    /// - S3: the board is ONE canvas — the board-scope choice is retired by
+    ///   board-single-display/S4 — and a rebuild while the board is open
+    ///   keeps the pages of the display it covers, the same board object,
+    ///   marks included.
     /// - S2: the border renders with the drawing frame off and vanishes with
     ///   it on: two independent preferences, both directions proven.
     private static func boardPreferencesReport() -> [String] {

@@ -326,10 +326,15 @@ final class ToolbarPanel: NSPanel {
     /// on the intermediate position it just made — which is how a column ended up
     /// parked in the middle of the screen after a placement change. The border is
     /// coerced to one the orientation can actually sit on for the same reason.
+    /// The reset target (T6/S9): the screen the bar rests on — the display
+    /// the mode's canvas covers, since the palette follows it and no stored
+    /// placement choice exists to consult any more (the same answer the
+    /// refit path takes when the panel has no window server screen yet): the
+    /// pointer's display.
     @objc private func handlePositionReset() {
         guard isVisible else { return }
         let border = state.toolbarBorder.docked(for: state.toolbarOrientation)
-        guard let target = targetScreen(for: state.palettePlacementValue) else { return }
+        guard let target = screen ?? screenUnderPointer() else { return }
         let anchor = ToolbarGripperSpec.defaultAnchor(border: border, screenFrame: target.frame)
         let rect = ToolbarGripperSpec.barRect(
             barSize: frame.size,
@@ -345,14 +350,17 @@ final class ToolbarPanel: NSPanel {
         NotificationCenter.default.removeObserver(self)
     }
 
-    /// Places the palette on the display that has the pointer, at the relative
-    /// spot the user last chose. Moving it between displays keeps the offset,
-    /// so it lands near the same place on whichever screen you are working.
-    /// With nothing saved the bar rests at the default anchor of the chosen
+    /// Places the palette on `display` — the ONE display the mode's canvas
+    /// covers (T6/S8/S9): the drawing display while drawing, the board's
+    /// display while the board is open — so the "Palette opens" choice has
+    /// no meaning and its row is retired. Moving it between displays keeps
+    /// the offset, so it lands near the same place on whichever screen the
+    /// work is on. Nil keeps the panel's own pointer fallback, and with
+    /// nothing saved the bar rests at the default anchor of the chosen
     /// border (T9/S12) — the same centre-and-clamp math
     /// `ToolbarGripperSpec.barRect` pins for the tests.
-    func positionNearPointerDisplay(placement: PalettePlacement) {
-        guard let target = targetScreen(for: placement) else { return }
+    func positionNearDisplay(_ display: NSScreen?) {
+        guard let target = display ?? screenUnderPointer() else { return }
         // The bar may have changed shape while the panel was off screen. Take
         // the content's own size first: positioning a stale one would clamp the
         // new content into the old frame.
@@ -378,36 +386,6 @@ final class ToolbarPanel: NSPanel {
         let fit = hosting.fittingSize
         guard fit.width > 0, fit.height > 0, fit != frame.size else { return }
         setFrame(CGRect(origin: frame.origin, size: fit), display: false)
-    }
-
-    /// Resolves the display the palette should open on.
-    private func targetScreen(for placement: PalettePlacement) -> NSScreen? {
-        switch placement {
-        case .frontWindow:
-            return frontWindowScreen() ?? screenUnderPointer()
-        case .fixed:
-            return savedScreen() ?? screenUnderPointer()
-        case .cursor:
-            return screenUnderPointer()
-        }
-    }
-
-    /// The screen of the frontmost normal window, taken from the actual
-    /// window server list: the front-most layer-0 window that is on screen,
-    /// visible and not Stare's own. The previous frontmost-application
-    /// heuristic stays as the fallback for when the list has no such window.
-    /// Reading the list needs no Accessibility permission.
-    private func frontWindowScreen() -> NSScreen? {
-        FrontWindowLocator.frontmostNormalWindowScreen()
-            ?? FrontWindowLocator.frontmostWindowScreen(
-                ownerPID: NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
-            )
-    }
-
-    /// The display the palette was last parked on, if it still exists.
-    private func savedScreen() -> NSScreen? {
-        guard let name = UserDefaults.standard.string(forKey: Self.screenKey) else { return nil }
-        return NSScreen.screens.first { $0.localizedName == name }
     }
 
     private func screenUnderPointer() -> NSScreen? {

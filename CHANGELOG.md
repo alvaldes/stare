@@ -6,6 +6,8 @@ user gets.
 
 ## 0.5.0
 
+- Drawing: the drawing overlay covers exactly ONE display and you pick it — the Draw on row now offers the main display, any attached monitor by name (remembered by its internal identifier, so a rename or a reconnect keeps it), the focused app's display, or the display under the pointer; the choice is read when a session starts and the canvas stays there until it ends, and a chosen display that is not attached falls back to the main display (the row says it) instead of failing
+- Settings: "Palette opens" left the Toolbar pane — with one drawing display the palette follows it, and a stored placement still loads so nothing fails after updating
 - Pointer Highlight: "Fade when idle" gains its own amount — a slider beside the switch decides how far the highlight falls while the pointer rests, from barely darkening to fading away, with today's drop to a quarter kept as the default
 - Shortcuts: Recognise Text joins the rebindable shortcuts — ⇧⌘0 is its default and the Shortcuts pane's row records it like every other row; the menu item and the row always show the binding that is live
 - Board: the whiteboard gets the macOS menu bar out of its way while it is open — the Dock stays where it is, and closing the board (or quitting Stare with the board up) puts the menu bar back exactly as it was

@@ -12,9 +12,10 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     /// Style of the pointer highlight (⌥⇧M).
     public var pointer: PointerStyle
 
-    /// The armed frame, overlay scope, palette placement and laser lifetime
-    /// (T6 slice 1/S4). These used to be lone UserDefaults keys; they now
-    /// ride in the same versioned blob as everything else.
+    /// The armed frame, the ONE display the overlay draws on (T6/S8), the
+    /// retired scope and palette-placement choices kept decodable, and the
+    /// laser lifetime (T6 slice 1/S4). These used to be lone UserDefaults
+    /// keys; they now ride in the same versioned blob as everything else.
     public var general: GeneralPreferences
 
     /// Per-tool keyboard shortcuts; the router reads this map.
@@ -317,9 +318,14 @@ public enum PreferencesMigration {
 
     /// Legacy key holding whether the armed frame is drawn.
     public static let legacyFrameKey = "showArmedFrame"
-    /// Legacy key holding `"all"` or `"active"`.
+    /// Legacy key holding `"all"` or `"active"` — the overlay scope the Draw
+    /// on row offered before T6/S8. It keeps migrating into the decodable
+    /// retired field so old installs keep loading (the board's scope key,
+    /// the same discipline); nothing reads it to build the canvases any more.
     public static let legacyScopeKey = "overlayScope"
-    /// Legacy key holding `"cursor"`, `"frontWindow"` or `"fixed"`.
+    /// Legacy key holding `"cursor"`, `"frontWindow"` or `"fixed"` — the
+    /// palette placement the Toolbar pane's row offered before T6/S9 retired
+    /// it. It keeps migrating into the decodable retired field the same way.
     public static let legacyPlacementKey = "palettePlacement"
     /// Legacy key holding the laser lifetime in seconds.
     public static let legacyLifetimeKey = "laserLifetime"

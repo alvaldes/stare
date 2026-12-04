@@ -47,9 +47,8 @@ struct EditorHistoryAvailability: Equatable, Sendable {
 /// exactly as the existing consumers (`OverlayView`, `OverlayController`,
 /// `ToolbarPanel`, `CaptureEditor`, `SelfTest`, and the current
 /// `SettingsView`) use them; consumers that used to compare strings compare
-/// the typed accessors (`overlayScopeValue`, `palettePlacementValue`,
-/// `pointerPreset`) instead. `tool`, `ink` and the shortcut map persist too
-/// (T8/S6).
+/// the typed accessors (`drawingDisplay`, `pointerPreset`) instead. `tool`,
+/// `ink` and the shortcut map persist too (T8/S6).
 final class EditorState: ObservableObject {
     /// The single preferences owner. Nil in surfaces that never see the
     /// app's instance — the capture editor (created per capture, detached
@@ -126,20 +125,12 @@ final class EditorState: ObservableObject {
     /// Presentation mode: the layer is visible but passes clicks through, so the
     /// pointer highlight works while the user keeps working in another app.
     @Published var pointerActive: Bool = false
-    /// Mirror of the overlay scope; "all" draws on every display, "active"
-    /// only on the one under the pointer. Compare it through
-    /// `overlayScopeValue` instead of the string.
-    @Published var overlayScope: String {
-        didSet { writeIfNotSyncing { $0.scope = OverlayScope(rawValue: overlayScope) ?? .all } }
-    }
-    /// Mirror of where the palette opens. Compare it through
-    /// `palettePlacementValue` instead of the string.
-    @Published var palettePlacement: String {
-        didSet {
-            writeIfNotSyncing {
-                $0.palettePlacement = PalettePlacement(rawValue: palettePlacement) ?? .cursor
-            }
-        }
+    /// Mirror of the ONE display the drawing overlay covers (T6/S8): the
+    /// choice the Settings Draw on row writes and the overlay's canvas plan
+    /// resolves when a session starts. Detached state (the capture editor,
+    /// the selftest) keeps the shipped pointer default in memory only.
+    @Published var drawingDisplay: OverlayDisplay = .pointer {
+        didSet { writeIfNotSyncing { $0.drawingDisplay = drawingDisplay } }
     }
     /// Mirror of the toolbar's orientation (T9/S12): a horizontal row or a
     /// vertical stack. The Settings pane writes the model, this state mirrors
@@ -483,18 +474,9 @@ final class EditorState: ObservableObject {
         didSet { writeIfNotSyncing { $0.capture.showAreaGuides = showAreaGuides } }
     }
 
-    /// Typed value behind the `overlayScope` string mirror; consumers that
-    /// used to compare strings compare this instead.
-    var overlayScopeValue: OverlayScope {
-        OverlayScope(rawValue: overlayScope) ?? .all
-    }
-
-    /// Typed value behind the `palettePlacement` string mirror; consumers
-    /// that used to compare strings compare this instead.
-    var palettePlacementValue: PalettePlacement {
-        PalettePlacement(rawValue: palettePlacement) ?? .cursor
-    }
-
+    /// The mirrors' typed seam (T6/S8): the drawing display is typed
+    /// `OverlayDisplay` in the mirror itself — the string mirrors the scope
+    /// and the palette placement kept are retired.
     /// Typed value behind the `pointerShape` string mirror, mapped the way
     /// today's renderer maps it — anything that is not "squircle" is a ring.
     var pointerPreset: PointerStylePreset {
@@ -535,8 +517,7 @@ final class EditorState: ObservableObject {
             // created on the main thread, so the assumed isolation holds.
             let style = MainActor.assumeIsolated { preferences.pointer }
             let frame = MainActor.assumeIsolated { preferences.showArmedFrame }
-            let scope = MainActor.assumeIsolated { preferences.scope }
-            let placement = MainActor.assumeIsolated { preferences.palettePlacement }
+            let drawing = MainActor.assumeIsolated { preferences.drawingDisplay }
             let lifetime = MainActor.assumeIsolated { preferences.laserLifetime }
             let orientation = MainActor.assumeIsolated { preferences.toolbarOrientation }
             let border = MainActor.assumeIsolated { preferences.toolbarBorder }
@@ -558,8 +539,7 @@ final class EditorState: ObservableObject {
                 pointerColorFollowsInk = true
             }
             showArmedFrame = frame
-            overlayScope = scope.rawValue
-            palettePlacement = placement.rawValue
+            drawingDisplay = drawing
             laserLifetime = lifetime.rawValue
             toolbarOrientation = orientation
             toolbarBorder = border
@@ -584,8 +564,7 @@ final class EditorState: ObservableObject {
             pointerFixedInk = .red
             pointerColorFollowsInk = true
             showArmedFrame = true
-            overlayScope = OverlayScope.all.rawValue
-            palettePlacement = PalettePlacement.cursor.rawValue
+            drawingDisplay = OverlayDisplay.standard
             laserLifetime = LaserLifetime.twoPointFive.rawValue
             // S4: the editor's chrome is always the horizontal row at the
             // top, so the detached state keeps the shipped horizontal/top
@@ -630,11 +609,8 @@ final class EditorState: ObservableObject {
         model.$showArmedFrame.dropFirst().sink { [weak self] value in
             self?.syncFromModel { $0.showArmedFrame = value }
         }.store(in: &preferenceCancellables)
-        model.$scope.dropFirst().sink { [weak self] value in
-            self?.syncFromModel { $0.overlayScope = value.rawValue }
-        }.store(in: &preferenceCancellables)
-        model.$palettePlacement.dropFirst().sink { [weak self] value in
-            self?.syncFromModel { $0.palettePlacement = value.rawValue }
+        model.$drawingDisplay.dropFirst().sink { [weak self] value in
+            self?.syncFromModel { $0.drawingDisplay = value }
         }.store(in: &preferenceCancellables)
         model.$laserLifetime.dropFirst().sink { [weak self] value in
             self?.syncFromModel { $0.laserLifetime = value.rawValue }
