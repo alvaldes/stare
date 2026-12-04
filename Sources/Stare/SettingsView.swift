@@ -91,7 +91,8 @@ enum SettingsArea: String, CaseIterable, Identifiable {
 /// any other consumer lands here, and the banner and the sidebar dot move
 /// without the user pressing Refresh (a plain `refresh()` alone can never
 /// promote a pending-restart grant to `.granted`). The probe still publishes
-/// the state it reads with `refresh()` — on appear,
+/// the state it reads with `refresh()` — on every open (owner pass round
+/// three, S17),
 /// on activation (back from System Settings) and on the pane's Refresh
 /// button — and releases its observation when it goes away.
 ///
@@ -158,13 +159,39 @@ final class PermissionProbe: ObservableObject {
     }
 
     /// The explicit real-capture probe — only the Permissions pane's Refresh
-    /// button asks for it on its own (screen-permission S3), plus the ONE
-    /// bounded return-from-System-Settings probe (owner pass round two,
-    /// S14). Everything else that refreshes on its own (the pane's
-    /// `onAppear`, the guide's poll) stays on `refresh()`, which never
-    /// captures and so can never raise a system dialog.
+    /// button asks for it on its own (screen-permission S3); plus the ONE
+    /// bounded return-from-System-Settings probe (owner pass round two, S14)
+    /// and the ONE bounded Settings-open probe below (round three, S17).
+    /// Everything else that refreshes on its own (the guide's poll) stays on
+    /// `refresh()`, which never captures and so can never raise a system
+    /// dialog.
     func probe() {
         access = permission.probe()
+    }
+
+    /// Settings just opened (owner pass round three, S17): the state syncs
+    /// with reality at EVERY open, so the owner never has to press anything
+    /// when the grant changed while Settings was closed.
+    ///
+    /// The capture-free `refresh()` always runs. Then — and only when the
+    /// system's own preflight already allows a capture (`refresh()` answering
+    /// `.granted` or `.grantedPendingRestart`) — the real probe runs ONCE:
+    /// with TCC already granting, a probe cannot raise macOS's bypass dialog,
+    /// the only reason an open held the probe back. It never probes while the
+    /// state is `.denied`: that is the state where a real capture would ask.
+    ///
+    /// The bound: this answers the OPEN, not the activations while the window
+    /// sits open — the caller runs it once per open from the shell's
+    /// `onAppear`, and the ordinary activations after it keep the
+    /// capture-free `refresh()` (`activation()`), exactly as S14's
+    /// trip-bounded probe does.
+    func settingsOpened() {
+        access = permission.refresh()
+        // `.granted` and `.grantedPendingRestart` are both preflight-true
+        // states: the system allows the capture, so the probe is dialog-safe.
+        if access != .denied {
+            probe()
+        }
     }
 
     func openSettings() {
@@ -247,6 +274,12 @@ struct SettingsView: View {
         }
         .frame(minWidth: minimumContentSize.width, minHeight: minimumContentSize.height)
         .onAppear { installTabMonitor() }
+        // Owner pass round three, S17: every open syncs the permission with
+        // reality — capture-free refresh always, and the ONE real probe
+        // whenever the preflight already allows a capture. The shell recreates
+        // the hosting view on every open (`show()`), so this runs exactly once
+        // per open and never on the activations while the window sits open.
+        .onAppear { permission.settingsOpened() }
         .onDisappear { removeTabMonitor() }
     }
 
@@ -621,7 +654,7 @@ struct DrawingPane: View {
             Text(Self.drawOnPointerChoiceLabel).tag(OverlayDisplay.pointer)
         }
         .labelsHidden()
-        .frame(width: 220, alignment: .trailing)
+        .pickerCompactWidth(cap: 220)
     }
 
     /// The attached displays as the row lists them: UUID for the picker's
@@ -671,8 +704,6 @@ struct DrawingPane: View {
             Text(Self.startingInkCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
         }
     }
 
@@ -688,7 +719,7 @@ struct DrawingPane: View {
                     Text("Pixelate").tag(RedactionStyle.randomizedPixelate)
                 }
                 .labelsHidden()
-                .frame(width: 160, alignment: .trailing)
+                .pickerCompactWidth()
             )
             SettingRow(
                 title: Self.laserRowTitle,
@@ -698,7 +729,7 @@ struct DrawingPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 160, alignment: .trailing)
+                .pickerCompactWidth()
             )
             Text(Self.toolBehaviourCardCaption)
                 .font(.caption)
@@ -1281,7 +1312,7 @@ struct ToolbarPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 220, alignment: .trailing)
+                .pickerCompactWidth()
             )
             SettingRow(
                 title: Self.docksAtRowTitle,
@@ -1294,7 +1325,7 @@ struct ToolbarPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 220, alignment: .trailing)
+                .pickerCompactWidth()
             )
             SettingRow(
                 title: Self.positionResetRowTitle,
@@ -1556,7 +1587,7 @@ struct GeneralPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 160, alignment: .trailing)
+                .pickerCompactWidth()
             )
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -2157,7 +2188,7 @@ struct MarkerPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 130, alignment: .trailing)
+                .pickerCompactWidth()
             )
             SettingRow(
                 title: "Size",
@@ -2200,7 +2231,7 @@ struct MarkerPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 130, alignment: .trailing)
+                .pickerCompactWidth()
                 .disabled(!borderApplies)
             )
             SettingRow(
@@ -2658,7 +2689,7 @@ struct CapturePane: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 140, alignment: .trailing)
+                    .pickerCompactWidth()
                 )
                 SettingRow(
                     title: "Name template",
@@ -2669,8 +2700,7 @@ struct CapturePane: View {
                 Text(Self.templateRuleCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 FileNameChain(
                     source: Self.fileNameSource(fileNameTemplate: model.capture.fileNameTemplate),
                     name: exampleName
@@ -2689,7 +2719,7 @@ struct CapturePane: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 140, alignment: .trailing)
+                    .pickerCompactWidth()
                 )
                 if model.capture.downscaleMode == .maxWidth {
                     SettingRow(
@@ -2820,7 +2850,7 @@ struct CapturePane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 180, alignment: .trailing)
+                .pickerCompactWidth()
             )
             SettingRow(
                 title: "Display",
@@ -2840,7 +2870,7 @@ struct CapturePane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 180, alignment: .trailing)
+                .pickerCompactWidth()
             )
             if case .missing = model.card.displayRowState(in: attachedDisplayOptions) {
                 Text(
@@ -2859,7 +2889,10 @@ struct CapturePane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 180, alignment: .trailing)
+                // The items carry display NAMES (data): the picker hugs to
+                // its own box, but never past the bound the row always gave
+                // it — a wildly long monitor name squeezes to the cap.
+                .pickerCompactWidth(cap: 180)
             )
         }
     }
@@ -3694,7 +3727,7 @@ struct WhiteboardPane: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 160, alignment: .trailing)
+                .pickerCompactWidth()
             )
         }
     }

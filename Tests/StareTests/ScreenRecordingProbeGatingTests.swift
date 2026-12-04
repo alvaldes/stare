@@ -118,4 +118,49 @@ final class ScreenRecordingProbeGatingTests: XCTestCase {
             client.captureCalls, 0,
             "listening is an echo of real evidence — it never starts its own capture")
     }
+
+    // MARK: - owner pass round three, S17: the permission syncs when Settings opens
+
+    /// S17: every Settings open refreshes the state AND runs the real probe
+    /// when the capture-free refresh already says the system allows a capture
+    /// (preflight true: `.grantedPendingRestart` here). In that state a probe
+    /// cannot raise the macOS bypass dialog, the reason opens used to hold it
+    /// back — so a grant whose per-process half landed while Settings was
+    /// closed shows as `.granted` the moment the owner opens Settings, with
+    /// no press. The probe is bounded to ONE per open: the activations after
+    /// the open keep the capture-free refresh.
+    func testSettingsOpenWithAPendingRestartStateProbesOnceAndLandsGranted() {
+        let client = RecordingClient()
+        let probe = PermissionProbe(permission: ScreenRecordingPermission(client: client))
+        probe.refresh()
+        XCTAssertEqual(probe.access, .grantedPendingRestart, "fixture: TCC grants, no real capture has proven it")
+        XCTAssertEqual(client.captureCalls, 0, "fixture: the plain refresh never captures")
+
+        probe.settingsOpened()
+
+        XCTAssertEqual(probe.access, .granted, "the pending-restart grant proves itself on the open")
+        XCTAssertEqual(client.captureCalls, 1, "the ONE probe the open may run")
+
+        // The bound does not lift while the window sits open: an ordinary
+        // activation after the open stays capture-free.
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(client.captureCalls, 1, "never per activation — once per open")
+        XCTAssertEqual(probe.access, .granted, "the state holds")
+    }
+
+    /// S17: a Settings open at a `.denied` state refreshes, and probes ZERO
+    /// times — that is the state where a real capture would ask.
+    /// Non-prompting preflight questions only.
+    func testSettingsOpenWithADeniedStateProbesZeroTimes() {
+        let client = RecordingClient()
+        client.preflightResult = false
+        let probe = PermissionProbe(permission: ScreenRecordingPermission(client: client))
+
+        probe.settingsOpened()
+
+        XCTAssertEqual(probe.access, .denied, "TCC says no: the open cannot prove anything")
+        XCTAssertEqual(client.captureCalls, 0, "a real capture while denied would raise the prompt — the open never probes")
+        XCTAssertGreaterThanOrEqual(client.preflightCalls, 1, "the capture-free refresh always runs")
+    }
 }

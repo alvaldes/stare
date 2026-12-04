@@ -367,6 +367,275 @@ final class SettingsSingleColumnFillTests: XCTestCase {
                 + "GROW into the slack (measured legacy box \(legacyBox) pt, fixed \(fixedBox) pt, row \(rowWidth))")
     }
 
+    // MARK: - S18 (round three): no dead band, no clipped caption
+
+    /// The two-column cards width the owner's DEFAULT Settings window lays
+    /// the Capture pane at: the 1000-pt content frame, less the sidebar, the
+    /// divider and the two pane paddings. The owner's screenshot is the File
+    /// card at exactly this width.
+    static let ownerCardsWidth: CGFloat = 741
+
+    /// A File-card row's S18 measurements: the text's real ink width against
+    /// the width the control leaves, the count of wrapped lines, and the
+    /// dead band the owner's screenshot shows — the bare span between the
+    /// rightmost text ink and the control's own box.
+    struct RowMeasure {
+        /// The rightmost text ink, in points, left of the control.
+        let textExtent: CGFloat
+        /// The count of ink-line runs the text side drew (title and wrapped
+        /// detail lines merged by 4-pt gaps, so a rough read at best).
+        let lineRuns: Int
+        /// The control's own box: the first ink to its right (the popup's
+        /// face).
+        let boxLeft: CGFloat
+        let rowWidth: CGFloat
+
+        /// The band the owner sees as dead space between text and control.
+        var deadBand: CGFloat { boxLeft - textExtent }
+        var offered: CGFloat { rowWidth - 2 * SettingsMetrics.cardInset }
+    }
+
+    /// Renders one row exactly as a pane builds it — the real `SettingRow`
+    /// with the row's real control — into an isolated dark band and measures
+    /// it. The scan's control-side boundary (`controlLeft`) is set left of
+    /// the control's actual box for every measured row, so the controls
+    /// never join the text's ink; the box itself is read from the full ink
+    /// runs right of that boundary.
+    static func measureRow(
+        _ row: some View,
+        control: CGFloat,
+        rowWidth: CGFloat
+    ) throws -> RowMeasure {
+        let (scan, size) = try renderRow(row, controlWidth: control, rowWidth: rowWidth)
+        let boundary = rowWidth - 2 * SettingsMetrics.cardInset - control
+        let text = inkMeasure(scan: scan, size: size, controlLeft: boundary)
+        let runs = inkRuns(scan: scan, from: boundary - 1)
+        let boxLeft = runs.first(where: { $0.start >= boundary - 1 })?.start ?? boundary
+        return RowMeasure(
+            textExtent: text.extent, lineRuns: text.lineRuns,
+            boxLeft: boxLeft, rowWidth: rowWidth
+        )
+    }
+
+    /// The contiguous ink runs (points) from a given x onward — the box's
+    /// own left edge is the first of them right of the text's boundary.
+    static func inkRuns(scan: PixelScan, from startX: CGFloat) -> [(start: CGFloat, end: CGFloat)] {
+        let scale = scan.scale
+        var runs: [(start: CGFloat, end: CGFloat)] = []
+        var current: (start: Int, last: Int)?
+        for x in Int(max(0, startX) * scale)..<scan.width {
+            var inked = false
+            for y in 0..<scan.height {
+                let rgb = scan.rgb(x: x, y: y)
+                if rgb.a > 128, Double(max(rgb.r, rgb.g, rgb.b)) > 115 { inked = true; break }
+            }
+            if inked {
+                if let existing = current, x - existing.last <= 4 {
+                    current = (existing.start, x)
+                } else {
+                    if let existing = current {
+                        runs.append(
+                            (start: CGFloat(existing.start) / scale,
+                             end: (CGFloat(existing.last) + 1) / scale)
+                        )
+                    }
+                    current = (x, x)
+                }
+            }
+        }
+        if let existing = current {
+            runs.append((start: CGFloat(existing.start) / scale, end: (CGFloat(existing.last) + 1) / scale))
+        }
+        return runs
+    }
+
+    /// The File card's Format row the owner screenshotted: its detail
+    /// wrapped into a narrow column with an empty band before the picker.
+    /// BEFORE the fix the S12 row gave the text every point left of a
+    /// 140-pt DECLARED picker frame — but macOS menu pickers never fill a
+    /// wider frame (the picker's box hugs its items, an ~81-pt ideal), so the
+    /// frame's slack sat in the row as the dead band, and the detail wrapped
+    /// 4 lines at ~155 pt inside the offered 179.5. The fix gives the picker
+    /// its compact width — the box's own — and the detail wraps at the
+    /// ~238 pt the compact control leaves.
+    func testTheFormatRowTextUsesTheWidthTheCompacControlLeaves() throws {
+        let rowWidth = Self.rowInteriorWidth(Self.ownerCardsWidth)
+        let selection = Binding(get: { CaptureFormat.png }, set: { _ in })
+        @ViewBuilder
+        func formatControl(compact: Bool) -> some View {
+            let picker = Picker("", selection: selection) {
+                ForEach(CaptureFormat.allCases, id: \.self) { format in
+                    Text(format.title).tag(format)
+                }
+            }
+            if compact {
+                picker.labelsHidden().pickerCompactWidth()
+            } else {
+                picker.labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+        }
+        func formatRow(compact: Bool) -> some View {
+            SettingRow(
+                title: "Format",
+                detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
+                content: formatControl(compact: compact)
+            )
+        }
+        let fixed = try Self.measureRow(formatRow(compact: true), control: 81, rowWidth: rowWidth)
+        let legacy = try Self.measureRow(formatRow(compact: false), control: 140, rowWidth: rowWidth)
+
+        let message = "S18 Format row measured: legacy text \(legacy.textExtent) pt at "
+            + "\(legacy.lineRuns) line runs with a \(legacy.deadBand) pt dead band; "
+            + "fixed text \(fixed.textExtent) pt at \(fixed.lineRuns) runs with "
+            + "\(fixed.deadBand) pt band, box at \(fixed.boxLeft), row \(rowWidth)"
+
+        // The compact control's box sits at the row's trailing edge: its ink
+        // comes close to the content's right edge (the popup's own insets
+        // keep the last few points off it).
+        XCTAssertGreaterThan(
+            rowWidth - SettingsMetrics.cardInset - legacy.boxLeft, 0,
+            "fixture sanity: the box was read on the render\n" + message)
+        // The fix's sharp claim: the text wraps WIDER once the picker stops
+        // declaring 140 pt it never draws (legacy ~155 pt rag in a narrow
+        // column; fixed measured ~191 pt against the ~238 offered).
+        XCTAssertGreaterThan(
+            fixed.textExtent, legacy.textExtent + 25,
+            "S18: the Format detail must use the width the compact picker leaves — the legacy 140-pt frame's slack was a dead band\n" + message)
+        // The dead band the owner screenshotted: after the fix what remains
+        // is the row's 16-pt spacing plus the last word-break's rag.
+        XCTAssertLessThanOrEqual(
+            fixed.deadBand, 80,
+            "S18: no visible blank band between the text and the picker box (legacy measured \(legacy.deadBand))\n" + message)
+    }
+
+    /// The File card's Size row, the second dead-band row of the same card:
+    /// same declared-140 frame, same hug, same fix.
+    func testTheSizeRowTextAlsoUsesTheWidthItsControlLeaves() throws {
+        let rowWidth = Self.rowInteriorWidth(Self.ownerCardsWidth)
+        let mode = CaptureDownscale.Mode.off
+        @ViewBuilder
+        func sizeControl(compact: Bool) -> some View {
+            let picker = Picker("", selection: Binding(get: { mode }, set: { _ in })) {
+                ForEach(CaptureDownscale.Mode.allCases, id: \.self) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            if compact {
+                picker.labelsHidden().pickerCompactWidth()
+            } else {
+                picker.labelsHidden().frame(width: 140, alignment: .trailing)
+            }
+        }
+        func sizeRow(compact: Bool) -> some View {
+            SettingRow(
+                title: "Size",
+                detail: "Shrinks a Retina capture when written — logical size or a width limit; never upscales.",
+                content: sizeControl(compact: compact)
+            )
+        }
+        let fixed = try Self.measureRow(sizeRow(compact: true), control: 100, rowWidth: rowWidth)
+        let legacy = try Self.measureRow(sizeRow(compact: false), control: 140, rowWidth: rowWidth)
+        let message = "S18 Size row measured: legacy \(legacy.textExtent) pt / band \(legacy.deadBand) pt; "
+            + "fixed \(fixed.textExtent) pt / band \(fixed.deadBand) pt"
+        XCTAssertGreaterThan(
+            fixed.textExtent, legacy.textExtent + 14,
+            "S18: the Size detail must use the width the compact picker leaves\n" + message)
+        XCTAssertLessThanOrEqual(
+            fixed.deadBand, 64,
+            "S18: no visible blank band before the Size picker (legacy measured \(legacy.deadBand))\n" + message)
+    }
+
+    /// The File card's own caption, "Templates apply to folder saves…", the
+    /// clipped half-sentence of the owner's screenshot: one line forced by
+    /// `lineLimit(1)` + a 0.8 scale factor that still does not fit, ending
+    /// in "…". It wraps now, at the card's content width, keeping every
+    /// fact; the copy is untouched.
+    func testTheTemplateRuleCaptionWrapsInsteadOfEliding() throws {
+        let cardInterior = Self.rowInteriorWidth(Self.ownerCardsWidth)
+        let caption = Text(CapturePane.templateRuleCaption)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        let before = Text(CapturePane.templateRuleCaption)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        let (wrapScan, wrapSize) = try Self.renderRow(caption, controlWidth: 0, rowWidth: cardInterior)
+        let (elidedScan, elidedSize) = try Self.renderRow(before, controlWidth: 0, rowWidth: cardInterior)
+        let wrapped = Self.inkMeasure(
+            scan: wrapScan, size: wrapSize, controlLeft: cardInterior - SettingsMetrics.cardInset)
+        let elided = Self.inkMeasure(
+            scan: elidedScan, size: elidedSize, controlLeft: cardInterior - SettingsMetrics.cardInset)
+        // The eliding render is ONE line by construction; it must stay one
+        // line here, and it gets cut by its own lineLimit (its ink reaches
+        // the content edge because the scale factor cannot shrink a line
+        // of the caption's length into the interior).
+        XCTAssertEqual(elided.lineRuns, 1, "fixture: the old caption render was forced to one line")
+        XCTAssertGreaterThanOrEqual(
+            wrapped.lineRuns, 2,
+            "S18: the template rule caption wraps to two lines at the File card's interior — it never ends in an ellipsis mid-sentence again")
+        XCTAssertLessThanOrEqual(
+            wrapped.extent,
+            CGFloat(cardInterior - SettingsMetrics.cardInset) + 2,
+            "the wrapped caption stays inside the card's content edge")
+    }
+
+    /// The Drawing pane's Starting-ink caption had the same clipped
+    /// one-line template. It wraps now, the same rule.
+    func testTheStartingInkCaptionWrapsInsteadOfEliding() throws {
+        let cardInterior = Self.rowInteriorWidth(Self.ownerCardsWidth)
+        let caption = Text(DrawingPane.startingInkCardCaption)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        let before = Text(DrawingPane.startingInkCardCaption)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        let (wrapScan, wrapSize) = try Self.renderRow(caption, controlWidth: 0, rowWidth: cardInterior)
+        let (elidedScan, elidedSize) = try Self.renderRow(before, controlWidth: 0, rowWidth: cardInterior)
+        let wrapped = Self.inkMeasure(
+            scan: wrapScan, size: wrapSize, controlLeft: cardInterior - SettingsMetrics.cardInset)
+        let elided = Self.inkMeasure(
+            scan: elidedScan, size: elidedSize, controlLeft: cardInterior - SettingsMetrics.cardInset)
+        XCTAssertEqual(elided.lineRuns, 1, "fixture: the old caption render was forced to one line")
+        XCTAssertGreaterThanOrEqual(
+            wrapped.lineRuns, 2,
+            "S18: the starting-ink caption wraps at the two-column card's interior")
+        XCTAssertLessThanOrEqual(
+            wrapped.extent,
+            CGFloat(cardInterior - SettingsMetrics.cardInset) + 2,
+            "the wrapped caption stays inside the card's content edge")
+    }
+
+    /// The compact picker keeps the trailing anchor the S12 idiom promised:
+    /// its box still ends at the row's content edge, like the toggles, the
+    /// sliders and the text fields — never floating short of the column.
+    func testTheCompactPickerBoxStaysAnchoredAtTheRowsTrailingEdge() throws {
+        let rowWidth = Self.rowInteriorWidth(Self.ownerCardsWidth)
+        let selection = Binding(get: { CaptureFormat.png }, set: { _ in })
+        let row = SettingRow(
+            title: "Format",
+            detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
+            content: Picker("", selection: selection) {
+                ForEach(CaptureFormat.allCases, id: \.self) { format in
+                    Text(format.title).tag(format)
+                }
+            }
+            .labelsHidden()
+            .pickerCompactWidth()
+        )
+        let (scan, size) = try Self.renderRow(row, controlWidth: 81, rowWidth: rowWidth)
+        let runs = Self.inkRuns(scan: scan, from: CGFloat(rowWidth - 2 * SettingsMetrics.cardInset - 81))
+        let contentRight = CGFloat(rowWidth - SettingsMetrics.cardInset)
+        let lastEnd = runs.last?.end ?? 0
+        XCTAssertGreaterThan(
+            lastEnd, contentRight - 14,
+            "S18: the compact picker's box ends at the row's content edge (\(lastEnd) of \(contentRight)) — the control keeps the trailing anchor")
+    }
+
     // MARK: - The render and the scan (S4)
 
     /// One rendered pane: the pane's pixel buffer and the scale it was drawn

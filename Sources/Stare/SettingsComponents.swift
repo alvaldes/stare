@@ -393,6 +393,76 @@ struct SettingRow<Control: View>: View {
     }
 }
 
+/// A row's menu picker that keeps the COMPACT width its own items describe:
+/// the width the picker's own box naturally takes (its ideal), never a wider
+/// declared frame.
+///
+/// S18 (owner pass round three): the row fix of S12 gave the text side the
+/// row's width and kept the control's declared one — but a macOS menu picker
+/// never fills a wider frame (measured: a PNG/JPEG picker's ideal is ~81 pt;
+/// `frame(width: 140)` proposed at it still rendered a ~81 pt box), so every
+/// declared width beyond the ideal sat in the row as a dead band between the
+/// text and the picker's box. This layout gives the picker its ideal width —
+/// the box's own, stable across selections because a popup hugs its widest
+/// item — up to an optional cap for pickers whose item names are data
+/// (the display pickers: a wildly long monitor name squeezes to the cap
+/// instead of blowing the row out).
+///
+/// One idiom, used by every menu picker in the panes, so the measured control
+/// width and the declared one cannot drift apart again.
+private struct PickerCompactWidth<Content: View>: View {
+    /// The width beyond which the picker squeezes (truncating the selected
+    /// item's face inside the box) instead of taking more of the row. Nil for
+    /// pickers whose items are compile-time strings that cannot blow out.
+    var cap: CGFloat?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        PickerCompactWidthLayout(cap: cap) {
+            content
+        }
+    }
+}
+
+/// The measuring layout under `PickerCompactWidth`: one subview, sized by
+/// its own ideal up to the cap.
+private struct PickerCompactWidthLayout: Layout {
+    var cap: CGFloat?
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let ideal = subview.sizeThatFits(.unspecified)
+        let width = cap.map { min(ideal.width, $0) } ?? ideal.width
+        return CGSize(width: width, height: ideal.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+extension View {
+    /// One row's menu picker keeps the compact width its items describe
+    /// (S18), up to an optional cap for pickers with data-driven item names.
+    /// Never wraps in a wider declared frame — that is the row's dead band.
+    func pickerCompactWidth(cap: CGFloat? = nil) -> some View {
+        PickerCompactWidth(cap: cap) { self }
+    }
+}
+
 /// The title every pane opens with.
 struct PaneHeader: View {
     let title: String

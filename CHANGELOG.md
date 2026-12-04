@@ -6,6 +6,8 @@ user gets.
 
 ## 0.5.0
 
+- Settings: the permission checks itself every time you open Settings — the refresh always runs, and when the system already allows the capture the real probe runs once too, so a grant that landed while Settings was closed simply shows as granted when you open it (a missing permission still never captures: that is the state where macOS would ask)
+- Settings: no row keeps a dead band — the pickers were held at declared widths wider than their own boxes (the Format row's help wrapped in a narrow column with an empty stretch before the picker, the owner's screenshot), so every menu picker now takes the compact width its items describe (the display pickers keep their cap for long monitor names), and the two help captions that were cut with an ellipsis ("Templates apply to folder saves…", the starting-ink persistence line) wrap instead
 - Settings: a row's help text now uses the width the row has — long details wrapped inside a narrow column with an empty band before the control (worst in Pointer Highlight's segmented Colour picker, squeezed to a sliver); the text takes the space, the control keeps its own, and the widest help lines were cut to one short line each (the name-template token list stays complete)
 - Settings: every picker selects — the Drawing pane's Draw on row rendered with no selected item and a click wrote nothing because its tags carried the wrong type; the tags now carry the choice itself, and a chosen display that is not attached still keeps its row
 - Settings: the permission resolves itself when you come back from System Settings — a grant made there lands without the manual Refresh, ordinary activations never capture, and the orange banner gains its own Refresh beside "Open System Settings…"

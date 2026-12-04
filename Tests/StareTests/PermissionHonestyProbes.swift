@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 
 @testable import Stare
 import StareCore
@@ -153,6 +154,52 @@ final class PermissionHonestyProbes: XCTestCase {
         XCTAssertEqual(client.captureCalls, 0, "an activation without the trip captures nothing")
         XCTAssertGreaterThan(client.preflightCalls, 0, "it asks the non-prompting question instead")
         XCTAssertEqual(probe.access, .grantedPendingRestart, "the state does not change behind the user's back")
+    }
+
+    // MARK: - owner pass round three, S17: the open syncs with reality
+
+    /// S17 through the real surface: OPENING Settings — the shell's body, as
+    /// `SettingsWindowController` hosts it — refreshes the state and runs the
+    /// real probe exactly once when the capture-free refresh already said the
+    /// system allows a capture (.grantedPendingRestart). A grant whose
+    /// per-process half landed while Settings was closed lands WITHOUT the
+    /// owner pressing anything. Bounded: one probe per open; the hosting view
+    /// is recreated on every open (`shOw()`), so the shell's `onAppear` runs
+    /// its own once, and the activations after it keep the capture-free
+    /// refresh.
+    func testOpeningSettingsProbesOnceAndLandsGranted() {
+        let client = FakeClient()
+        let probe = PermissionProbe(permission: ScreenRecordingPermission(client: client))
+        probe.refresh()
+        XCTAssertEqual(probe.access, .grantedPendingRestart, "fixture: TCC grants, no real capture has proven it")
+        XCTAssertEqual(client.captureCalls, 0, "fixture: the plain refresh never captures")
+
+        // The real Settings shell, in a real window like the app hosts it —
+        // the render tests' window discipline: primary screen, ordered out
+        // before the test ends.
+        let model = PreferencesModel(store: InMemoryPreferenceStore())
+        // The Updates card starts a due-check the moment it appears; an open
+        // of Settings in the test must neither hold network work nor race it.
+        model.updateSchedule = .never
+        let shell = SettingsView(
+            model: model,
+            permission: probe,
+            minimumContentSize: SettingsWindowController.minimumContentSize
+        )
+        let hosting = NSHostingView(rootView: shell)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: SettingsWindowController.minimumContentSize),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.confineToPrimaryScreen()
+        window.contentView = hosting
+        window.orderFrontRegardless()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        XCTAssertEqual(client.captureCalls, 1, "the open runs the real probe exactly once")
+        XCTAssertEqual(probe.access, .granted, "the pending-restart grant proves itself on the open")
+
+        window.orderOut(nil)
     }
 
     // MARK: screen-permission T4/S7 — the delivery seam observes real captures
