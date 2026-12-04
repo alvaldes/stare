@@ -118,3 +118,12 @@ T3 + T4; T5; T6 + T7.
   folder, so both write the file there. Pinned by
   `testAMigratedClipboardSaveAfterPreferenceSavesIntoTheRememberedFolder`, so the change is deliberate and
   not a drift a later reader has to guess about.
+- **L6** (T2, 2026-12-04): the sidebar is the eight panes and General absorbs the removed
+  Permissions and About panes. Two things T2 leaves open on purpose and T3/T4 must close: the History
+  card (thumbnail size, count, Clear…) has no Settings home until T3 gives it one inside Capture —
+  the history panel itself stays reachable at ⌥⇧I meanwhile — and `Backdrop` is the card promoted
+  verbatim, with its redesign still T4's. The About pane's static description line is dropped; T7's
+  copy pass decides whether any of it returns.
+- **L7** (T2, 2026-12-04): "What's new" reuses the release page the update checker already links to
+  when a newer release is known, and falls back to `https://github.com/alvaldes/stare/releases/latest`
+  (the web twin of the feed the checker polls) when none is. The fallback URL needs the owner's glance.
