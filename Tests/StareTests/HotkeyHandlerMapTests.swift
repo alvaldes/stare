@@ -74,8 +74,12 @@ final class HotkeyHandlerMapTests: XCTestCase {
 
     // MARK: Helpers
 
+    private var recognitionWitness = 0
+
     private func handlers() -> [HotkeyAction: () -> Void] {
-        AppDelegate.hotkeyHandlers(overlay: controller)
+        AppDelegate.hotkeyHandlers(overlay: controller) { [weak self] in
+            self?.recognitionWitness += 1
+        }
     }
 
     private func firstDisplayID() -> CGDirectDisplayID {
@@ -268,8 +272,23 @@ final class HotkeyHandlerMapTests: XCTestCase {
         XCTAssertTrue(controller.isActive, "and running the session's own wiring did not end the session")
     }
 
-    // MARK: (d) The five original handlers are unchanged
+    // MARK: (d) Recognise Text routes through its own closure (S7)
 
+    /// ⌘⇧0 moved into the map (S7): the handler is the AppDelegate's one
+    /// recognition route, injected as a closure because the recognition flow
+    /// is the delegate's own, not the overlay controller's.
+    func testRecogniseTextActionRunsTheRecognitionRoute() {
+        handlers()[.recognizeText]?()
+
+        XCTAssertEqual(recognitionWitness, 1, "one press, one recognition round")
+        XCTAssertEqual(fake.captureCount, 0, "the gesture runs no capture on its own")
+        XCTAssertFalse(controller.isActive, "no drawing mode is armed")
+    }
+
+    // MARK: (e) The original handlers are unchanged
+
+    /// Every action that is not one of the three capture hotkeys keeps its
+    /// handler — and since S7 that set includes Recognise Text.
     func testTheOriginalHandlersStillRouteTheirActions() {
         let map = handlers()
         for action in HotkeyAction.allCases.filter({

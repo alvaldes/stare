@@ -191,11 +191,11 @@ public struct ReservedMacOSShortcut: Hashable, Sendable {
 
 /// A global hotkey the app registers. The defaults reproduce today's
 /// bindings exactly (S7): ⌥⇧A draw, ⌥⇧M pointer, ⌥⇧P pin, ⌥⇧W whiteboard —
-/// plus ⌥⇧I for the capture history (T2a/S2), and ⌘⇧1 / ⌘⇧2 / ⌘⇧4 for the
+/// plus ⌥⇧I for the capture history (T2a/S2), ⌘⇧1 / ⌘⇧2 / ⌘⇧4 for the
 /// three capture hotkeys (T2/capture-hotkeys S1, S4; L14 asked for command
 /// instead of control, and keeps off ⌘⇧3 because macOS's own full-screen
-/// shortcut owns it). The five original actions keep their defaults, order and
-/// persisted values.
+/// shortcut owns it), and ⌘⇧0 for Recognise Text (S7), which moves from its
+/// own out-of-map registration into the rebindable map here.
 public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
     case drawOverlay
     case pointerHighlight
@@ -207,6 +207,10 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
     case captureFullDisplay
     case captureApp
     case captureArea
+    /// The OCR/QR gesture (S7): its own action in the map at last, so it
+    /// records and restores like every other shortcut through the one
+    /// manager.
+    case recognizeText
 
     /// Human-readable name shown in Settings.
     public var title: String {
@@ -219,11 +223,14 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
         case .captureFullDisplay: "Capture Display"
         case .captureApp: "Capture App"
         case .captureArea: "Capture Area"
+        case .recognizeText: "Recognise Text"
         }
     }
 
     /// The binding the app ships with, identical to today's hard-coded
     /// ⌥⇧A / ⌥⇧M / ⌥⇧P / ⌥⇧W, plus ⌥⇧I for the capture history (T2a/S2).
+    /// Recognise Text's default is the shipped constant itself (S7), so the
+    /// map and anything that reads the constant name the same combination.
     public var defaultBinding: HotkeyBinding {
         switch self {
         case .drawOverlay: HotkeyBinding(key: .a, modifiers: [.option, .shift])
@@ -239,6 +246,7 @@ public enum HotkeyAction: String, Codable, CaseIterable, Sendable {
         case .captureFullDisplay: HotkeyBinding(key: .one, modifiers: [.command, .shift])
         case .captureApp: HotkeyBinding(key: .two, modifiers: [.command, .shift])
         case .captureArea: HotkeyBinding(key: .four, modifiers: [.command, .shift])
+        case .recognizeText: TextRecognitionHotkeyDefaults.binding
         }
     }
 }
@@ -318,7 +326,7 @@ public struct HotkeyBindings: Codable, Equatable, Sendable {
 
     private enum ActionKey: String, CodingKey {
         case drawOverlay, pointerHighlight, pin, whiteboard, captureHistory
-        case captureFullDisplay, captureApp, captureArea
+        case captureFullDisplay, captureApp, captureArea, recognizeText
     }
 
     private enum VersionKey: String, CodingKey {

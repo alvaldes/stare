@@ -2073,13 +2073,12 @@ class OverlayView: NSView {
     private static let clickRotateRadiansPerScale: CGFloat = 0.6
 
     /// Fades the highlight down when the pointer has been still, so a shared
-    /// screen is not permanently framed.
+    /// screen is not permanently framed. The drop is the stored amount (S6);
+    /// the default reproduces the fixed quarter it drew before — the switch
+    /// governs whether it fades, the amount governs how far it falls.
     private var idleAlpha: CGFloat {
         guard state.pointerFadeWhenIdle, showsOnlyPointer else { return 1 }
-        let idle = Date().timeIntervalSince(lastPointerChange)
-        guard idle > 1.2 else { return 1 }
-        let progress = min(1, (idle - 1.2) / 0.8)
-        return 1 - 0.75 * progress
+        return state.pointerStyle.idleFadeAlpha(idleFor: Date().timeIntervalSince(lastPointerChange))
     }
 
     private func drawHint() {

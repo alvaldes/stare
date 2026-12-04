@@ -83,13 +83,78 @@ final class HotkeyBindingsTests: XCTestCase {
 
     func testEveryActionIsPresentInStandard() {
         // T2 (capture-hotkeys): the five original actions plus the three capture
-        // hotkeys — the count is pinned on purpose, so a silently dropped or
-        // silently added action fails here.
-        XCTAssertEqual(HotkeyAction.allCases.count, 8)
+        // hotkeys — and since S7 the Recognise Text gesture, whose ⌘⇧0 moved
+        // into the map. The count is pinned on purpose, so a silently dropped
+        // or silently added action fails here.
+        XCTAssertEqual(HotkeyAction.allCases.count, 9)
         for action in HotkeyAction.allCases {
             XCTAssertEqual(HotkeyBindings.standard[action], action.defaultBinding)
             XCTAssertFalse(action.title.isEmpty)
         }
+    }
+
+    // MARK: Recognise Text joins the map (S7)
+
+    func testRecogniseTextJoinsTheMapWithItsShippedDefault() {
+        let standard = HotkeyBindings.standard
+        // The shipped constant stays exactly what it was — it is now the
+        // action's default, never a separately registered binding.
+        XCTAssertEqual(standard[.recognizeText], TextRecognitionHotkeyDefaults.binding)
+        XCTAssertEqual(
+            HotkeyAction.recognizeText.defaultBinding,
+            HotkeyBinding(key: .zero, modifiers: [.command, .shift])
+        )
+        XCTAssertEqual(HotkeyAction.recognizeText.defaultBinding.key.keyCode, 29) // kVK_ANSI_0
+        XCTAssertEqual(HotkeyAction.recognizeText.title, "Recognise Text")
+        // The shipped defaults are still pairwise distinct, ⌘⇧0 included.
+        let values = HotkeyAction.allCases.map { standard[$0] }
+        XCTAssertEqual(Set(values).count, HotkeyAction.allCases.count)
+    }
+
+    func testAnOldStoredMapWithoutRecogniseTextYieldsTheDefault() throws {
+        // A blob written before the action existed decodes with today's
+        // behaviour: ⌘⇧0 armed by the map, like every other action.
+        let json = """
+        {
+          "drawOverlay": {"key": "a", "modifiers": 10},
+          "pointerHighlight": {"key": "m", "modifiers": 10},
+          "pin": {"key": "p", "modifiers": 10},
+          "whiteboard": {"key": "w", "modifiers": 10},
+          "captureHistory": {"key": "i", "modifiers": 10}
+        }
+        """
+        let decoded = try JSONDecoder().decode(HotkeyBindings.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[.recognizeText], TextRecognitionHotkeyDefaults.binding)
+        XCTAssertEqual(decoded[.captureHistory], HotkeyAction.captureHistory.defaultBinding)
+    }
+
+    func testRecogniseTextRefusesWhatTheOthersRefuse() {
+        var bindings = HotkeyBindings.standard
+        let original = bindings
+        // ⌘⇧0 is recogniseText's own binding: another action cannot take it.
+        let taken = HotkeyBindings.standard[.recognizeText]
+        XCTAssertEqual(bindings.conflictingAction(for: taken), .recognizeText)
+        let result = bindings.assigning(taken, to: .captureArea)
+        XCTAssertEqual(result.failureValue ?? nil, .conflict(.recognizeText))
+        XCTAssertEqual(bindings, original, "a refused assignment leaves the map untouched")
+
+        // A modifier-less binding is refused for this action like any other.
+        var second = HotkeyBindings.standard
+        let modifierLess = HotkeyBinding(key: .zero, modifiers: [])
+        XCTAssertEqual(
+            second.assigning(modifierLess, to: .recognizeText).failureValue ?? nil,
+            .invalidBinding
+        )
+    }
+
+    func testRecogniseTextIsRebindableLikeTheOthers() {
+        var bindings = HotkeyBindings.standard
+        let binding = HotkeyBinding(key: .nine, modifiers: [.control, .option])
+        XCTAssertTrue(bindings.assigning(binding, to: .recognizeText).isOk)
+        XCTAssertEqual(bindings[.recognizeText], binding)
+        // The other actions keep their defaults.
+        XCTAssertEqual(bindings[.captureArea], HotkeyAction.captureArea.defaultBinding)
+        XCTAssertEqual(bindings.conflictingAction(for: binding), .recognizeText)
     }
 
     // MARK: The capture-history hotkey (T2a/S2)

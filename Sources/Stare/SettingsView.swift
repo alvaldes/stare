@@ -1668,16 +1668,17 @@ struct RefusalNote: View {
 // MARK: - Shortcuts
 
 /// The Shortcuts pane (T6/S9): the ONE place every shortcut is edited. "In
-/// any app" carries the global bindings grouped DRAW, CAPTURE and FIXED
-/// (Recognise Text ⇧⌘0, read-only); "While drawing" carries the 13 tool keys
-/// in two columns over the SAME stored map the overlay's router reads;
-/// Restore Defaults resets both. THE KEYCAP IS THE RECORDER: a row's cap is
-/// clicked, the next keystroke replaces the binding, esc cancels — the 21
-/// Record buttons the panes carried are gone, and every press runs through
-/// the SAME validation as before: `ShortcutRecording`'s own state machine
-/// for the global bindings and the tool map's own `assigning` for the tool
-/// keys, so conflict and macOS-owned refusals keep their exact messages.
-/// This is a change of control, never of validation.
+/// any app" carries the global bindings grouped DRAW and CAPTURE — with
+/// Recognise Text in the CAPTURE group since S7, so its row is a recorder
+/// over the SAME stored map like every other row; "While drawing" carries
+/// the 13 tool keys in two columns over the SAME stored map the overlay's
+/// router reads; Restore Defaults resets both. THE KEYCAP IS THE RECORDER:
+/// a row's cap is clicked, the next keystroke replaces the binding, esc
+/// cancels — the 21 Record buttons the panes carried are gone, and every
+/// press runs through the SAME validation as before: `ShortcutRecording`'s
+/// own state machine for the global bindings and the tool map's own
+/// `assigning` for the tool keys, so conflict and macOS-owned refusals keep
+/// their exact messages. This is a change of control, never of validation.
 ///
 /// An accepted binding macOS itself also answers says the line saying which
 /// macOS entry also answers and where that entry is unticked, and a
@@ -1711,25 +1712,18 @@ internal struct ShortcutsPane: View {
     static let inAnyAppCardTitle = "In any app"
     static let drawGroupLabel = "DRAW"
     static let captureGroupLabel = "CAPTURE"
-    static let fixedGroupLabel = "FIXED"
 
     /// The DRAW group's rows, in the order the spec names them.
     static let drawRowActions: [HotkeyAction] = [
         .drawOverlay, .pointerHighlight, .pin, .whiteboard,
     ]
 
-    /// The CAPTURE group's rows: Display, App, Area, History.
+    /// The CAPTURE group's rows: Display, App, Area, History — and the
+    /// Recognise Text gesture (S7), which joins the map like the rest instead
+    /// of riding a read-only group of its own.
     static let captureRowActions: [HotkeyAction] = [
-        .captureFullDisplay, .captureApp, .captureArea, .captureHistory,
+        .captureFullDisplay, .captureApp, .captureArea, .captureHistory, .recognizeText,
     ]
-
-    /// The FIXED row: Stare's Recognise Text gesture, whose combination is
-    /// not Stare's to edit — the row is read-only, so its keycap takes no
-    /// recording while it still shows the live constant.
-    static let fixedRowTitle = "Recognise Text"
-    static let fixedRowBinding = TextRecognitionHotkeyDefaults.binding
-    static let fixedRowDetail = "Drag an area and Stare copies its text to the clipboard. The combination is fixed."
-    static let fixedRowIsEditable = false
 
     static let whileDrawingCardTitle = "While drawing"
 
@@ -1782,10 +1776,10 @@ internal struct ShortcutsPane: View {
         .onDisappear { cancelRecording() }
     }
 
-    /// The In any app card: the global bindings in their three groups, and
-    /// the two refusal lines — the recorder's own (a conflict, a modifier-
-    /// less key, or the macOS-owned reminder) and the registration path's
-    /// system rejection — keeping their words from the Record-button pane.
+    /// The In any app card: the global bindings in their two groups, and the
+    /// two refusal lines — the recorder's own (a conflict, a modifier-less
+    /// key, or the macOS-owned reminder) and the registration path's system
+    /// rejection — keeping their words from the Record-button pane.
     private var inAnyAppCard: some View {
         SettingsCard(title: Self.inAnyAppCardTitle, symbol: "globe") {
             VStack(alignment: .leading, spacing: 12) {
@@ -1793,8 +1787,6 @@ internal struct ShortcutsPane: View {
                 actionRows(Self.drawRowActions)
                 groupLabel(Self.captureGroupLabel)
                 actionRows(Self.captureRowActions)
-                groupLabel(Self.fixedGroupLabel)
-                fixedRow
                 Text(Self.inAnyAppCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1835,21 +1827,6 @@ internal struct ShortcutsPane: View {
                 )
             }
         }
-    }
-
-    /// The FIXED row: Recognise Text with its constant binding — the cap
-    /// shows it, and nothing records behind it.
-    private var fixedRow: some View {
-        SettingRow(
-            title: Self.fixedRowTitle,
-            detail: Self.fixedRowDetail,
-            content: SettingsKeycap(
-                title: Self.fixedRowBinding.displayTitle,
-                recording: false,
-                inactive: true,
-                start: {}
-            )
-        )
     }
 
     /// The While drawing card: the 13 tool keys in two columns, each row's
@@ -1918,6 +1895,9 @@ internal struct ShortcutsPane: View {
         case .captureFullDisplay: "Captures a whole display in one press, without entering drawing."
         case .captureApp: "Captures the front window of the app on screen."
         case .captureArea: "Frames an area with a drag, like drawing's ⇧S; Esc cancels."
+        // S7: the gesture is in the map, so its row says what it does, not
+        // that the combination is fixed.
+        case .recognizeText: "Drag an area and Stare copies its text to the clipboard."
         }
     }
 
@@ -2180,6 +2160,23 @@ struct MarkerPane: View {
                 content: Toggle("", isOn: $model.pointer.fadeWhenIdle)
                     .labelsHidden()
             )
+            // The fade's own amount (S6): it only makes sense with the switch
+            // on, so it appears beside it, and it rides the same slider row
+            // idiom every other pointer setting rides.
+            if model.pointer.fadeWhenIdle {
+                SettingRow(
+                    title: "Fade amount",
+                    detail: "How far the highlight falls while the pointer rests.",
+                    content: HStack(spacing: 8) {
+                        Slider(value: $model.pointer.idleFadeAmount, in: PointerStyle.idleFadeRange)
+                            .frame(width: 130)
+                        Text("\(Int((model.pointer.idleFadeAmount * 100).rounded())) %")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                )
+            }
         }
     }
 

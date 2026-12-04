@@ -198,6 +198,78 @@ final class PointerStyleTests: XCTestCase {
         XCTAssertEqual(style.opacity, 1)
     }
 
+    // MARK: - The idle fade has an amount (S6)
+
+    /// The default is today's look exactly: the drop the overlay drew before
+    /// an amount existed was to 25 % alpha (1 - 0.75).
+    func testIdleFadeAmountDefaultsToTodaysDrop() {
+        XCTAssertEqual(PointerStyle.defaultIdleFadeAmount, 0.75)
+        XCTAssertEqual(PointerStyle.standard.idleFadeAmount, 0.75)
+        XCTAssertEqual(
+            PointerStyle.idleFadeRange, 0...1,
+            "the amount is how far the highlight drops: 1 fades it away, 0 keeps it"
+        )
+    }
+
+    func testIdleFadeAmountClampsIntoItsRangeInitAndMutation() {
+        XCTAssertEqual(PointerStyle(idleFadeAmount: -1).idleFadeAmount, 0)
+        XCTAssertEqual(PointerStyle(idleFadeAmount: 5).idleFadeAmount, 1)
+        var style = PointerStyle.standard
+        style.idleFadeAmount = -1
+        XCTAssertEqual(style.idleFadeAmount, 0)
+        style.idleFadeAmount = 2
+        XCTAssertEqual(style.idleFadeAmount, 1)
+    }
+
+    /// An older document — every blob written before this field — decodes to
+    /// today's behaviour, and an out-of-range stored value clamps.
+    func testOldBlobWithoutTheIdleFadeAmountDecodesToTodaysDrop() throws {
+        let blob = (#"{"preset":"squircle","size":64,"colorSource":{"ink":true},"bandWidth":0.3,"glowIntensity":0.5,"fadeWhenIdle":true}"#)
+        let style = try JSONDecoder().decode(PointerStyle.self, from: Data(blob.utf8))
+        XCTAssertEqual(style.idleFadeAmount, 0.75)
+        XCTAssertEqual(style.idleFadeAmount, PointerStyle.defaultIdleFadeAmount)
+    }
+
+    func testOutOfRangeStoredIdleFadeAmountClampsWhenDecoded() throws {
+        let style = try JSONDecoder().decode(PointerStyle.self, from: Data(#"{"idleFadeAmount":9}"#.utf8))
+        XCTAssertEqual(style.idleFadeAmount, 1)
+    }
+
+    func testIdleFadeAmountRoundTripsThroughJSON() throws {
+        var style = PointerStyle.standard
+        style.idleFadeAmount = 0.4
+        let decoded = try JSONDecoder().decode(
+            PointerStyle.self, from: JSONEncoder().encode(style)
+        )
+        XCTAssertEqual(decoded, style, "the stored amount survives the one blob")
+        XCTAssertEqual(decoded.idleFadeAmount, 0.4)
+    }
+
+    /// The ramp the overlay drew with the hardcoded amount must reproduce
+    /// exactly at the default, and follow the stored amount everywhere else:
+    /// 1.2 s of rest before the drop starts, an 0.8 s ramp, alpha
+    /// `1 - amount · progress`.
+    func testIdleFadeAlphaReproducesTodaysRampAtTheDefaultAndFollowsTheAmount() {
+        XCTAssertEqual(PointerStyle.idleFadeDelay, 1.2)
+        XCTAssertEqual(PointerStyle.idleFadeRamp, 0.8)
+
+        let today = PointerStyle.standard
+        XCTAssertEqual(today.idleFadeAlpha(idleFor: 0), 1)
+        XCTAssertEqual(today.idleFadeAlpha(idleFor: 1.2), 1, "the drop starts past the delay, not at it")
+        XCTAssertEqual(today.idleFadeAlpha(idleFor: 1.6), 0.625, accuracy: 0.0001, "mid-ramp: 1 - 0.75 · 0.5")
+        XCTAssertEqual(today.idleFadeAlpha(idleFor: 3), 0.25, "the fixed quarter the amount replaces")
+
+        var dropEverything = PointerStyle.standard
+        dropEverything.idleFadeAmount = 1
+        XCTAssertEqual(dropEverything.idleFadeAlpha(idleFor: 3), 0)
+        var keepIt = PointerStyle.standard
+        keepIt.idleFadeAmount = 0
+        XCTAssertEqual(keepIt.idleFadeAlpha(idleFor: 3), 1)
+        var softer = PointerStyle.standard
+        softer.idleFadeAmount = 0.4
+        XCTAssertEqual(softer.idleFadeAlpha(idleFor: 3), 0.6, accuracy: 0.0001)
+    }
+
     // MARK: - Presets (T14 rework)
 
     /// The owner dropped the marker tip: the list ends up as ring, squircle,

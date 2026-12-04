@@ -239,18 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onPointerToggle: { [weak self] in self?.overlay.togglePointer() },
             onBoardToggle: { [weak self] in self?.overlay.toggleBoard() },
             onOpenSettings: { [weak self] in self?.settings.show() },
-            onRecognizeText: { [weak self] in
-                guard let self else { return }
-                // R6b (L7): the recognise-text gesture is a capture seam too,
-                // and the owner's report named it — ⌘⇧0 left the history open
-                // and in the frame. It CLOSES rather than hides-and-restores:
-                // the panel's end state is the same either way, so a closed
-                // panel needs nothing put back.
-                if self.overlay.isCaptureHistoryVisible {
-                    self.overlay.toggleCaptureHistory()
-                }
-                self.recognitionFlow.begin()
-            },
+            onRecognizeText: { [weak self] in self?.runRecogniseTextRoute() },
             // The three captures run the same routes their hotkeys run
             // (`hotkeyHandlers`), so the menu and the keyboard never diverge.
             onCaptureFullDisplay: { [weak self] in self?.overlay.captureFullDisplayFromShortcut() },
@@ -357,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// T2 + T3 + T4 (capture-hotkeys S1–S6): the ONE handler map the
+    /// T2 + T3 + T4 (capture-hotkeys S1–S6) + T5/S7: the ONE handler map the
     /// registration runs from, rebuilt on every preference change exactly
     /// as before. The five original actions keep their routes; the three
     /// capture hotkeys add theirs: ⌘⇧1 the S2 display route, ⌘⇧2 the S3
@@ -365,11 +354,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// captures that window, `Esc` cancels — the picker never in the pixels,
     /// the same tail every capture runs), ⌘⇧4 the ⇧S area gesture armed from
     /// outside the overlay, whose delivery ends the session it armed (S5).
+    /// Recognise Text (S7) runs the same route the menu's row runs, handed
+    /// in as a closure because the recognition flow is this delegate's own.
     /// Internal (not private) so the handler-map tests build the same map
     /// against a real OverlayController and drive the routing instead of
     /// asserting it.
     @MainActor
-    static func hotkeyHandlers(overlay: OverlayController) -> [HotkeyAction: () -> Void] {
+    static func hotkeyHandlers(
+        overlay: OverlayController,
+        recognizeText: @escaping () -> Void = {}
+    ) -> [HotkeyAction: () -> Void] {
         [
             .drawOverlay: { [weak overlay] in overlay?.toggle() },
             .pointerHighlight: { [weak overlay] in overlay?.togglePointer() },
@@ -379,7 +373,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .captureFullDisplay: { [weak overlay] in overlay?.captureFullDisplayFromShortcut() },
             .captureApp: { [weak overlay] in overlay?.captureAppFromShortcut() },
             .captureArea: { [weak overlay] in overlay?.beginAreaCaptureFromShortcut() },
+            .recognizeText: recognizeText,
         ]
+    }
+
+    /// The one recognition route (S7), shared by the ⌘⇧0 hotkey inside the
+    /// map and the menu's row — so the keyboard and the menu can never
+    /// diverge (the capture rows' own convention). R6b (L7): the gesture is
+    /// a capture seam too, and the owner's report named it — ⌘⇧0 left the
+    /// history open and in the frame. It CLOSES rather than hides and
+    /// restores: the panel's end state is the same either way, so a closed
+    /// panel needs nothing put back.
+    @MainActor
+    private func runRecogniseTextRoute() {
+        if overlay.isCaptureHistoryVisible {
+            overlay.toggleCaptureHistory()
+        }
+        recognitionFlow.begin()
     }
 
     /// Registers (or re-registers) the global hotkeys from `bindings`. Every
@@ -389,7 +399,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// where the refusal is visible instead of silent.
     @MainActor
     private func registerGlobalHotkeys(from bindings: HotkeyBindings) {
-        let handlers = Self.hotkeyHandlers(overlay: overlay)
+        let handlers = Self.hotkeyHandlers(
+            overlay: overlay,
+            recognizeText: { [weak self] in self?.runRecogniseTextRoute() }
+        )
         var refused: (action: HotkeyAction, binding: HotkeyBinding)?
         for action in HotkeyAction.allCases {
             let binding = bindings[action]

@@ -4,14 +4,14 @@ import XCTest
 import StareCore
 
 /// T6/S9 + T6/S10: the Shortcuts pane becomes the ONE place every shortcut
-/// is edited — "In any app" (DRAW, CAPTURE, FIXED ⇧⌘0 read-only) and "While
-/// drawing" over the same stored tool map — with the keycap itself acting as
-/// the recorder (no Record buttons), and every feature pane's header chip
-/// editing the SAME stored binding from its own pane. The validation never
-/// moves: the conflict and macOS-owned refusal messages keep today's
-/// wording, produced by the same `assigning` paths the router relies on.
-/// Everything is pinned through the panes' own constants and seams (the
-/// ToolbarPane/DrawingPane pattern), so no window is ever opened.
+/// is edited — "In any app" (DRAW, CAPTURE, with Recognise Text in the map
+/// since S7) and "While drawing" over the same stored tool map — with the
+/// keycap itself acting as the recorder (no Record buttons), and every
+/// feature pane's header chip editing the SAME stored binding from its own
+/// pane. The validation never moves: the conflict and macOS-owned refusal
+/// messages keep today's wording, produced by the same `assigning` paths the
+/// router relies on. Everything is pinned through the panes' own constants
+/// and seams (the ToolbarPane/DrawingPane pattern), so no window is opened.
 @MainActor
 final class SettingsShortcutsKeycapTests: XCTestCase {
 
@@ -27,11 +27,10 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
 
     // MARK: S9 — the pane's shape
 
-    func testInAnyAppCarriesDrawCaptureAndFixedGroups() {
+    func testInAnyAppCarriesDrawAndCaptureGroups() {
         XCTAssertEqual(ShortcutsPane.inAnyAppCardTitle, "In any app")
         XCTAssertEqual(ShortcutsPane.drawGroupLabel, "DRAW")
         XCTAssertEqual(ShortcutsPane.captureGroupLabel, "CAPTURE")
-        XCTAssertEqual(ShortcutsPane.fixedGroupLabel, "FIXED")
         XCTAssertEqual(
             ShortcutsPane.drawRowActions,
             [.drawOverlay, .pointerHighlight, .pin, .whiteboard],
@@ -39,8 +38,8 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
         )
         XCTAssertEqual(
             ShortcutsPane.captureRowActions,
-            [.captureFullDisplay, .captureApp, .captureArea, .captureHistory],
-            "S9: CAPTURE lists Capture Display, App, Area, History"
+            [.captureFullDisplay, .captureApp, .captureArea, .captureHistory, .recognizeText],
+            "S7: Recognise Text sits in the CAPTURE group — rebindable now, so the read-only FIXED group is gone"
         )
     }
 
@@ -59,19 +58,7 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
         )
         XCTAssertNotNil(pane.rowDetail(for: .drawOverlay), "the rows keep their detail lines")
         XCTAssertNotNil(pane.rowDetail(for: .captureHistory))
-    }
-
-    func testTheFixedRowIsRecogniseTextWithItsReadOnlyBinding() {
-        XCTAssertEqual(ShortcutsPane.fixedRowTitle, "Recognise Text")
-        XCTAssertEqual(
-            ShortcutsPane.fixedRowBinding,
-            TextRecognitionHotkeyDefaults.binding,
-            "S9: the FIXED row reads the gesture's fixed ⇧⌘0 binding from StareCore, never a private literal"
-        )
-        XCTAssertFalse(
-            ShortcutsPane.fixedRowIsEditable,
-            "S9: the fixed row is read-only — no recorder behind its keycap"
-        )
+        XCTAssertNotNil(pane.rowDetail(for: .recognizeText))
     }
 
     func testWhileDrawingCarriesTheThirteenToolKeysInTwoColumns() {
@@ -191,6 +178,44 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
         XCTAssertEqual(model.hotkeys, .standard, "Restore Defaults resets the global bindings")
         XCTAssertEqual(model.toolShortcuts, .standard, "Restore Defaults resets the tool map")
         XCTAssertNil(pane.recordingTool, "Restore Defaults ends any recording")
+    }
+
+    // MARK: S7 — Recognise Text records like the others
+
+    func testRecogniseTextRowRecordsRefusesAndRestoresLikeTheOthers() {
+        let model = makeModel()
+        let recorder = ShortcutRecording(model: model)
+        let pane = ShortcutsPane(model: model, cardsWidth: 600, recorder: recorder)
+
+        // Accepted like any other row: the keycap records into the ONE stored map.
+        recorder.start(.recognizeText)
+        XCTAssertEqual(recorder.recording, .recognizeText, "clicking the keycap arms the gesture's recording")
+        pane.record(HotkeyBinding(key: .nine, modifiers: [.control, .option]))
+        XCTAssertEqual(recorder.recording, nil, "one keystroke ends one recording")
+        XCTAssertEqual(
+            model.hotkeys[.recognizeText], HotkeyBinding(key: .nine, modifiers: [.control, .option]),
+            "the capture goes through the map's own assignment into the stored binding"
+        )
+
+        // Refused like any other row: a binding another action holds is named,
+        // with the exact wording every other row gets, and the map keeps the
+        // previous value. The binding the gesture holds now is the one every
+        // other action must be refused.
+        recorder.start(.whiteboard)
+        pane.record(HotkeyBinding(key: .nine, modifiers: [.control, .option]))
+        XCTAssertEqual(
+            recorder.notice,
+            "⌃⌥9 is already used by Recognise Text.",
+            "the conflict refusal names Recognise Text"
+        )
+        XCTAssertEqual(model.hotkeys[.whiteboard], HotkeyAction.whiteboard.defaultBinding)
+
+        // Restore Defaults puts the shipped ⇧⌘0 back.
+        pane.restoreDefaults()
+        XCTAssertEqual(
+            model.hotkeys[.recognizeText], TextRecognitionHotkeyDefaults.binding,
+            "Restore Defaults covers the newest row exactly like the rest"
+        )
     }
 
     // MARK: S10 — the feature panes' chips are recorders over the SAME stored binding

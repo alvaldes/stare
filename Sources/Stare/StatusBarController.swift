@@ -16,17 +16,17 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let onCaptureFullDisplay: () -> Void
     private let onCaptureApp: () -> Void
     private let onCaptureArea: () -> Void
-    /// The fixed ⌘⇧0 gesture (T5/S7): drag an area, recognise its text and
-    /// QR payload on device, copy the result. No Settings pane, like the
-    /// pinned image's fixed shortcuts.
+    /// The ⌘⇧0 gesture (T5/S7): drag an area, recognise its text and QR
+    /// payload on device, copy the result. Since S7 the gesture is one
+    /// rebindable action inside the map, registered through the AppDelegate's
+    /// ONE manager like every other binding; this closure only carries the
+    /// route the menu's row runs.
     private let onRecognizeText: () -> Void
     /// The binding each command answers to right now. The menu shows it as a
     /// key equivalent, and it is re-read on every open, so a shortcut rebound
-    /// in Settings reaches the menu without a relaunch.
+    /// in Settings reaches the menu without a relaunch. Recognise Text's row
+    /// reads its live binding here like the rest since S7.
     private let hotkeyBinding: (HotkeyAction) -> HotkeyBinding
-    /// The one fixed global registration of the OCR/QR gesture (T5/S7):
-    /// ⌘⇧0 opens its own selection surface, never the drawing overlay.
-    private var recognitionHotkey: GlobalHotkey?
     /// The menu's rows mapped onto AppKit items: one lookup by command, built
     /// once from `StatusBarMenuSpec`, which owns the order, the titles and the
     /// shortcuts.
@@ -66,8 +66,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
-        registerRecognitionHotkey()
-
         // T4 closing fix: a pin action that cannot act says so, the same
         // way the capture paths already do with their hint pill. The
         // coordinator only reports; the pill's placement is UI, so it is
@@ -93,21 +91,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             hint.orderFrontRegardless()
             Diag.log("pin image feedback shown \(feedback.title)")
         }
-    }
-
-    /// Registers the OCR/QR gesture's one fixed shortcut (T5/S7). It sits
-    /// outside the remappable four-action map by decision — no new Settings
-    /// pane — registering directly through `GlobalHotkey`, exactly the way
-    /// the pinned image's fixed shortcut does. ⌘⇧0 was reserved for this
-    /// feature by contract and is pinned free
-    /// against every other shortcut in the collision test. A refused
-    /// registration is logged and leaves the app without that shortcut
-    /// instead of failing anything else.
-    private func registerRecognitionHotkey() {
-        recognitionHotkey = GlobalHotkey(binding: TextRecognitionHotkeyDefaults.binding) { [weak self] in
-            self?.onRecognizeText()
-        }
-        Diag.log("text recognition hotkey armed count=\(recognitionHotkey == nil ? 0 : 1)")
     }
 
     /// The shortcuts are re-read when the menu opens: they are rebindable, and a

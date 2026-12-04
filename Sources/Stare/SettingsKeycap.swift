@@ -24,7 +24,9 @@ struct SettingsKeycap: View {
     let title: String
     /// This cap is the one recording.
     var recording: Bool = false
-    /// Another recording holds the capture, or the cap is read-only: no tap.
+    /// Another recording holds the capture: no tap. (The Recognise Text row
+    /// used to set this for its read-only cap; the gesture joined the map in
+    /// S7, so nothing is read-only any more.)
     var inactive: Bool = false
     /// Starts the recording; the pane behind it owns the validation.
     var start: () -> Void

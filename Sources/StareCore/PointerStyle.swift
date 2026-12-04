@@ -120,6 +120,16 @@ public struct PointerStyle: Codable, Equatable, Sendable {
     /// offering, so the floor sits above it.
     public static let opacityRange: ClosedRange<Double> = 0.25...1
 
+    /// The range the idle fade's amount accepts (S6): how far the highlight
+    /// drops while the pointer rests — 1 lets it fade away, 0 keeps it where
+    /// it stands. The switch is the gate; this only decides how far it falls.
+    public static let idleFadeRange: ClosedRange<Double> = 0...1
+
+    /// The factory idle fade: the drop the overlay drew before an amount was
+    /// stored was to a quarter of its alpha, so the default reproduces
+    /// today's look exactly.
+    public static let defaultIdleFadeAmount: Double = 0.75
+
     /// The factory look (v0.4/S9): the owner's own Pointer Highlight settings
     /// on 2026-11-22, which he asked to become the defaults a fresh install
     /// gets. Slider noise is rounded (size 100.13 → 100, band 0.1025 → 0.1);
@@ -153,6 +163,14 @@ public struct PointerStyle: Codable, Equatable, Sendable {
 
     /// Fade the highlight down when the pointer stops moving.
     public var fadeWhenIdle: Bool
+
+    /// How far the highlight drops once it fades while the pointer rests
+    /// (S6): 1 lets it fade away, 0 keeps it in place — today's stored
+    /// default reproduces the fixed quarter the overlay drew before this was
+    /// a choice. Always clamped to `idleFadeRange`.
+    public var idleFadeAmount: Double {
+        didSet { idleFadeAmount = Self.clamp(idleFadeAmount, to: Self.idleFadeRange) }
+    }
 
     /// Solid or dashed outer boundary line of a banded shape; the band is
     /// always filled, so only the outer line changes with this value. The
@@ -189,6 +207,7 @@ public struct PointerStyle: Codable, Equatable, Sendable {
         bandWidth: Double = defaultBandWidth,
         glowIntensity: Double = defaultGlowIntensity,
         fadeWhenIdle: Bool = true,
+        idleFadeAmount: Double = defaultIdleFadeAmount,
         borderStyle: PointerBorderStyle = .dashed,
         opacity: Double = defaultOpacity,
         clickAnimation: PointerClickAnimation = .scale
@@ -199,6 +218,7 @@ public struct PointerStyle: Codable, Equatable, Sendable {
         self.bandWidth = bandWidth
         self.glowIntensity = glowIntensity
         self.fadeWhenIdle = fadeWhenIdle
+        self.idleFadeAmount = idleFadeAmount
         self.borderStyle = borderStyle
         self.opacity = opacity
         self.clickAnimation = clickAnimation
@@ -208,11 +228,12 @@ public struct PointerStyle: Codable, Equatable, Sendable {
         self.bandWidth = Self.clamp(self.bandWidth, to: Self.bandWidthRange)
         self.glowIntensity = Self.clamp(self.glowIntensity, to: Self.glowRange)
         self.opacity = Self.clamp(self.opacity, to: Self.opacityRange)
+        self.idleFadeAmount = Self.clamp(self.idleFadeAmount, to: Self.idleFadeRange)
     }
 
     private enum CodingKeys: String, CodingKey {
         case preset, size, colorSource, bandWidth, glowIntensity, fadeWhenIdle
-        case borderStyle, opacity, clickAnimation
+        case idleFadeAmount, borderStyle, opacity, clickAnimation
     }
 
     /// Lenient decoding: unknown preset strings fall back to `.ring`, unknown
@@ -237,6 +258,12 @@ public struct PointerStyle: Codable, Equatable, Sendable {
             to: Self.glowRange
         )
         self.fadeWhenIdle = (try? container.decodeIfPresent(Bool.self, forKey: .fadeWhenIdle)) ?? true
+        // A document written before the amount existed drops the way the
+        // overlay always dropped (S6).
+        self.idleFadeAmount = Self.clamp(
+            (try? container.decodeIfPresent(Double.self, forKey: .idleFadeAmount)) ?? Self.defaultIdleFadeAmount,
+            to: Self.idleFadeRange
+        )
         let rawBorder = try? container.decode(String.self, forKey: .borderStyle)
         self.borderStyle = rawBorder.flatMap(PointerBorderStyle.init(rawValue:)) ?? .solid
         self.opacity = Self.clamp(
@@ -249,6 +276,22 @@ public struct PointerStyle: Codable, Equatable, Sendable {
 
     private static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
         min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// The idle fade's ramp, taken verbatim from the overlay so the stored
+    /// amount drives the same curve the hardcoded drop drew: 1.2 s of rest
+    /// before anything moves, then an 0.8 s fall to `1 - idleFadeAmount`.
+    public static let idleFadeDelay: TimeInterval = 1.2
+    public static let idleFadeRamp: TimeInterval = 0.8
+
+    /// The alpha the highlight draws after the pointer has rested `idleFor`
+    /// seconds: 1 until the delay passes, then `1 - idleFadeAmount` at the
+    /// end of the ramp. The default amount reproduces today's fixed drop to
+    /// 25 % alpha exactly.
+    public func idleFadeAlpha(idleFor: TimeInterval) -> CGFloat {
+        guard idleFor > Self.idleFadeDelay else { return 1 }
+        let progress = min(1, (idleFor - Self.idleFadeDelay) / Self.idleFadeRamp)
+        return CGFloat(1 - idleFadeAmount * progress)
     }
 
     /// Projects the style into everything a renderer needs, resolving

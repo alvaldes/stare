@@ -168,6 +168,24 @@ final class StatusBarMenuSpecTests: XCTestCase {
         XCTAssertEqual(captured.modifiers, [.control, .shift])
     }
 
+    /// S7: Recognise Text has joined the map, so its row reads the live
+    /// binding exactly like every other row — a rebind shows in the menu on
+    /// the next open, never the constant frozen at launch.
+    func testRecognitionRowShowsTheLiveBinding() throws {
+        var custom = HotkeyBindings.standard
+        guard case .success = custom.assigning(
+            HotkeyBinding(key: .seven, modifiers: [.control, .option]),
+            to: .recognizeText
+        ) else {
+            return XCTFail("the test's own rebind was refused")
+        }
+
+        let row = try item(.recogniseText, in: Self.rows(hotkeys: { custom[$0] }))
+        XCTAssertEqual(row.title, "Recognise Text")
+        XCTAssertEqual(row.keyEquivalent, "7")
+        XCTAssertEqual(row.modifiers, [.control, .option])
+    }
+
     /// The shipped bindings, read the same way — the `⌥⇧` mode shortcuts and
     /// the four `⌘⇧` ones, the OCR gesture included in the digit group.
     func testTheShippedShortcutsReachTheMenu() throws {

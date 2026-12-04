@@ -64,13 +64,14 @@ enum StatusBarMenuSpec {
             .item(item(.whiteboard, "Whiteboard", from: hotkeys(.whiteboard))),
             .separator,
             // The four actions that work from anywhere on whatever is on
-            // screen, with no mode to enter first: the three captures and the
-            // OCR/QR gesture, whose ⌘⇧0 keeps it in the same digit group.
-            // These are the rows a user opens the menu for.
+            // screen, with no mode to enter first: the three captures and
+            // the OCR/QR gesture, whose binding rode the map since S7 and
+            // still keeps ⇧⌘0 in the same digit group. These are the rows a
+            // user opens the menu for.
             .item(item(.captureDisplay, "Capture Display", from: hotkeys(.captureFullDisplay))),
             .item(item(.captureApp, "Capture App", from: hotkeys(.captureApp))),
             .item(item(.captureArea, "Capture Area", from: hotkeys(.captureArea))),
-            .item(item(.recogniseText, "Recognise Text", from: TextRecognitionHotkeyDefaults.binding)),
+            .item(item(.recogniseText, "Recognise Text", from: hotkeys(.recognizeText))),
             .separator,
             // Alone in its own section: it clears what is drawn — it is not
             // one more action on the screen, and it is not a destination.

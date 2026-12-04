@@ -6,6 +6,8 @@ user gets.
 
 ## 0.5.0
 
+- Pointer Highlight: "Fade when idle" gains its own amount — a slider beside the switch decides how far the highlight falls while the pointer rests, from barely darkening to fading away, with today's drop to a quarter kept as the default
+- Shortcuts: Recognise Text joins the rebindable shortcuts — ⇧⌘0 is its default and the Shortcuts pane's row records it like every other row; the menu item and the row always show the binding that is live
 - Board: the whiteboard gets the macOS menu bar out of its way while it is open — the Dock stays where it is, and closing the board (or quitting Stare with the board up) puts the menu bar back exactly as it was
 - Shortcuts: recording a shortcut now reaches the recorder when the combination belongs to the app itself — the app's live global shortcuts stand down while a keycap records, so the press is recorded instead of firing its action, a refusal leaves the previous registration working, and capturing, cancelling or closing the pane restores every registration exactly
 
