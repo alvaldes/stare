@@ -6,122 +6,90 @@ sees, why it happens, and where it lives. Add at the top; newest first.
 Everything from the owner's 2026-11-25 list is shipped except the one item nobody
 could specify, plus the follow-ups that need something only he can hand over.
 
-## Board images vanish when Stare quits, marks do not
+Shipped 2026-12-04, on five chained branches off `main`: one board on one display
+(`feat/board-single-display`), board images surviving the quit
+(`feat/board-image-persistence`), the capture card's corner, display and follow
+(`feat/capture-card-placement`), the editor's marquee and group move
+(`feat/editor-multi-selection`), and Settings IA v2 (`feat/settings-ia-v2`).
 
-- **What the user sees**: draw on the board, insert a capture, then quit Stare
-  completely and open it again: the marks come back, the images are gone.
-- **Why**: this is how it was built, not a regression. The drawing session is
-  written to the boot archive (`BoardPage.session`) and restored on activation,
-  while the image layers are explicitly kept out of it — `BoardPage` documents the
-  stack as "a session value like the pages themselves — never written to the boot
-  archive", and `persisted` leaves it out (the multi-image spec kept that rule).
-  So marks persist by contract and images do not.
-- **The decision this needs**: what a persisted layer actually stores. Three
-  shapes, cheapest first:
-  1. the capture's identity (history entry id / file name) plus its rect, restored
-     from the history store on load — no pixels in the archive, the archive stays
-     small, and a capture deleted from the history simply comes back missing;
-  2. the layer's rect plus the encoded PNG inside the archive — self-contained,
-     but the archive grows by the captures' bytes and a board with ten captures
-     is tens of megabytes read and written on every board open and close;
-  3. keep it session-only and say so in the UI (nothing to build, but the user
-     loses the work).
-  Option 1 is the one that matches how the rest of the app already treats a
-  capture: the history owns the pixels, the board owns the placement.
-- **Where**: `Sources/StareCore/WhiteboardPages.swift` (`persisted`, `adopt`), the
-  boot archive path in `Sources/Stare/OverlayController.swift` (`saveSession` /
-  `restoreDrawingSessions`), `Sources/Stare/WhiteboardView.swift` (what a restore
-  hands the page), and the history store for option 1.
-- **Reported**: 2026-12-02.
-## The board's stacking order — focus has never decided it
+## The Backdrop card needs its own refinement pass — saved, not started
 
-- **What the user sees**: with two images stacked on a board page, the one that ended up
-  underneath stays underneath. Selecting it does not bring it forward, so there is no way
-  to lift it.
-- **What Excalidraw actually does** (checked 2026-12-02 against
-  `packages/excalidraw/actions/actionZindex.tsx` and PR #784): it does **not** raise an
-  element on selection. The stacking order is stable and the user changes it with four
-  explicit actions in the context menu, with these macOS keys: **Bring Forward `⌘]`**,
-  **Send Backward `⌘[`**, **Bring to Front `⌥⌘]`**, **Send to Back `⌥⌘[`**. Marks and
-  images live in that one order.
-- **Decided (2026-12-02)**: the owner confirmed "esta decidido el modelo excalidraw
-  explicito" — the four actions, those four keys, no auto-raise on select. The
-  alternative (raise on selection) is dropped: it breaks the stable order every time
-  someone clicks to edit something they wanted to keep at the bottom.
-- **Where**: `Sources/StareCore/WhiteboardPages.swift` (the `images` stack and the
-  `DrawingSession` marks need one order together), `Sources/Stare/WhiteboardView.swift`
-  (layer and mark selection), the board's context menu, and
-  `Sources/Stare/OverlayController.swift` for the key routing.
-- **Reported**: 2026-12-02.
+- **What the owner sees**: the Backdrop pane (T4 of the settings work) is a first shape, not
+  the finished one. His words: *"el backdrop necesita refinarse sobre todo la card background
+  y cada uno de los elementos ahi dentro. tambien el preview ocupa mucho espacio y tiene
+  espacio desaprovechado a la derecha. no hay forma de configurar presets desde ahi."* And the
+  geometry rule: *"la preview debe tener un aspect ratio con un height y un width que al
+  cambiar el padding el inset debe bajar el tamano de la captura no agregar tamano del bg
+  para mantener una homogeneidad y que no se vean saltos raros."*
+- **What that means concretely**: (1) the Background card and every control inside it get a
+  design pass of their own — spacing, grouping, the swatch grid's proportions; (2) the
+  preview stops reserving a wide empty column at its right; (3) presets become manageable
+  FROM the pane (today a preset can be applied and removed but not authored); (4) the preview
+  holds a fixed aspect with a fixed height and width, so raising padding or inset SHRINKS the
+  capture inside it instead of growing the composed background — no size jumps between edits.
+- **Why it is not a quick fix**: (4) changes the layout model, not a control. Today the canvas
+  is the capture plus a uniform margin and the capture is always centred
+  (`CaptureBackdrop.swift:180-200`, whose header says "no ratios"), so a fixed preview aspect
+  means deciding what the saved file's own geometry becomes when the aspect does not match the
+  capture — the same question CleanShot's ratio list answers, and the same one the parity
+  backlog entry already carries as "Ratio and alignment".
+- **Where**: `Sources/Stare/SettingsView.swift` (`BackdropPane`), `Sources/StareCore/CaptureBackdrop.swift`,
+  `Sources/StareCore/CaptureBackdropBackground.swift`, `EditorBackgroundPanel.swift` (the swatch idiom).
+- **Reported**: 2026-12-04, owner's first hands-on pass on build 19.
 
-## Settings IA v2 (11 panes to 8) — approved, not started
+## CleanShot parity, measured — the gaps the owner chose to close
 
-- **What the user sees**: Settings has 11 panes grouped the way the code is split, not
-  the way people work. Drawing is spread over Overlay, Tools and Bar. The window opens on
-  General, the second item of the last group. The Pointer and Whiteboard headers print
-  ⌥⇧M and ⌥⇧W as fixed text, so they are wrong after a rebind. ⇧⌘0 is listed nowhere.
-  Capture's Destination picker overlaps the copy-after and save-after toggles, and the
-  Backdrop card's flat 44-item picker is buried inside Capture.
-- **What was decided**: the owner approved the canvas on 2026-12-01. The sidebar becomes
-  General · Capture, Backdrop · Drawing, Toolbar, Pointer Highlight, Whiteboard ·
-  Shortcuts, and General is where it opens. The keycap is the recorder, and each
-  feature pane shows its live shortcut. The owner also chose to migrate the capture
-  model: Destination becomes Copy + Save + one remembered folder. CapturePreference
-  goes from v2 to v3, and today's delivery behaviour is preserved for all 8
-  combinations of the old settings.
-- **Where each piece of information lives**:
-  - The spec: `odd/tasks/settings-ia-v2.md`, with specs S1–S12, tasks T1–T7, the
-    blast radius and the slicing plan.
-  - The approved visual design: https://claude.ai/artifact/MihgJvDveGR2cd6NuSHkRW, a
-    map plus 6 interactive panes.
-  - The recovery copy: Engram, project `stare`, topic `odd/settings-ia-v2/tasks`.
-- **How to start**: create branch `feat/settings-ia-v2` from `main` and begin with T1,
-  the model migration. T1 is Risk 1, so it goes in its own commit and gets an
-  independent verifier. The change is about 2000 lines, so ask for the chain strategy
-  before the first commit past ~400 lines.
-
-## Capture editor polish (E9–E11) — approved, implement after E1–E8
-
-- **What the user sees**: VoiceOver reads the editor's buttons as SF Symbol names
-  ("arrow.up.right") or just "button", and it can't reach the marks on the picture.
-  Nothing honours Reduce Motion. Dragging a background slider probably lags on large
-  captures, since every step recomposes at full resolution on the main thread
-  (inferred, not measured). The Background popover points at the middle of the bar,
-  and the window can be dragged narrower than its bar.
-- **What was decided**: the owner approved the design on 2026-12-01. D3: the marks
-  become accessible too (Select and Delete actions), not just the controls. D4: if a
-  slider step measures over 16 ms on a 5K capture, the background is composed at
-  screen size while dragging and at full resolution on release. Copy and Save always
-  use full resolution.
-- **Where each piece of information lives**:
-  - The spec: `odd/tasks/editor-polish.md`. Specs S1–S6 and tasks T1–T5, with the
-    route, the risk and the code anchors.
-  - The approved visual design: https://claude.ai/artifact/H34NpBj6MBuCSi1odgwSXQ
-    (v3), with the VoiceOver, slider and window demos.
-  - The recovery copy: Engram, project `stare`, topic `odd/editor-polish/tasks`.
-- **How to start**: `odd/tasks/editor-redesign.md` is merged (2026-12-02), so S1's
-  labels are on `main` and the polish can start as written. Create branch `design/editor-polish` in the worktree
-  `../stare-worktrees/editor-polish` from `main`, then begin with T1. T4 changes how
-  the saved image is composed, so it gets a pixel test and an independent verifier.
-- **Reported**: 2026-12-01.
-
-## The references, as local files — so the work can be measured instead of guessed
-
-- **What the owner sees**: four items were built from his words plus the app's own
-  idioms, because the CleanShot references cannot be reached from this harness: the
-  image endpoints serve AVIF that does not decode, `f_png` returns 404, and video
-  frames only work for YouTube and local files. That is recorded in each feature
-  doc's log (L2 in `editor-chrome.md`, `quick-access-cards.md` and
-  `editor-bar-parity.md`).
-- **What is unmeasured**: the crop frame's proportions and its handle behaviour
-  (`https://cleanshot.com/video/screenshots/crop.mp4`), the spotlight's shape set
-  against its reference image, the background tool's shape in the editor
-  (`https://cleanshot.com/video/screenshots/bgtool.mp4`), the card's gestures
-  (`https://cleanshot.com/video/home/quickaccess.mp4`), and how far the redaction's
-  lattice is from `redact.png`.
-- **How to close it**: save any of those to a local file and name the path. Each is
-  then a comparison against real evidence rather than a design decision taken blind.
-- **Reported**: 2026-11-25.
+- **How this was measured** (2026-12-02): the references *can* be fetched — the direct
+  paths `https://cleanshot.com/img/home/annotate/{crop,redact,spotlight}.png` serve real
+  760×760 PNGs (the `_ipx/f_avif` ones do not decode), and the videos
+  `https://cleanshot.com/video/screenshots/{crop,bgtool,redact}.mp4` and
+  `https://cleanshot.com/video/home/quickaccess.mp4` download with `curl`; `ffmpeg -vf fps=2`
+  turns them into frames. Each feature was compared frame by frame against Stare's code
+  (not the running app); dim strengths on CleanShot's side are estimates.
+- **Decided (2026-12-02)**: the owner picked these items to implement, not now. Every other
+  difference found was deliberately left as Stare has it. Each group is its own feature.
+- **Pixelate** (`Sources/StareCore/PixelateEffect.swift`, `MarkRenderer.swift`, `Stroke.swift`):
+  1. Block size: today `blockSize(for:)` is half the box's shorter side, floored at 8 px
+     (`PixelateEffect.swift:41-44`), so any box has at most 2 rows and a big box becomes a 2×2
+     mosaic. CleanShot's block does not depend on the box: about one text cap height, ~3 rows
+     per text line (a 528×72 px box in `redact.png` is a 22×3 lattice of ~24 px blocks).
+  2. Block colour: today the mean of a half-block window at a seeded random spot
+     (`PixelateEffect.swift:117-135`); CleanShot reads as the whole-cell mean, with softer
+     in-between tones.
+  3. Modes: CleanShot's menu offers Pixelate, Blur (secure), Blur (smooth) and Black Out;
+     Stare has `.blur` and `.randomizedPixelate` (`Stroke.swift:28-34`). Add Black Out and
+     the secure/smooth blur split.
+- **Spotlight** (`Sources/StareCore/MarkRenderer.swift:33`): the dim is black at 0.55;
+  CleanShot's `spotlight.png` is a light wash, about 0.2 (estimated).
+- **Crop** (`Sources/Stare/CaptureEditor.swift`, `EditorState.swift`):
+  1. Start with the whole image selected, the frame on the image bounds. Today nothing is
+     drawn until a marquee is dragged (`drawCropOverlay` returns early, `:2696`).
+  2. White frame with a thin continuous border, capsule edge handles and an always-visible
+     rule-of-thirds grid, instead of the accent-blue frame with no grid (`:1340-1376`,
+     `:2695-2718`).
+  3. Visible Cancel / Crop buttons and a live "Image size: W×H px" readout; today ↵ and esc
+     only, with the "Hit ↵ to crop" pill (`:2726-2760`).
+  4. A crop-mode toolbar: aspect presets ("Freeform ▾"), W × H fields with a swap, rotate and
+     flip, "Snap to edges" (hold ⌘), "Revert to Original". This contradicts S3 of
+     `odd/tasks/editor-chrome.md` ("the crop keeps its one mode"), so that spec changes first.
+- **Capture card** (`Sources/Stare/CaptureCard.swift`): after a successful drag-out drop the
+  card closes, as CleanShot's does. Today there is no `draggingSession(_:endedAt:operation:)`,
+  so the card stays (`:715-720`).
+- **Background tool** (`Sources/StareCore/CaptureBackdropBackground.swift`,
+  `Sources/Stare/EditorBackgroundPanel.swift`):
+  1. Gradients: rich multi-colour ones instead of the 20 two-stop linear gradients
+     (`CaptureBackdropBackground.swift:170-190`).
+  2. Blurred: three real blurred backgrounds instead of the blurred capture plus plain white
+     and grey (`:219-223`); overlaps B5 in `odd/tasks/backdrop-round-two.md`.
+  3. Plain colour: a custom colour picker and a transparent swatch.
+  4. Ratio and alignment: a "Ratio" dropdown ("Auto" plus fixed aspect ratios such as 16:9
+     or 1:1) that sets the canvas's shape, and a 3×3 alignment grid that places the capture
+     inside a canvas larger than it needs. Today the canvas is always the capture plus a
+     uniform margin and the capture is always centred (`Sources/StareCore/CaptureBackdrop.swift:180-200`;
+     its header says "no ratios"), so this changes the layout model, not just the panel.
+     The ratio list beyond "Auto" and what an alignment click does were not visible in the
+     reference.
+- **Reported**: 2026-11-25 (unmeasured); measured and narrowed 2026-12-02.
 
 ## The landing demo mirrors the card and the bar
 
