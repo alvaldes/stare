@@ -202,3 +202,21 @@ the mode was not on. He decides on a time control after reading the analysis.
 
 **S16 — The reboot half of the board's durability is pending his own test.** He asked
 for a half-green light, not a full one, until he restarts the Mac.
+
+## Round three — what re-testing build 21 turned up
+
+**S17 — The permission is checked whenever Settings opens.** "Draw on" is fixed and the
+probe-on-return works, but the owner wants the state synced with reality every time he
+opens Settings: refresh always, and run the real probe too whenever the system's own
+preflight already allows a capture — in that state the probe cannot raise the macOS
+dialog, so there is no reason to make him press anything. Owner: *"lo del permiso a
+medias ... puede perfectamente darse el lujo de hacer un check cada que se abre settings
+y asi se siente mas natural y sincronizado con la realidad."*
+
+**S18 — No row keeps a dead band, and no caption is cut.** The row fix reached many
+panes but NOT the Capture pane's File card, whose rows still wrap their detail in a
+narrow column with an empty band before the control, and whose "Templates apply to
+folder saves…" caption is truncated with an ellipsis. Every row in the eight panes is
+measured; each one whose text does not use the row's width is fixed, and no caption is
+left clipped. Owner, with a screenshot of the File card: *"aun veo el problema en algunos
+como en este"*.
