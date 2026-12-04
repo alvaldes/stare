@@ -3,16 +3,16 @@ import XCTest
 
 @testable import Stare
 
-/// S6 (round three): "en settings el about tiene un icono que no tiene nada" —
-/// the About card's header drew an empty rounded square where its symbol
-/// belongs.
+/// Finding S6 (round three): "en settings el about tiene un icono que no
+/// tiene nada" — a card header once drew an empty rounded square where its
+/// symbol belongs.
 ///
 /// The recorded cause, re-derived on this machine's system list
 /// (`CoreGlyphs.bundle/symbol_order.plist`): "app" IS a valid SF Symbol —
 /// `NSImage(systemSymbolName:)` answers a real image for it — but the glyph
 /// named "app" is ITSELF an empty rounded app-icon tile: its ink is only the
 /// tile's outline, with nothing inside. Drawn inside the card's own 24×24
-/// control-background tile under its own separator stroke, it reads as a
+/// control-background tile under its own separator stroke, it read as a
 /// blank rounded square with nothing on it — the screenshot the owner sent.
 /// So the rule "no card may carry a name that does not resolve" would go
 /// green on exactly this defect; the rule this file pins therefore runs in
@@ -22,10 +22,10 @@ import XCTest
 ///    — literal or constant — resolves to a real glyph at the card's own
 ///    rendering configuration (the walking pin the round asked for: a
 ///    non-symbol name, which renders nothing at all, can never ship);
-/// 2. the About card carries the symbol its sidebar row shows — derived
-///    from the pane object (`SettingsArea.about`), so the card and the
-///    sidebar row cannot drift apart again, and the empty-tile "app"
-///    cannot come back as the About card's glyph.
+/// 2. a card may carry the symbol its sidebar row shows, derived from the
+///    pane object, so the card and the row never drift apart.
+///    (T2/S2 removed the About pane the pin once guarded in that shape; the
+///    resolution walk stays the guarantee.)
 final class SettingsAboutSymbolTests: XCTestCase {
 
     /// `Sources/Stare/` in the repository, walked from the test file's
@@ -63,11 +63,6 @@ final class SettingsAboutSymbolTests: XCTestCase {
         /// exists to close.
         var resolvedName: String? {
             if expression == "Self.poolCardSymbol" { return BarPane.poolCardSymbol }
-            // The About card's symbol is DERIVED, not a literal (S6): the
-            // pane object's own symbol, the one its sidebar row shows. The
-            // walk resolves the expression through the enum itself, so card
-            // and sidebar cannot drift even in the walk's own reading.
-            if expression == "SettingsArea.about.symbol" { return SettingsArea.about.symbol }
             if expression.hasPrefix("\""), expression.hasSuffix("\"") {
                 return String(expression.dropFirst().dropLast())
             }
@@ -155,33 +150,5 @@ final class SettingsAboutSymbolTests: XCTestCase {
                 "\(symbol.file):\(symbol.line) «\(name)» resolves to a glyph with no width, which draws nothing"
             )
         }
-    }
-
-    /// The S6 pin in its own words: the About card's symbol is the pane
-    /// object's own symbol — the one the sidebar row already shows — so the
-    /// card and its sidebar row are one decision, and the empty app tile
-    /// ("app", a real SF Symbol whose ink is only the outline of a squircle)
-    /// can never be the About header again.
-    func testTheAboutCardCarriesTheSymbolItsSidebarRowShows() throws {
-        let (name, line) = try Self.aboutCardSymbolAndLine()
-        XCTAssertEqual(
-            name, SettingsArea.about.symbol,
-            "SettingsView.swift:\(line) round three S6: the About card's glyph is not the pane object's own symbol ('\(name)' beside the sidebar's '\(SettingsArea.about.symbol)') — its header drew the empty app tile again"
-        )
-    }
-
-    /// The (file, line, symbol) of the About card's call site, found by its
-    /// title so the pin survives reformatting of the pane below it.
-    private static func aboutCardSymbolAndLine() throws -> (name: String, line: Int) {
-        let symbols = try cardSymbols().filter { $0.file == "SettingsView.swift" }
-        let card = try XCTUnwrap(
-            symbols.first { $0.callSite.contains("title: \"Stare\"") },
-            "the About card call site is gone from SettingsView.swift"
-        )
-        let name = try XCTUnwrap(
-            card.resolvedName,
-            "the About card's symbol is no longer a plain string the walk can read"
-        )
-        return (name, card.line)
     }
 }

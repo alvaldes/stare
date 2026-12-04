@@ -3,10 +3,12 @@ import SwiftUI
 import StareCore
 import UniformTypeIdentifiers
 
-/// The groups the sidebar is divided into, in sidebar order. They are the
+/// The groups the sidebar is divided into, in sidebar order (T2/S2): the
 /// product's objects, not the order the preferences happened to be added.
+/// General sits ABOVE the groups on its own, so no case covers it; the
+/// sidebar draws the General row before any group heading.
 enum SettingsGroup: String, CaseIterable, Identifiable {
-    case capture, draw, pointer, board, system
+    case capture, draw, keyboard
 
     var id: Self { self }
 
@@ -14,9 +16,7 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
         switch self {
         case .capture: "Capture"
         case .draw: "Draw"
-        case .pointer: "Pointer"
-        case .board: "Board"
-        case .system: "System"
+        case .keyboard: "Keyboard"
         }
     }
 
@@ -26,63 +26,58 @@ enum SettingsGroup: String, CaseIterable, Identifiable {
     }
 }
 
-/// The areas of the Settings window, in sidebar order: one object per area,
-/// and a group as the heading over it.
+/// The areas of the Settings window, in sidebar order (T2/S2): the eight
+/// panes of the Settings IA — General above the groups, then Capture
+/// (Capture, Backdrop), Draw (Drawing, Toolbar, Pointer Highlight,
+/// Whiteboard) and Keyboard (Shortcuts). The old History, About and
+/// Permissions panes are not cases any more: the capture list lives in the
+/// ⌥⇧I history panel (S5), and About's identity shows in the sidebar header
+/// while Permissions folds into General (S3).
 enum SettingsArea: String, CaseIterable, Identifiable {
+    case general
     // Capture
-    case capture
-    case history
+    case capture, backdrop
     // Draw
-    case overlay, tools, bar
-    // Pointer
-    case marker
-    // Board
-    case whiteboard
-    // System
-    case shortcuts, general, permissions, about
+    case drawing, toolbar, marker, whiteboard
+    // Keyboard
+    case shortcuts
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .general: "General"
-        case .overlay: "Overlay"
-        case .tools: "Tools"
-        case .bar: "Bar"
-        case .shortcuts: "Shortcuts"
-        case .marker: "Pointer Highlight"
         case .capture: "Capture"
-        case .history: "History"
+        case .backdrop: "Backdrop"
+        case .drawing: "Drawing"
+        case .toolbar: "Toolbar"
+        case .marker: "Pointer Highlight"
         case .whiteboard: "Whiteboard"
-        case .permissions: "Permissions"
-        case .about: "About"
+        case .shortcuts: "Shortcuts"
         }
     }
 
     var symbol: String {
         switch self {
         case .general: "gearshape"
-        case .overlay: "rectangle.dashed"
-        case .tools: "pencil.tip"
-        case .bar: "menubar.rectangle"
-        case .shortcuts: "keyboard"
-        case .marker: "cursorarrow.rays"
         case .capture: "camera.viewfinder"
-        case .history: "clock.arrow.circlepath"
+        case .backdrop: "photo.on.rectangle"
+        case .drawing: "rectangle.dashed"
+        case .toolbar: "menubar.rectangle"
+        case .marker: "cursorarrow.rays"
         case .whiteboard: "rectangle.on.rectangle"
-        case .permissions: "lock.shield"
-        case .about: "info.circle"
+        case .shortcuts: "keyboard"
         }
     }
 
-    var group: SettingsGroup {
+    /// The group heading over the pane, or nil for General, which sits above
+    /// the groups (T2/S2).
+    var group: SettingsGroup? {
         switch self {
-        case .capture: .capture
-        case .history: .capture
-        case .overlay, .tools, .bar: .draw
-        case .marker: .pointer
-        case .whiteboard: .board
-        case .shortcuts, .general, .permissions, .about: .system
+        case .general: nil
+        case .capture, .backdrop: .capture
+        case .drawing, .toolbar, .marker, .whiteboard: .draw
+        case .shortcuts: .keyboard
         }
     }
 }
@@ -233,9 +228,28 @@ struct SettingsView: View {
 
     // MARK: Sidebar
 
+    /// The What's new link's words (S2): pinned by SettingsSidebarIATests.
+    static let whatsNewLinkTitle = "What's new"
+
+    /// The page the header's What's new link opens: the newest release's
+    /// notes when the update checker has found one — exactly
+    /// `UpdateRelease.pageURL`, the page the Updates card's Download link
+    /// opens — so the two never name different pages for the same release.
+    static func whatsNewURL(for status: UpdateStatus) -> URL {
+        status.available?.pageURL ?? releasesPageURL
+    }
+
+    /// The release page the What's new link falls back to before a check has
+    /// named a newer release: the public release page of the very repository
+    /// `GitHubUpdateFeed` polls (`alvaldes/stare`), written as the web twin
+    /// of its `releasesURL`, so the link and the feed cannot disagree on the
+    /// repo. No URL exists in the codebase before this beyond the feed's API
+    /// endpoint and the per-release `pageURL`, so this derives from both.
+    static let releasesPageURL = URL(string: "https://github.com/alvaldes/stare/releases/latest")!
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 AppMark(size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Stare")
@@ -243,10 +257,20 @@ struct SettingsView: View {
                     Text("Version \(AppVersion.short)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    // S2: the What's new line sits UNDER the version, on its
+                    // own line, and opens the release notes the update
+                    // checker links to.
+                    Link(Self.whatsNewLinkTitle, destination: Self.whatsNewURL(for: model.updateStatus))
+                        .font(.caption)
                 }
             }
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
+
+            // General first, above every group (S2) — and an orange dot on
+            // it while Screen Recording is missing (S3), so the missing
+            // permission is visible from any pane.
+            sidebarButton(for: .general)
 
             ForEach(SettingsGroup.allCases) { group in
                 Text(group.title.uppercased())
@@ -285,6 +309,14 @@ struct SettingsView: View {
                     // makes the whole list jump; the title is one line, and
                     // the sidebar is sized for the semibold case.
                     .lineLimit(1)
+                // S3: the missing permission is visible on the General row
+                // itself, from any pane. The same rule the General pane's
+                // banner answers to, and the same shade the pane's status
+                // dot uses.
+                if area == .general, permission.access != .granted {
+                    StatusDot(state: permission.access)
+                        .accessibilityLabel(Text(GeneralPane.permissionDotLabel))
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, SettingsMetrics.sidebarRowPadding)
@@ -321,17 +353,23 @@ struct SettingsView: View {
         onShowGuide: @escaping () -> Void = {}
     ) -> some View {
         switch area {
-        case .general: GeneralPane(model: model, cardsWidth: width)
-        case .overlay: OverlayPane(model: model, cardsWidth: width)
-        case .tools: ToolsPane(model: model, cardsWidth: width)
-        case .bar: BarPane(model: model, cardsWidth: width)
-        case .shortcuts: ShortcutsPane(model: model, cardsWidth: width)
-        case .marker: MarkerPane(model: model, cardsWidth: width)
+        case .general:
+            GeneralPane(
+                model: model,
+                cardsWidth: width,
+                permission: permission,
+                onShowGuide: onShowGuide
+            )
         case .capture: CapturePane(model: model, cardsWidth: width)
-        case .history: HistoryPane(model: model)
+        case .backdrop: BackdropPane(model: model, cardsWidth: width)
+        case .drawing: DrawingPane(model: model, cardsWidth: width)
+        // The bar pane keeps its struct (the organiser, the pool and the
+        // preview tests pin through `BarPane`); the sidebar names it
+        // Toolbar (T2/S2) until T5 reshapes the pane (S8).
+        case .toolbar: BarPane(model: model, cardsWidth: width)
+        case .marker: MarkerPane(model: model, cardsWidth: width)
         case .whiteboard: WhiteboardPane(model: model, cardsWidth: width)
-        case .permissions: PermissionsPane(permission: permission, onShowGuide: onShowGuide)
-        case .about: AboutPane()
+        case .shortcuts: ShortcutsPane(model: model, cardsWidth: width)
         }
     }
 }
@@ -341,44 +379,52 @@ struct SettingsView: View {
 /// What drawing over the screen does: the frame that arms it, the displays it
 /// reaches, and how long a laser mark lives. These rode along inside General
 /// until the settings grew enough for each object to own a pane.
-/// The backdrop card's presets row, pinned by the strings the tests read
-/// (T1/S2) — the pool card's pattern (T3/S4): the row exists by these
-/// constants rendering, and “one list for both surfaces” is the sentence a
-/// person reads about it.
-enum BackdropPane {
-    static let presetsRowTitle = "Presets"
-    static let presetsRowDetail =
-        "The saved presets the editor's panel lists — one list both surfaces read. Removing one here drops it from the editor's next opening."
+// (The backdrop card's pinned constants — `presetsRowTitle`,
+// `presetsRowDetail`, `clipboardCaption` — live on `BackdropPane` itself
+// since T2, which promoted the card into its own pane unchanged; the tests
+// read them from the pane they render.)
 
-    /// The card's closing caption (R22): it tells the truth about the
-    /// clipboard — the editor's copy composes the backdrop too, so the copy
-    /// carries it exactly like a folder save. The old wording claimed the
-    /// clipboard always carried the capture as is; that was false.
-    static let clipboardCaption = """
-    The backdrop is composed before any downscale and its sizes are clamped. \
-    It applies to folder saves, and the editor's clipboard copy carries it \
-    too.
-    """
-}
+// MARK: - Drawing
 
-private struct OverlayPane: View {
+/// T2/S2: the ONE drawing pane — what the old Overlay and Tools panes
+/// carried, unchanged in content, reachable under the new Drawing row of the
+/// sidebar. T5 (S7) reshapes what sits here; this merge only moves, and
+/// every row below is exactly the row it was.
+private struct DrawingPane: View {
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
+    /// The tool whose shortcut is being captured, if any.
+    @State private var recordingTool: Tool?
+    /// The last refusal, shown instead of a silent no-op.
+    @State private var notice: String?
 
     var body: some View {
         SettingsPane(
-            title: "Overlay",
-            subtitle: "What drawing over the screen does, and where it reaches."
+            title: "Drawing",
+            subtitle: "What drawing over the screen does, and where it reaches — the ink you start with, and the tool keys."
         ) {
-            // One column (B8, owner's third pass): three short cards. Two
-            // columns put Laser beside Drawing — stretching it for nothing —
-            // and leave Displays alone in a second row with an empty half.
+            // One column (B8, owner's third pass): the short cards in the
+            // Overlay order, then the Tools pane's ink and tool keys
+            // beneath. Two columns put Laser beside Drawing — stretching it
+            // for nothing — and leave Displays alone in a second row with
+            // an empty half.
             VStack(spacing: SettingsMetrics.cardSpacing) {
                 drawingCard
                 displaysCard
                 laserCard
+                inkCard
+                toolShortcutsCard
             }
             .settingsSingleColumn()
+
+            KeyCaptureField(
+                includesModifiers: false,
+                active: recordingTool != nil,
+                onCapture: { record($0) },
+                onCancel: { recordingTool = nil }
+            )
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
     }
 
@@ -443,6 +489,117 @@ private struct OverlayPane: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    // MARK: The provenance the rows keep (T2)
+
+    // The two cards below are the Tools pane's, moved verbatim into this one
+    // drawing pane by T2 (S2/S7): the starting ink, the redaction row, the
+    // tool keys and their recorder are exactly what they were.
+    private var inkCard: some View {
+        SettingsCard(title: "Starting ink", symbol: "paintpalette") {
+            SettingRow(
+                title: "Start drawing with",
+                detail: "The ink the palette opens with, wherever Stare draws.",
+                content: HStack(spacing: 7) {
+                    ForEach(Ink.allCases) { ink in
+                        swatch(ink)
+                    }
+                }
+            )
+            // One redaction row for T6b/S13: the blur mark's shared choice.
+            SettingRow(
+                title: "Redaction",
+                detail: "What a blur mark paints over what it covers.",
+                content: Picker("", selection: $model.redactionStyle) {
+                    Text("Blur").tag(RedactionStyle.blur)
+                    Text("Pixelate").tag(RedactionStyle.randomizedPixelate)
+                }
+                .labelsHidden()
+                .frame(width: 160, alignment: .trailing)
+            )
+            Text("The ink and the redaction persist across launches; while drawing the swatches and the number keys still switch the ink at once.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var toolShortcutsCard: some View {
+        SettingsCard(title: "Tool shortcuts", symbol: "keyboard") {
+            ForEach(Tool.allCases) { tool in
+                SettingRow(
+                    title: tool.displayName,
+                    content: HStack(spacing: 10) {
+                        KeyBadge(title: String(model.toolShortcuts[tool]))
+                        Button(recordingTool == tool ? "Recording…" : "Record") {
+                            startRecording(tool)
+                        }
+                        .disabled(recordingTool != nil && recordingTool != tool)
+                    }
+                )
+            }
+            if let notice {
+                RefusalNote(text: notice)
+            }
+            HStack {
+                Spacer()
+                Button("Restore defaults") {
+                    model.toolShortcuts = .standard
+                    notice = nil
+                }
+            }
+            Text("One key per tool: assigning a key another tool already holds is refused, so every tool stays reachable while drawing.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func startRecording(_ tool: Tool) {
+        notice = nil
+        recordingTool = tool
+    }
+
+    /// Runs the captured key through the map's own assignment, so the same
+    /// validation the router relies on refuses it here: a taken key names the
+    /// tool that holds it and an unsupported character explains why, and a
+    /// refusal leaves the map exactly as it was.
+    private func record(_ binding: HotkeyBinding?) {
+        defer { recordingTool = nil }
+        guard let tool = recordingTool else { return }
+        guard let binding else {
+            notice = "That key can't be a tool shortcut."
+            return
+        }
+        var map = model.toolShortcuts
+        switch map.assigning(binding.key.character, to: tool) {
+        case .success:
+            model.toolShortcuts = map
+            notice = nil
+        case .failure(.conflict(let holder)):
+            notice = "“\(binding.key.character)” is already assigned to \(holder.displayName); the map is unchanged."
+        case .failure(.unsupportedCharacter):
+            notice = "Only letters and numbers can be tool shortcuts."
+        }
+    }
+
+    /// One ink as a round swatch; the starting ink carries an accent ring.
+    private func swatch(_ ink: Ink) -> some View {
+        Button {
+            model.ink = ink
+        } label: {
+            Circle()
+                .fill(Color(cgColor: ink.cgColor()))
+                .frame(width: 20, height: 20)
+                .overlay(Circle().strokeBorder(Color(nsColor: .separatorColor)))
+                .overlay {
+                    if model.ink == ink {
+                        Circle().strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 2)
+                            .padding(-3)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Start drawing with \(ink.displayName)")
     }
 }
 
@@ -832,7 +989,7 @@ struct BarPane: View {
 
     var body: some View {
         StageSettingsPane(
-            title: "Bar",
+            title: "Toolbar",
             subtitle: "The tools palette, where it docks, and what it carries."
         ) {
             // The pool is the other half of the bar (S1): it sits in the pinned
@@ -1039,23 +1196,61 @@ private struct ToolbarPoolFlowLayout: Layout {
 
 // MARK: - General
 
-/// Startup and updates: what an app-level General pane owns now that drawing,
-/// the displays and the bar have panes of their own.
-private struct GeneralPane: View {
+/// What an app-level General pane owns now that drawing, the displays, the
+/// bar and the backdrop have panes of their own (T2/S3): Startup and Updates,
+/// plus the two things the old Permissions and About panes used to own —
+/// the Screen Recording status and the setup guide. When Screen Recording is
+/// missing (off, or granted but pending a restart) an orange banner tops the
+/// pane.
+/// Internal, not private, so the sidebar IA tests read the pane's pinned
+/// copy through it (the `BarPane` seam).
+struct GeneralPane: View {
+    /// The pane's copy, pinned by `SettingsSidebarIATests`: the two cards
+    /// the removed Permissions pane owned, the one control that refreshes
+    /// the state, and the word the sidebar dot reads out.
+    static let permissionsCardTitle = "Permissions"
+    static let refreshButtonTitle = "Refresh"
+    static let guideCardTitle = "Setup Guide"
+    static let guideRowTitle = "Show the guide again"
+    static let openGuideButtonTitle = "Open the Guide"
+    static let permissionDotLabel = "Screen Recording is needed"
+
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
+    /// The shared permission probe: the banner, the Permissions card and the
+    /// sidebar's General dot read the one state it publishes.
+    @ObservedObject var permission: PermissionProbe
+    /// Reopens the setup guide — the one route left to it once the menu
+    /// stopped carrying a first-run tour.
+    let onShowGuide: () -> Void
     /// The real login-item service, re-read every time the pane appears; the
     /// pane never caches a status the system has since changed.
     @StateObject private var login = LaunchAtLogin()
 
     var body: some View {
-        SettingsPane(title: "General", subtitle: "How Stare starts and keeps itself current.") {
+        SettingsPane(title: "General", subtitle: "How Stare starts, keeps itself current, and what it needs from macOS.") {
             VStack(spacing: SettingsMetrics.cardSpacing) {
+                // S3: while Screen Recording is missing, the banner tops the
+                // pane — above Startup, above Updates, above everything
+                // else on it.
+                if SettingsPermissionBanner.isNeeded(for: permission.access) {
+                    SettingsPermissionBanner(
+                        access: permission.access,
+                        onOpenSettings: { permission.openSettings() }
+                    )
+                }
                 startupCard
                 updatesCard
+                permissionsCard
+                setupGuideCard
             }
             .settingsSingleColumn()
         }
+        // The pane opens with a fresh read: the probe never captures, so
+        // this can never raise a system dialog (screen-permission S1), and
+        // the state the banner, the card and the sidebar dot show is the
+        // TCC state as of now.
+        .onAppear { permission.refresh() }
     }
 
     // MARK: Startup (launch at login, T10/S6)
@@ -1160,9 +1355,125 @@ private struct GeneralPane: View {
             Task { await UpdateFlow.checkIfDue(model: model) }
         }
     }
+
+    // MARK: Permissions (the removed pane's controls, S3/S12)
+
+    /// The Screen Recording card, moved verbatim from the old Permissions
+    /// pane: the status dot and title row, the REFRESH that runs the real
+    /// capture probe (screen-permission S3 — only the user's press does),
+    /// the way into the System Settings pane, and the pending-restart line.
+    private var permissionsCard: some View {
+        SettingsCard(title: Self.permissionsCardTitle, symbol: "lock.shield") {
+            HStack(alignment: .top, spacing: 12) {
+                StatusDot(state: permission.access)
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingRow(
+                        title: permission.access.title,
+                        detail: permission.access.detail,
+                        content: HStack(spacing: 8) {
+                            Button(Self.refreshButtonTitle) { permission.probe() }
+                            Button(SettingsPermissionBanner.openSettingsButtonTitle) {
+                                permission.openSettings()
+                            }
+                        }
+                    )
+                    if permission.access == .grantedPendingRestart {
+                        Label(
+                            "Quit and reopen Stare. If it still shows this afterwards, switch Stare off and on in System Settings → Screen Recording.",
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The setup guide's only home now that the menu does not carry it: the
+    /// first-run tour of what Stare does, the shortcuts it uses and the
+    /// Screen Recording grant. Moveed verbatim from the old Permissions
+    /// pane.
+    private var setupGuideCard: some View {
+        SettingsCard(title: Self.guideCardTitle, symbol: "sparkles") {
+            SettingRow(
+                title: Self.guideRowTitle,
+                detail: "The first-run tour: what Stare does, the shortcuts it uses and the Screen Recording grant.",
+                content: Button(Self.openGuideButtonTitle) { onShowGuide() }
+            )
+        }
+    }
 }
 
-// MARK: - Tools
+/// The orange banner that tops the General pane while Screen Recording is
+/// missing (T2/S3): its presence is one rule the banner, the Permissions
+/// card's state and the sidebar's General dot all answer to, and its button
+/// goes to the exact System Settings pane the grant lives in — the same
+/// route the Permissions card's row offers, and the one the guide's
+/// Check-again flow used.
+struct SettingsPermissionBanner: View {
+    /// One line at one size: what is missing and what it costs (S11 keeps
+    /// the banner to one short line; the per-state's longer explanation —
+    /// the pending-restart walk — stays in the Permissions card, where the
+    /// row's detail already carries it).
+    static let title = "Screen Recording is needed"
+
+    /// The button's word, the same one the Permissions card offers.
+    static let openSettingsButtonTitle = "Open System Settings…"
+
+    /// When the banner shows: the app cannot capture while Screen Recording
+    /// is off, and a grant still pending a restart leaves this Stare capture-
+    /// blind too — both are missing, and both get the banner and the sidebar
+    /// dot. Only a proven `.granted` clears them.
+    static func isNeeded(for access: ScreenRecordingAccess) -> Bool {
+        !access.isGranted
+    }
+
+    /// The one status line the banner reads: the state's own word, so the
+    /// banner and the Permissions card never disagree on what is on.
+    static func message(for access: ScreenRecordingAccess) -> String {
+        switch access {
+        case .denied: "Stare needs Screen Recording to draw over the screen."
+        case .grantedPendingRestart: "This Stare cannot capture yet — restart or refresh below."
+        case .granted: "Screen Recording is on."
+        }
+    }
+
+    /// The state the banner reads.
+    let access: ScreenRecordingAccess
+    /// The pane's open-settings callback — `permission.openSettings()`.
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11, weight: .semibold))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.title)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(Self.message(for: access))
+                    .font(.caption)
+            }
+            Spacer(minLength: 8)
+            Button(Self.openSettingsButtonTitle) { onOpenSettings() }
+                .controlSize(.small)
+        }
+        .foregroundStyle(.orange)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.orange.opacity(0.14))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.45))
+        )
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Shortcut keys (the badge and the refusal both shortcut panes draw)
 
 /// A rounded key badge: what both shortcut panes show as a row's current key.
 private struct KeyBadge: View {
@@ -1194,140 +1505,6 @@ private struct RefusalNote: View {
 /// The starting ink and the per-tool shortcuts (T8/S6). Every control writes
 /// through the one preferences blob. The bar itself has its own pane now, so
 /// its Reset control lives there instead of riding along here.
-private struct ToolsPane: View {
-    @ObservedObject var model: PreferencesModel
-    let cardsWidth: CGFloat
-    /// The tool whose shortcut is being captured, if any.
-    @State private var recordingTool: Tool?
-    /// The last refusal, shown instead of a silent no-op.
-    @State private var notice: String?
-
-    var body: some View {
-        SettingsPane(title: "Tools", subtitle: "The ink you start with, the tool keys and the palette.") {
-            VStack(spacing: SettingsMetrics.cardSpacing) {
-                inkCard
-                toolShortcutsCard
-            }
-            .settingsSingleColumn()
-
-            KeyCaptureField(
-                includesModifiers: false,
-                active: recordingTool != nil,
-                onCapture: { record($0) },
-                onCancel: { recordingTool = nil }
-            )
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-        }
-    }
-
-    private var inkCard: some View {
-        SettingsCard(title: "Starting ink", symbol: "paintpalette") {
-            SettingRow(
-                title: "Start drawing with",
-                detail: "The ink the palette opens with, wherever Stare draws.",
-                content: HStack(spacing: 7) {
-                    ForEach(Ink.allCases) { ink in
-                        swatch(ink)
-                    }
-                }
-            )
-            // One redaction row for T6b/S13: the blur mark's shared choice.
-            SettingRow(
-                title: "Redaction",
-                detail: "What a blur mark paints over what it covers.",
-                content: Picker("", selection: $model.redactionStyle) {
-                    Text("Blur").tag(RedactionStyle.blur)
-                    Text("Pixelate").tag(RedactionStyle.randomizedPixelate)
-                }
-                .labelsHidden()
-                .frame(width: 160, alignment: .trailing)
-            )
-            Text("The ink and the redaction persist across launches; while drawing the swatches and the number keys still switch the ink at once.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var toolShortcutsCard: some View {
-        SettingsCard(title: "Tool shortcuts", symbol: "keyboard") {
-            ForEach(Tool.allCases) { tool in
-                SettingRow(
-                    title: tool.displayName,
-                    content: HStack(spacing: 10) {
-                        KeyBadge(title: String(model.toolShortcuts[tool]))
-                        Button(recordingTool == tool ? "Recording…" : "Record") {
-                            startRecording(tool)
-                        }
-                        .disabled(recordingTool != nil && recordingTool != tool)
-                    }
-                )
-            }
-            if let notice {
-                RefusalNote(text: notice)
-            }
-            HStack {
-                Spacer()
-                Button("Restore defaults") {
-                    model.toolShortcuts = .standard
-                    notice = nil
-                }
-            }
-            Text("One key per tool: assigning a key another tool already holds is refused, so every tool stays reachable while drawing.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func startRecording(_ tool: Tool) {
-        notice = nil
-        recordingTool = tool
-    }
-
-    /// Runs the captured key through the map's own assignment, so the same
-    /// validation the router relies on refuses it here: a taken key names the
-    /// tool that holds it and an unsupported character explains why, and a
-    /// refusal leaves the map exactly as it was.
-    private func record(_ binding: HotkeyBinding?) {
-        defer { recordingTool = nil }
-        guard let tool = recordingTool else { return }
-        guard let binding else {
-            notice = "That key can't be a tool shortcut."
-            return
-        }
-        var map = model.toolShortcuts
-        switch map.assigning(binding.key.character, to: tool) {
-        case .success:
-            model.toolShortcuts = map
-            notice = nil
-        case .failure(.conflict(let holder)):
-            notice = "“\(binding.key.character)” is already assigned to \(holder.displayName); the map is unchanged."
-        case .failure(.unsupportedCharacter):
-            notice = "Only letters and numbers can be tool shortcuts."
-        }
-    }
-
-    /// One ink as a round swatch; the starting ink carries an accent ring.
-    private func swatch(_ ink: Ink) -> some View {
-        Button {
-            model.ink = ink
-        } label: {
-            Circle()
-                .fill(Color(cgColor: ink.cgColor()))
-                .frame(width: 20, height: 20)
-                .overlay(Circle().strokeBorder(Color(nsColor: .separatorColor)))
-                .overlay {
-                    if model.ink == ink {
-                        Circle().strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 2)
-                            .padding(-3)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Start drawing with \(ink.displayName)")
-    }
-}
-
 // MARK: - Shortcuts
 
 /// The five global hotkeys (T9/S6, T2a/S2): each row shows its binding and
@@ -1718,7 +1895,8 @@ struct CapturePane: View {
                 formatCard
                 fileNameCard
                 saveSizeCard
-                backdropCard
+                // The Backdrop card moved to its own pane (T2/S2); the
+                // redesign is T4's.
             }
             .settingsSingleColumn()
         }
@@ -1952,143 +2130,6 @@ struct CapturePane: View {
         }
     }
 
-    /// Save backdrop (T11/S18, T4/S1-S6; presets' persistence T1/S1-S4): the
-    /// STORED default the editor's background tool seeds from — the
-    /// reference's background, its Padding and Inset dials, the corners and
-    /// the Shadow dial (R21: the inset is the frame's inner thickness on all
-    /// four sides; the Auto-balance row is gone) — plus the
-    /// wallpaper library both surfaces read, and the presets list (T1): the
-    /// ONE stored list the editor's panel saves into and Settings shows to
-    /// delete from, so the two surfaces are one list, never two copies that
-    /// sync sometimes (S2). The look itself stays per capture in the editor:
-    /// nothing here writes it back to a capture, and a capture's edit never
-    /// writes back here.
-    private var backdropCard: some View {
-        SettingsCard(title: "Backdrop", symbol: "rectangle.on.rectangle") {
-            SettingRow(
-                title: "Background",
-                detail: "The picture behind the capture. The editor's background tool starts from this default.",
-                content: Picker("", selection: $model.capture.backdropBackground) {
-                    ForEach(backdropOptions, id: \.self) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 140, alignment: .trailing)
-                .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Padding",
-                detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
-                content: TextField("", value: $model.capture.backdropPadding, format: .number)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Inset",
-                detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
-                content: TextField("", value: $model.capture.backdropInset, format: .number)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Corner radius",
-                detail: "Rounds the capture's corners. 0 keeps them square.",
-                content: TextField("", value: $model.capture.backdropCornerRadius, format: .number)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Shadow",
-                detail: "Draws a soft shadow behind the capture.",
-                content: Toggle("", isOn: $model.capture.backdropShadow)
-                    .labelsHidden()
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Shadow strength",
-                detail: "How strong the shadow is, from faint to the full one this default always drew.",
-                content: Slider(value: $model.capture.backdropShadowStrength, in: 0...1)
-                    .frame(width: 140)
-                    .disabled(isClipboard)
-            )
-            SettingRow(
-                title: "Wallpapers",
-                detail: "Your own pictures for the background list, shared with the editor's tool.",
-                content: Menu("Manage…") {
-                    Button("Add…") { addBackdropWallpaper() }
-                    if !model.capture.backdropWallpapers.isEmpty {
-                        Divider()
-                        ForEach(model.capture.backdropWallpapers, id: \.self) { path in
-                            Button("Remove \((path as NSString).lastPathComponent)") {
-                                model.capture.backdropWallpapers.removeAll { $0 == path }
-                            }
-                        }
-                    }
-                }
-                .frame(width: 140, alignment: .trailing)
-                .disabled(isClipboard)
-            )
-            SettingRow(
-                title: BackdropPane.presetsRowTitle,
-                detail: BackdropPane.presetsRowDetail,
-                content: Menu("Manage…") {
-                    if model.capture.backdropPresets.isEmpty {
-                        Text("No presets yet")
-                    } else {
-                        ForEach(model.capture.backdropPresets.indices, id: \.self) { index in
-                            Button("Remove \(model.capture.backdropPresets[index].name)") {
-                                // The SAME mutation the editor's save seam
-                                // carries: through the one capture mirror,
-                                // which persists the whole blob — one list,
-                                // never a second store (T1/S2).
-                                model.capture.backdropPresets.remove(at: index)
-                            }
-                        }
-                    }
-                }
-                .frame(width: 140, alignment: .trailing)
-            )
-            Text(BackdropPane.clipboardCaption)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    /// Every background the card's picker offers: the reference's `None`, its
-    /// three libraries in the order its panel lists them, and the person's own
-    /// wallpapers — the same `displayName` the editor's tool shows.
-    private var backdropOptions: [CaptureBackdropBackground] {
-        var options: [CaptureBackdropBackground] = [.none]
-        for kind in [
-            CaptureBackdropBackground.Kind.gradient,
-            .blurred,
-            .plainColour,
-        ] {
-            for index in CaptureBackdropLibrary.fills(for: kind).indices {
-                options.append(CaptureBackdropBackground(kind: kind, index: index))
-            }
-        }
-        for path in model.capture.backdropWallpapers {
-            options.append(CaptureBackdropBackground(kind: .wallpaper, path: path))
-        }
-        return options
-    }
-
-    /// Asks for an image and appends it to the stored wallpaper library, the
-    /// one list the card owns for both surfaces.
-    private func addBackdropWallpaper() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.message = "Choose a picture for the background list"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        var wallpapers = model.capture.backdropWallpapers
-        wallpapers.append(url.path)
-        model.capture.backdropWallpapers = wallpapers
-    }
-
     /// The File name card (T1/S1–S3 of D4; S4 removes the prefix row): one
     /// visible chain from the control that governs to the name that gets
     /// written, instead of four blocks of prose with the rule explained in a
@@ -2255,6 +2296,191 @@ struct CapturePane: View {
     }
 }
 
+// MARK: - Backdrop
+
+/// The backdrop's own pane (T2/S2): the Capture pane's Backdrop card,
+/// promoted into the pane it describes — the redesign is T4's (S6). Every
+/// row below is exactly the row the card carried, in the same order, with
+/// the same editor-blind condition: the controls stay disabled while only
+/// the clipboard is the delivery, because the backdrop reaches files.
+/// Internal, not private, so the copy tests (R22, the presets row) read the
+/// pane's own constants — the pattern `BarPane` pinned first.
+struct BackdropPane: View {
+    @ObservedObject var model: PreferencesModel
+    let cardsWidth: CGFloat
+
+    /// The presets row, pinned by the strings the tests read (T1/S2) — the
+    /// pool card's pattern (T3/S4): the row exists by these constants
+    /// rendering, and "one list for both surfaces" is the sentence a
+    /// person reads about it.
+    static let presetsRowTitle = "Presets"
+    static let presetsRowDetail =
+        "The saved presets the editor's panel lists — one list both surfaces read. Removing one here drops it from the editor's next opening."
+
+    /// The card's closing caption (R22): it tells the truth about the
+    /// clipboard — the editor's copy composes the backdrop too, so the copy
+    /// carries it exactly like a folder save. The old wording claimed the
+    /// clipboard always carried the capture as is; that was false.
+    static let clipboardCaption = """
+    The backdrop is composed before any downscale and its sizes are clamped. \\
+    It applies to folder saves, and the editor's clipboard copy carries it \\
+    too.
+    """
+
+    var body: some View {
+        SettingsPane(title: "Backdrop", subtitle: "The picture behind a saved capture.") {
+            VStack(spacing: SettingsMetrics.cardSpacing) {
+                backdropCard
+            }
+            .settingsSingleColumn()
+        }
+    }
+
+    /// Save backdrop (T11/S18, T4/S1-S6; presets' persistence T1/S1-S4): the
+    /// STORED default the editor's background tool seeds from — the
+    /// reference's background, its Padding and Inset dials, the corners and
+    /// the Shadow dial (R21: the inset is the frame's inner thickness on all
+    /// four sides; the Auto-balance row is gone) — plus the
+    /// wallpaper library both surfaces read, and the presets list (T1): the
+    /// ONE stored list the editor's panel saves into and Settings shows to
+    /// delete from, so the two surfaces are one list, never two copies that
+    /// sync sometimes (S2). The look itself stays per capture in the editor:
+    /// nothing here writes it back to a capture, and a capture's edit never
+    /// writes back here.
+    private var backdropCard: some View {
+        SettingsCard(title: "Backdrop", symbol: "rectangle.on.rectangle") {
+            SettingRow(
+                title: "Background",
+                detail: "The picture behind the capture. The editor's background tool starts from this default.",
+                content: Picker("", selection: $model.capture.backdropBackground) {
+                    ForEach(backdropOptions, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 140, alignment: .trailing)
+                .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Padding",
+                detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
+                content: TextField("", value: $model.capture.backdropPadding, format: .number)
+                    .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Inset",
+                detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
+                content: TextField("", value: $model.capture.backdropInset, format: .number)
+                    .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Corner radius",
+                detail: "Rounds the capture's corners. 0 keeps them square.",
+                content: TextField("", value: $model.capture.backdropCornerRadius, format: .number)
+                    .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Shadow",
+                detail: "Draws a soft shadow behind the capture.",
+                content: Toggle("", isOn: $model.capture.backdropShadow)
+                    .labelsHidden()
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Shadow strength",
+                detail: "How strong the shadow is, from faint to the full one this default always drew.",
+                content: Slider(value: $model.capture.backdropShadowStrength, in: 0...1)
+                    .frame(width: 140)
+                    .disabled(isClipboard)
+            )
+            SettingRow(
+                title: "Wallpapers",
+                detail: "Your own pictures for the background list, shared with the editor's tool.",
+                content: Menu("Manage…") {
+                    Button("Add…") { addBackdropWallpaper() }
+                    if !model.capture.backdropWallpapers.isEmpty {
+                        Divider()
+                        ForEach(model.capture.backdropWallpapers, id: \.self) { path in
+                            Button("Remove \((path as NSString).lastPathComponent)") {
+                                model.capture.backdropWallpapers.removeAll { $0 == path }
+                            }
+                        }
+                    }
+                }
+                .frame(width: 140, alignment: .trailing)
+                .disabled(isClipboard)
+            )
+            SettingRow(
+                title: BackdropPane.presetsRowTitle,
+                detail: BackdropPane.presetsRowDetail,
+                content: Menu("Manage…") {
+                    if model.capture.backdropPresets.isEmpty {
+                        Text("No presets yet")
+                    } else {
+                        ForEach(model.capture.backdropPresets.indices, id: \.self) { index in
+                            Button("Remove \(model.capture.backdropPresets[index].name)") {
+                                // The SAME mutation the editor's save seam
+                                // carries: through the one capture mirror,
+                                // which persists the whole blob — one list,
+                                // never a second store (T1/S2).
+                                model.capture.backdropPresets.remove(at: index)
+                            }
+                        }
+                    }
+                }
+                .frame(width: 140, alignment: .trailing)
+            )
+            Text(BackdropPane.clipboardCaption)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Every background the card's picker offers: the reference's `None`, its
+    /// three libraries in the order its panel lists them, and the person's own
+    /// wallpapers — the same `displayName` the editor's tool shows.
+    private var backdropOptions: [CaptureBackdropBackground] {
+        var options: [CaptureBackdropBackground] = [.none]
+        for kind in [
+            CaptureBackdropBackground.Kind.gradient,
+            .blurred,
+            .plainColour,
+        ] {
+            for index in CaptureBackdropLibrary.fills(for: kind).indices {
+                options.append(CaptureBackdropBackground(kind: kind, index: index))
+            }
+        }
+        for path in model.capture.backdropWallpapers {
+            options.append(CaptureBackdropBackground(kind: .wallpaper, path: path))
+        }
+        return options
+    }
+
+    /// Asks for an image and appends it to the stored wallpaper library, the
+    /// one list the card owns for both surfaces.
+    private func addBackdropWallpaper() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Choose a picture for the background list"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        var wallpapers = model.capture.backdropWallpapers
+        wallpapers.append(url.path)
+        model.capture.backdropWallpapers = wallpapers
+    }
+
+    /// The condition the rows share: the backdrop reaches folder saves (and
+    /// the editor's composed clipboard copy), so while only the clipboard is
+    /// the delivery the controls stand down exactly as the card did.
+    private var isClipboard: Bool {
+        !model.capture.saveToFile
+    }
+}
+
 /// Which control governs the file name right now (T1/S3 of D4): a non-empty
 /// template builds the whole name and the prefix stands down; an empty one
 /// hands the name back to the prefix. A pure decision on the template
@@ -2387,92 +2613,6 @@ private struct WhiteboardPane: View {
                 content: Toggle("", isOn: $model.whiteboard.showsBorder)
                     .labelsHidden()
             )
-        }
-    }
-}
-
-// MARK: - Permissions
-
-/// The Screen Recording permission, shown live through the shared permission
-/// model and the T5 client.
-private struct PermissionsPane: View {
-    @ObservedObject var permission: PermissionProbe
-    let onShowGuide: () -> Void
-
-    var body: some View {
-        SettingsPane(title: "Permissions", subtitle: "What Stare needs from macOS.") {
-            SettingsCard(title: "Screen Recording", symbol: "lock.shield") {
-                HStack(spacing: 12) {
-                    StatusDot(state: permission.access)
-                    VStack(alignment: .leading, spacing: 6) {
-                        SettingRow(
-                            title: permission.access.title,
-                            detail: permission.access.detail,
-                            content: HStack(spacing: 8) {
-                                Button("Refresh") { permission.probe() }
-                                Button("Open System Settings…") { permission.openSettings() }
-                            }
-                        )
-                        if permission.access == .grantedPendingRestart {
-                            Label(
-                                "Quit and reopen Stare. If it still shows this afterwards, switch Stare off and on in System Settings → Screen Recording.",
-                                systemImage: "arrow.triangle.2.circlepath"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        }
-                    }
-                }
-                .onAppear { permission.refresh() }
-            }
-            .settingsSingleColumn()
-
-            // The guide's only home now that the menu does not carry it: the
-            // first-run tour of what Stare does, the shortcuts it uses and the
-            // grant above.
-            SettingsCard(title: "Setup Guide", symbol: "sparkles") {
-                SettingRow(
-                    title: "Show the guide again",
-                    detail: "The first-run tour: what Stare does, the shortcuts it uses and the Screen Recording grant.",
-                    content: Button("Open the Guide") { onShowGuide() }
-                )
-            }
-            .settingsSingleColumn()
-        }
-    }
-}
-
-// MARK: - About
-
-/// Identity only: the app exposes no web or support links to mirror, so the
-/// pane shows the mark, name, version and one description line.
-private struct AboutPane: View {
-    var body: some View {
-        SettingsPane(title: "About", subtitle: "Draw over your screen, together.") {
-            // S6 (round three): the call was `symbol: "app"` — a real SF
-            // Symbol whose glyph is itself an empty rounded app tile, which
-            // inside this card's own tile read as a blank rounded square
-            // with nothing in it. The card now carries the pane object's
-            // own symbol — the one its sidebar row already shows — so card
-            // and sidebar are one decision, and `SettingsAboutSymbolTests`
-            // pins the derivation and walks every card symbol this way.
-            SettingsCard(title: "Stare", symbol: SettingsArea.about.symbol) {
-                HStack(alignment: .top, spacing: 14) {
-                    AppMark(size: 56)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Stare")
-                            .font(.title3.weight(.semibold))
-                        Text("Version \(AppVersion.short)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text("Stare draws over your screen and captures it with your marks.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-            }
-            .settingsSingleColumn()
         }
     }
 }

@@ -82,10 +82,14 @@ final class SettingsPaneLayoutTests: XCTestCase {
         // The regression the equalisation caused: a column stretched past its
         // content pushed the pane's height to the whole viewport and the cards
         // spread over it. Each column now ends where its own cards do.
-        let hosting = try render(.overlay, cardsWidth: 720)
+        // The render is the Backdrop pane (T2/S2 — its one card is the short
+        // content this guard was calibrated against; the Drawing pane merged
+        // the Overlay and Tools content in the same round and is 1300+ pt of
+        // real cards now, taller than any viewport).
+        let hosting = try render(.backdrop, cardsWidth: 720)
         XCTAssertLessThan(
             hosting.fittingSize.height, 900,
-            "the overlay pane must size to its cards, not to the viewport it is scrolled in"
+            "the backdrop pane must size to its cards, not to the viewport it is scrolled in"
         )
     }
 }

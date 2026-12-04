@@ -1,45 +1,61 @@
 import XCTest
 @testable import Stare
 
-/// The sidebar's contract: one object per pane, every pane in exactly one
-/// group, and the groups in the order the window shows them. A pane that loses
-/// its group disappears from the sidebar without any other test noticing.
+/// The sidebar's contract (T2/S2): eight panes — General above the three
+/// groups, then CAPTURE, DRAW and KEYBOARD — one object per pane, every
+/// grouped pane in exactly one group, and the groups in the order the window
+/// shows them. A pane that loses its group disappears from the sidebar
+/// without any other test noticing.
+///
+/// The old History pane deliberately leaves the Settings sidebar with the IA
+/// (S5: the capture list lives in the ⌥⇧I history panel, which keeps it); the
+/// About and Permissions panes fold into General (S3).
 final class SettingsAreaTests: XCTestCase {
-    func testEveryPaneBelongsToExactlyOneGroup() {
+
+    func testTheSidebarCarriesExactlyTheEightPanesOfTheIA() {
+        XCTAssertEqual(
+            SettingsArea.allCases.map(\.title),
+            ["General", "Capture", "Backdrop", "Drawing", "Toolbar",
+             "Pointer Highlight", "Whiteboard", "Shortcuts"],
+            "the sidebar is the IA's eight panes, in the owner-approved order"
+        )
+    }
+
+    /// S2: Settings opens on General, and General sits above the groups —
+    /// not inside one.
+    func testGeneralIsTheFirstPaneAndBelongsToNoGroup() {
+        XCTAssertEqual(SettingsArea.allCases.first, .general, "the sidebar's first row is General")
+        XCTAssertNil(SettingsArea.general.group, "General is not a member of any group heading")
+    }
+
+    func testEveryGroupedPaneBelongsToExactlyOneGroup() {
         let grouped = SettingsGroup.allCases.flatMap(\.areas)
 
         XCTAssertEqual(
             grouped.count,
-            SettingsArea.allCases.count,
-            "a pane is listed twice or missing from every group"
+            SettingsArea.allCases.count - 1,
+            "one pane is listed twice or missing from every group (General is the one pane outside them)"
         )
-        XCTAssertEqual(
-            Set(grouped),
-            Set(SettingsArea.allCases),
-            "a pane has no group, so the sidebar would never draw it"
+        XCTAssertEqual(Set(grouped).count, grouped.count, "a pane is listed twice")
+        XCTAssertTrue(
+            Set(grouped).isDisjoint(with: [.general]),
+            "General must leave the old System group — it is the pane the groups sit under"
         )
     }
 
     func testGroupsKeepTheSidebarOrderAndSize() {
-        // The published map: two capture panes (Capture and the session
-        // history), three drawing panes, the pointer, the board, and four
-        // system panes.
-        XCTAssertEqual(SettingsGroup.allCases.map(\.title), ["Capture", "Draw", "Pointer", "Board", "System"])
-        XCTAssertEqual(SettingsGroup.allCases.map { $0.areas.count }, [2, 3, 1, 1, 4])
+        // The published map: Capture carries Capture and Backdrop; Draw
+        // carries the drawing surfaces and the keyboard's Shortcuts closes
+        // the list.
+        XCTAssertEqual(SettingsGroup.allCases.map(\.title), ["Capture", "Draw", "Keyboard"])
+        XCTAssertEqual(SettingsGroup.allCases.map { $0.areas.count }, [2, 4, 1])
+        XCTAssertEqual(SettingsGroup.capture.areas, [.capture, .backdrop])
+        XCTAssertEqual(SettingsGroup.draw.areas, [.drawing, .toolbar, .marker, .whiteboard])
+        XCTAssertEqual(SettingsGroup.keyboard.areas, [.shortcuts])
         XCTAssertEqual(
-            SettingsGroup.allCases.flatMap(\.areas),
+            [.general] + SettingsGroup.allCases.flatMap(\.areas),
             SettingsArea.allCases,
-            "the sidebar order must follow the enum, so the switch and the list never disagree"
-        )
-    }
-
-    func testTheBarAndTheOverlayAreNoLongerInsideGeneral() {
-        XCTAssertEqual(SettingsArea.bar.group, .draw)
-        XCTAssertEqual(SettingsArea.overlay.group, .draw)
-        XCTAssertEqual(
-            SettingsArea.general.group.areas,
-            [.shortcuts, .general, .permissions, .about],
-            "General keeps startup and updates; drawing, the bar and the laser moved out"
+            "the sidebar order must follow the enum, so the switch and the list never disagree — General above the groups"
         )
     }
 
@@ -49,16 +65,5 @@ final class SettingsAreaTests: XCTestCase {
 
         XCTAssertEqual(Set(titles).count, titles.count, "two panes share a title")
         XCTAssertEqual(Set(symbols).count, symbols.count, "two panes share an icon")
-    }
-
-    /// T3/S12: the History pane sits beside Capture, in the Capture group —
-    /// the object it belongs to.
-    func testTheHistoryPaneLivesInCaptureBesideCapture() {
-        XCTAssertEqual(SettingsArea.history.group, .capture)
-        XCTAssertEqual(
-            SettingsGroup.capture.areas,
-            [.capture, .history],
-            "History opens right after Capture in the sidebar"
-        )
     }
 }

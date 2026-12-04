@@ -9,14 +9,17 @@ import StareCore
 /// disabled while the capture goes to the clipboard — templates apply to
 /// folder saves only, so an editable control there is silently inert — and
 /// enabled when the destination is a folder, exactly like its neighbouring
-/// backdrop fields. Rendered through `SettingsView.pane(for: .capture, …)`,
-/// the same entry the bar-preview probe uses, into a real window; each field
+/// backdrop fields. Rendered through `SettingsView.pane(for:…)` — the same
+/// entry the bar-preview probe uses, into a real window; each field
 /// is identified by its on-screen string (the fixture binds a canary into
 /// the prefix and the template), so no view-tree ordering is assumed. S4
 /// re-derived the prefix row's pins: the Name prefix row is gone, so the
 /// suite pins that absence by its canary string and no longer pins a
 /// disabled rule for a control that no longer exists — the fallback's
 /// truth lives in `CapturePrefixAndTemplateTests`.
+/// T2/S2 moved the backdrop card into its own pane: the template keeps
+/// reading the Capture pane, the backdrop fields read the Backdrop pane,
+/// and the destination condition both sets share is asserted on each.
 @MainActor
 final class SettingsCapturePaneDisabledStateTests: XCTestCase {
 
@@ -108,10 +111,11 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
 
     // MARK: - The render the assertions read
 
-    /// What the capture pane's controls look like at one destination: the
-    /// template field (named by its on-screen string), the two unnamed
-    /// backdrop fields, and the absences S4 makes true — no prefix row and
-    /// no editable name field for the chain.
+    /// What the two panes' controls look like at one destination: the
+    /// template field (named by its on-screen string) from the Capture pane,
+    /// the two unnamed backdrop fields from the Backdrop pane — same
+    /// condition — and the absences S4 makes true (no prefix row and no
+    /// editable name field for the chain).
     struct Fields {
         let template: NSTextField
         /// The padding and radius fields — same condition, unnamed.
@@ -120,9 +124,10 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         let hasChainNameField: Bool
     }
 
-    /// The capture pane rendered offscreen at the given destination, its text
-    /// fields located by their on-screen strings, the shadow switch by its
-    /// control type.
+    /// The template field from the CAPTURE pane and the backdrop fields from
+    /// the BACKDROP pane (T2/S2), both rendered offscreen at the given
+    /// destination, their text fields located by their on-screen strings and
+    /// the shadow switch by its control type.
     static func read(destination: CaptureDestination) throws -> Fields {
         let model = PreferencesModel(store: InMemoryPreferenceStore())
         model.capture = CapturePreference(
@@ -135,10 +140,41 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         model.capture.fileNamePrefix = "Shots"
         model.capture.fileNameTemplate = "{date}"
 
+        let captureFields = try Self.textFields(of: .capture, model: model)
+        let backdropFields = try Self.textFields(of: .backdrop, model: model)
+
+        let namedCapture = Dictionary(grouping: captureFields, by: { $0.stringValue })
+        let template = try XCTUnwrap(namedCapture["{date}"]?.first, "the template field must render its bound string in the Capture pane")
+        // Three, not two: the backdrop card grew an Inset field when the
+        // background tool became a complete feature (B4), beside Padding and
+        // Corners' radius. The assertion still does the job it was written
+        // for — a third UNNAMED field would be a leftover name row, so the
+        // set is counted rather than trusted — it now counts the set the
+        // card really carries, on the pane it now owns.
+        XCTAssertEqual(
+            backdropFields.count, 3,
+            "the Backdrop pane carries exactly the padding, inset and radius fields — S4: the prefix row is gone, so no unnamed name field exists"
+        )
+        // The adjacent backdrop fields share the destination condition; their
+        // enabled states are what the assertions above compare. The shadow
+        // toggle needs no separate identity here: the fixture's job is the
+        // template field, and the backdrop text fields carry the shared
+        // condition already.
+        return Fields(
+            template: template,
+            backdropFields: backdropFields,
+            hasPrefixRow: namedCapture.contains(where: { $0.key == "Shots" }),
+            hasChainNameField: namedCapture.contains(where: { $0.key == "2026-11-21.png" })
+        )
+    }
+
+    /// One pane's text fields, rendered through the real pane factory the
+    /// way the probe above did (a real window, the settle hop, then a walk).
+    static func textFields(of area: SettingsArea, model: PreferencesModel) throws -> [NSTextField] {
         let permission = PermissionProbe(
             permission: ScreenRecordingPermission(client: StubScreenRecordingClient())
         )
-        let pane = SettingsView.pane(for: .capture, width: 766, model: model, permission: permission)
+        let pane = SettingsView.pane(for: area, width: 766, model: model, permission: permission)
         let hosting = NSHostingView(rootView: pane)
         let size = CGSize(width: 766 + 2 * SettingsMetrics.panePadding, height: 680)
         hosting.frame = CGRect(origin: .zero, size: size)
@@ -169,30 +205,6 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
             for child in view.subviews { walk(child) }
         }
         walk(hosting)
-
-        let named = Dictionary(grouping: textFields, by: { $0.stringValue })
-        let template = try XCTUnwrap(named["{date}"]?.first, "the template field must render its bound string")
-        let backdrops = textFields.filter { $0 !== template }
-        // Three, not two: the backdrop card grew an Inset field when the
-        // background tool became a complete feature (B4), beside Padding and
-        // Corners' radius. The assertion still does the job it was written for
-        // — a third UNNAMED field would be a leftover name row, so the set is
-        // counted rather than trusted — it now counts the set the card really
-        // carries.
-        XCTAssertEqual(
-            backdrops.count, 3,
-            "the pane carries exactly the padding, inset and radius fields beyond the template — S4: the prefix row is gone, so no unnamed name field exists"
-        )
-        // The adjacent backdrop fields share the destination condition; their
-        // enabled states are what the assertions above compare. The shadow
-        // toggle needs no separate identity here: the fixture's job is the
-        // template field, and the backdrop text fields carry the shared
-        // condition already.
-        return Fields(
-            template: template,
-            backdropFields: backdrops,
-            hasPrefixRow: named.contains(where: { $0.key == "Shots" }),
-            hasChainNameField: named.contains(where: { $0.key == "2026-11-21.png" })
-        )
+        return textFields
     }
 }

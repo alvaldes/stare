@@ -53,9 +53,9 @@ final class SettingsSingleColumnFillTests: XCTestCase {
     /// side), so the content edge sits one pane padding in from the render's
     /// right side. Pre-fix the cap held the cards at `panePadding + 700`, a
     /// ~670 pt gap of bare background to the right.
-    func testAWideToolsPaneCardsReachThePanesContentRightEdge() throws {
+    func testAWideDrawingPaneCardsReachThePanesContentRightEdge() throws {
         let cardsWidth = Self.wideCardsWidth
-        let render = try Self.renderPane(area: .tools, cardsWidth: cardsWidth)
+        let render = try Self.renderPane(area: .drawing, cardsWidth: cardsWidth)
         let expected = cardsWidth + SettingsMetrics.panePadding
         let rightmost = try Self.firstCardProfile(in: render).rightmostCardPoint
         XCTAssertEqual(
@@ -84,9 +84,9 @@ final class SettingsSingleColumnFillTests: XCTestCase {
     /// width, not a fixed layout: a narrow Tools pane's cards reach its
     /// content right edge too, so a fix that special-cased the wide window
     /// fails here.
-    func testANarrowToolsPaneStillFillsTheWidthThePaneGivesIt() throws {
+    func testANarrowDrawingPaneStillFillsTheWidthThePaneGivesIt() throws {
         let cardsWidth = Self.narrowCardsWidth
-        let render = try Self.renderPane(area: .tools, cardsWidth: cardsWidth)
+        let render = try Self.renderPane(area: .drawing, cardsWidth: cardsWidth)
         let expected = cardsWidth + SettingsMetrics.panePadding
         let rightmost = try Self.firstCardProfile(in: render).rightmostCardPoint
         XCTAssertEqual(

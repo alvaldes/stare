@@ -198,7 +198,7 @@ final class SettingsBarPreviewTests: XCTestCase {
             permission: ScreenRecordingPermission(client: StubScreenRecordingClient())
         )
         let pane = SettingsView.pane(
-            for: .bar,
+            for: .toolbar,
             width: cardsWidth,
             model: model,
             permission: permission
