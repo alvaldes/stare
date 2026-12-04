@@ -6,6 +6,7 @@ user gets.
 
 ## 0.5.0
 
+- Settings: the copy pass — every row keeps one short detail line and every multi-line caption shrank to one; the Pointer Highlight card no longer names a hardcoded `⌥⇧M` (its header chip carries the live binding), and the tool-key caption that described the recorder while it lived in Drawing names the Shortcuts pane that owns it now
 - Settings: the Drawing pane is the drawing workflow, two equal columns — "Where you draw" (displays, frame) beside "Starting ink" (swatches), then "Between sessions" (what survives) beside "Tool behaviour" (redaction, laser) — its header carries the Draw and Pin shortcut chips read from the stored bindings, and the palette placement moved to the Toolbar pane where the bar lives
 - Settings: the Toolbar pane keeps the live organiser unchanged and completes the placement — each tool's key shows beneath its icon in the bar preview, the pool's separator chip reads "+ Separator", the hidden-tools help is one line with a link to Shortcuts, and the Placement card is Orientation, Docks at, Palette opens and Position Reset
 

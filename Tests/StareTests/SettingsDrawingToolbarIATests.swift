@@ -119,8 +119,8 @@ final class SettingsDrawingToolbarIATests: XCTestCase {
         XCTAssertEqual(DrawingPane.betweenSessionsCardTitle, "Between sessions")
         XCTAssertEqual(DrawingPane.keepMarksRowTitle, "Keep marks and pages")
         XCTAssertTrue(
-            DrawingPane.keepMarksRowDetail.contains("whiteboard"),
-            "S7: the detail names the whiteboard pages that survive"
+            DrawingPane.keepMarksRowDetail.contains("board"),
+            "S7: the detail names the whiteboard pages that survive (T7/S11: one line)"
         )
     }
 

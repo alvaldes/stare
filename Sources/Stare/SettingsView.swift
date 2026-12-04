@@ -435,16 +435,25 @@ struct DrawingPane: View {
     static let whereYouDrawCardCaption = "Marking every display is the default."
     static let betweenSessionsCardTitle = "Between sessions"
     static let keepMarksRowTitle = "Keep marks and pages"
-    static let keepMarksRowDetail = "What is drawn and the whiteboard pages survive closing Stare or leaving a mode, until the Mac restarts. Turning it off discards what was stored."
+    /// The row's detail (T7/S11): one line. Pinned by ``CopyPassCaptionTests``.
+    static let keepMarksRowDetail = "Your marks and the board's pages survive until the Mac restarts. Turning it off discards what was stored."
     static let startingInkCardTitle = "Starting ink"
     static let startingInkRowTitle = "Start drawing with"
+    /// The row's detail (T7/S11): one short line naming the exact ink the
+    /// swatches stand for. Pinned by ``CopyPassCaptionTests``.
     static let startingInkRowDetail = "The ink the palette opens with, wherever Stare draws."
-    static let startingInkCardCaption = "The ink persists across launches; while drawing the swatches and the number keys still switch the ink at once."
+    /// The card's caption (T7/S11): the one fact the ink swatches row's
+    /// detail does not carry — persistence. Pinned by
+    /// ``CopyPassCaptionTests``.
+    static let startingInkCardCaption = "The ink persists across launches; while drawing the number keys still switch it."
     static let toolBehaviourCardTitle = "Tool behaviour"
     static let redactionRowTitle = "Redaction"
     static let redactionRowDetail = "What a blur mark paints over what it covers."
     static let laserRowTitle = "Laser fades after"
-    static let toolBehaviourCardCaption = "The redaction persists across launches. Laser marks fade out and never appear in a capture."
+    /// The card's caption (T7/S11): the one fact the redaction row's detail
+    /// does not carry. The laser fact is the Laser row's own caption, never
+    /// a second spelling. Pinned by ``CopyPassCaptionTests``.
+    static let toolBehaviourCardCaption = "The redaction persists across launches."
 
     /// The two columns' cards, in row order — the layout the S1 canvas draws:
     /// left "Where you draw" then "Between sessions", right "Starting ink"
@@ -550,6 +559,8 @@ struct DrawingPane: View {
             Text(Self.startingInkCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 
@@ -578,6 +589,9 @@ struct DrawingPane: View {
                 .frame(width: 160, alignment: .trailing)
             )
             Text(Self.toolBehaviourCardCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(Self.laserRowCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -772,6 +786,11 @@ struct ToolbarPane: View {
             return (tool, String(model.toolShortcuts[tool]))
         }
     }
+
+    /// The stage note (T7/S11): the one act the stage teaches, naming the
+    /// card the drag hides a tool into by its own pinned title. Pinned by
+    /// ``CopyPassCaptionTests``.
+    static let stageNote = "Drag one off the bar to hide it in More tools."
 
     /// The real bar the stage renders (T4/S5): the draft's item list AND the
     /// draft's pool, so the preview is the whole bar — the `⁞` included —
@@ -1049,7 +1068,7 @@ struct ToolbarPane: View {
     private var toolbarStage: some View {
         SettingsStage(
             label: "On the bar",
-            note: "Drag an item off the bar to hide it with the more tools."
+            note: ToolbarPane.stageNote
         ) {
             VStack(spacing: 10) {
                 previewToolbar
@@ -1124,6 +1143,17 @@ struct ToolbarPane: View {
     static let paletteOpensRowTitle = "Palette opens"
     static let positionResetRowTitle = "Position Reset"
 
+    /// The palette row's detail (T7/S11): its one line, told where its
+    /// control is. Pinned by ``CopyPassCaptionTests``.
+    static let paletteOpensRowDetail = "Where the palette opens when a drawing session starts."
+
+    /// The card's caption (T7/S11): the two facts neither row's own detail
+    /// carries — the edge applies at once, and the handle is always the way
+    /// back. The palette clause left for the Palette opens row above.
+    /// Pinned by ``CopyPassCaptionTests``.
+    static let placementCardCaption =
+        "The bar moves the moment you pick, and right-clicking the ⠇⠇ handle always returns it."
+
     /// The palette row's picker offers exactly the placement cases (S12: the
     /// values the old Overlay pane carried, reachable here).
     static let palettePlacementOptions = PalettePlacement.allCases
@@ -1163,7 +1193,7 @@ struct ToolbarPane: View {
             )
             SettingRow(
                 title: Self.paletteOpensRowTitle,
-                detail: "Where the palette opens when a drawing session starts.",
+                detail: Self.paletteOpensRowDetail,
                 content: Picker("", selection: $model.palettePlacement) {
                     ForEach(Self.palettePlacementOptions, id: \.self) { placement in
                         Text(placement.title).tag(placement)
@@ -1179,7 +1209,7 @@ struct ToolbarPane: View {
                     ToolbarPanel.requestPositionReset()
                 }
             )
-            Text("The bar moves to the new edge as soon as you pick, and right-clicking the ⠇⠇ handle always returns it there; the palette follows the pointer unless told otherwise.")
+            Text(Self.placementCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -1310,6 +1340,13 @@ struct GeneralPane: View {
     static let openGuideButtonTitle = "Open the Guide"
     static let permissionDotLabel = "Screen Recording is needed"
 
+    /// The Updates card's caption (T7/S11): the one fact the Download link
+    /// does not say, and the how-to left to the link and the release page
+    /// it opens. A manifest-installed Stare updates itself through that
+    /// same check. Pinned by ``CopyPassCaptionTests``.
+    static let updatesCardCaption =
+        "Stare is not notarized — checking never installs anything; Download names the latest release."
+
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
     /// The shared permission probe: the banner, the Permissions card and the
@@ -1439,12 +1476,9 @@ struct GeneralPane: View {
                     Link("Download", destination: release.pageURL)
                 }
             }
-            Text(
-                "Stare is not notarized, so checking only points at the latest release — "
-                    + "download it here or run `brew upgrade --cask stare`. Stare never installs anything itself."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            Text(Self.updatesCardCaption)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .onAppear {
             Task { await UpdateFlow.checkIfDue(model: model) }
@@ -1487,7 +1521,7 @@ struct GeneralPane: View {
 
     /// The setup guide's only home now that the menu does not carry it: the
     /// first-run tour of what Stare does, the shortcuts it uses and the
-    /// Screen Recording grant. Moveed verbatim from the old Permissions
+    /// Screen Recording grant. Moved verbatim from the old Permissions
     /// pane.
     private var setupGuideCard: some View {
         SettingsCard(title: Self.guideCardTitle, symbol: "sparkles") {
@@ -1962,6 +1996,14 @@ struct MarkerPane: View {
         ("Pointer Highlight", .pointerHighlight),
     ]
 
+    /// The Shape card's caption (T7/S11): the one core fact the old caption's
+    /// sentence still carried. The card used to write the hardcoded
+    /// "(⌥⇧M)" into it — the header chip carries the binding live now
+    /// (S10), so a caption repeating a key could only go stale — and the
+    /// old "presentation mode" phrasing named the mode by the codename its
+    /// early experiments used. Pinned by ``CopyPassCaptionTests``.
+    static let shapeCardCaption = "Never takes focus — the app underneath stays yours."
+
     /// The specs the chips render: the label and the binding's
     /// `displayTitle`, read at call time — rebinding the action moves the
     /// chip the moment the model changes.
@@ -2041,7 +2083,7 @@ struct MarkerPane: View {
                         .frame(width: 44, alignment: .trailing)
                 }
             )
-            Text("The highlight follows the pointer in presentation mode (⌥⇧M) and never takes focus.")
+            Text(MarkerPane.shapeCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -2450,17 +2492,17 @@ struct CapturePane: View {
         SettingsCard(title: "While framing an area", symbol: "plus.magnifyingglass") {
             SettingRow(
                 title: "Loupe",
-                detail: "While an area drag runs, a magnifier follows the pointer showing the pixel being chosen. It appears only when the frame is frozen, so it never magnifies what is not real.",
+                detail: "A magnifier floats beside the pointer, showing the exact pixel you would capture.",
                 content: Toggle("", isOn: $model.capture.showAreaLoupe)
                     .labelsHidden()
             )
             SettingRow(
                 title: "Edge guides",
-                detail: "While an area drag runs, dotted lines run from the selection's edges out to the display's edges.",
+                detail: "Dotted lines run from the selection's edges out to the display's edges.",
                 content: Toggle("", isOn: $model.capture.showAreaGuides)
                     .labelsHidden()
             )
-            Text("Both are view chrome while you frame a capture; they never appear in the saved image.")
+            Text(Self.areaCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -2470,6 +2512,11 @@ struct CapturePane: View {
 
     /// The fold's exact wording (S5, pinned).
     static let fileFoldNote = "Format, name and size apply when Save a file is on."
+
+    /// The Area card's caption (T7/S11): the one fact neither row's detail
+    /// carries. Pinned by ``CopyPassCaptionTests``.
+    static let areaCardCaption =
+        "Both are view chrome while you frame a capture; they never appear in the saved image."
 
     /// Format, the name template with its saved-name preview, and the save
     /// size — while the capture is saved to a file. With the save off the
@@ -2500,6 +2547,8 @@ struct CapturePane: View {
                 Text(Self.templateRuleCaption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 FileNameChain(
                     source: Self.fileNameSource(fileNameTemplate: model.capture.fileNameTemplate),
                     name: exampleName
@@ -2739,8 +2788,8 @@ struct CapturePane: View {
     /// {app}/{display} refusal in `tokenFallbackHint`.
     static let templateRowDetail = """
     Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, \
-    hyphen, underscore and dot — anything else isn't kept. The .png or \
-    .jpg extension is added automatically.
+    hyphen, underscore and dot. The .png or .jpg extension is added \
+    automatically.
     """
 
     /// The fallback rule: with the prefix row gone — the template supersedes
@@ -2748,7 +2797,7 @@ struct CapturePane: View {
     /// working when the template is cleared.
     static let templateRuleCaption = """
     Templates apply to folder saves. While a template is set it builds the \
-    whole file name; clear it and the stored prefix names the files again.
+    whole file name.
     """
 
     /// The {app}/{display} refusal, under the chain, where the user sees the

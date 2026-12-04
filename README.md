@@ -79,7 +79,7 @@ notices the grant on its own, enables **Continue**, and Continue opens
 Settings. If macOS granted the permission but the running session cannot see
 it yet, the guide offers a **Restart Stare** button. Closing the guide without
 granting still marks it as seen — it never reopens by itself — and you can
-reopen it any time from Settings → Permissions → **Open the Guide**.
+reopen it any time from Settings → General → **Open the Guide**.
 
 ## Every tool is one key away
 
@@ -109,7 +109,7 @@ stays short, most of all when it stands vertical, and every one of them is still
 one click away and keeps its own key wherever it lives. Click it and a small
 panel opens beside the bar, toward the middle of the screen rather than off the
 edge it is docked to; picking a tool closes it again, and the button then shows
-that tool's icon, so the bar always says which tool is armed. Settings → Bar
+that tool's icon, so the bar always says which tool is armed. Settings → Toolbar
 decides what sits on the bar and what hides behind the button.
 
 <details>
@@ -146,17 +146,20 @@ being a silent dead key.
 ## Settings
 
 Every preference Stare has lives in its Settings window (**Settings…** in the
-menu bar): a resizable window with a sidebar of sections, where every change
-applies immediately. The sections:
+menu bar): a resizable window with a sidebar of eight panes — **General**
+first, then the groups **Capture** (Capture, Backdrop), **Draw** (Drawing,
+Toolbar, Pointer Highlight, Whiteboard) and **Keyboard** (Shortcuts). The
+header shows the app, the version and a What's new link to the release notes,
+and every change applies immediately.
 
-- **General** — the drawing frame, which displays to draw on, where the palette opens, the toolbar's orientation and which screen edge it docks to, which tools it shows (on the bar or hidden behind its more button) and in which order, how long the laser lasts, whether marks and board pages survive quitting Stare (until the machine restarts, on by default), launch at login, and update checks.
-- **Tools** — the ink drawing starts with, a shortcut for each tool, what a blur mark paints over what it covers (the audited gaussian blur or a randomized pixelate), and the palette's position reset.
-- **Shortcuts** — the eight global shortcuts (`⌥⇧A`, `⌥⇧M`, `⌥⇧P`, `⌥⇧W`, `⌥⇧I`, `⌘⇧1`, `⌘⇧2`, `⌘⇧4`) with a key recorder and conflict checks.
-- **Pointer Highlight** — the style of the `⌥⇧M` highlight: five shapes (Ring, Squircle, Rhombus, Dot, Spotlight), size up to 240 pt, band width, border style (Solid or Dashed), opacity, glow, the click animation (Scale or Rotate), colour and idle fade, with a live preview drawn by the same renderer the overlay uses.
-- **Capture** — where captures go (the clipboard or a folder), the file format for folder saves, the file-name prefix and a name template for folder saves — leave the template empty for the prefix-based name, or build it from the tokens `{date}` (2026-11-21), `{time}` (14-05-33), `{app}` (the app you captured) and `{display}` (the display you captured); literal text may use letters, numbers, hyphen, underscore and dot, the extension (`.png`/`.jpg`) is added automatically, and an unknown token, an unsafe character, or an app or display name that isn't there falls back to the prefix-based name — no template can move the file out of the destination folder — whether a save is downscaled — off by default: a Retina capture can be written at its logical size (1×) or scaled down to a maximum width, the file only, never an upscale, and the clipboard always carries the full capture — whether a save carries a backdrop — off by default: optional padding (a transparent margin in pixels, 0–128), rounded corners (0–64, never more than half the capture) and a fixed soft shadow around the capture, composed before any downscale so the padding is never resampled on its own, the file only, and the clipboard always carries the capture exactly as it was — and the History pane: every capture the session delivered, newest first, each reopening in the editor by an Open click. The history is kept in memory only — nothing is saved to disk, and quitting Stare forgets it.
-- **Whiteboard** — the page colour a new board opens with — White, Black or System, which opens pages white in light mode and black in dark mode — how many pages it opens with, which displays the board covers (every one or only the active display), and whether its border is drawn.
-- **Permissions** — the live Screen Recording status, with a link to System Settings.
-- **About** — the version and one line about the app.
+- **General** — launch at login; update checks (how often, Check Now, and a Download link when a newer release is out — Stare is not notarized, so it never installs anything itself); the live Screen Recording status with its Refresh button, and an orange banner with **Open System Settings…** the moment capture cannot work (the General row carries an orange dot from any pane); and the setup guide.
+- **Capture** — where captures go: copy to the clipboard and/or save to a file (one of them always stays on), into the folder the pane remembers; the file format (PNG or JPEG), the name template — build it from the tokens `{date}`, `{time}`, `{app}` and `{display}`, letters, numbers, hyphen, underscore and dot, the extension added automatically — with the saved name previewed live, and the save size (a Retina capture at its logical size or scaled to a maximum width, never upscaled; the clipboard always carries the full capture); what framing an area shows (the loupe and the edge guides, view chrome only); the history (thumbnail size, how many captures are remembered, Open History and a two-step Clear); and the capture card's corner, display and follow. The four capture shortcuts sit live in the header, and each one is a recorder.
+- **Backdrop** — the picture behind a saved capture, shown live: the saved presets as chips beside the preview, the background (None, Gradient, Blurred, Colour, or your own wallpapers) with only that kind's swatches, and the frame — padding, corner radius, inset and one shadow slider where 0 turns it off, all in pixels. Applies to saved files; a copy to the clipboard stays the plain capture.
+- **Drawing** — where you draw (every display or only the active one, with the drawing frame), the ink drawing starts with, what survives between sessions (your marks and the board's pages, until the Mac restarts), and tool behaviour (what a blur mark paints over — the audited gaussian blur or a randomized pixelate — and how long the laser lasts). The Draw and Pin shortcuts sit live in the header.
+- **Toolbar** — the live bar organiser: the bar itself with each tool's key beneath its icon, and the More tools pool (with its + Separator chip) holding what hides behind the bar's more button; below, the placement — orientation, which screen edge it docks to, where the palette opens, and a position reset.
+- **Pointer Highlight** — the style of the highlight that follows the pointer: five shapes (Ring, Squircle, Rhombus, Dot, Spotlight), size up to 240 pt, band width, border style, opacity, glow, the click animation (Scale or Rotate), colour (the active ink or a fixed one) and idle fade, with a live preview drawn by the same renderer the overlay uses.
+- **Whiteboard** — the page colour a new board opens with (White, Black or System — ⌘B flips the page you are on at any time), how many pages it opens with, and whether its border is drawn.
+- **Shortcuts** — every shortcut Stare answers to, in one pane: the global ones grouped by task (Draw Over Screen, Pointer Highlight, Pin, Whiteboard; Capture Display, App, Area, History) with the fixed `⌘⇧0` Recognise Text beside them, and the 13 tool keys in two columns. The keycap is the recorder — click it, type the combination, `Esc` cancels — with the same conflict checks the app always ran; Restore defaults resets them all.
 
 All preferences persist together in one stored document, so an existing
 install keeps the pointer settings it already had. The capture history

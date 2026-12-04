@@ -72,17 +72,20 @@ final class CaptureFileNameCardTests: XCTestCase {
     /// it, so the caption names the still-real fallback without referring
     /// to a control that is no longer there. The {app}/{display} fallback
     /// hint lives under the chain where a refusal is seen; the old
-    /// four-block prose is gone.
+    /// four-block prose is gone. T7/S11 shrank both to their typed-line
+    /// facts: the silent sanitiser's "anything else isn't kept" and the
+    /// prefix handover — which the chain renders the moment it happens —
+    /// left the two strings.
     func testTheCardCopyIsCutToWhatTypingNeeds() {
         XCTAssertEqual(CapturePane.templateRowDetail, """
         Tokens: {date} · {time} · {app} · {display}, plus letters, numbers, \
-        hyphen, underscore and dot — anything else isn't kept. The .png or \
-        .jpg extension is added automatically.
+        hyphen, underscore and dot. The .png or .jpg extension is added \
+        automatically.
         """)
         XCTAssertEqual(CapturePane.templateRuleCaption, """
         Templates apply to folder saves. While a template is set it builds the \
-        whole file name; clear it and the stored prefix names the files again.
-        """, "S4: the caption talks about the stored prefix, never about a prefix control that is no longer in the pane")
+        whole file name.
+        """, "S4: the caption talks about the stored prefix, never about a prefix control that is no longer in the pane; T7/S11: the handover is the chain's, not the caption's")
         XCTAssertEqual(CapturePane.tokenFallbackHint, """
         {app} and {display} come from the capture itself; when they aren't \
         known, as in this preview, the name falls back to the prefix.

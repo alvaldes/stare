@@ -67,13 +67,13 @@ off `main`. Runner: `swift test` + `Scripts/bundle.sh` + `.build/debug/Stare --s
 
 | ID | Specs | Task | Route | Status | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | S4 | `CapturePreference` v3 + v2 migration + delivery funnel on the new fields; RED tests for the 8 v2 combinations (decode → v3, and pasteboard/file outcome) before the change | inline, own commit (Risk 1) | pending | |
-| T2 | S2, S3 | Sidebar IA (`SettingsArea` 11 → 8 cases incl. pointer/whiteboard, groups, General default), header with version + What's new line, General pane absorbing Permissions + banner + sidebar dot | inline | pending | |
-| T3 | S5 | Capture pane on the v3 model: two equal-height rows, at-least-one guard, File fold, History card, header chips | inline | pending | |
-| T4 | S6 | Backdrop pane: pinned preview + presets, kind segmented + swatch grid, px sliders, single shadow slider | inline | pending | |
-| T5 | S7, S8 | Drawing and Toolbar panes: move controls, keys under the bar preview, one-line help | inline | pending | |
-| T6 | S9, S10 | Keycap recorder component; Shortcuts pane; live chips in Capture, Drawing, Pointer, Whiteboard headers | inline | pending | |
-| T7 | S11, S12 | Copy pass, `--selftest` renders for the 8 panes, update `SettingsAreaTests` and pane tests, CHANGELOG, help text | inline | pending | |
+| T1 | S4 | `CapturePreference` v3 + v2 migration + delivery funnel on the new fields; RED tests for the 8 v2 combinations (decode → v3, and pasteboard/file outcome) before the change | inline, own commit (Risk 1) | done | 93ef008 |
+| T2 | S2, S3 | Sidebar IA (`SettingsArea` 11 → 8 cases incl. pointer/whiteboard, groups, General default), header with version + What's new line, General pane absorbing Permissions + banner + sidebar dot | inline | done | 9305b0a |
+| T3 | S5 | Capture pane on the v3 model: two equal-height rows, at-least-one guard, File fold, History card, header chips | inline | done | 58427e3 |
+| T4 | S6 | Backdrop pane: pinned preview + presets, kind segmented + swatch grid, px sliders, single shadow slider | inline | done | 9c74aef |
+| T5 | S7, S8 | Drawing and Toolbar panes: move controls, keys under the bar preview, one-line help | inline | done | 8bd455a |
+| T6 | S9, S10 | Keycap recorder component; Shortcuts pane; live chips in Capture, Drawing, Pointer, Whiteboard headers | inline | done | b7ab9ed |
+| T7 | S11, S12 | Copy pass, `--selftest` renders for the 8 panes, update `SettingsAreaTests` and pane tests, CHANGELOG, help text | inline | done | pendiente de hash |
 
 Route evidence: no writer trigger holds. The panes share `SettingsView.swift` and `SettingsComponents.swift`,
 so T2–T7 are not disjoint edit surfaces; T1 is a dependency of T3. T1's Risk line names item 1 (persisted
@@ -127,3 +127,8 @@ T3 + T4; T5; T6 + T7.
 - **L7** (T2, 2026-12-04): "What's new" reuses the release page the update checker already links to
   when a newer release is known, and falls back to `https://github.com/alvaldes/stare/releases/latest`
   (the web twin of the feed the checker polls) when none is. The fallback URL needs the owner's glance.
+- **L8** (T7, 2026-12-04): the feature closes. `--selftest` renders the eight panes in light and dark with
+  48 PASS lines and no FAIL, `settings panes result=PASS areas=8`, and the headless suite is green
+  (StareTests 532, StareCoreTests 1116, 0 failures). The one row whose detail still wraps several lines is
+  the filename template's token list: those are the tokens themselves, and re-cutting that card needs the
+  owner's call, so it stays as T1 signed it off.
