@@ -36,6 +36,34 @@ enum SurfaceLevel {
     /// draws, and below the ceiling.
     static let board: NSWindow.Level = .floating
 
+    /// S4 (owner, L7): while the whiteboard is open the macOS menu bar is not
+    /// visible over it, and the Dock still is. No window level can do that —
+    /// the Dock is level 20 and the menu bar `.mainMenu` is 24, inside the
+    /// part of the scale this band deliberately never touches — so the
+    /// answer is the app's own presentation: the menu bar is asked to step
+    /// aside with `NSApp.presentationOptions` while the board stands.
+    ///
+    /// The merge keeps every option the app already carried, so an option
+    /// set elsewhere — the Dock's above all — is restored rather than
+    /// overwritten, and a menu bar that was already hidden stays hidden.
+    static func optionsWhileBoardIsOpen(
+        merging previous: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions {
+        previous.union(.autoHideMenuBar)
+    }
+
+    /// What the app presents again when the board closes (S4): exactly the
+    /// options saved when the board opened — never a hardcoded empty set,
+    /// and never a subtraction that could strip an option the app carried
+    /// before the board's own hide. The board opens and closes on surfaces
+    /// nobody else touches the presentation with (the drawing overlay keeps
+    /// the menu bar visible), so the save is the truth.
+    static func optionsWhenBoardCloses(
+        saved: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions {
+        saved
+    }
+
     private static let captureBand = 10
 
     /// The drawing overlay: over the work a capture is being set up on, under

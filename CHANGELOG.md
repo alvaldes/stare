@@ -6,6 +6,9 @@ user gets.
 
 ## 0.5.0
 
+- Board: the whiteboard gets the macOS menu bar out of its way while it is open — the Dock stays where it is, and closing the board (or quitting Stare with the board up) puts the menu bar back exactly as it was
+- Shortcuts: recording a shortcut now reaches the recorder when the combination belongs to the app itself — the app's live global shortcuts stand down while a keycap records, so the press is recorded instead of firing its action, a refusal leaves the previous registration working, and capturing, cancelling or closing the pane restores every registration exactly
+
 - Settings: the Screen Recording banner and the General sidebar dot update themselves — a grant proven by a capture or by the setup guide lands the moment it happens, without the Refresh press
 - Settings: turning "Save a file" off keeps the File card on the screen — its format, name template and size stay readable while disabled with the note of when they apply, and the folder row stays visible the same way; turning the save on again brings everything back changed nothing
 - Settings: the Setup Guide card in General shows only in a development build — the guide itself and the Settings route to it stay where they were

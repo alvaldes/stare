@@ -269,6 +269,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self.registerGlobalHotkeys(from: bindings) }
         }
 
+        // T3/S5: while a keycap records, the app's own live registrations
+        // stand down — a combination another action already owns has to
+        // reach the recorder instead of firing its action (the owner's
+        // report: "no puedo poner un shortcut que ya estaba ... porque se
+        // ejecuta ese shortcut en vez de aplicarse"). The recording's own
+        // lifecycle drives the hub, which routes here exactly once per
+        // suspend and restore.
+        GlobalHotkeySuspension.install(
+            suspend: { [hotkeyManager] in hotkeyManager.suspendAll() },
+            restore: { [hotkeyManager] in hotkeyManager.restoreAll() }
+        )
+
         // S7: the app has no Dock icon, so it never had a standard AppKit
         // route to Settings either — ⌘, is delivered through the main menu's
         // key equivalents, and with no main menu the keystroke died in every
@@ -663,6 +675,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// one last time, so they come back at the next launch of the same boot.
     /// Cheap and lossless against the in-memory session by contract.
     func applicationWillTerminate(_ notification: Notification) {
+        // S4: a board open at the quit leaves by the ordinary close path, so
+        // the menu bar presentation goes back before the process goes away.
+        overlay.closeBoardAtTermination()
         overlay.saveSession()
         // A dragged capture only lives on disk while a drop can take it, so the
         // quit sweeps what no drop can still be holding: files older than the

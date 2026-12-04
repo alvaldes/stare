@@ -83,9 +83,18 @@ final class ShortcutRecording: ObservableObject {
     /// Arms one recording: the pane's record button. The macOS-owned
     /// combinations are probed for its length, so a press of one of them
     /// reaches the recorder even though macOS answers its own twin first.
+    /// And the app's own live registrations stand down first (T3/S5): a
+    /// combination another action already owns reaches the recorder as an
+    /// ordinary keystroke instead of firing its action before the recorder
+    /// ever sees it. The suspension rides every recording edge here, so
+    /// every surface that enters a recording — the Shortcuts pane's rows,
+    /// the tool grid, the feature-pane chips — inherits it.
     func start(_ action: HotkeyAction) {
         notice = nil
         model.hotkeyRejection = nil
+        // A recording that replaces a waiting one does not deepen the hold:
+        // one suspend per recording entered, one restore per recording ended.
+        if recording == nil { GlobalHotkeySuspension.suspend() }
         recording = action
         probe.arm { [weak self] binding in
             self?.captured(binding)
@@ -93,10 +102,12 @@ final class ShortcutRecording: ObservableObject {
     }
 
     /// Ends the recording (esc, or the pane going away) without touching
-    /// the map, exactly as the pane always did.
+    /// the map, exactly as the pane always did — and puts the app's own
+    /// live registrations back exactly as they were (T3/S5).
     func cancel() {
         recording = nil
         probe.disarm()
+        GlobalHotkeySuspension.restore()
     }
 
     /// The probe's route for a combination — the closure real Carbon fire
@@ -118,6 +129,12 @@ final class ShortcutRecording: ObservableObject {
         probe.disarm()
         let action = recording
         recording = nil
+        // Restore BEFORE anything is written, too (T3/S5): the app's own
+        // registrations come back exactly as they were — a refused
+        // assignment leaves them working, and an accepted one is then
+        // re-applied through the ordinary preference change, which needs a
+        // registry that nothing is holding down.
+        GlobalHotkeySuspension.restore()
         guard let action else { return }
         guard let binding else {
             notice = "That key can't be a shortcut."

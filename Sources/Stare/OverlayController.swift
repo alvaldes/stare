@@ -263,6 +263,11 @@ final class OverlayController {
     /// the display it was called from, with ONE shared set of pages for the
     /// whole app — opening it again, from any display, shows the same board.
     private(set) var isBoardActive = false
+    /// S4: the presentation options the app carried the moment the board
+    /// opened. Non-nil exactly while a board is on screen — the same pair
+    /// flag `isBoardActive` guards, held separately so the restore puts back
+    /// what WAS, not what IS.
+    private var boardMenuBarPresentation: NSApplication.PresentationOptions?
     /// The board's canvases by display id. The dictionary shape stays — every
     /// `boardCanvases.values` loop reads one element — but nothing may hold
     /// more than one: `buildBoardCanvases` builds exactly one canvas, on the
@@ -1673,6 +1678,10 @@ final class OverlayController {
         if isActive { deactivate(restoringFocus: false) }
         if isPointerActive { stopPointerMode() }
         isBoardActive = true
+        // S4: the menu bar steps out of the board's way, and comes back
+        // exactly on close. The Dock and every other presentation option
+        // are untouched: the merge is a union over what the app had.
+        installBoardMenuBarSuppression()
         // A board stores its pages like a drawing session stores its marks
         // (S11/T7).
         storesSessionOnExit = true
@@ -1701,11 +1710,16 @@ final class OverlayController {
 
     /// Closing the board returns to the previous behaviour: the transparent
     /// overlay behaves exactly as it did before this feature. Pages stay in
-    /// memory for the session and are not persisted to disk.
-    private func closeBoard(restoringFocus: Bool = true) {
+    /// memory for the session and are not persisted to disk. Internal (not
+    /// private) so the quit path can leave by the same close the user's exit
+    /// uses (S4).
+    func closeBoard(restoringFocus: Bool = true) {
         guard isBoardActive else { return }
         isBoardActive = false
         state.whiteboardPage = nil
+        // S4: the menu bar comes back exactly as the app presented it before
+        // the board opened.
+        uninstallBoardMenuBarSuppression()
         for canvas in boardCanvases.values {
             canvas.boardView?.storeBoardState()
             canvas.panel.orderOut(nil)
@@ -1734,6 +1748,36 @@ final class OverlayController {
         // for this exit).
         restoreShotSurfaces()
         Diag.log("board close pages kept=\(boardPages == nil ? 0 : 1)")
+    }
+
+    /// The board's S4 loop: while it stands, the menu bar stands down, saved
+    /// beside whatever else the app had on, and its exit puts that save back
+    /// exactly. The drawing overlay and its captures never enter this path,
+    /// so drawing keeps the menu bar visible; only openBoard/closeBoard call
+    /// it, and the pair is balanced by the same mode flag that already
+    /// guards them.
+    private func installBoardMenuBarSuppression() {
+        guard boardMenuBarPresentation == nil else { return }
+        let previous = NSApp?.presentationOptions ?? []
+        boardMenuBarPresentation = previous
+        NSApp?.presentationOptions = SurfaceLevel.optionsWhileBoardIsOpen(merging: previous)
+        Diag.log("board menu bar hidden previous=\(previous.rawValue)")
+    }
+
+    private func uninstallBoardMenuBarSuppression() {
+        guard let saved = boardMenuBarPresentation else { return }
+        boardMenuBarPresentation = nil
+        NSApp?.presentationOptions = SurfaceLevel.optionsWhenBoardCloses(saved: saved)
+        Diag.log("board menu bar restored options=\(saved.rawValue)")
+    }
+
+    /// A board still open when the app quits leaves by this path instead of
+    /// the death of the process (S4): the ordinary close runs — pages saved,
+    /// monitors down, focus to nobody — and the menu bar presentation is
+    /// restored with it, rather than the app dying with its own hide applied.
+    func closeBoardAtTermination() {
+        guard isBoardActive else { return }
+        closeBoard(restoringFocus: false)
     }
 
     private func rememberFrontmostApplication() {
