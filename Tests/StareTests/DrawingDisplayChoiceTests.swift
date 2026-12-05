@@ -108,7 +108,10 @@ final class DrawingDisplayChoiceTests: XCTestCase {
     }
 
     func testThePointerDisplayResolvesToThePointerAndEscapesToMain() throws {
-        let side = NSScreen.screens.count >= 2 ? NSScreen.screens.last : nil
+        // On a single-display machine this IS the main display, and both
+        // assertions still hold: the rule answers the pointer's (or the focused
+        // app's) display, and an unresolvable one falls back to the main.
+        let side = NSScreen.screens.last
         XCTAssertEqual(
             OverlayController.resolveDrawingDisplay(
                 choice: .pointer, attached: NSScreen.screens, pointer: side, focused: nil),
@@ -124,7 +127,10 @@ final class DrawingDisplayChoiceTests: XCTestCase {
     }
 
     func testTheFocusedDisplayResolvesToTheFocusedAppAndEscapesToMain() throws {
-        let side = NSScreen.screens.count >= 2 ? NSScreen.screens.last : nil
+        // On a single-display machine this IS the main display, and both
+        // assertions still hold: the rule answers the pointer's (or the focused
+        // app's) display, and an unresolvable one falls back to the main.
+        let side = NSScreen.screens.last
         XCTAssertEqual(
             OverlayController.resolveDrawingDisplay(
                 choice: .focus, attached: NSScreen.screens, pointer: nil, focused: side),
