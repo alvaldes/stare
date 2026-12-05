@@ -35,17 +35,18 @@ final class BoardScrollHardwarePhaseTests: XCTestCase {
     }
 
     private func scrollEvent(
+        deltaX: Int32 = 0,
         deltaY: Int32,
-        command: Bool,
+        command: Bool = false,
         scrollPhase: Int64? = nil,
         momentumPhase: Int64? = nil
     ) -> NSEvent? {
         guard let cg = CGEvent(
             scrollWheelEvent2Source: nil,
             units: .pixel,
-            wheelCount: 1,
+            wheelCount: deltaX == 0 ? 1 : 2,
             wheel1: deltaY,
-            wheel2: 0,
+            wheel2: deltaX,
             wheel3: 0
         ) else { return nil }
         // The flags are always set EXPLICITLY (same session-keyboard-state
@@ -158,6 +159,118 @@ final class BoardScrollHardwarePhaseTests: XCTestCase {
                 "the momentum tail (CG field \(field)) must not zoom"
             )
         }
+    }
+
+    /// A plain scroll — no ⌘ — pans the page by the event's own
+    /// content-directed delta on both axes, and never touches the zoom.
+    func testAPlainScrollPansThePageAndNeverZooms() throws {
+        let (board, view) = try makeBoardAndView()
+        defer { view.window?.orderOut(nil) }
+        view.resetPageView()
+        let startOffset = board.currentPage.offset
+        let startZoom = board.currentPage.zoom
+
+        guard let vertical = scrollEvent(deltaY: -60)
+        else { return XCTFail("the synthesized scroll event could not be built") }
+        view.scrollWheel(with: vertical)
+        XCTAssertEqual(board.currentPage.zoom, startZoom, "a plain scroll never zooms")
+        XCTAssertEqual(
+            board.currentPage.offset.height,
+            startOffset.height - vertical.scrollingDeltaY / view.zoom,
+            accuracy: 0.5,
+            "the page follows the scroll's own content-directed delta"
+        )
+        XCTAssertEqual(
+            board.currentPage.offset.width, startOffset.width, accuracy: 0.5,
+            "a vertical scroll moves nothing sideways"
+        )
+
+        guard let sideways = scrollEvent(deltaX: -40, deltaY: 0)
+        else { return XCTFail("the synthesized sideways scroll event could not be built") }
+        view.scrollWheel(with: sideways)
+        XCTAssertNotEqual(sideways.scrollingDeltaX, 0, "the probe must carry a sideways delta")
+        XCTAssertEqual(
+            board.currentPage.offset.width,
+            startOffset.width - sideways.scrollingDeltaX / view.zoom,
+            accuracy: 0.5,
+            "a sideways swipe pans the page without a modifier"
+        )
+    }
+
+    /// ⌘ keeps owning the gesture: it zooms, and the only movement the page
+    /// sees is the anchored zoom's own — the page point under the pointer
+    /// holds, so nothing panned.
+    func testCommandScrollZoomsAndPansNothing() throws {
+        let (board, view) = try makeBoardAndView()
+        defer { view.window?.orderOut(nil) }
+        view.resetPageView()
+        let startOffset = board.currentPage.offset
+        let base = board.currentPage.zoom
+
+        guard let zoomIn = scrollEvent(deltaY: 2, command: true, scrollPhase: CGScrollPhase.changed)
+        else { return XCTFail("the synthesized scroll event could not be built") }
+        let anchor = view.convert(zoomIn.locationInWindow, from: nil)
+        let pageBefore = BoardTransform(offset: startOffset, zoom: base).point(toPage: anchor)
+
+        view.scrollWheel(with: zoomIn)
+        XCTAssertGreaterThan(board.currentPage.zoom, base, "⌘ + scroll still zooms")
+
+        let pageAfter = BoardTransform(offset: board.currentPage.offset, zoom: board.currentPage.zoom)
+            .point(toPage: anchor)
+        XCTAssertEqual(
+            pageAfter.x, pageBefore.x, accuracy: 0.5,
+            "⌘ + scroll pans nothing: the page point under the pointer holds"
+        )
+        XCTAssertEqual(pageAfter.y, pageBefore.y, accuracy: 0.5)
+    }
+
+    /// The flick after a zoom gesture belongs to the zoom: once ⌘ is let go
+    /// the tail must not start coasting the pan. The anchored zoom's own
+    /// offset is the baseline — a pan would move it further.
+    func testTheMomentumTailOfAZoomFlickPansNothing() throws {
+        let (board, view) = try makeBoardAndView()
+        defer { view.window?.orderOut(nil) }
+        view.resetPageView()
+
+        guard let zoomIn = scrollEvent(deltaY: 2, command: true, scrollPhase: CGScrollPhase.changed),
+              let close = scrollEvent(deltaY: 0, command: true, scrollPhase: CGScrollPhase.ended)
+        else { return XCTFail("the synthesized scroll event could not be built") }
+        view.scrollWheel(with: zoomIn)
+        view.scrollWheel(with: close)
+        let afterZoom = board.currentPage.offset
+        let zoomedScale = board.currentPage.zoom
+
+        for field in [CGMomentumPhase.begin, CGMomentumPhase.continued, CGMomentumPhase.end] {
+            guard let tail = scrollEvent(deltaY: -400, command: false, momentumPhase: field)
+            else { return XCTFail("the synthesized momentum event could not be built") }
+            view.scrollWheel(with: tail)
+            XCTAssertEqual(
+                board.currentPage.offset, afterZoom,
+                "the zoom flick's tail (CG field \(field)) must not coast the pan"
+            )
+            XCTAssertEqual(board.currentPage.zoom, zoomedScale, "and it must not zoom either")
+        }
+    }
+
+    /// A plain scroll's own tail does coast: the page keeps moving after the
+    /// fingers lift, the way a canvas is expected to follow a flick.
+    func testAPlainScrollsMomentumTailCoastsThePan() throws {
+        let (board, view) = try makeBoardAndView()
+        defer { view.window?.orderOut(nil) }
+        view.resetPageView()
+        let startOffset = board.currentPage.offset
+        let startZoom = board.currentPage.zoom
+
+        guard let live = scrollEvent(deltaY: -30, command: false, scrollPhase: CGScrollPhase.changed),
+              let tail = scrollEvent(deltaY: -30, command: false, momentumPhase: CGMomentumPhase.continued)
+        else { return XCTFail("the synthesized scroll event could not be built") }
+        view.scrollWheel(with: live)
+        let afterLive = board.currentPage.offset
+        XCTAssertNotEqual(afterLive, startOffset, "a plain scroll pans the page")
+
+        view.scrollWheel(with: tail)
+        XCTAssertNotEqual(board.currentPage.offset, afterLive, "the flick's tail keeps the page moving")
+        XCTAssertEqual(board.currentPage.zoom, startZoom, "coasting the pan never zooms")
     }
 
     /// A cancelled gesture releases the direction lock: the next gesture may
