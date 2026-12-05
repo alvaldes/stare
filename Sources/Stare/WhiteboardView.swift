@@ -40,6 +40,11 @@ class WhiteboardView: OverlayView {
     /// lock and the momentum rejection live in `ScrollZoom.Gesture`
     /// (StareCore), and the view only consults it.
     private var scrollZoomGesture = ScrollZoom.Gesture()
+    /// The gesture in flight started as a ⌘ zoom, so the momentum tail that
+    /// follows its `.ended` belongs to the zoom and must not coast the pan
+    /// (`BoardScrollPan.Event.coastedFromZoom`). Set by a zoom event, cleared
+    /// by the first plain scroll after it.
+    private var scrollGestureWasZoom = false
 
     init(frame: NSRect, state: EditorState, board: WhiteboardPages, onEscape: @escaping () -> Void) {
         self.board = board
@@ -339,6 +344,9 @@ class WhiteboardView: OverlayView {
     }
 
     private func drawDotGrid(in context: CGContext, dirty dirtyRect: NSRect) {
+        // The dot grid is the board's own choice, on by default: off and the
+        // page is one plain colour with nothing under the marks.
+        guard state.boardShowsDotGrid else { return }
         let transform = viewTransform
         let spacing = DotGrid.pageSpacing(atZoom: transform.zoom)
         let pageDirty = transform.rect(toPage: dirtyRect)
@@ -1439,16 +1447,39 @@ class WhiteboardView: OverlayView {
     /// and the delta stays raw — content-directed as AppKit reports it, never
     /// normalised across the natural-scrolling setting (see the
     /// "direction preserved" note in `ScrollZoom.Gesture`). Plain scroll
-    /// without ⌘ never changes the zoom — the pure rule refuses it, and this
-    /// handler returns without touching anything.
+    /// without ⌘ never changes the zoom — the pure rule refuses it. What a
+    /// plain scroll does instead is pan the page, and that is the board's own
+    /// gate (`BoardScrollPan` in StareCore): this handler is only the adapter
+    /// that maps the `NSEvent` onto either gate and applies its decision.
     override func scrollWheel(with event: NSEvent) {
-        let zooming = event.modifierFlags.contains(.command)
-        guard zooming || isZoomScrolling else {
-            // A plain scroll is not a zoom gesture: hand it down the responder
-            // chain untouched rather than swallowing it here.
-            super.scrollWheel(with: event)
-            return
+        let decision = BoardScrollPan.decide(for: BoardScrollPan.Event(
+            deltaX: event.scrollingDeltaX,
+            deltaY: event.scrollingDeltaY,
+            momentumPhase: ScrollZoom.MomentumPhase(rawValue: Int(event.momentumPhase.rawValue)) ?? .none,
+            commandHeld: event.modifierFlags.contains(.command),
+            zoomGestureLive: isZoomScrolling,
+            coastedFromZoom: scrollGestureWasZoom
+        ))
+        switch decision {
+        case let .pan(delta):
+            // A plain scroll pans the page: the event's own content-directed
+            // delta already carries the system's natural-scrolling setting, so
+            // the page moves the way every other scroll in macOS moves.
+            scrollGestureWasZoom = false
+            pan(byPointerDelta: delta)
+        case .zoom:
+            scrollGestureWasZoom = true
+            zoom(with: event)
+        case .ignore:
+            // ⌘ let go mid-gesture: the gesture is over and nothing pans.
+            if isZoomScrolling { endZoomScroll() }
         }
+    }
+
+    /// The ⌘ + scroll half of the handler: the gesture's own state machine
+    /// decides, and an event it refuses (momentum, or a delta against the
+    /// locked direction) changes nothing.
+    private func zoom(with event: NSEvent) {
         defer {
             // The trackpad's closing events end the gesture — `.ended` when
             // the fingers lift, `.cancelled` when the system interrupts the
@@ -1457,11 +1488,6 @@ class WhiteboardView: OverlayView {
             // match `ScrollZoom.Phase` (probed: began 1, changed 4, ended 8,
             // cancelled 16), so the map below is a straight renumbering.
             if event.phase == .ended || event.phase == .cancelled { endZoomScroll() }
-        }
-        guard zooming else {
-            // ⌘ let go mid-gesture: the gesture is over.
-            endZoomScroll()
-            return
         }
         let decision = scrollZoomGesture.decide(for: ScrollZoom.Event(
             deltaY: event.scrollingDeltaY,
@@ -1502,6 +1528,7 @@ class WhiteboardView: OverlayView {
         lastPanPoint = nil
         isZoomScrolling = false
         scrollZoomGesture = ScrollZoom.Gesture()
+        scrollGestureWasZoom = false
         // The image layer's in-flight state dies with the window too.
         dropImageSelection()
         imageGesture = nil
