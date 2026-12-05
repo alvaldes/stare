@@ -4431,7 +4431,7 @@ final class CaptureEditorCanvas: NSView {
     private var toolCursor: NSCursor {
         guard let state, case .tool(let tool) = state.captureSelection,
             tool.worksInCaptureEditor else { return NSCursor.arrow }
-        return OverlayView.cursor(for: tool.cursor)
+        return OverlayView.cursor(for: tool.cursor, ink: state.ink)
     }
 
     /// The cursor this layer shows right now: the gesture cursor while a

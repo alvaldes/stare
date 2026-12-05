@@ -506,7 +506,7 @@ class OverlayView: NSView {
     /// Each tool shouts what it does (T2/S2): the pure per-tool choice is
     /// `Tool.cursor` in StareCore; this serves the matching `NSCursor`.
     private var cursorForTool: NSCursor {
-        Self.cursor(for: state.tool.cursor)
+        Self.cursor(for: state.tool.cursor, ink: state.ink)
     }
 
     /// The role → `NSCursor` mapping, `internal` so the self test exercises
@@ -515,21 +515,23 @@ class OverlayView: NSView {
     /// text, and the crosshair — the drafting cursor — for the drafting
     /// tools (line, and since S7 arrow, rectangle and ellipse, and since
     /// S1 blur and spotlight). Every other role is a small glyph drawn here,
-    /// centred on the hotspot: a white core over a dark outline reads on
+    /// centred on the hotspot (the highlighter nib on its chisel edge): a white core over a dark outline reads on
     /// light and on dark canvases, and no new asset files exist. The glyph
     /// for each role is schematic — it says the tool's shape, not the
     /// toolbar's exact SF Symbol — which is the documented "dentro de lo
     /// posible" trade (see `ToolCursor`). S1 retired the blur's dot grid and
     /// the spotlight's beam glyph: their roles answer the crosshair, so the
     /// drawn art was unreachable.
-    static func cursor(for role: ToolCursor) -> NSCursor {
+    /// `ink` tints the glyphs that show the active colour — today only the
+    /// highlighter's nib; every other role ignores it.
+    static func cursor(for role: ToolCursor, ink: Ink = .yellow) -> NSCursor {
         switch role {
         case .editArrow: .arrow
         case .textIBeam: .iBeam
         case .lineCrosshair, .arrowCrosshair, .rectangleCrosshair, .ellipseCrosshair,
             .blurCrosshair, .spotlightCrosshair: .crosshair
         case .penDot: penDotCursor
-        case .markerBeam: markerBeamCursor
+        case .markerBeam: markerNibCursor(ink)
         case .numberRings: numberRingsCursor
         case .laserSpark: laserSparkCursor
         case .eraserRing: eraserRingCursor
@@ -543,7 +545,15 @@ class OverlayView: NSView {
     /// mapping stays a switch — the compiler enforces coverage, the runtime
     /// compares nothing. The `?? .crosshair` guards a builder change only.
     private static let penDotCursor = ToolGlyphCursor.cursor(for: .penDot) ?? .crosshair
-    private static let markerBeamCursor = ToolGlyphCursor.cursor(for: .markerBeam) ?? .crosshair
+    /// One highlighter nib per ink, built once each, picked by the ink's
+    /// position in `Ink.allCases` (no hash lookup, for the same reason).
+    private static let markerNibCursors: [NSCursor] = Ink.allCases.map {
+        ToolGlyphCursor.cursor(for: .markerBeam, ink: $0) ?? .crosshair
+    }
+
+    private static func markerNibCursor(_ ink: Ink) -> NSCursor {
+        markerNibCursors[Ink.allCases.firstIndex(of: ink) ?? 0]
+    }
     private static let numberRingsCursor = ToolGlyphCursor.cursor(for: .numberRings) ?? .crosshair
     private static let laserSparkCursor = ToolGlyphCursor.cursor(for: .laserSpark) ?? .crosshair
     private static let eraserRingCursor = ToolGlyphCursor.cursor(for: .eraserRing) ?? .crosshair
@@ -2573,9 +2583,10 @@ extension OverlayView: NSTextFieldDelegate {
 // MARK: - Tool glyph cursors (T2/S2)
 
 /// The cursors no system shape can claim: a 16-pt image per glyph role, drawn
-/// here instead of shipped as assets. Every glyph is centred on the hotspot,
-/// so the mark still lands exactly under the pointer regardless of how the
-/// image coordinate system faces, and is stroked dark-first-white-on-top so
+/// here instead of shipped as assets. Every glyph but one is centred on the
+/// hotspot, so the mark still lands exactly under the pointer regardless of
+/// how the image coordinate system faces; the highlighter's nib is the
+/// exception, its hotspot on the chisel edge. Each is stroked dark-first-white-on-top so
 /// it reads on a light and on a dark canvas. The switch below is the drawn/
 /// system table itself: a system-served role answers nil — really nil, so
 /// no blank image can ever be dressed up as a glyph — and a drawn role is
@@ -2584,12 +2595,16 @@ private enum ToolGlyphCursor {
     /// Canvas every glyph is drawn on, and the hotspot at its centre.
     private static let canvasSide: CGFloat = 16
 
-    static func cursor(for role: ToolCursor) -> NSCursor? {
+    /// Where the highlighter's chisel edge lands once the nib is tilted: the
+    /// stroke starts here, the way a pen's starts at its tip.
+    static let markerNibHotSpot = CGPoint(x: 4.25, y: 13.25)
+
+    static func cursor(for role: ToolCursor, ink: Ink = .yellow) -> NSCursor? {
         let image: NSImage
         switch role {
         case .penDot, .markerBeam, .numberRings, .laserSpark, .eraserRing:
             image = NSImage(size: NSSize(width: canvasSide, height: canvasSide), flipped: true) { _ in
-                draw(role)
+                draw(role, ink: ink)
                 return true
             }
         case .editArrow, .textIBeam, .lineCrosshair,
@@ -2598,13 +2613,21 @@ private enum ToolGlyphCursor {
             return nil // system roles: AppKit answers, nothing to draw
         }
         let centre = canvasSide / 2
-        return NSCursor(image: image, hotSpot: CGPoint(x: centre, y: centre))
+        let hotSpot: CGPoint
+        switch role {
+        case .markerBeam: hotSpot = markerNibHotSpot
+        case .penDot, .numberRings, .laserSpark, .eraserRing, .editArrow, .textIBeam,
+            .lineCrosshair, .arrowCrosshair, .rectangleCrosshair, .ellipseCrosshair,
+            .blurCrosshair, .spotlightCrosshair:
+            hotSpot = CGPoint(x: centre, y: centre)
+        }
+        return NSCursor(image: image, hotSpot: hotSpot)
     }
 
-    private static func draw(_ role: ToolCursor) {
+    private static func draw(_ role: ToolCursor, ink: Ink) {
         switch role {
         case .penDot: drawPenDot()
-        case .markerBeam: drawMarkerBeam()
+        case .markerBeam: drawMarkerNib(ink: ink)
         case .numberRings: drawNumberRings()
         case .laserSpark: drawSpark()
         case .eraserRing: drawEraserRing()
@@ -2662,17 +2685,40 @@ private enum ToolGlyphCursor {
         dot(centre: NSPoint(x: 8, y: 8), radius: 2.0)
     }
 
-    /// The highlighter's flat swab: a filled vertical beam with flat edges
-    /// (S7: "el cursor del highlight esta horizontal y debe ser vertitcal") —
-    /// taller than wide, the perpendicular stroke the swab lays down. A fill
-    /// cannot use the thick-outline trick, so the block is built the way the
-    /// dot is: a dark body with a light core.
-    private static func drawMarkerBeam() {
-        let beam = NSRect(x: 5.8, y: 3.8, width: 4.4, height: 8.4)
-        NSColor.black.setFill()
-        NSBezierPath(rect: beam).fill()
-        NSColor.white.setFill()
-        NSBezierPath(rect: beam.insetBy(dx: 1.1, dy: 1.1)).fill()
+    /// The highlighter: the Markup highlighter tilted 45° (the owner's pick,
+    /// option B of the cursor canvas) — a white body and collar running up
+    /// to the top right, the chisel tip at the bottom left in the active
+    /// ink. Drawn upright about the canvas centre, then turned and nudged so
+    /// the chisel edge lands on `markerNibHotSpot`. A dark edge on every
+    /// part keeps it readable on a light canvas; the white body carries it
+    /// on a dark one.
+    private static func drawMarkerNib(ink: Ink) {
+        let turn = NSAffineTransform()
+        turn.translateX(by: -0.5, yBy: 2)
+        turn.translateX(by: 8, yBy: 8)
+        turn.rotate(byDegrees: 45)
+        turn.translateX(by: -8, yBy: -8)
+        NSGraphicsContext.saveGraphicsState()
+        turn.concat()
+        let body = NSBezierPath(roundedRect: NSRect(x: 6, y: 1.2, width: 4, height: 6.4), xRadius: 0.8, yRadius: 0.8)
+        let collar = NSBezierPath(roundedRect: NSRect(x: 5.6, y: 7.6, width: 4.8, height: 2), xRadius: 0.4, yRadius: 0.4)
+        let tip = NSBezierPath()
+        tip.move(to: NSPoint(x: 6.4, y: 9.6))
+        tip.line(to: NSPoint(x: 9.6, y: 9.6))
+        tip.line(to: NSPoint(x: 9.6, y: 11.6))
+        tip.line(to: NSPoint(x: 6.4, y: 13.6))
+        tip.close()
+        let rgb = ink.rgb
+        let inkColour = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
+        for (path, fill) in [(body, NSColor.white), (collar, NSColor.white), (tip, inkColour)] {
+            path.lineWidth = 1.1
+            path.lineJoinStyle = .round
+            fill.setFill()
+            path.fill()
+            NSColor.black.setStroke()
+            path.stroke()
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     /// The laser: one bright dot with rays, the transient trail's spark.

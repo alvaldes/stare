@@ -47,22 +47,24 @@ final class ToolCursorGlyphTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(box.width - box.height), 1.5, "the pen's dot is round, not a bar: \(box)")
     }
 
-    /// "el cursor de highligh debe ser el cursor bloque fill", turned
-    /// vertical by S7 — a FILLED block with flat edges: the interior paints
-    /// continuously down the centre column, and the block is taller than
-    /// wide.
-    func testHighlighterShowsAFilledVerticalBeam() throws {
-        let cursor = OverlayView.cursor(for: .markerBeam)
-        for point in [NSPoint(x: 8, y: 8), NSPoint(x: 8, y: 6.5), NSPoint(x: 8, y: 9.5),
-            NSPoint(x: 7, y: 8), NSPoint(x: 9, y: 8)] {
-            try XCTAssertGreaterThan(
-                alpha(of: cursor, at: point), 0.5,
-                "the highlighter's beam must be filled at \(point) — an outline-only chisel fails")
-        }
-        let box = try paintedBounds(of: cursor)
-        XCTAssertGreaterThanOrEqual(
-            box.height - box.width, 2.0,
-            "the highlighter's beam reads vertical, not horizontal and not square: \(box)")
+    /// The owner picked option B of the cursor canvas: the Markup
+    /// highlighter tilted 45°, its chisel tip in the active ink, the hotspot
+    /// on the chisel edge (where the stroke starts, like a pen). The body
+    /// runs up to the top right; the other two corners stay clear.
+    func testHighlighterShowsATiltedNibWithItsTipOnTheHotspot() throws {
+        let cursor = OverlayView.cursor(for: .markerBeam, ink: .blue)
+        XCTAssertLessThan(cursor.hotSpot.x, 6, "the hotspot sits at the nib, bottom left: \(cursor.hotSpot)")
+        XCTAssertGreaterThan(cursor.hotSpot.y, 11, "the hotspot sits at the nib, bottom left: \(cursor.hotSpot)")
+        try XCTAssertGreaterThan(alpha(of: cursor, at: cursor.hotSpot), 0.5, "the nib paints under the hotspot")
+        try XCTAssertGreaterThan(alpha(of: cursor, at: NSPoint(x: 10, y: 7.5)), 0.5, "the body runs up to the top right")
+        try XCTAssertLessThanOrEqual(alpha(of: cursor, at: NSPoint(x: 2.5, y: 2.5)), 0.01, "top left stays clear: it is tilted")
+        try XCTAssertLessThanOrEqual(alpha(of: cursor, at: NSPoint(x: 13.5, y: 13.5)), 0.01, "bottom right stays clear: it is tilted")
+
+        let tip = NSPoint(x: 5.3, y: 12.2)
+        let blue = try Self.colour(of: cursor.image, at: tip)
+        XCTAssertGreaterThan(blue.blueComponent, blue.redComponent + 0.4, "the tip wears the active ink (blue): \(blue)")
+        let red = try Self.colour(of: OverlayView.cursor(for: .markerBeam, ink: .red).image, at: tip)
+        XCTAssertGreaterThan(red.redComponent, red.blueComponent + 0.4, "a new ink repaints the tip (red): \(red)")
     }
 
     /// "el erase un circulo sin relleno solo borde" — an EMPTY circle: the
@@ -175,8 +177,14 @@ final class ToolCursorGlyphTests: XCTestCase {
             ("eraserRing", OverlayView.cursor(for: .eraserRing))] {
             XCTAssertEqual(cursor.image.size.width, 16, "\(name) glyph width — 16-pt canvas")
             XCTAssertEqual(cursor.image.size.height, 16, "\(name) glyph height — 16-pt canvas")
-            XCTAssertEqual(cursor.hotSpot.x, 8, "\(name) hotspot centred on x")
-            XCTAssertEqual(cursor.hotSpot.y, 8, "\(name) hotspot centred on y")
+            if name == "markerBeam" {
+                // The highlighter nib's hotspot is its chisel edge, bottom left.
+                XCTAssertLessThan(cursor.hotSpot.x, 6, "markerBeam hotspot at the nib")
+                XCTAssertGreaterThan(cursor.hotSpot.y, 11, "markerBeam hotspot at the nib")
+            } else {
+                XCTAssertEqual(cursor.hotSpot.x, 8, "\(name) hotspot centred on x")
+                XCTAssertEqual(cursor.hotSpot.y, 8, "\(name) hotspot centred on y")
+            }
             for (systemName, system) in [("arrow", NSCursor.arrow), ("iBeam", NSCursor.iBeam), ("crosshair", NSCursor.crosshair)] {
                 XCTAssertFalse(cursor === system, "\(name) must never silently fall back onto the \(systemName) cursor")
             }
@@ -271,6 +279,14 @@ final class ToolCursorGlyphTests: XCTestCase {
             colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0))
         view.cacheDisplay(in: view.bounds, to: rep)
         return rep
+    }
+
+    /// The rendered colour at a point, sampled the same way as the alpha.
+    private static func colour(of image: NSImage, at point: NSPoint) throws -> NSColor {
+        let table = try alphaTable(of: image)
+        let x = min(max(Int(floor(point.x * table.scale)), 0), table.bitmap.pixelsWide - 1)
+        let y = min(max(Int(floor(point.y * table.scale)), 0), table.bitmap.pixelsHigh - 1)
+        return try XCTUnwrap(table.bitmap.colorAt(x: x, y: y))
     }
 
     private static func paintedBounds(of image: NSImage) throws -> CGRect {

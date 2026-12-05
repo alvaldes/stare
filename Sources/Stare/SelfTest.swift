@@ -565,8 +565,12 @@ enum SelfTest {
                 let isFallback = [NSCursor.arrow, .iBeam, .crosshair].contains { cursor === $0 }
                 let size = cursor.image.size
                 let hotspot = cursor.hotSpot
-                glyphsOK = glyphsOK && !isFallback && size.width == 16 && size.height == 16
-                    && hotspot.x == 8 && hotspot.y == 8
+                // Centred on the hotspot, except the highlighter's nib,
+                // whose hotspot is its chisel edge (bottom left).
+                let hotspotOK = tool == .highlighter
+                    ? hotspot.x < 6 && hotspot.y > 11
+                    : hotspot.x == 8 && hotspot.y == 8
+                glyphsOK = glyphsOK && !isFallback && size.width == 16 && size.height == 16 && hotspotOK
                 if let cg = cursor.image.cgImage(forProposedRect: nil, context: nil, hints: nil),
                    writePNG(cg, to: "/tmp/stare-tool-cursor-\(tool.rawValue).png") {
                     pngs += 1
