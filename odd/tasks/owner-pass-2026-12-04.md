@@ -220,3 +220,18 @@ folder saves…" caption is truncated with an ellipsis. Every row in the eight p
 measured; each one whose text does not use the row's width is fixed, and no caption is
 left clipped. Owner, with a screenshot of the File card: *"aun veo el problema en algunos
 como en este"*.
+
+## Round four — the width math, with the screenshots counted
+
+**S19 — A row whose control is wide puts the control BELOW the text.** The owner's
+screenshots of build 23 mark empty boxes next to the detail text in the File card, the
+Backdrop Frame card, "Where you draw" and "Starting ink". The rows are fine; the CONTROL
+is eating the card: `pxSlider` is 130 + 54 = 192 pt inside a two-column card of ~300, so
+the text gets ~90 pt; the swatch row and the long pickers do the same. The rule: a control
+wider than the card can spare goes on its own line, under the label and detail, using the
+full card width; a narrow control (a switch, a short picker) stays beside the text.
+
+Measured rule to hold: for a row in a two-column card, `textWidth >= cardWidth − inlineControlWidth − spacing`
+when the control stays inline, and `textWidth >= cardWidth` when it moves below. The owner
+marked those boxes himself: "En la imagen puedes ver como no se esta aprovechando el
+espacio, revisa donde pasa eso y solucionalo".
