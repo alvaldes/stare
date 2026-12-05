@@ -37,7 +37,7 @@ public enum WhiteboardBackgroundChoice: String, CaseIterable, Equatable, Sendabl
 
 /// Persisted whiteboard defaults (T3/S6, T13/S8, whiteboard-2/S2-S3): what a
 /// fresh whiteboard opens with — page background, page count, which displays
-/// it covers and whether its border is drawn.
+/// it covers, whether its border is drawn and whether its dot grid is.
 ///
 /// `pagesOnOpen` is clamped to 1...10 on every path (init, assignment and
 /// decoding), so a malformed blob or UI value can never yield zero pages or a
@@ -69,6 +69,10 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
     /// independently of the drawing overlay's armed frame (`showArmedFrame`).
     public var showsBorder: Bool
 
+    /// Whether the board draws its dot grid. On by default — today's board —
+    /// and off leaves the page one plain colour.
+    public var showsDotGrid: Bool
+
     /// The whiteboard defaults a fresh install gets, matching today's board.
     public static let standard = WhiteboardDefaults()
 
@@ -77,12 +81,14 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
         background: WhiteboardBackgroundChoice = .white,
         pagesOnOpen: Int = 1,
         scope: OverlayScope = .all,
-        showsBorder: Bool = true
+        showsBorder: Bool = true,
+        showsDotGrid: Bool = true
     ) {
         self.background = background
         self.pagesOnOpen = Self.clamped(pagesOnOpen)
         self.scope = scope
         self.showsBorder = showsBorder
+        self.showsDotGrid = showsDotGrid
     }
 
     /// Resolves the stored choice into a board page colour: `system` becomes
@@ -107,16 +113,17 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case background, pagesOnOpen, scope, showsBorder
+        case background, pagesOnOpen, scope, showsBorder, showsDotGrid
     }
 
     /// Lenient decoding: a missing or unknown background falls back to white,
     /// a missing or out-of-range page count takes the default of 1 or clamps
     /// into range, a missing or unknown scope still decodes into the retired
     /// field (board-single-display/S4 — old documents must keep loading),
-    /// and a missing border flag falls back to shown. The same raw string
-    /// also carries the pre-System shapes (`"white"`, `"black"`), so old
-    /// blobs migrate without a reset.
+    /// and a missing border flag falls back to shown. The dot grid is newer
+    /// than the rest, so its missing flag falls back to dots — the page a
+    /// board has always had. The same raw string also carries the pre-System
+    /// shapes (`"white"`, `"black"`), so old blobs migrate without a reset.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawBackground = try? container.decode(String.self, forKey: .background)
@@ -126,6 +133,7 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
         let rawScope = try? container.decode(String.self, forKey: .scope)
         self.scope = rawScope.flatMap(OverlayScope.init(rawValue:)) ?? .all
         self.showsBorder = (try? container.decodeIfPresent(Bool.self, forKey: .showsBorder)) ?? true
+        self.showsDotGrid = (try? container.decodeIfPresent(Bool.self, forKey: .showsDotGrid)) ?? true
     }
 
     /// Encodes the background as its raw string (`"white"`, `"black"` or
@@ -139,6 +147,7 @@ public struct WhiteboardDefaults: Codable, Equatable, Sendable {
         try container.encode(pagesOnOpen, forKey: .pagesOnOpen)
         try container.encode(scope.rawValue, forKey: .scope)
         try container.encode(showsBorder, forKey: .showsBorder)
+        try container.encode(showsDotGrid, forKey: .showsDotGrid)
     }
 
     private static func clamped(_ count: Int) -> Int {

@@ -629,6 +629,11 @@ final class OverlayController {
         state.$boardShowBorder.map { _ in () }.eraseToAnyPublisher()
             .sink { [weak self] in self?.repaintBoardCanvases() }
             .store(in: &cancellables)
+        // The dot grid is the board's own choice too: flipping it repaints the
+        // open board at once.
+        state.$boardShowsDotGrid.map { _ in () }.eraseToAnyPublisher()
+            .sink { [weak self] in self?.repaintBoardCanvases() }
+            .store(in: &cancellables)
         // S11: with the switch off nothing is stored, and anything already
         // stored is dropped, so the next launch is empty. T7/S10: the board's
         // durable home goes WITH it — persistence off means nothing survives,

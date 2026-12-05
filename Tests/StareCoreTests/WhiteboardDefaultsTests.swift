@@ -90,6 +90,29 @@ final class WhiteboardDefaultsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WhiteboardDefaults.self, from: data), saved)
     }
 
+    // MARK: The dot grid is a choice
+
+    func testStandardShowsTheDotGrid() {
+        XCTAssertTrue(WhiteboardDefaults.standard.showsDotGrid)
+        XCTAssertTrue(WhiteboardDefaults().showsDotGrid)
+    }
+
+    func testDecodeMissingDotGridShowsTheDots() throws {
+        let decoded = try decode(#"{"background":"black","pagesOnOpen":2}"#)
+        XCTAssertTrue(decoded.showsDotGrid)
+    }
+
+    func testDecodeCarriesTheDotGridChoice() throws {
+        XCTAssertFalse(try decode(#"{"showsDotGrid":false}"#).showsDotGrid)
+    }
+
+    func testDotGridRoundTripsThroughJSON() throws {
+        var saved = WhiteboardDefaults.standard
+        saved.showsDotGrid = false
+        let data = try JSONEncoder().encode(saved)
+        XCTAssertEqual(try JSONDecoder().decode(WhiteboardDefaults.self, from: data), saved)
+    }
+
     func testUnknownBackgroundFallsBackToWhiteAndKeepsTheRest() throws {
         let decoded = try decode(#"{"background":"sepia","pagesOnOpen":4}"#)
         XCTAssertEqual(decoded.background, .white)

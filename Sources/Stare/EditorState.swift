@@ -448,6 +448,12 @@ final class EditorState: ObservableObject {
     @Published var boardShowBorder: Bool {
         didSet { writeIfNotSyncing { $0.whiteboard.showsBorder = boardShowBorder } }
     }
+    /// Mirror of whether the whiteboard draws its dot grid. The board's own
+    /// preference, on by default; off leaves the page one plain colour. It is
+    /// persisted beside the border in the one blob's whiteboard defaults.
+    @Published var boardShowsDotGrid: Bool {
+        didSet { writeIfNotSyncing { $0.whiteboard.showsDotGrid = boardShowsDotGrid } }
+    }
     /// Whiteboard pages indicator for the toolbar: nil hides the page controls.
     @Published var whiteboardPage: (current: Int, total: Int)? = nil
 
@@ -546,6 +552,7 @@ final class EditorState: ObservableObject {
             toolbarTools = toolsLayout
             boardPageBackground = whiteboard.background.rawValue
             boardShowBorder = whiteboard.showsBorder
+            boardShowsDotGrid = whiteboard.showsDotGrid
             self.redactionStyle = redactionStyle
             showAreaLoupe = capture.showAreaLoupe
             showAreaGuides = capture.showAreaGuides
@@ -573,6 +580,7 @@ final class EditorState: ObservableObject {
             toolbarBorder = .top
             boardPageBackground = WhiteboardDefaults.standard.background.rawValue
             boardShowBorder = WhiteboardDefaults.standard.showsBorder
+            boardShowsDotGrid = WhiteboardDefaults.standard.showsDotGrid
             showAreaLoupe = true
             showAreaGuides = true
         }
@@ -637,6 +645,7 @@ final class EditorState: ObservableObject {
             self?.syncFromModel {
                 $0.boardPageBackground = defaults.background.rawValue
                 $0.boardShowBorder = defaults.showsBorder
+                $0.boardShowsDotGrid = defaults.showsDotGrid
             }
         }.store(in: &preferenceCancellables)
         model.$redactionStyle.dropFirst().sink { [weak self] style in

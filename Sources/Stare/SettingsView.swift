@@ -3762,6 +3762,12 @@ struct WhiteboardPane: View {
                 content: Toggle("", isOn: $model.whiteboard.showsBorder)
                     .labelsHidden()
             )
+            SettingRow(
+                title: "Dot grid",
+                detail: "The page's dots. Off leaves it one plain colour.",
+                content: Toggle("", isOn: $model.whiteboard.showsDotGrid)
+                    .labelsHidden()
+            )
         }
     }
 }
