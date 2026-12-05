@@ -604,7 +604,10 @@ struct DrawingPane: View {
 
     private var whereYouDrawCard: some View {
         SettingsCard(title: Self.whereYouDrawCardTitle, symbol: "display") {
-            SettingRow(
+            // S19: the display picker is capped at 220 pt — beside the two-
+            // column card's detail it left ~88 pt of text column and a ~47
+            // pt empty band, so the picker moves below the text.
+            SettingStackedRow(
                 title: Self.drawOnRowTitle,
                 detail: Self.drawOnRowDetail,
                 content: drawOnPicker
@@ -692,7 +695,9 @@ struct DrawingPane: View {
 
     private var inkCard: some View {
         SettingsCard(title: Self.startingInkCardTitle, symbol: "paintpalette") {
-            SettingRow(
+            // S19: the eight swatches span 209 pt — wider than the card can
+            // spare beside its text — so the swatch row moves below.
+            SettingStackedRow(
                 title: Self.startingInkRowTitle,
                 detail: Self.startingInkRowDetail,
                 content: HStack(spacing: 7) {
@@ -2190,29 +2195,18 @@ struct MarkerPane: View {
                 .labelsHidden()
                 .pickerCompactWidth()
             )
-            SettingRow(
+            // S19: the 130+44+8 = 182 pt slider stack fills the card from
+            // BENEATH the row's text, value at the far right (same idiom —
+            // S19 — as the four slider rows below).
+            SettingStackedRow(
                 title: "Size",
-                content: HStack(spacing: 8) {
-                    Slider(value: $model.pointer.size, in: PointerStyle.sizeRange)
-                        .frame(width: 130)
-                    Text("\(Int(model.pointer.size)) pt")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
-                }
+                content: stackedSlider(value: $model.pointer.size, in: PointerStyle.sizeRange, label: "\(Int(model.pointer.size)) pt")
             )
-            SettingRow(
+            SettingStackedRow(
                 title: "Band width",
                 detail: bandDetail,
-                content: HStack(spacing: 8) {
-                    Slider(value: $model.pointer.bandWidth, in: PointerStyle.bandWidthRange)
-                        .disabled(!bandApplies)
-                        .frame(width: 130)
-                    Text("\(Int((model.pointer.bandWidth * 100).rounded())) %")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
-                }
+                content: stackedSlider(value: $model.pointer.bandWidth, in: PointerStyle.bandWidthRange, label: "\(Int((model.pointer.bandWidth * 100).rounded())) %")
+                    .disabled(!bandApplies)
             )
             Text(MarkerPane.shapeCardCaption)
                 .font(.caption)
@@ -2234,24 +2228,20 @@ struct MarkerPane: View {
                 .pickerCompactWidth()
                 .disabled(!borderApplies)
             )
-            SettingRow(
+            // S19: the 182 pt slider stack moves below its detail.
+            SettingStackedRow(
                 title: "Opacity",
                 detail: "How translucent the whole highlight is, glow included.",
-                content: HStack(spacing: 8) {
-                    Slider(value: $model.pointer.opacity, in: PointerStyle.opacityRange)
-                        .frame(width: 130)
-                    Text("\(Int((model.pointer.opacity * 100).rounded())) %")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
-                }
+                content: stackedSlider(value: $model.pointer.opacity, in: PointerStyle.opacityRange, label: "\(Int((model.pointer.opacity * 100).rounded())) %")
             )
         }
     }
 
     private var motionCard: some View {
         SettingsCard(title: "Motion", symbol: "sparkles") {
-            SettingRow(
+            // S19: the 130-pt segmented control is wider than a two-column
+            // card can spare beside its text — it moves below and fills.
+            SettingStackedRow(
                 title: "Click animation",
                 detail: "What a click does: it grows, or it turns.",
                 content: Picker("", selection: $model.pointer.clickAnimation) {
@@ -2261,19 +2251,12 @@ struct MarkerPane: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 130, alignment: .trailing)
             )
-            SettingRow(
+            // S19: the 182 pt slider stack moves below its detail.
+            SettingStackedRow(
                 title: "Glow",
                 detail: "Soft halo outside the edge; zero turns it off.",
-                content: HStack(spacing: 8) {
-                    Slider(value: $model.pointer.glowIntensity, in: PointerStyle.glowRange)
-                        .frame(width: 130)
-                    Text(glowLabel)
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
-                }
+                content: stackedSlider(value: $model.pointer.glowIntensity, in: PointerStyle.glowRange, label: glowLabel)
             )
             SettingRow(
                 title: "Fade when idle",
@@ -2282,20 +2265,13 @@ struct MarkerPane: View {
                     .labelsHidden()
             )
             // The fade's own amount (S6): it only makes sense with the switch
-            // on, so it appears beside it, and it rides the same slider row
-            // idiom every other pointer setting rides.
+            // on, so it appears beside it — stacked, S19, like every other
+            // slider row in the pane.
             if model.pointer.fadeWhenIdle {
-                SettingRow(
+                SettingStackedRow(
                     title: "Fade amount",
                     detail: "How far the highlight falls while the pointer rests.",
-                    content: HStack(spacing: 8) {
-                        Slider(value: $model.pointer.idleFadeAmount, in: PointerStyle.idleFadeRange)
-                            .frame(width: 130)
-                        Text("\(Int((model.pointer.idleFadeAmount * 100).rounded())) %")
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, alignment: .trailing)
-                    }
+                    content: stackedSlider(value: $model.pointer.idleFadeAmount, in: PointerStyle.idleFadeRange, label: "\(Int((model.pointer.idleFadeAmount * 100).rounded())) %")
                 )
             }
         }
@@ -2303,19 +2279,21 @@ struct MarkerPane: View {
 
     private var colourCard: some View {
         SettingsCard(title: "Colour", symbol: "paintpalette") {
-            SettingRow(
+            // S19: the segmented colour control (~155 pt) moves below the
+            // row's detail; short enough to not need a wider declared frame,
+            // it fills the card's width from beneath the text (the detail
+            // copy already spells out what each side means).
+            SettingStackedRow(
                 title: "Colour",
                 detail: "Either the ink active while drawing, or the highlight's own fixed one.",
                 content: Picker("", selection: colourMode) {
-                    // Short enough to fit a two-column card: the row's detail
-                    // already spells out what each side means.
                     Text("Follow ink").tag(ColourMode.followInk)
                     Text("Fixed").tag(ColourMode.fixed)
                 }
                 .pickerStyle(.segmented)
             )
             if case .fixed = model.pointer.colorSource {
-                SettingRow(
+                SettingStackedRow(
                     title: "Fixed colour",
                     detail: nil,
                     content: HStack(spacing: 7) {
@@ -2325,6 +2303,21 @@ struct MarkerPane: View {
                     }
                 )
             }
+        }
+    }
+
+    /// S19's slider idiom for the pointer settings: no fixed slider frame —
+    /// the slider fills the row's full width, the value label rides the far
+    /// right inside `SettingStackedRow`'s full-width control band.
+    private func stackedSlider(
+        value: Binding<Double>, in range: ClosedRange<Double>, label: String
+    ) -> some View {
+        HStack(spacing: 8) {
+            Slider(value: value, in: range)
+            Text(label)
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
         }
     }
 
@@ -2680,7 +2673,13 @@ struct CapturePane: View {
     private var fileCard: some View {
         SettingsCard(title: "File", symbol: "doc.text") {
             Group {
-                SettingRow(
+                // S19 (owner pass round four): the owner's File card marked
+                // empty boxes beside the detail text — each control here is
+                // too wide for the space beside a two-column card's copy
+                // (the compact picker still leaves a dead band the owner
+                // marked at 64 pt, the fields sit at 160/140 pt), so all
+                // four controls move below their rows on the full width.
+                SettingStackedRow(
                     title: "Format",
                     detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
                     content: Picker("", selection: $model.capture.format) {
@@ -2691,11 +2690,10 @@ struct CapturePane: View {
                     .labelsHidden()
                     .pickerCompactWidth()
                 )
-                SettingRow(
+                SettingStackedRow(
                     title: "Name template",
                     detail: Self.templateRowDetail,
                     content: TextField("", text: $model.capture.fileNameTemplate)
-                        .frame(width: 160)
                 )
                 Text(Self.templateRuleCaption)
                     .font(.caption)
@@ -2710,7 +2708,7 @@ struct CapturePane: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                SettingRow(
+                SettingStackedRow(
                     title: "Size",
                     detail: "Shrinks a Retina capture when written — logical size or a width limit; never upscales.",
                     content: Picker("", selection: $model.capture.downscaleMode) {
@@ -2722,11 +2720,10 @@ struct CapturePane: View {
                     .pickerCompactWidth()
                 )
                 if model.capture.downscaleMode == .maxWidth {
-                    SettingRow(
+                    SettingStackedRow(
                         title: "Max width",
                         detail: "Wider captures are scaled down to this many pixels; narrower ones are left alone.",
                         content: TextField("", value: $model.capture.maxSaveWidth, format: .number)
-                            .frame(width: 140)
                     )
                 }
             }
@@ -2778,12 +2775,13 @@ struct CapturePane: View {
     /// rendered here: it stays in the panel.
     private var historyCard: some View {
         SettingsCard(title: "History", symbol: "clock.arrow.circlepath") {
-            SettingRow(
+            // S19: the 130+46+8 = 184 pt slider stack moves below its long
+            // detail; the slider fills the card, the value at the far right.
+            SettingStackedRow(
                 title: "Thumbnail size",
                 detail: "How wide each capture is in the history grid. Bigger previews mean fewer per row.",
                 content: HStack(spacing: 8) {
                     Slider(value: $model.history.thumbnailSize, in: HistoryPreference.thumbnailSizeRange)
-                        .frame(width: 130)
                     Text("\(Int(model.history.thumbnailSize)) pt")
                         .font(.caption)
                         .monospacedDigit()
@@ -3432,22 +3430,28 @@ struct BackdropPane: View {
     /// on with that strength.
     private var frameCard: some View {
         SettingsCard(title: "Frame", symbol: "rectangle.inset.filled") {
-            SettingRow(
+            // S19 (owner pass round four): four rows whose control is wide
+            // — 130 pt of slider + 54 pt of value = 192 pt inside a ~335 pt
+            // two-column interior, the copy left ~114 pt beside an empty
+            // band. Each control moves BELOW its title and detail on the
+            // full card width; the slider fills, the value rides the far
+            // right (`pxSlider` / `strengthSlider`).
+            SettingStackedRow(
                 title: "Padding",
                 detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
                 content: pxSlider(paddingBinding, range: 0...Double(CaptureBackdrop.maxPadding))
             )
-            SettingRow(
+            SettingStackedRow(
                 title: "Corner radius",
                 detail: "Rounds the capture's corners. 0 keeps them square.",
                 content: pxSlider(cornerRadiusBinding, range: 0...Double(CaptureBackdrop.maxCornerRadius))
             )
-            SettingRow(
+            SettingStackedRow(
                 title: "Inset",
                 detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
                 content: pxSlider(insetBinding, range: 0...Double(CaptureBackdrop.maxInset))
             )
-            SettingRow(
+            SettingStackedRow(
                 title: "Shadow",
                 detail: "Draws a soft shadow behind the capture. 0 turns it off; 100% is the strength the look always drew.",
                 content: strengthSlider(shadowBinding)
@@ -3456,10 +3460,12 @@ struct BackdropPane: View {
         .disabled(isClipboard)
     }
 
+    /// The frame card's px slider, S19-stacked: no fixed 130-pt frame — the
+    /// slider fills the card's width and the value label rides the far
+    /// right (SettingStackedRow's full-width control band).
     private func pxSlider(_ binding: Binding<Double>, range: ClosedRange<Double>) -> some View {
         HStack(spacing: 8) {
             Slider(value: binding, in: range)
-                .frame(width: 130)
             Text("\(Int(binding.wrappedValue.rounded())) px")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -3467,10 +3473,10 @@ struct BackdropPane: View {
         }
     }
 
+    /// The one Shadow slider's stacked idiom, same rule as `pxSlider`.
     private func strengthSlider(_ binding: Binding<Double>) -> some View {
         HStack(spacing: 8) {
             Slider(value: binding, in: 0...1)
-                .frame(width: 130)
             Text("\(Int((binding.wrappedValue * 100).rounded())) %")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)

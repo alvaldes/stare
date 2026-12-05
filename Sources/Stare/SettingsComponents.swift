@@ -393,6 +393,50 @@ struct SettingRow<Control: View>: View {
     }
 }
 
+/// One setting whose control is too wide to sit BESIDE its text (S19, owner
+/// pass round four): the title and detail keep their own line — now the
+/// card's FULL width — and the control moves below them, also on the full
+/// width. `SettingRow` keeps every row whose control is narrow.
+///
+/// The width rule, with the numbers the owner's screenshots counted at his
+/// default two-column window (cards width 741 → columns 363.5 → card
+/// interior ≈ 335 pt): the Backdrop Frame's `pxSlider` carried 130 pt of
+/// slider + 54 pt of value = 192 pt inside that ~335, leaving the copy only
+/// ~90 pt beside an empty band; the ink-swatch row is 209 pt, "Draw on" is
+/// capped at 220, the template and max-width fields are fixed at 160/140,
+/// and the 130-pt segmented controls do the same. A control beyond the
+/// ~110 pt a switch, a short picker or a keycap takes therefore moves
+/// BELOW: the text then owns the whole interior (`textWidth >= cardWidth`
+/// — the row's own S12 idiom giving the text column the width) instead of
+/// the `cardWidth − inlineControlWidth − 16` an inline row leaves. Never
+/// shrink the copy to fit a narrow column — move the control instead. The
+/// control band itself is `frame(maxWidth: .infinity, alignment: .leading)`,
+/// so a slider, a text field or a segmented control FILLS the card's width
+/// (a slider's value label rides the far right) while a compact picker
+/// keeps hugging inside the band.
+struct SettingStackedRow<Control: View>: View {
+    let title: String
+    var detail: String?
+    let content: Control
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// A row's menu picker that keeps the COMPACT width its own items describe:
 /// the width the picker's own box naturally takes (its ideal), never a wider
 /// declared frame.

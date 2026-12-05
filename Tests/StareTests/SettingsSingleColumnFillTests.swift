@@ -24,6 +24,13 @@ import StareCore
 @MainActor
 final class SettingsSingleColumnFillTests: XCTestCase {
 
+    /// The colour mode's test double: the real `ColourMode` is private to the
+    /// pane, and the pixel measure needs only the two tags the picker shows.
+    private enum PointerColorSourceModeTestDouble {
+        case followInk
+        case fixed
+    }
+
     private final class InMemoryPreferenceStore: PreferenceStore {
         private var values: [String: Any] = [:]
         func object(forKey key: String) -> Any? { values[key] }
@@ -879,6 +886,432 @@ final class SettingsSingleColumnFillTests: XCTestCase {
         let data = Array(UnsafeBufferPointer(start: pointer, count: width * height * 4))
         return PixelScan(
             scale: CGFloat(width) / size.width, width: width, height: height, data: data
+        )
+    }
+
+    // MARK: - S19 (round four): a row whose control is wide puts the control BELOW
+
+    /// One vertical ink run of a scan: the rows' y span and its x extent, in
+    /// points. A stacked row renders its text as the first run group and its
+    /// full-width control band as the group(s) below it.
+    struct VerticalInkRun {
+        let top: CGFloat
+        let bottom: CGFloat
+        let left: CGFloat
+        let right: CGFloat
+    }
+
+    /// The scan's ink exactly as it stacks vertically: rows of ink merged
+    /// across small gaps (a line's own pitch), separated at larger gaps —
+    /// a separate text line's ink band, one run per line. In points.
+    static func verticalInkRuns(scan: PixelScan, size: CGSize) -> [VerticalInkRun] {
+        let scale = scan.scale
+        var runs: [VerticalInkRun] = []
+        var current: (top: Int, bottom: Int, lo: Int, hi: Int)?
+        for y in 0..<scan.height {
+            var lo = Int.max, hi = -1
+            for x in 0..<scan.width {
+                let rgb = scan.rgb(x: x, y: y)
+                if rgb.a > 128, Double(max(rgb.r, rgb.g, rgb.b)) > 115 {
+                    lo = min(lo, x); hi = max(hi, x)
+                }
+            }
+            if hi >= 0 {
+                if let existing = current, y - existing.bottom <= 7 {
+                    current = (existing.top, y, min(existing.lo, lo), max(existing.hi, hi))
+                } else {
+                    if let existing = current {
+                        runs.append(VerticalInkRun(
+                            top: CGFloat(existing.top) / scale,
+                            bottom: CGFloat(existing.bottom + 1) / scale,
+                            left: CGFloat(existing.lo) / scale,
+                            right: CGFloat(existing.hi + 1) / scale
+                        ))
+                    }
+                    current = (y, y, lo, hi)
+                }
+            }
+        }
+        if let existing = current {
+            runs.append(VerticalInkRun(
+                top: CGFloat(existing.top) / scale,
+                bottom: CGFloat(existing.bottom + 1) / scale,
+                left: CGFloat(existing.lo) / scale,
+                right: CGFloat(existing.hi + 1) / scale
+            ))
+        }
+        return runs
+    }
+
+    /// The stacked row's S19 measure: the TEXT block's widest line, verified
+    /// as a prefix against the same text laid out alone (so the control's
+    /// own ink never joins the text's measure — the control band's runs are
+    /// the ones AFTER the text block's runs), and the control band's runs
+    /// (their right edge is the value label's far right on a slider row).
+    struct StackedRowMeasure {
+        let textRuns: [VerticalInkRun]
+        let controlRuns: [VerticalInkRun]
+        let rowWidth: CGFloat
+
+        /// The widest line the text drew: S19's "the text owns the card".
+        var textExtent: CGFloat { textRuns.map(\.right).max() ?? 0 }
+        /// The control band visually UNDERS the text: its first run's top
+        /// clears the text block's bottom by the row's spacing.
+        var controlClearsText: Bool { (controlRuns.first?.top ?? textRuns.last!.bottom) >= textRuns.last!.bottom + 7 }
+        var controlRight: CGFloat { controlRuns.map(\.right).max() ?? 0 }
+        var contentRight: CGFloat { rowWidth - CGFloat(SettingsMetrics.cardInset) }
+    }
+
+    /// Renders a stacked row (the real `SettingStackedRow` in the dark
+    /// isolation the row harness uses) and measures it against the SAME row
+    /// laid out with a 2-pt invisible control: identical structure lets the
+    /// control stay absent — the two text prefixes line up in the
+    /// unmatched run counts the way a plain block (no component) cannot.
+    /// The measurement never renders the text block shape twice.
+    static func measureStackedRow<Control: View>(
+        title: String, detail: String?, control: Control, rowWidth: CGFloat
+    ) throws -> StackedRowMeasure {
+        let (scan, size) = try renderRow(
+            SettingStackedRow(title: title, detail: detail, content: control),
+            controlWidth: 0, rowWidth: rowWidth
+        )
+        let (emptyScan, emptySize) = try renderRow(
+            SettingStackedRow(title: title, detail: detail, content: invisibleSpacer()),
+            controlWidth: 0, rowWidth: rowWidth
+        )
+        let runs = verticalInkRuns(scan: scan, size: size)
+        let emptyProfile = verticalInkRuns(scan: emptyScan, size: emptySize)
+        guard runs.count >= emptyProfile.count else {
+            XCTFail(
+                "S19: the stacked row drew \(runs.count) ink runs but the same text above a 2-pt spacer renders \(emptyProfile.count) — the measure's shape pair is inconsistent (row width \(rowWidth))"
+            )
+            return StackedRowMeasure(textRuns: runs, controlRuns: [], rowWidth: rowWidth)
+        }
+        for (index, profileRun) in emptyProfile.enumerated() {
+            let run = runs[index]
+            XCTAssertEqual(
+                run.top, profileRun.top, accuracy: 2,
+                "S19 run \(index): the full row's ink does not begin with the same text the spacer render lays — the prefix match the measure relies on fails (row width \(rowWidth))"
+            )
+            XCTAssertEqual(
+                run.left, profileRun.left, accuracy: 2,
+                "S19 run \(index): the full row's ink does not begin with the same text the spacer render lays (left edge differs)"
+            )
+            XCTAssertEqual(
+                run.right, profileRun.right, accuracy: 2,
+                "S19 run \(index): the full row's text run is a different width than the spacer render — the control's ink intruded into the text band"
+            )
+        }
+        return StackedRowMeasure(
+            textRuns: Array(runs.prefix(emptyProfile.count)),
+            controlRuns: Array(runs.dropFirst(emptyProfile.count)),
+            rowWidth: rowWidth
+        )
+    }
+
+    /// The invisible control the measure's second render takes: the same
+    /// row structure with no control ink.
+    private static func invisibleSpacer() -> some View {
+        Color.clear.frame(height: 2)
+    }
+
+    /// The row width the whole S19 section measures at: a two-column column's
+    /// card interior at `ownerCardsWidth` (the owner's screenshots' window).
+    static var s19RowWidth: CGFloat { rowInteriorWidth(ownerCardsWidth) }
+
+    /// S19's shared assertions over one converted row's measure, with the
+    /// measured before-numbers in the message so a failure carries the
+    /// regression and the fix's two sides of the math.
+    static func assertS19Converted(
+        _ measure: StackedRowMeasure,
+        label: String,
+        before: String,
+        textFloor: CGFloat,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let after = "\(label): stacked text \(measure.textExtent) pt (widest line) at "
+            + "\(measure.textRuns.count) lines, control band \(measure.controlRuns.count) ink runs, "
+            + "row interior \(measure.rowWidth - 2 * SettingsMetrics.cardInset) pt"
+        XCTAssertGreaterThanOrEqual(
+            measure.textExtent, textFloor,
+            "S19 \(after): the text must own the card's width once the control moved below (before: \(before))",
+            file: file, line: line
+        )
+        XCTAssertFalse(
+            measure.controlRuns.isEmpty,
+            "S19 \(after): the control must draw at all", file: file, line: line
+        )
+        XCTAssertTrue(
+            measure.controlClearsText,
+            "S19 \(after): the control band must sit BELOW the text block", file: file, line: line
+        )
+    }
+
+    /// S19: the File card's four rows — the owner's marked screenshot. Each
+    /// control (the compact PNG/JPEG picker, the 160-pt template field, the
+    /// size picker, the 140-pt max-width field) moves BELOW its title and
+    /// detail; the text reads on the full row instead of wrapping in the
+    /// last fraction of a narrow column (before: Format text 190.7 pt at
+    /// 3 lines with a ~64 pt empty band, Name template 135.8, Size 187.7,
+    /// Max width 147.8 — all inside a 307.5 pt row interior).
+    func testTheFileCardsRowsPutTheControlBelowTheTextOnTheFullWidth() throws {
+        let rowWidth = Self.s19RowWidth
+        let formatSelection = Binding(get: { CaptureFormat.png }, set: { _ in })
+        let format = try Self.measureStackedRow(
+            title: "Format",
+            detail: "PNG is lossless, JPEG is smaller. The clipboard always carries PNG and TIFF.",
+            control: Picker("", selection: formatSelection) {
+                ForEach(CaptureFormat.allCases, id: \.self) { format in
+                    Text(format.title).tag(format)
+                }
+            }
+            .labelsHidden()
+            .pickerCompactWidth(),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            format, label: "File / Format",
+            before: "inline: text 190.7 pt in a wrap column, popup at the trailing edge",
+            textFloor: rowWidth - 2 * SettingsMetrics.cardInset - 60
+        )
+        let template = Binding(get: { "Stare-{date}" }, set: { _ in })
+        let nameTemplate = try Self.measureStackedRow(
+            title: "Name template",
+            detail: CapturePane.templateRowDetail,
+            control: TextField("", text: template),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            nameTemplate, label: "File / Name template",
+            before: "inline: text 135.8 pt beside the 160-pt field",
+            textFloor: rowWidth - 2 * SettingsMetrics.cardInset - 60
+        )
+        XCTAssertGreaterThanOrEqual(
+            nameTemplate.textExtent, rowWidth - 2 * SettingsMetrics.cardInset - 30,
+            "S19: the token list's widest line reaches the full row (before: 135.8 pt in a narrow column) — measured "
+                + "\(nameTemplate.textExtent) pt"
+        )
+        let modeSelection = Binding(get: { CaptureDownscale.Mode.off }, set: { _ in })
+        let size = try Self.measureStackedRow(
+            title: "Size",
+            detail: "Shrinks a Retina capture when written — logical size or a width limit; never upscales.",
+            control: Picker("", selection: modeSelection) {
+                ForEach(CaptureDownscale.Mode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerCompactWidth(),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            size, label: "File / Size",
+            before: "inline: text 187.7 pt beside the sized picker",
+            textFloor: rowWidth - 2 * SettingsMetrics.cardInset - 60
+        )
+        let maxWidth = Binding(get: { 2016.0 }, set: { _ in })
+        let maxField = try Self.measureStackedRow(
+            title: "Max width",
+            detail: "Wider captures are scaled down to this many pixels; narrower ones are left alone.",
+            control: TextField("", value: maxWidth, format: .number),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            maxField, label: "File / Max width",
+            before: "inline: text 147.8 pt beside the 140-pt field",
+            textFloor: rowWidth - 2 * SettingsMetrics.cardInset - 60
+        )
+    }
+
+    /// S19: the Backdrop Frame card's sliders — the row the diagnosis named
+    /// with its OWN numbers (130 pt slider + 54 pt value = 192 pt of a
+    /// ~335 pt interior, text left ~90 pt). Stacked, the text's full width
+    /// and the slider fills the card with the value riding the FAR RIGHT.
+    func testTheFrameCardSlidersFillTheCardWithTheValueAtTheFarRight() throws {
+        let rowWidth = Self.s19RowWidth
+        func pxControl(_ valueText: String, width: CGFloat = 54) -> some View {
+            HStack(spacing: 8) {
+                Slider(value: .constant(0.3), in: 0...1)
+                Text(valueText)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: width, alignment: .trailing)
+            }
+        }
+        let padding = try Self.measureStackedRow(
+            title: "Padding",
+            detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
+            control: pxControl("14 px"),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            padding, label: "Frame / Padding",
+            before: "inline: 130+54 = 192 pt of control in a 307.5 pt interior, text 113.8 pt",
+            textFloor: 250
+        )
+        // The measure rule's own boundary leg: the slider FILLS — its value
+        // label rides at the row's content right edge, where the old
+        // 130-pt frame left a bare span.
+        XCTAssertGreaterThanOrEqual(
+            padding.controlRight, padding.contentRight - 2,
+            "S11/Diag: Frame / Padding: the value label must sit at the far right; measured control right \(padding.controlRight) of content edge \(padding.contentRight)"
+        )
+        let shadow = try Self.measureStackedRow(
+            title: "Shadow",
+            detail: "Draws a soft shadow behind the capture. 0 turns it off; 100% is the strength the look always drew.",
+            control: pxControl("40 %"),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            shadow, label: "Frame / Shadow",
+            before: "inline: 192 pt of control, text 112.8 pt",
+            textFloor: 250
+        )
+        XCTAssertGreaterThanOrEqual(
+            shadow.controlRight, shadow.contentRight - 2,
+            "Frame / Shadow: the value label must sit at the far right"
+        )
+    }
+
+    /// S19: the remaining converted rows across the panes, one representative
+    /// each of the shapes the wider canvases carry: Drawing's "Draw on"
+    /// (the display picker capped at 220), "Start drawing with" (the 209-pt
+    /// swatch row), and Pointer Highlight's "Size" slider and "Colour"
+    /// segmented control —-inline LEFT ~90/114 pt of column. The measured
+    /// before-numbers live in each label's failure message.
+    func testTheDrawingAndMarkerRowsPutTheirWideControlsBelowTheText() throws {
+        let rowWidth = Self.s19RowWidth
+        let pointerSelection = Binding(get: { OverlayDisplay.main }, set: { _ in })
+        let drawOn = try Self.measureStackedRow(
+            title: "Draw on",
+            detail: DrawingPane.drawOnRowDetail,
+            control: Picker("", selection: pointerSelection) {
+                Text(DrawingPane.drawOnMainChoiceLabel).tag(OverlayDisplay.main)
+                Text(DrawingPane.drawOnFocusChoiceLabel).tag(OverlayDisplay.focus)
+                Text(DrawingPane.drawOnPointerChoiceLabel).tag(OverlayDisplay.pointer)
+            }
+            .labelsHidden()
+            .pickerCompactWidth(cap: 220),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            drawOn, label: "Drawing / Draw on",
+            before: "inline: text 87.9 pt with a ~47 pt empty band before the capped picker",
+            textFloor: 250
+        )
+        let ink = try Self.measureStackedRow(
+            title: "Start drawing with",
+            detail: DrawingPane.startingInkRowDetail,
+            control: HStack(spacing: 7) {
+                ForEach(Ink.allCases) { value in
+                    Circle()
+                        .fill(Color(cgColor: value.cgColor()))
+                        .frame(width: 20, height: 20)
+                        .overlay(Circle().strokeBorder(Color(nsColor: .separatorColor)))
+                }
+            },
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            ink, label: "Drawing / Start drawing with (the swatches)",
+            before: "inline: text 93.9 pt beside the 209-pt swatch row",
+            textFloor: 250
+        )
+        let sizeControl = HStack(spacing: 8) {
+            Slider(value: .constant(0.3), in: 0...1)
+            Text("64 pt")
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
+        let markerSize = try Self.measureStackedRow(
+            title: "Size",
+            detail: nil,
+            control: sizeControl,
+            rowWidth: rowWidth
+        )
+        XCTAssertFalse(
+            markerSize.controlRuns.isEmpty,
+            "S19: the marker Size row's slider must draw below its title"
+        )
+        XCTAssertTrue(
+            markerSize.controlClearsText,
+            "S19: the marker Size row's slider band must sit below the text"
+        )
+        XCTAssertGreaterThanOrEqual(
+            markerSize.controlRight, markerSize.contentRight - 2,
+            "S19: the marker Size slider's value label rides the far right"
+        )
+        let colourSelection = Binding(get: { PointerColorSourceModeTestDouble.followInk }, set: { _ in })
+        let colour = try Self.measureStackedRow(
+            title: "Colour",
+            detail: "Either the ink active while drawing, or the highlight's own fixed one.",
+            control: Picker("", selection: colourSelection) {
+                Text("Follow ink").tag(PointerColorSourceModeTestDouble.followInk)
+                Text("Fixed").tag(PointerColorSourceModeTestDouble.fixed)
+            }
+            .pickerStyle(.segmented),
+            rowWidth: rowWidth
+        )
+        Self.assertS19Converted(
+            colour, label: "Pointer Highlight / Colour (segmented)",
+            before: "inline: text 111.8 pt beside a ~155 pt segmented control",
+            textFloor: 250
+        )
+    }
+
+    /// S19 pins each conversion at its source site, so a later edit cannot
+    /// quietly move a row back to the inline shape the owner screenshotted —
+    /// and nothing else drifts into a stacked row that should stay beside
+    /// the text. The same reading the File card's disabled state pins (the
+    /// source-scan seam there).
+    func testTheConvertedRowsAreStackedAtTheSourceAndTheNarrowOnesAreNot() throws {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/SettingsView.swift"), encoding: .utf8)
+        func matches(view: String, title: String) throws -> Int {
+            let regex = try NSRegularExpression(pattern: "\(view)\\(\\n\\s*title: \(title)")
+            return regex.numberOfMatches(in: source, range: NSRange(source.startIndex..., in: source))
+        }
+        // Title argument as the pane writes it — a literal, or the pane's
+        // pinned `Self.` constant (the Drawing pane's seam).
+        let stacked = [
+            ("\"Padding\"", 1), ("\"Corner radius\"", 1), ("\"Inset\"", 1), ("\"Shadow\"", 1),
+            ("\"Format\"", 1), ("\"Name template\"", 1), ("\"Size\"", 2), ("\"Max width\"", 1),
+            ("\"Thumbnail size\"", 1),
+            ("Self.drawOnRowTitle", 1), ("Self.startingInkRowTitle", 1),
+            ("\"Band width\"", 1), ("\"Opacity\"", 1), ("\"Glow\"", 1), ("\"Fade amount\"", 1),
+            ("\"Click animation\"", 1), ("\"Colour\"", 1), ("\"Fixed colour\"", 1),
+        ]
+        for (titleArgument, expected) in stacked {
+            let count = try matches(view: "SettingStackedRow", title: titleArgument)
+            XCTAssertEqual(
+                count, expected,
+                "S19: \(titleArgument) should be a `SettingStackedRow` \(expected == 1 ? "once" : "twice — File and Marker"), found \(count)"
+            )
+        }
+        let inline = ["\"Preset\"", "\"Border style\"", "Self.redactionRowTitle", "Self.laserRowTitle"]
+        for titleArgument in inline {
+            let count = try matches(view: "SettingRow", title: titleArgument)
+            XCTAssertEqual(
+                count, 1,
+                "S19: \(titleArgument) keeps its inline `SettingRow` (its control measures within the ~110 pt a short picker takes), found \(count)"
+            )
+        }
+        // The stacked rows' controls own the full width: the fixed control
+        // frames S19 retired are gone — no slider pinned to 130, no field
+        // pinned to 160/140.
+        XCTAssertFalse(
+            source.contains(".frame(width: 130)"),
+            "S19: no slider may sit in a fixed 130-pt frame — stacked sliders fill the card, value at the far right"
+        )
+        XCTAssertFalse(
+            source.contains("frame(width: 160)"),
+            "S19: the name-template field fills the card once stacked, no fixed 160-pt frame"
+        )
+        XCTAssertFalse(
+            source.contains("frame(width: 140)"),
+            "S19: the max-width field fills the card once stacked, no fixed 140-pt frame"
         )
     }
 }
