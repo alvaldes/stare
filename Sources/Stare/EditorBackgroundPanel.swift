@@ -150,6 +150,48 @@ enum EditorBackgroundPanelSpec {
         background.takesBlur
     }
 
+    /// background-tool S7.5/S7.6: the left column's sections in order. The
+    /// fifteen rich gradients come first, then the twenty classic ones —
+    /// two sections of one category, so a stored `gradient:N` keeps its
+    /// index — then the wallpapers and the plain colours.
+    struct Section: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let kind: CaptureBackdropBackground.Kind
+        /// The library indices the section draws; empty for the wallpapers,
+        /// whose samples are the person's own images.
+        let indices: Range<Int>
+        let columns: Int
+    }
+    static let sections: [Section] = {
+        let classic = CaptureBackdropLibrary.classicGradients.count
+        return [
+            Section(id: "gradients", title: "Gradients", kind: .gradient,
+                    indices: classic..<CaptureBackdropLibrary.gradients.count, columns: 5),
+            Section(id: "classicGradients", title: "Classic gradients", kind: .gradient,
+                    indices: 0..<classic, columns: 5),
+            Section(id: "wallpapers", title: "Wallpapers", kind: .wallpaper, indices: 0..<0, columns: 5),
+            Section(id: "plainColours", title: "Plain color", kind: .plainColour,
+                    indices: 0..<CaptureBackdropLibrary.plainColours.count, columns: 10),
+        ]
+    }()
+
+    /// S7.6: every section but the new gradients opens folded to its first
+    /// row, so the whole list shows when the panel opens.
+    static let initiallyFolded: Set<String> = Set(sections.dropFirst().map(\.id))
+
+    /// The library indices a section draws: all of them, or its first row
+    /// when folded. The plain colours' row keeps a cell for the custom
+    /// colour tile that always follows them.
+    static func shownIndices(_ section: Section, folded: Bool) -> [Int] {
+        guard folded else { return Array(section.indices) }
+        let room = section.kind == .plainColour ? section.columns - 1 : section.columns
+        return Array(section.indices.prefix(room))
+    }
+
+    /// S7.2/S7.3: the right column's sections, top to bottom.
+    static let rightColumnSections = ["Frame", "Shadow", "Blur"]
+
     /// backdrop-ratio S8: the frame's Layout row — the canvas' ratio and
     /// where the capture sits in its slack. Not a dial (a menu and a 3×3
     /// grid), but declared here like the dials and the switch are, so the
@@ -201,7 +243,11 @@ struct EditorBackgroundControl: View {
 
     /// The categories the person folded away. The reference's frames show
     /// every one of them open, which is the state this starts in.
-    @State private var collapsed: Set<CaptureBackdropBackground.Kind> = []
+    @State private var collapsed: Set<String> = EditorBackgroundPanelSpec.initiallyFolded
+
+    /// The preset the rename alert edits, and the name typed so far.
+    @State private var renamingIndex: Int?
+    @State private var renameDraft = ""
 
     /// background-tool S6: two columns of the width the one column had —
     /// the background on the left, the frame on the right, like Settings'
@@ -228,38 +274,87 @@ struct EditorBackgroundControl: View {
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    /// The left column: what paints behind the capture.
+    /// The left column: what paints behind the capture. The scroll is
+    /// taller than it was (S7.4), and with every section but the new
+    /// gradients folded the whole list fits it when the panel opens.
     private var backgroundColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             presetsRow
             noneButton
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    category(.gradient, title: "Gradients", columns: 5)
-                    category(.wallpaper, title: "Wallpapers", columns: 5)
-                    category(.plainColour, title: "Plain color", columns: 10)
+                    ForEach(EditorBackgroundPanelSpec.sections) { section in
+                        sectionView(section)
+                    }
                 }
                 .padding(.bottom, 2)
             }
-            .frame(maxHeight: 320)
-            // background-tool S2: the blur of the image source, in the
-            // retired switch's place.
-            BackdropBlurControls(
-                title: EditorBackgroundPanelSpec.blurRow.title,
-                blur: EditorBackgroundPanelSpec.blurRow.binding(into: state),
-                isEnabled: EditorBackgroundPanelSpec.blurIsEnabled(for: state.backdropBackground)
-            )
+            .frame(maxHeight: 440)
         }
     }
 
-    /// The right column: the frame around the capture, and the note.
+    /// The right column (S7.2/S7.3): the frame, the shadow and the blur,
+    /// the dials paired two to a row so no row is half empty, then the note.
     private var frameColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            dials
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionHeader(EditorBackgroundPanelSpec.rightColumnSections[0])
+                pair(labeledDial(EditorBackgroundPanelSpec.padding), labeledDial(EditorBackgroundPanelSpec.inset))
+                pair(labeledDial(EditorBackgroundPanelSpec.corners), ratioCell)
+                alignRow
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                sectionHeader(EditorBackgroundPanelSpec.rightColumnSections[1])
+                pair(labeledDial(EditorBackgroundPanelSpec.shadow), labeledDial(EditorBackgroundPanelSpec.shadowDiffusion))
+                pair(labeledDial(EditorBackgroundPanelSpec.shadowAngle), labeledDial(EditorBackgroundPanelSpec.shadowDistance))
+            }
+            // background-tool S2/S7.3: the blur of the image source.
+            BackdropBlurControls(
+                title: EditorBackgroundPanelSpec.rightColumnSections[2],
+                blur: EditorBackgroundPanelSpec.blurRow.binding(into: state),
+                isEnabled: EditorBackgroundPanelSpec.blurIsEnabled(for: state.backdropBackground)
+            )
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// A right-column section's title, in the categories' own type.
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+    }
+
+    /// Two controls side by side, each half the column.
+    private func pair<Leading: View, Trailing: View>(_ leading: Leading, _ trailing: Trailing) -> some View {
+        HStack(alignment: .bottom, spacing: 14) {
+            leading.frame(maxWidth: .infinity, alignment: .leading)
+            trailing.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// backdrop-ratio S8: the ratio the frame keeps, beside Corners.
+    private var ratioCell: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Ratio")
+                .font(.system(size: 11))
+            BackdropRatioPicker(selection: EditorBackgroundPanelSpec.layoutRow.ratioBinding(into: state))
+                .controlSize(.mini)
+                .help("The shape the frame keeps; Auto follows the capture")
+        }
+    }
+
+    /// backdrop-ratio S8: where the capture sits when the frame has room.
+    private var alignRow: some View {
+        HStack(alignment: .center) {
+            Text("Align")
+                .font(.system(size: 11))
+            Spacer(minLength: 0)
+            BackdropAlignmentGrid(selection: EditorBackgroundPanelSpec.layoutRow.alignmentBinding(into: state))
+                .help("Where the capture sits when the frame has room to spare")
         }
     }
 
@@ -278,6 +373,24 @@ struct EditorBackgroundControl: View {
                             apply(state.backdropPresets[index])
                         }
                     }
+                    // background-tool S7.7: rename and delete, stored through
+                    // the same seam as `+`.
+                    Divider()
+                    Menu("Rename") {
+                        ForEach(state.backdropPresets.indices, id: \.self) { index in
+                            Button("\(state.backdropPresets[index].name)…") {
+                                renameDraft = state.backdropPresets[index].name
+                                renamingIndex = index
+                            }
+                        }
+                    }
+                    Menu("Delete") {
+                        ForEach(state.backdropPresets.indices, id: \.self) { index in
+                            Button(state.backdropPresets[index].name, role: .destructive) {
+                                state.removeBackdropPreset(at: index)
+                            }
+                        }
+                    }
                 }
             } label: {
                 // B4/R1: the label is the text alone. The custom chevron is
@@ -288,6 +401,7 @@ struct EditorBackgroundControl: View {
                     .font(.system(size: 11))
             }
             .menuStyle(.borderlessButton)
+            .focusEffectDisabled()
             .frame(maxWidth: .infinity)
 
             Button {
@@ -298,6 +412,21 @@ struct EditorBackgroundControl: View {
             }
             .buttonStyle(.borderless)
             .help("Save the current background as a preset")
+        }
+        .alert("Rename preset", isPresented: Binding(
+            get: { renamingIndex != nil },
+            set: { if !$0 { renamingIndex = nil } }
+        )) {
+            TextField("Name", text: $renameDraft)
+            Button("Rename") {
+                if let index = renamingIndex {
+                    state.renameBackdropPreset(at: index, to: renameDraft)
+                }
+                renamingIndex = nil
+            }
+            Button("Cancel", role: .cancel) {
+                renamingIndex = nil
+            }
         }
     }
 
@@ -315,69 +444,61 @@ struct EditorBackgroundControl: View {
         .tint(state.backdropBackground.isNone ? .accentColor : nil)
     }
 
-    // MARK: One category: header, show more/less, and its samples
+    // MARK: One section: header, show more/less, and its samples
 
-    private func category(
-        _ kind: CaptureBackdropBackground.Kind,
-        title: String,
-        columns: Int
-    ) -> some View {
-        let fills = CaptureBackdropLibrary.fills(for: kind)
-        let folded = collapsed.contains(kind)
+    private func sectionView(_ section: EditorBackgroundPanelSpec.Section) -> some View {
+        let folded = collapsed.contains(section.id)
+        let fills = CaptureBackdropLibrary.fills(for: section.kind)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
-                Text(title)
+                Text(section.title)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
-                if !fills.isEmpty {
-                    // S1: the words say less or more; the caret is an IMAGE, so
-                    // the reading is "Show less" and never "Show less caret".
-                    Button {
-                        if folded {
-                            collapsed.remove(kind)
-                        } else {
-                            collapsed.insert(kind)
-                        }
-                    } label: {
-                        HStack(spacing: 2) {
-                            Text(EditorAccessibility.foldLabel(folded: folded))
-                            // S6: only the unfolded state gains the chevron. The
-                            // folded state drew words alone before and keeps
-                            // exactly that, so no glyph appears where the
-                            // baseline had none.
-                            if !folded {
-                                Image(systemName: "chevron.up")
-                                    .imageScale(.small)
-                            }
+                // S1: the words say less or more; the caret is an IMAGE, so
+                // the reading is "Show less" and never "Show less caret".
+                Button {
+                    if folded {
+                        collapsed.remove(section.id)
+                    } else {
+                        collapsed.insert(section.id)
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(EditorAccessibility.foldLabel(folded: folded))
+                        // S6: only the unfolded state gains the chevron.
+                        if !folded {
+                            Image(systemName: "chevron.up")
+                                .imageScale(.small)
                         }
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .explicitAccessibility(
-                        label: EditorAccessibility.foldLabel(folded: folded), hint: nil)
                 }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .explicitAccessibility(
+                    label: EditorAccessibility.foldLabel(folded: folded), hint: nil)
             }
-            if kind == .wallpaper {
-                wallpaperRow
-            } else if !folded {
-                // A folded category keeps its first row, exactly what "Show
-                // more" then unfolds to.
-                let shown = foldedSamples(fills, columns: columns, folded: folded)
+            if section.kind == .wallpaper {
+                wallpaperRow(folded: folded)
+            } else {
+                // S7.6: a folded section keeps its first row, exactly what
+                // "Show more" then unfolds from.
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.fixed(swatchSize(columns: columns)), spacing: 5), count: columns),
+                    columns: Array(
+                        repeating: GridItem(.fixed(swatchSize(columns: section.columns)), spacing: 5),
+                        count: section.columns),
                     spacing: 5
                 ) {
-                    ForEach(Array(shown.enumerated()), id: \.offset) { index, fill in
-                        sampleButton(fill, index: index, kind: kind, total: fills.count)
+                    ForEach(EditorBackgroundPanelSpec.shownIndices(section, folded: folded), id: \.self) { index in
+                        sampleButton(fills[index], index: index, kind: section.kind, total: fills.count)
                     }
                     // background-tool S4: the person's own colour after the
-                    // library's twenty.
-                    if kind == .plainColour {
+                    // library's colours.
+                    if section.kind == .plainColour {
                         BackdropCustomColourTile(
                             current: state.backdropBackground.customColour,
-                            size: swatchSize(columns: columns)
+                            size: swatchSize(columns: section.columns)
                         ) { rgb in
                             state.backdropBackground = .customColour(rgb)
                         }
@@ -385,17 +506,6 @@ struct EditorBackgroundControl: View {
                 }
             }
         }
-    }
-
-    /// The samples a category shows: all of them, or its first row when the
-    /// person folded it away.
-    private func foldedSamples(
-        _ fills: [CaptureBackdropLibrary.Fill],
-        columns: Int,
-        folded: Bool
-    ) -> [CaptureBackdropLibrary.Fill] {
-        guard folded else { return fills }
-        return Array(fills.prefix(columns))
     }
 
     private func swatchSize(columns: Int) -> CGFloat {
@@ -444,14 +554,17 @@ struct EditorBackgroundControl: View {
 
     /// Wallpapers are the person's own pictures (T4/S2): a thumbnail each,
     /// then the reference's dashed `+` tile to add one.
-    private var wallpaperRow: some View {
-        LazyVGrid(
+    private func wallpaperRow(folded: Bool) -> some View {
+        // S7.6: folded, the row keeps the capture, the first three of the
+        // person's pictures and the Add tile — one row of five.
+        let paths = folded ? Array(state.backdropWallpapers.prefix(3)) : state.backdropWallpapers
+        return LazyVGrid(
             columns: Array(repeating: GridItem(.fixed(swatchSize(columns: 5)), spacing: 5), count: 5),
             spacing: 5
         ) {
             // background-tool S1: the capture itself is the first wallpaper.
             captureWallpaperButton
-            ForEach(Array(state.backdropWallpapers.enumerated()), id: \.offset) { _, path in
+            ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
                 wallpaperButton(path)
             }
             addWallpaperButton
@@ -540,66 +653,6 @@ struct EditorBackgroundControl: View {
     }
 
     // MARK: The dials
-
-    private var dials: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            labeledDial(EditorBackgroundPanelSpec.padding)
-            HStack(alignment: .bottom, spacing: 10) {
-                labeledDial(EditorBackgroundPanelSpec.inset)
-                    .frame(width: 92)
-                Spacer(minLength: 0)
-            }
-            layoutRow
-            // B4/R1: Shadow and Corners get their own rows — they shared one
-            // crowded row whose labels misaligned and whose tracks overlapped
-            // (the owner's screenshot). The shadow's Angle and Distance
-            // dials lean on each other, so they share a second dial row at
-            // the same fixed width; Diffusion and Corners each keep a row
-            // of their own. No row collides.
-            labeledDial(EditorBackgroundPanelSpec.shadow)
-            HStack(alignment: .bottom, spacing: 14) {
-                labeledDial(EditorBackgroundPanelSpec.shadowAngle)
-                    .frame(width: 92)
-                labeledDial(EditorBackgroundPanelSpec.shadowDistance)
-                    .frame(width: 92)
-                Spacer(minLength: 0)
-            }
-            HStack(alignment: .bottom, spacing: 14) {
-                labeledDial(EditorBackgroundPanelSpec.shadowDiffusion)
-                    .frame(width: 92)
-                Spacer(minLength: 0)
-            }
-            labeledDial(EditorBackgroundPanelSpec.corners)
-        }
-    }
-
-    /// backdrop-ratio S8: the Layout row beside the frame dials, because the
-    /// ratio is what Padding and Inset now grow the frame inside of. The
-    /// ratio menu leads; the alignment grid sits at the trailing edge under
-    /// a secondary label, since it only places the capture when the frame
-    /// has slack to spare. Both are the shared controls the Settings pane
-    /// draws, so the two can never list different choices.
-    private var layoutRow: some View {
-        let row = EditorBackgroundPanelSpec.layoutRow
-        return HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.title)
-                    .font(.system(size: 11))
-                BackdropRatioPicker(selection: row.ratioBinding(into: state))
-                    .controlSize(.mini)
-                    .frame(width: 92, alignment: .leading)
-                    .help("The shape the frame keeps; Auto follows the capture")
-            }
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 3) {
-                Text("Align")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                BackdropAlignmentGrid(selection: row.alignmentBinding(into: state))
-                    .help("Where the capture sits when the frame has room to spare")
-            }
-        }
-    }
 
     /// Draws one of the spec's dials, exactly as the old call sites did
     /// before the spec carried the definitions: the name, the value at the

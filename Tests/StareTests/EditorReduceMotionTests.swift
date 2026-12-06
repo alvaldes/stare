@@ -123,6 +123,12 @@ final class EditorReduceMotionTests: XCTestCase {
             popover.contentSize.width, EditorBackgroundControl.panelWidth, accuracy: 2,
             "the panel's own width, ready at once")
         XCTAssertEqual(popover.behavior, .transient, "the dismissal style the chrome's binding gave the pop")
+        // background-tool S7.1: opening the panel focuses nothing — no ring
+        // on the Presets menu.
+        let panelWindow = try XCTUnwrap(popover.contentViewController?.view.window)
+        XCTAssertTrue(
+            panelWindow.firstResponder === panelWindow || panelWindow.firstResponder == nil,
+            "no control holds the focus when the panel opens (got \(String(describing: panelWindow.firstResponder)))")
     }
 
     /// S3 + S6: without Reduce Motion the live pop keeps the system's

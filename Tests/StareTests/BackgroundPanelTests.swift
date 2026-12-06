@@ -186,7 +186,63 @@ final class BackgroundPanelTests: XCTestCase {
         let size = controller.view.fittingSize
         XCTAssertEqual(size.width, EditorBackgroundControl.panelWidth, accuracy: 1)
         XCTAssertGreaterThan(EditorBackgroundControl.panelWidth, 400, "two columns side by side")
-        XCTAssertLessThanOrEqual(size.height, 560, "short enough for a popover under the bar (got \(size.height))")
+        XCTAssertLessThanOrEqual(size.height, 600, "short enough for a popover under the bar (got \(size.height))")
+    }
+
+    // MARK: The redesign (background-tool S7)
+
+    /// S7.5/S7.6: the fifteen rich gradients are their own section, first
+    /// and open; the twenty classic ones, the wallpapers and the plain
+    /// colours follow, folded to their first row, so every section shows
+    /// when the panel opens.
+    func testTheRichGradientsComeFirstInTheirOwnOpenSection() {
+        let sections = EditorBackgroundPanelSpec.sections
+        XCTAssertEqual(sections.map(\.title), ["Gradients", "Classic gradients", "Wallpapers", "Plain color"])
+        let classic = CaptureBackdropLibrary.classicGradients.count
+        XCTAssertEqual(sections[0].kind, .gradient)
+        XCTAssertEqual(sections[0].indices, classic..<CaptureBackdropLibrary.gradients.count, "the fifteen")
+        XCTAssertEqual(sections[1].kind, .gradient)
+        XCTAssertEqual(sections[1].indices, 0..<classic, "the twenty keep their stored indices")
+        XCTAssertEqual(
+            EditorBackgroundPanelSpec.initiallyFolded,
+            Set(sections.dropFirst().map(\.id)),
+            "only the new gradients start open")
+    }
+
+    /// S7.6: a folded section keeps its first row; an open one shows all.
+    func testAFoldedSectionShowsItsFirstRow() {
+        let section = EditorBackgroundPanelSpec.sections[1]
+        XCTAssertEqual(EditorBackgroundPanelSpec.shownIndices(section, folded: true), Array(0..<5))
+        XCTAssertEqual(EditorBackgroundPanelSpec.shownIndices(section, folded: false), Array(0..<20))
+    }
+
+    /// S7.2/S7.3: the right column is the frame, the shadow and the blur.
+    func testTheRightColumnCarriesFrameShadowAndBlur() {
+        XCTAssertEqual(EditorBackgroundPanelSpec.rightColumnSections, ["Frame", "Shadow", "Blur"])
+    }
+
+    /// S7.7: a preset can be renamed and deleted from the editor, and both
+    /// go out through the one store seam `+` uses.
+    @MainActor
+    func testAPresetIsRenamedAndDeletedThroughTheStoreSeam() {
+        let state = EditorState()
+        var stored: [CaptureBackdropPreset] = []
+        state.backdropPersist = { stored = $0 }
+        state.saveBackdropPreset()
+        state.saveBackdropPreset()
+
+        state.renameBackdropPreset(at: 0, to: "  Warm frame ")
+        XCTAssertEqual(state.backdropPresets.map(\.name), ["Warm frame", "Preset 2"])
+        XCTAssertEqual(stored.map(\.name), ["Warm frame", "Preset 2"], "the rename is stored")
+
+        state.renameBackdropPreset(at: 1, to: "   ")
+        XCTAssertEqual(state.backdropPresets[1].name, "Preset 2", "a blank name is refused")
+
+        state.removeBackdropPreset(at: 0)
+        XCTAssertEqual(state.backdropPresets.map(\.name), ["Preset 2"])
+        XCTAssertEqual(stored.map(\.name), ["Preset 2"], "the deletion is stored")
+        state.removeBackdropPreset(at: 5)
+        XCTAssertEqual(stored.count, 1, "an index out of range changes nothing")
     }
 
     // MARK: The Blur row (background-tool S1/S2)

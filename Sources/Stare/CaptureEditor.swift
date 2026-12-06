@@ -801,6 +801,16 @@ final class CaptureEditorContent: NSView {
             relativeTo: backgroundAnchorRect ?? chrome.bounds,
             of: chrome,
             preferredEdge: .minY)
+        // background-tool S7.1: the panel opens with nothing focused — AppKit
+        // hands the first control (the Presets menu) the key focus and its
+        // ring otherwise. Once now and once after the pop settles, since the
+        // popover may pick its first responder on the next turn.
+        let releaseFocus = { [weak popover] in
+            guard let panelWindow = popover?.contentViewController?.view.window else { return }
+            panelWindow.makeFirstResponder(nil)
+        }
+        releaseFocus()
+        DispatchQueue.main.async(execute: releaseFocus)
     }
 
     /// E11/S5: the toolbar's frame report for the background cell. The

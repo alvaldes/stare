@@ -30,6 +30,21 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 - **S6** The editor's background panel fits its popover (owner, L8: "el contenido de bg en el editro ya
   no vabe el lo que se abre ver opciones"; L10: "1" — two columns): presets, None, categories and Blur
   on the left; Layout, the dials and the note on the right, like Settings' Background and Frame cards.
+- **S7** The panel's redesign, the owner's words on build 33 (L11), each one a rule:
+  1. *"hay un foco inicial en presets que no debe estar (cuadro azul)"* — opening the panel focuses nothing.
+  2. *"la columna de la derecha necesita redeisenno y optimizacion de espacios"* — the dials pair up two
+     per row under short section headers (Frame, Shadow, Blur) instead of half-empty rows.
+  3. *"el blur puede moverse a la col de la derecha y asi que mas espacio en la col izquierda para el
+     resto de bg"*.
+  4. *"se puede incrementar un poco mas la altura asi hay que hacer menos scool"* — the left column's
+     scroll grows (320 → 440 pt).
+  5. *"una opcion es poner los 2 tipos de gradientes en 2 secciones separadas para facilitar su
+     seleccion"* — *Assumption*: the fifteen are "Gradients", the twenty "Classic gradients".
+  6. *"mostrar abierto los gradientes nuevos en su nueva seccion como los primeros elementos y el resto de
+     bg colapsados para que todos se muestren cuando se abra el poopup"* — the new section first and
+     open; Classic gradients, Wallpapers and Plain color start folded to their first row.
+  7. *"tener en cuenta en el nuevo disenno que los preset se van a eliminar y remobrar"* — the Presets
+     menu gains Rename… and Delete, saved through the same seam as `+` (closes that backlog entry).
 
 ## Tasks
 
@@ -39,7 +54,8 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 | T2 | S1-S2 | Editor panel + EditorState + Settings pane: capture tile first, blur Style/Amount, switch and Blurred row gone | inline | done | 41d973b |
 | T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | done | 244e7c1 |
 | T4 | S5 | Rich gradients: 15 after the 20 | inline | done | 3ee3b55 |
-| T5 | S6 | Editor background panel in two columns | inline | done | (this commit) |
+| T5 | S6 | Editor background panel in two columns | inline | done | cfba706 |
+| T6 | S7 | Panel redesign: no initial focus, paired dials + Blur on the right, taller scroll, two gradient sections, folds, preset rename/delete | inline | done | (this commit) |
 
 Route evidence: one dependent chain on one model, no writer reason; inline.
 
@@ -89,3 +105,18 @@ Route evidence: one dependent chain on one model, no writer reason; inline.
   Owner: "1". T5: RED — the one-column panel measured 236 × 872 pt; GREEN — two 208 pt columns,
   464 pt wide, height ≤ 560 pt (pinned in `BackgroundPanelTests`). Headless 591/0 + 1213/0; on-screen
   EditorReduceMotionTests, CaptureEditorBackdropTests, EditorWindowBackgroundTests 47/0.
+- **L11** (2026-12-06) Owner on build 33, with a screenshot: "de esta imagen podemos sacar varias cosas:
+  - hay un foco inicial en presets que no debe estar (cuadro azul) - la columna de la derecha necesita
+  redeisenno y optimizacion de espacios - el blur puede moverse a la col de la derecha y asi que mas
+  espacio en la col izquierda para el resto de bg - se puede incrementar un poco mas la altura asi hay
+  que hacer menos scool - una opcion es poner los 2 tipos de gradientes en 2 secciones separadas para
+  facilitar su seleccion - mostrar abierto los gradientes nuevos en su nueva seccion como los primeros
+  elementos y el resto de bg colapsados para que todos se muestren cuando se abra el poopup - tener en
+  cuenta en el nuevo disenno que los preset se van a eliminar y remobrar"
+- **L12** (2026-12-06) T6: sections are spec values (`EditorBackgroundPanelSpec.sections`, `initiallyFolded`,
+  `shownIndices`, `rightColumnSections`); found and fixed with it: a folded category drew nothing at all,
+  though its comment promised its first row. Right column: Frame (Padding|Inset, Corners|Ratio, Align),
+  Shadow (Shadow|Diffusion, Angle|Distance), Blur. Presets menu: apply, then Rename ▸ and Delete ▸, both
+  through `backdropPersist`. Focus: the popover releases its first responder after `show` (RED observed by
+  removing the release: the Reduce Motion pop test failed on the focus line). Headless 595/0 + 1213/0;
+  on-screen editor classes 53/0.

@@ -382,6 +382,24 @@ final class EditorState: ObservableObject {
         return preset
     }
 
+    /// Renames a preset (background-tool S7.7) and stores the list through
+    /// the same seam `+` uses. A blank name is refused and the old one kept:
+    /// a preset with no name is an entry nobody can tell apart.
+    func renameBackdropPreset(at index: Int, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, backdropPresets.indices.contains(index) else { return }
+        backdropPresets[index].name = trimmed
+        backdropPersist?(backdropPresets)
+    }
+
+    /// Deletes a preset (background-tool S7.7) and stores the list through
+    /// the same seam `+` uses.
+    func removeBackdropPreset(at index: Int) {
+        guard backdropPresets.indices.contains(index) else { return }
+        backdropPresets.remove(at: index)
+        backdropPersist?(backdropPresets)
+    }
+
     /// Adds a wallpaper to this capture's list once and picks it: the same
     /// file chosen twice is one thumbnail, not two.
     func addBackdropWallpaper(path: String) {

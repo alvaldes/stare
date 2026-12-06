@@ -50,7 +50,7 @@ between two stops stays until the hand moves it.
   frames, see "How this was measured" below) before proposing a model.
 - **Reported**: 2026-12-06.
 
-## The editor's presets can't be renamed or deleted
+## The editor's presets can't be renamed or deleted — shipped (background-tool S7.7)
 
 - **What the user sees** (owner, 2026-12-06): "elimnar y renombrar presets". The editor's panel
   has only `Presets…` (apply) and `+` (save); Settings → Backdrop already has Rename… and Remove.
