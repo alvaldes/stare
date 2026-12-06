@@ -18,8 +18,14 @@ public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
         case none
         case gradient
         case wallpaper
+        /// Retired (background-tool S1): the capture at a fixed blur. A
+        /// stored `blurred:N` still reads as this, and the style migrates it
+        /// to `.capture` with the N-th blur amount; nothing offers it any more.
         case blurred
         case plainColour
+        /// The capture the backdrop is composed around, as an image source
+        /// — the Wallpapers category's first sample (background-tool S1).
+        case capture
     }
 
     public var kind: Kind
@@ -40,6 +46,10 @@ public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
     public static let none = CaptureBackdropBackground()
 
     public var isNone: Bool { kind == .none }
+
+    /// Whether a blur changes what this paints (background-tool S2): only
+    /// an image source — the capture, a wallpaper — has pixels a blur moves.
+    public var takesBlur: Bool { kind == .capture || kind == .wallpaper }
 
     /// The category's samples, resolved once so the panel's grid and the
     /// renderer read the same list. Empty for `none` and for `wallpaper`,
@@ -65,6 +75,7 @@ public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
         case .blurred: return "Blurred \(index + 1)"
         case .plainColour: return "Colour \(index + 1)"
         case .wallpaper: return (path as NSString).lastPathComponent
+        case .capture: return "This capture"
         }
     }
 }
@@ -74,6 +85,7 @@ extension CaptureBackdropBackground: Codable {
     public var token: String {
         switch kind {
         case .none: return "none"
+        case .capture: return "capture"
         case .wallpaper: return "wallpaper:\(path)"
         case .plainColour: return "colour:\(index)"
         case .gradient, .blurred: return "\(kind.rawValue):\(index)"
@@ -96,6 +108,8 @@ extension CaptureBackdropBackground: Codable {
             self.init(kind: .plainColour, index: Int(tail) ?? 0)
         case "wallpaper":
             self.init(kind: tail.isEmpty ? .none : .wallpaper, path: tail)
+        case "capture":
+            self.init(kind: .capture)
         default:
             self.init()
         }
@@ -242,7 +256,7 @@ public enum CaptureBackdropLibrary {
         case .gradient: return gradients
         case .plainColour: return plainColours
         case .blurred: return blurred
-        case .none, .wallpaper: return []
+        case .none, .wallpaper, .capture: return []
         }
     }
 
@@ -294,16 +308,11 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// blurred at 12; zero is a hard shadow.
     public var shadowDiffusion: Double
 
-    /// The background-blur switch (B5/R4, the owner's decision in L13): with
-    /// it on, the style blurs the SAMPLE the person chose behind the capture
-    /// — a wallpaper reads its own pixels reduced and cover-filled back — not
-    /// the capture itself. A gradient, a plain colour and the Blurred row's
-    /// own stops are shapes and blurs already, so their paints are byte-
-    /// identical to the switch off, and the panel draws the switch only
-    /// outside that row (`EditorBackgroundPanelSpec.drawsBlurSwitch`).
-    /// Per capture like every dial; off is exactly what every style before
-    /// this round composed.
-    public var backgroundBlur: Bool
+    /// How an image source is blurred behind the capture (background-tool
+    /// S2): a style and an amount. A gradient, a plain colour and None
+    /// ignore it. It replaced the background-blur switch; a blob that
+    /// carries the switch migrates on decode (S3).
+    public var blur: CaptureBackdropBlur
 
     /// The shape the canvas keeps (backdrop-ratio S1/S2): the padding, inset
     /// and shadow grow the frame inside this ratio instead of reshaping it.
@@ -327,11 +336,9 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         shadowAngle: Double = 180,
         shadowDistance: Double = 6,
         shadowDiffusion: Double = 12,
-        // B5/R4, appended: the switch's default IS the shipped look — off —
-        // so a style nobody moved it on composes exactly what every earlier
-        // build composed (pinned byte for byte in
-        // `testAStyleThatNeverUsedTheBlurSwitchComposesTheSameBytesItAlwaysDid`).
-        backgroundBlur: Bool = false,
+        // background-tool S2: no blur is the look every style composed
+        // before the blur existed.
+        blur: CaptureBackdropBlur = .none,
         // backdrop-ratio S2/S3, appended: Auto keeps the capture's own shape
         // and centre splits the slack evenly — the look a style saved before
         // them composes.
@@ -347,7 +354,7 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         self.shadowAngle = shadowAngle
         self.shadowDistance = shadowDistance
         self.shadowDiffusion = shadowDiffusion
-        self.backgroundBlur = backgroundBlur
+        self.blur = blur
         self.ratio = ratio
         self.alignment = alignment
     }
@@ -360,15 +367,20 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// for, so on their own they compose nothing.
     public var isActive: Bool {
         !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0
-            || shadowStrength > 0 || backgroundBlur
+            || shadowStrength > 0
     }
 
     /// The same style with every dial inside its range, the way the
     /// preference stores it: a silly value degrades to the nearest honest
     /// one and never blanks the canvas or grows it enormous.
+    ///
+    /// It also reads a retired Blurred sample as the capture and its blur
+    /// (background-tool S3), so every path that clamps a style — decode,
+    /// compose — paints one model.
     public var clamped: CaptureBackdropStyle {
-        CaptureBackdropStyle(
-            background: background,
+        let source = CaptureBackdropBlur.migrated(background: background, blur: blur, legacySwitch: false)
+        return CaptureBackdropStyle(
+            background: source.background,
             padding: CaptureBackdrop.clampedPadding(padding),
             inset: CaptureBackdrop.clampedInset(inset),
             autoBalance: autoBalance,
@@ -377,7 +389,7 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
             shadowAngle: CaptureBackdrop.clampedShadowAngle(shadowAngle),
             shadowDistance: CaptureBackdrop.clampedShadowDistance(shadowDistance),
             shadowDiffusion: CaptureBackdrop.clampedShadowDiffusion(shadowDiffusion),
-            backgroundBlur: backgroundBlur,
+            blur: source.blur,
             ratio: ratio,
             alignment: alignment
         )
@@ -390,12 +402,17 @@ extension CaptureBackdropStyle: Codable {
         // B4/R1, appended: the shadow's three geometry dials. A blob written
         // before them carries none and decodes the shipped look (below).
         case shadowAngle, shadowDistance, shadowDiffusion
-        // B5/R4, appended: the background-blur switch. A blob written before
-        // it carries none and decodes off.
-        case backgroundBlur
+        // background-tool S2, appended: the blur's style and amount. A blob
+        // written before it decodes from the retired switch (below).
+        case blur
         // backdrop-ratio S4, appended: the canvas' ratio and the capture's
         // alignment in it. A blob written before them decodes Auto + centre.
         case ratio, alignment
+    }
+
+    /// Keys this build only reads: the retired background-blur switch.
+    private enum LegacyKeys: String, CodingKey {
+        case backgroundBlur
     }
 
     /// Lenient on every field, like the preference that stores styles: a
@@ -403,8 +420,15 @@ extension CaptureBackdropStyle: Codable {
     /// dropping the whole preset.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let style = CaptureBackdropStyle(
+        let legacy = try? decoder.container(keyedBy: LegacyKeys.self)
+        // S3: a blob written before the blur reads its look from the retired
+        // switch and the retired Blurred category.
+        let source = CaptureBackdropBlur.migrated(
             background: (try? container.decodeIfPresent(CaptureBackdropBackground.self, forKey: .background)) ?? .none,
+            blur: (try? container.decodeIfPresent(CaptureBackdropBlur.self, forKey: .blur)) ?? .none,
+            legacySwitch: (try? legacy?.decodeIfPresent(Bool.self, forKey: .backgroundBlur)) ?? false)
+        let style = CaptureBackdropStyle(
+            background: source.background,
             padding: (try? container.decodeIfPresent(Int.self, forKey: .padding)) ?? 0,
             inset: (try? container.decodeIfPresent(Int.self, forKey: .inset)) ?? 0,
             autoBalance: (try? container.decodeIfPresent(Bool.self, forKey: .autoBalance)) ?? false,
@@ -419,7 +443,7 @@ extension CaptureBackdropStyle: Codable {
                 ?? CaptureBackdrop.shippedShadowDistance,
             shadowDiffusion: (try? container.decodeIfPresent(Double.self, forKey: .shadowDiffusion))
                 ?? CaptureBackdrop.shippedShadowDiffusion,
-            backgroundBlur: (try? container.decodeIfPresent(Bool.self, forKey: .backgroundBlur)) ?? false,
+            blur: source.blur,
             // A ratio or alignment from a newer build (or none at all) reads
             // as Auto + centre: the capture's own shape, never a crop of it.
             ratio: (try? container.decodeIfPresent(CaptureBackdropRatio.self, forKey: .ratio)) ?? .auto,

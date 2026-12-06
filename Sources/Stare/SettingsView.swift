@@ -3049,11 +3049,22 @@ struct BackdropPane: View {
     /// clipboard is still the plain capture.
     static let savesNote = "Applies to saved files and to the background the editor starts with. A copy to the clipboard stays the plain capture."
 
-    /// The kind segments in the order the spec names them: None, Gradient,
-    /// Blurred, Colour, Wallpaper (S6).
+    /// The kind segments: None, Gradient, Wallpaper, Colour — the editor
+    /// panel's order. The Blurred segment is gone (background-tool S1): the
+    /// capture itself is the Wallpaper grid's first tile, and the Blur row
+    /// blurs it or a wallpaper.
     static let backgroundKinds: [CaptureBackdropBackground.Kind] = [
-        .none, .gradient, .blurred, .plainColour, .wallpaper,
+        .none, .gradient, .wallpaper, .plainColour,
     ]
+
+    /// The segment a stored background shows under: the capture lives in
+    /// the Wallpaper grid, and a retired Blurred value reads as it too.
+    static func segment(for kind: CaptureBackdropBackground.Kind) -> CaptureBackdropBackground.Kind {
+        switch kind {
+        case .capture, .blurred: return .wallpaper
+        default: return kind
+        }
+    }
 
     /// The segment's word for a kind. One spelling for both surfaces — the
     /// words the pane and the editor's panel share (the panel's own grid
@@ -3066,6 +3077,7 @@ struct BackdropPane: View {
         case .blurred: return "Blurred"
         case .plainColour: return "Colour"
         case .wallpaper: return "Wallpaper"
+        case .capture: return "This capture"
         }
     }
 
@@ -3407,6 +3419,14 @@ struct BackdropPane: View {
             default:
                 swatchGrid(kind: kindSelection.wrappedValue)
             }
+            // background-tool S2: the blur of the capture or a wallpaper, in
+            // the retired switch's place; drawn for every kind so the card
+            // never jumps, enabled only where a blur changes something.
+            BackdropBlurControls(
+                title: "Blur",
+                blur: $model.capture.backdropBlur,
+                isEnabled: model.capture.backdropBackground.takesBlur
+            )
         }
     }
 
@@ -3428,7 +3448,7 @@ struct BackdropPane: View {
     /// and the Add… tile under the same segment is how the list grows.
     private var kindSelection: Binding<CaptureBackdropBackground.Kind> {
         Binding(
-            get: { selectedKind ?? model.capture.backdropBackground.kind },
+            get: { selectedKind ?? Self.segment(for: model.capture.backdropBackground.kind) },
             set: { selectedKind = $0 }
         )
     }
@@ -3501,12 +3521,35 @@ struct BackdropPane: View {
     /// today's Manage… menu carried stays reachable (S12).
     private var wallpaperGrid: some View {
         fixedCellGrid {
+            // background-tool S1: the capture itself is the first wallpaper.
+            captureWallpaperButton
             ForEach(Array(model.capture.backdropWallpapers.enumerated()), id: \.offset) {
                 _, path in
                 wallpaperButton(path)
             }
             addWallpaperButton
         }
+    }
+
+    private var captureWallpaperButton: some View {
+        let capture = CaptureBackdropBackground(kind: .capture)
+        let selected = model.capture.backdropBackground == capture
+        return Button {
+            model.capture.backdropBackground = capture
+        } label: {
+            Image(decorative: Self.sampleCapture, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .frame(width: Self.swatchCell, height: Self.swatchCell)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: selected ? 2 : 0)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: capture.displayName))
+        .explicitAccessibility(label: capture.displayName, hint: nil)
     }
 
     private func wallpaperButton(_ path: String) -> some View {
@@ -3694,6 +3737,7 @@ struct BackdropPane: View {
     /// feature. The stored fields re-clamp on assign; a preset blob decodes
     /// clamped already, so this normalises instead of degrading.
     static func applying(_ style: CaptureBackdropStyle, to preference: inout CapturePreference) {
+        let style = style.clamped
         preference.backdropBackground = style.background
         preference.backdropPadding = style.padding
         preference.backdropInset = style.inset
@@ -3705,7 +3749,7 @@ struct BackdropPane: View {
         preference.backdropShadowAngle = style.shadowAngle
         preference.backdropShadowDistance = style.shadowDistance
         preference.backdropShadowDiffusion = style.shadowDiffusion
-        preference.backdropBackgroundBlur = style.backgroundBlur
+        preference.backdropBlur = style.blur
         // backdrop-ratio S4: the frame's shape and where the capture sits in
         // it are part of the look a preset names.
         preference.backdropRatio = style.ratio

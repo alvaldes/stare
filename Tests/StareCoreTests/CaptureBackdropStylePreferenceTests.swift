@@ -156,9 +156,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         XCTAssertEqual(decoded.backdropStyle.cornerRadius, 4)
         XCTAssertEqual(decoded.backdropStyle.inset, 0, "and the new dials sit at their rest")
         XCTAssertFalse(decoded.backdropStyle.autoBalance)
-        XCTAssertFalse(
-            decoded.backdropStyle.backgroundBlur,
-            "the switch this build appended was never an old blob's choice (B5/R4)")
+        XCTAssertEqual(
+            decoded.backdropStyle.blur, .none,
+            "the blur this build appended was never an old blob's choice (background-tool S3)")
         XCTAssertEqual(
             decoded.backdropStyle.shadowStrength, 1,
             "a stored shadow reads as the full-strength shadow it was drawn with"
@@ -210,29 +210,29 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         XCTAssertEqual(written.pixelsHigh, today.height)
     }
 
-    // MARK: The background-blur switch (B5/R4)
+    // MARK: The blur (background-tool S2/S3)
 
-    /// The switch travels as a stored default like every dial, appended
-    /// after the shadow dials; an old blob (this build, before B5) carries
-    /// none of it and reads it off — today's look, byte for byte.
-    func testTheStoredBackgroundBlurSwitchRoundTripsAndDecodesOffForOldBlobs() throws {
+    /// The blur travels as a stored default like every dial; a blob written
+    /// before it, with the old switch off, reads as no blur.
+    func testTheStoredBlurRoundTripsAndDecodesNoneForOldBlobs() throws {
         var preference = folderPreference()
-        preference.backdropBackgroundBlur = true
+        preference.backdropBlur = CaptureBackdropBlur(style: .smooth, amount: .medium)
 
         let data = try JSONEncoder().encode(preference)
         XCTAssertEqual(
-            try JSONDecoder().decode(CapturePreference.self, from: data).backdropBackgroundBlur,
-            true, "the stored switch round-trips")
-        XCTAssertTrue(
-            preference.backdropStyle.backgroundBlur,
-            "the style the preference hands the renderer reads the switch from the same field")
+            try JSONDecoder().decode(CapturePreference.self, from: data).backdropBlur,
+            preference.backdropBlur, "the stored blur round-trips")
+        XCTAssertEqual(
+            preference.backdropStyle.blur, preference.backdropBlur,
+            "the style the preference hands the renderer reads the blur from the same field")
 
         var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        object.removeValue(forKey: "backdropBackgroundBlur")
+        object.removeValue(forKey: "backdropBlur")
+        object["backdropBackgroundBlur"] = false
         let oldBlob = try JSONSerialization.data(withJSONObject: object)
         XCTAssertEqual(
-            try JSONDecoder().decode(CapturePreference.self, from: oldBlob).backdropBackgroundBlur,
-            false, "a blob written before the switch decodes it off")
+            try JSONDecoder().decode(CapturePreference.self, from: oldBlob).backdropBlur,
+            .none, "a blob written before the blur, switch off, decodes no blur")
     }
 
     // MARK: A folder save paints the background too
@@ -306,12 +306,13 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
     func testPresetsKeepTheirNameAndTheirWholeStyle() throws {
         var preference = folderPreference()
         let style = CaptureBackdropStyle(
-            background: CaptureBackdropBackground(kind: .blurred, index: 2),
+            background: CaptureBackdropBackground(kind: .capture),
             padding: 48,
             inset: 4,
             autoBalance: true,
             cornerRadius: 16,
-            shadowStrength: 1
+            shadowStrength: 1,
+            blur: CaptureBackdropBlur(style: .smooth, amount: .strong)
         )
         preference.backdropPresets = [
             CaptureBackdropPreset(name: "Tight", style: style),

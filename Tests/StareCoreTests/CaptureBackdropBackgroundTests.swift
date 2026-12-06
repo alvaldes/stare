@@ -569,7 +569,7 @@ extension CaptureBackdropBackgroundTests {
     /// blob that never carried it sit at off — today's look, byte for byte
     /// (the bytes pin directly below).
     func testTheBackgroundBlurSwitchIsOffOnEveryFreshStyle() {
-        XCTAssertFalse(CaptureBackdropStyle().backgroundBlur, "off on a fresh style")
+        XCTAssertEqual(CaptureBackdropStyle().blur, .none, "no blur on a fresh style")
         XCTAssertFalse(CaptureBackdropStyle().isActive, "and a switch-off nothing composes nothing yet, as always")
     }
 
@@ -583,7 +583,8 @@ extension CaptureBackdropBackgroundTests {
         var style = CaptureBackdropStyle()
         style.padding = 20
         style.background = CaptureBackdropBackground(kind: .wallpaper, path: "/tmp/edge.png")
-        style.backgroundBlur = true
+        // background-tool S3: the old switch's look is Box Strong.
+        style.blur = CaptureBackdropBlur(style: .box, amount: .strong)
         let composed = try XCTUnwrap(
             CaptureBackdrop.composed(sampleImage, style: style, wallpaper: edgeCapture))
         XCTAssertEqual(
@@ -614,7 +615,7 @@ extension CaptureBackdropBackgroundTests {
         var style = CaptureBackdropStyle()
         style.padding = 20
         style.background = CaptureBackdropBackground(kind: .plainColour, index: 2)
-        style.backgroundBlur = true
+        style.blur = CaptureBackdropBlur(style: .smooth, amount: .strong)
         let composed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
         let corner = pixel(composed, x: 0, y: 0)
         XCTAssertEqual(Int(corner.r), 255, "the plain colour's red, exactly")
@@ -632,30 +633,23 @@ extension CaptureBackdropBackgroundTests {
         var style = CaptureBackdropStyle()
         style.padding = 20
         style.background = CaptureBackdropBackground(kind: .gradient, index: 0)
-        style.backgroundBlur = true
+        style.blur = CaptureBackdropBlur(style: .smooth, amount: .strong)
         var withoutSwitch = style
-        withoutSwitch.backgroundBlur = false
+        withoutSwitch.blur = .none
         XCTAssertEqual(
             pngData(try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))),
             pngData(try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: withoutSwitch))),
             "the switch on paints the gradient exactly as the switch off does")
     }
 
-    /// With the Blurred row chosen the switch means nothing (L13): that
-    /// sample ALREADY is a blur of the capture, and the row is not drawn
-    /// with the switch on the panel at all. A stored value that carries
-    /// both composes exactly what the switch off composes — the row's own
-    /// stop — never the whole-background replacement B5 once performed.
-    func testTheBlurSwitchLeavesTheBlurredRowAlone() throws {
-        var style = CaptureBackdropStyle()
-        style.padding = 20
-        style.background = CaptureBackdropBackground(kind: .blurred, index: 1)
-        var switched = style
-        switched.backgroundBlur = true
-        XCTAssertEqual(
-            pngData(try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: switched))),
-            pngData(try XCTUnwrap(CaptureBackdrop.composed(edgeCapture, style: style))),
-            "the row's own medium blur composes identically with the stored switch on and off")
+    /// A retired Blurred sample stored beside the retired switch reads as
+    /// the capture at the sample's own amount (background-tool S3): the
+    /// switch meant nothing over that row, so it still means nothing.
+    func testAStoredBlurredSampleWithTheOldSwitchKeepsItsOwnAmount() throws {
+        let blob = Data(#"{"background":"blurred:1","padding":20,"backgroundBlur":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(CaptureBackdropStyle.self, from: blob)
+        XCTAssertEqual(decoded.background, CaptureBackdropBackground(kind: .capture))
+        XCTAssertEqual(decoded.blur, CaptureBackdropBlur(style: .box, amount: .medium))
     }
 
     /// The switch has a sample only when one is chosen: with None picked it
@@ -665,7 +659,7 @@ extension CaptureBackdropBackgroundTests {
     func testTheBlurSwitchComposesNothingWhereThereIsNoSampleToBlur() throws {
         var style = CaptureBackdropStyle()
         style.padding = 20
-        style.backgroundBlur = true
+        style.blur = CaptureBackdropBlur(style: .box, amount: .strong)
         var withoutSwitch = CaptureBackdropStyle()
         withoutSwitch.padding = 20
         XCTAssertEqual(
@@ -715,14 +709,15 @@ extension CaptureBackdropBackgroundTests {
         let decoded = try JSONDecoder().decode(CaptureBackdropStyle.self, from: oldBlob)
         XCTAssertEqual(decoded.padding, 10, "the fields it did store are kept")
         XCTAssertEqual(decoded.shadowStrength, 0.6)
-        XCTAssertFalse(decoded.backgroundBlur, "the switch this build appended was never its choice")
+        XCTAssertEqual(decoded.blur, .none, "a blob with no switch and no blur reads as no blur")
     }
 
     func testTheBackgroundBlurFlagCarriesThroughTheStyleAndPresets() throws {
         var style = CaptureBackdropStyle()
         style.padding = 30
-        style.backgroundBlur = true
-        XCTAssertTrue(style.isActive, "the switch alone makes the style active")
+        style.background = CaptureBackdropBackground(kind: .capture)
+        style.blur = CaptureBackdropBlur(style: .smooth, amount: .light)
+        XCTAssertTrue(style.isActive)
         let data = try JSONEncoder().encode(style)
         XCTAssertEqual(
             try JSONDecoder().decode(CaptureBackdropStyle.self, from: data), style,

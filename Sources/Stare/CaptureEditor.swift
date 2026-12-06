@@ -2173,7 +2173,7 @@ final class CaptureEditorCanvas: NSView {
             // B5/R4: the background-blur switch rides the same one observer
             // grid — a toggle invalidates the canvas exactly like every
             // other backdrop knob does.
-            observe(state.$backdropBackgroundBlur),
+            observe(state.$backdropBlur),
             // backdrop-ratio S8: the frame's ratio and where the capture sits
             // in its slack are knobs like every other — a pick redraws and
             // is an edit the unsaved-changes question hears of.

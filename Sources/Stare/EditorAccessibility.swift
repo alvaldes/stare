@@ -195,6 +195,7 @@ enum EditorAccessibility {
         case .wallpaper: return "Wallpaper"
         case .blurred: return "Blurred"
         case .plainColour: return "Plain colour"
+        case .capture: return "This capture"
         }
     }
 

@@ -51,28 +51,32 @@ final class SettingsBackdropPaneTests: XCTestCase {
 
     // MARK: S6 — the Background card: five kinds, that kind's samples
 
-    /// The segmented control's five kinds in the order the spec names them.
-    func testTheKindSegmentsAreTheFiveKindsInSpecOrderWithTheirLabels() {
+    /// The segmented control's four kinds in the editor panel's order: the
+    /// Blurred segment is gone (background-tool S1) — the capture is the
+    /// Wallpaper grid's first tile, and a stored capture or retired Blurred
+    /// value shows under that segment.
+    func testTheKindSegmentsAreTheFourKindsWithTheirLabels() {
         XCTAssertEqual(
             BackdropPane.backgroundKinds,
-            [.none, .gradient, .blurred, .plainColour, .wallpaper]
+            [.none, .gradient, .wallpaper, .plainColour]
         )
         XCTAssertEqual(
             BackdropPane.backgroundKinds.map { BackdropPane.kindTitle(for: $0) },
-            ["None", "Gradient", "Blurred", "Colour", "Wallpaper"]
+            ["None", "Gradient", "Wallpaper", "Colour"]
         )
+        XCTAssertEqual(BackdropPane.segment(for: .capture), .wallpaper)
+        XCTAssertEqual(BackdropPane.segment(for: .blurred), .wallpaper)
+        XCTAssertEqual(BackdropPane.segment(for: .gradient), .gradient)
     }
 
     /// The swatch grid draws THAT kind's samples from `CaptureBackdropLibrary`
-    /// — 20 gradients, 3 blurred, 20 colours — never the flat 44-item list the
+    /// — 20 gradients, 20 colours — never the flat 44-item list the
     /// old picker read. `none` and `wallpaper` have no library of their own:
     /// the wallpapers come from the person's own list.
     func testEachKindOffersItsOwnSamplesFromTheSharedLibrary() {
         XCTAssertEqual(BackdropPane.samples(for: .gradient), CaptureBackdropLibrary.gradients)
-        XCTAssertEqual(BackdropPane.samples(for: .blurred), CaptureBackdropLibrary.blurred)
         XCTAssertEqual(BackdropPane.samples(for: .plainColour), CaptureBackdropLibrary.plainColours)
         XCTAssertEqual(BackdropPane.samples(for: .gradient).count, 20)
-        XCTAssertEqual(BackdropPane.samples(for: .blurred).count, 3)
         XCTAssertEqual(BackdropPane.samples(for: .plainColour).count, 20)
         XCTAssertEqual(BackdropPane.samples(for: .none), [])
         XCTAssertEqual(BackdropPane.samples(for: .wallpaper), [])
@@ -128,7 +132,7 @@ final class SettingsBackdropPaneTests: XCTestCase {
             shadowAngle: 135,
             shadowDistance: 20,
             shadowDiffusion: 30,
-            backgroundBlur: true
+            blur: CaptureBackdropBlur(style: .smooth, amount: .medium)
         )
         style = style.clamped
         let pane = makePane()
@@ -144,7 +148,7 @@ final class SettingsBackdropPaneTests: XCTestCase {
         XCTAssertEqual(stored.backdropShadowAngle, style.shadowAngle, accuracy: 1e-9)
         XCTAssertEqual(stored.backdropShadowDistance, style.shadowDistance, accuracy: 1e-9)
         XCTAssertEqual(stored.backdropShadowDiffusion, style.shadowDiffusion, accuracy: 1e-9)
-        XCTAssertTrue(stored.backdropBackgroundBlur)
+        XCTAssertEqual(stored.backdropBlur, style.blur)
     }
 
     /// A preset whose shadow strength is the off line turns the stored switch

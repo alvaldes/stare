@@ -236,12 +236,11 @@ final class EditorState: ObservableObject {
         }
     }
 
-    /// The background-blur switch (B5/R4): with it on, this capture's
-    /// background is the capture itself enlarged and blurred as a whole,
-    /// not only an image used as the background. Per capture like the dials
-    /// above, seeded from the stored default it lives beside in the
-    /// preference, and deliberately NOT persisted back.
-    @Published var backdropBackgroundBlur = false
+    /// The blur's style and amount (background-tool S2): how an image
+    /// source — the capture, a wallpaper — is blurred behind the capture.
+    /// Per capture like the dials above, seeded from the stored default and
+    /// deliberately NOT persisted back.
+    @Published var backdropBlur: CaptureBackdropBlur = .none
 
     /// The canvas' ratio (backdrop-ratio S4/S8): per capture like the dials,
     /// seeded from the stored default and carried by presets, so the frame
@@ -308,7 +307,7 @@ final class EditorState: ObservableObject {
             shadowAngle: backdropShadowAngle,
             shadowDistance: backdropShadowDistance,
             shadowDiffusion: backdropShadowDiffusion,
-            backgroundBlur: backdropBackgroundBlur,
+            blur: backdropBlur,
             ratio: backdropRatio,
             alignment: backdropAlignment
         )
@@ -325,7 +324,7 @@ final class EditorState: ObservableObject {
     /// editor's content; everything the user changes afterwards is per
     /// capture and never follows — or writes back to — the preference.
     func seedBackdrop(from preference: CapturePreference) {
-        let style = preference.backdropStyle
+        let style = preference.backdropStyle.clamped
         backdropBackground = style.background
         backdropPadding = style.padding
         backdropInset = style.inset
@@ -339,7 +338,7 @@ final class EditorState: ObservableObject {
         backdropShadowAngle = style.shadowAngle
         backdropShadowDistance = style.shadowDistance
         backdropShadowDiffusion = style.shadowDiffusion
-        backdropBackgroundBlur = style.backgroundBlur
+        backdropBlur = style.blur
         backdropRatio = style.ratio
         backdropAlignment = style.alignment
         backdropWallpapers = preference.backdropWallpapers
@@ -350,7 +349,7 @@ final class EditorState: ObservableObject {
     /// from. The shadow's switch follows its dial: a preset saved without a
     /// shadow turns the shadow off rather than leaving the old one on.
     func applyBackdropPreset(_ preset: CaptureBackdropPreset) {
-        let style = preset.style
+        let style = preset.style.clamped
         backdropBackground = style.background
         backdropPadding = style.padding
         backdropInset = style.inset
@@ -361,7 +360,7 @@ final class EditorState: ObservableObject {
         backdropShadowAngle = style.shadowAngle
         backdropShadowDistance = style.shadowDistance
         backdropShadowDiffusion = style.shadowDiffusion
-        backdropBackgroundBlur = style.backgroundBlur
+        backdropBlur = style.blur
         backdropRatio = style.ratio
         backdropAlignment = style.alignment
     }

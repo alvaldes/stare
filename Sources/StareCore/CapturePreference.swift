@@ -316,10 +316,10 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         didSet { backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion) }
     }
 
-    /// The background-blur switch (B5/R4): the stored default the editor's
-    /// per-capture switch seeds from. Off, because every look before this
-    /// round composed without it.
-    public var backdropBackgroundBlur: Bool
+    /// The blur's style and amount (background-tool S2): the stored default
+    /// the editor seeds from. None, because every look before it composed
+    /// without one. A blob that carries the retired switch migrates (S3).
+    public var backdropBlur: CaptureBackdropBlur
 
     /// The canvas' ratio (backdrop-ratio S2/S4): the stored default the
     /// editor seeds from. Auto, the capture's own shape, because every look
@@ -357,7 +357,7 @@ public struct CapturePreference: Codable, Equatable, Sendable {
             shadowAngle: backdropShadowAngle,
             shadowDistance: backdropShadowDistance,
             shadowDiffusion: backdropShadowDiffusion,
-            backgroundBlur: backdropBackgroundBlur,
+            blur: backdropBlur,
             ratio: backdropRatio,
             alignment: backdropAlignment
         )
@@ -440,9 +440,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         backdropShadowAngle: Double = 180,
         backdropShadowDistance: Double = 6,
         backdropShadowDiffusion: Double = 12,
-        // B5/R4, appended last like every other generational field: the
-        // default IS today's look (off).
-        backdropBackgroundBlur: Bool = false,
+        // background-tool S2, in the retired switch's place: the default IS
+        // today's look (no blur).
+        backdropBlur: CaptureBackdropBlur = .none,
         // backdrop-ratio S4, appended last like every other generational
         // field: the defaults ARE today's look (the capture's shape, centred).
         backdropRatio: CaptureBackdropRatio = .auto,
@@ -499,7 +499,7 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropShadowAngle = CaptureBackdrop.clampedShadowAngle(backdropShadowAngle)
         self.backdropShadowDistance = CaptureBackdrop.clampedShadowDistance(backdropShadowDistance)
         self.backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion)
-        self.backdropBackgroundBlur = backdropBackgroundBlur
+        self.backdropBlur = backdropBlur
         self.backdropRatio = backdropRatio
         self.backdropAlignment = backdropAlignment
     }
@@ -536,8 +536,8 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         try container.encode(backdropShadowAngle, forKey: .backdropShadowAngle)
         try container.encode(backdropShadowDistance, forKey: .backdropShadowDistance)
         try container.encode(backdropShadowDiffusion, forKey: .backdropShadowDiffusion)
-        // B5/R4, appended last like every other generational field.
-        try container.encode(backdropBackgroundBlur, forKey: .backdropBackgroundBlur)
+        // background-tool S2: the blur. The retired switch is never written.
+        try container.encode(backdropBlur, forKey: .backdropBlur)
         // backdrop-ratio S4, appended last like every other generational field.
         try container.encode(backdropRatio, forKey: .backdropRatio)
         try container.encode(backdropAlignment, forKey: .backdropAlignment)
@@ -574,13 +574,16 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // The shadow's geometry dials (B4/R1) sit after those, appended all
         // the same — an older blob decodes them at the shipped shadow's look.
         case backdropShadowAngle, backdropShadowDistance, backdropShadowDiffusion
-        // The background-blur switch (B5/R4) sits after those, appended all
-        // the same — an older blob decodes it OFF, today's look.
+        // The retired background-blur switch (B5/R4): read only, to migrate
+        // a blob written before the blur (background-tool S3).
         case backdropBackgroundBlur
         // The canvas' ratio and the capture's alignment (backdrop-ratio S4)
         // sit after those, appended all the same — an older blob decodes
         // Auto + centre, today's look.
         case backdropRatio, backdropAlignment
+        // The blur (background-tool S2), appended all the same — an older
+        // blob decodes it from the retired switch and Blurred category.
+        case backdropBlur
     }
 
     /// Lenient decoding. The v3 fields are read leniently like every other
@@ -699,11 +702,14 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(
             (try? container.decode(Double.self, forKey: .backdropShadowDiffusion))
                 ?? CaptureBackdrop.shippedShadowDiffusion)
-        // The background-blur switch (B5/R4), appended after everything else:
-        // an older blob decodes it off, which is exactly what the build
-        // without it composed with.
-        self.backdropBackgroundBlur =
-            (try? container.decode(Bool.self, forKey: .backdropBackgroundBlur)) ?? false
+        // The blur (background-tool S2/S3): a blob written before it reads
+        // its look from the retired switch and the retired Blurred category.
+        let source = CaptureBackdropBlur.migrated(
+            background: backdropBackground,
+            blur: (try? container.decode(CaptureBackdropBlur.self, forKey: .backdropBlur)) ?? .none,
+            legacySwitch: (try? container.decode(Bool.self, forKey: .backdropBackgroundBlur)) ?? false)
+        self.backdropBackground = source.background
+        self.backdropBlur = source.blur
         // The ratio and alignment (backdrop-ratio S4), appended after
         // everything else: an older blob — or a value from a newer build this
         // one cannot read — decodes Auto + centre, the look it composed with.

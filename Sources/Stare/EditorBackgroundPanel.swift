@@ -124,36 +124,30 @@ enum EditorBackgroundPanelSpec {
         steps: CaptureBackdrop.cornerRadiusSteps, showsValue: true
     )
 
-    /// B5/R4, the owner's follow-up (L13): the background-blur switch —
-    /// the SAMPLE chosen as the background blurred behind the capture, not
-    /// the capture itself, and the Blurred row's grid does not draw it (that
-    /// category already is a blur). A STOP, not a dial: declared in the
-    /// spec like the dials are, so a switch on the panel the spec does not
-    /// carry would bind nothing, and the test reads it the same way.
-    struct Switch: Equatable {
+    /// background-tool S1/S2: the Blur row — a style and an amount for the
+    /// image source behind the capture. It replaced the background-blur
+    /// switch and the Blurred category. Declared here like the dials and the
+    /// Layout row, so the row on the panel binds exactly the field the test
+    /// reads.
+    struct BlurRow: Equatable {
         let title: String
-        let field: ReferenceWritableKeyPath<EditorState, Bool>
+        let field: ReferenceWritableKeyPath<EditorState, CaptureBackdropBlur>
 
-        /// The binding the view's Toggle calls, same shape as a dial's.
-        func binding(into state: EditorState) -> Binding<Bool> {
+        /// The binding the shared `BackdropBlurControls` speaks.
+        func binding(into state: EditorState) -> Binding<CaptureBackdropBlur> {
             Binding(
                 get: { state[keyPath: field] },
                 set: { state[keyPath: field] = $0 }
             )
         }
     }
-    static let backgroundBlurSwitch = Switch(
-        title: "Blur background", field: \.backdropBackgroundBlur
-    )
+    static let blurRow = BlurRow(title: "Blur", field: \.backdropBlur)
 
-    /// Whether the panel draws the blur switch over a chosen background
-    /// category (L13, "Difumina la muestra que elegí"): every category but
-    /// the Blurred row shows it. The Blurred row's own sample already IS a
-    /// blur of the capture, so the switch is not drawn there at all; the
-    /// rest — gradient, wallpaper, plain colour, and None, where the switch
-    /// simply has no sample to act on — keeps it.
-    static func drawsBlurSwitch(for kind: CaptureBackdropBackground.Kind) -> Bool {
-        kind != .blurred
+    /// Whether the Blur row is enabled over a chosen background (S2): only
+    /// an image source has pixels a blur moves. Over a gradient, a colour or
+    /// None the row stays drawn — the panel does not jump — but disabled.
+    static func blurIsEnabled(for background: CaptureBackdropBackground) -> Bool {
+        background.takesBlur
     }
 
     /// backdrop-ratio S8: the frame's Layout row — the canvas' ratio and
@@ -219,23 +213,18 @@ struct EditorBackgroundControl: View {
                 VStack(alignment: .leading, spacing: 12) {
                     category(.gradient, title: "Gradients", columns: 5)
                     category(.wallpaper, title: "Wallpapers", columns: 5)
-                    category(.blurred, title: "Blurred", columns: 3)
                     category(.plainColour, title: "Plain color", columns: 10)
                 }
                 .padding(.bottom, 2)
             }
             .frame(maxHeight: 320)
-            // B5/R4, the owner's follow-up (L13): the switch blurs the SAMPLE
-            // the person chose, and the Blurred row's grid hides it — that
-            // category already is a blur.
-            if EditorBackgroundPanelSpec.drawsBlurSwitch(for: state.backdropBackground.kind) {
-                Toggle(isOn: EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state)) {
-                    Text(EditorBackgroundPanelSpec.backgroundBlurSwitch.title)
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-                .help("Blur the background you chose - the sample, not this capture itself")
-            }
+            // background-tool S2: the blur of the image source, in the
+            // retired switch's place.
+            BackdropBlurControls(
+                title: EditorBackgroundPanelSpec.blurRow.title,
+                blur: EditorBackgroundPanelSpec.blurRow.binding(into: state),
+                isEnabled: EditorBackgroundPanelSpec.blurIsEnabled(for: state.backdropBackground)
+            )
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
                 .font(.caption2)
@@ -426,11 +415,42 @@ struct EditorBackgroundControl: View {
             columns: Array(repeating: GridItem(.fixed(swatchSize(columns: 5)), spacing: 5), count: 5),
             spacing: 5
         ) {
+            // background-tool S1: the capture itself is the first wallpaper.
+            captureWallpaperButton
             ForEach(Array(state.backdropWallpapers.enumerated()), id: \.offset) { _, path in
                 wallpaperButton(path)
             }
             addWallpaperButton
         }
+    }
+
+    private var captureWallpaperButton: some View {
+        let selected = state.backdropBackground.kind == .capture
+        let cell = swatchSize(columns: 5)
+        let label = CaptureBackdropBackground(kind: .capture).displayName
+        return Button {
+            state.backdropBackground = CaptureBackdropBackground(kind: .capture)
+        } label: {
+            Group {
+                if let capture {
+                    Image(decorative: capture, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.secondary.opacity(0.2))
+                }
+            }
+            .frame(width: cell, height: cell)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: selected ? 2 : 0)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: label))
+        .explicitAccessibility(label: label, hint: nil)
     }
 
     private func wallpaperButton(_ path: String) -> some View {

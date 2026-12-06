@@ -452,7 +452,7 @@ public enum CaptureBackdrop {
         }
         let canvas = CGRect(x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height)
         let painted = paint(
-            style.background, blurred: style.backgroundBlur,
+            style.background, blur: style.blur,
             in: canvas, capture: image, wallpaper: wallpaper, context: context)
         let honestRadius = CGFloat(max(0, min(style.cornerRadius, image.width / 2, image.height / 2)))
         let path = CGPath(
@@ -500,33 +500,21 @@ public enum CaptureBackdrop {
         return context.makeImage()
     }
 
-    /// The background-blur switch's reduction factor (B5/R4): the switch
-    /// reads the SAMPLE the person chose (L13) and reduces it by this factor
-    /// before it fills the frame back — the row's strong treatment, so the
-    /// blurred wallpaper is unmistakably blurred. A gradient, a colour and
-    /// the Blurred row's own stops are shapes and blurs already: the switch
-    /// leaves them exactly as their samples paint them.
-    static let backgroundBlurFactor = 48
-
     /// Paints the style's background over the whole canvas. Answers whether
     /// it painted anything, which is what the shadow needs to know: with a
     /// background behind the capture, an opaque fill for the shadow would
     /// cover it.
     ///
-    /// The background-blur switch (B5/R4, the owner's decision in L13 —
-    /// "Difumina la muestra que elegí") applies to the CHOSEN SAMPLE, not
-    /// to the capture: a wallpaper is reduced and cover-filled back (the
-    /// Blurred row's own two-pass fill) at `backgroundBlurFactor`. The
-    /// gradient and the plain colour are shapes and blurs already — a blur
-    /// of a solid colour is the colour, of a vertical gradient the gradient —
-    /// so the switch leaves their paints identical to the switch off, and
-    /// the Blurred row's stops compose themselves, the way they always
-    /// did: the switch is not drawn over that row at all (L13). With no
-    /// background chosen there is no sample to blur and nothing paints.
+    /// The blur (background-tool S2) applies to an image source — the
+    /// capture itself or a wallpaper — and never to a gradient or a colour,
+    /// whose blur is themselves. A retired Blurred sample still paints its
+    /// own fixed blur; `clamped` turns it into the capture at the same Box
+    /// amount, which paints the same bytes. With no background chosen
+    /// there is nothing to paint.
     @discardableResult
     private static func paint(
         _ background: CaptureBackdropBackground,
-        blurred: Bool,
+        blur: CaptureBackdropBlur,
         in canvas: CGRect,
         capture: CGImage,
         wallpaper: CGImage?,
@@ -535,15 +523,11 @@ public enum CaptureBackdrop {
         switch background.kind {
         case .none:
             return false
+        case .capture:
+            return drawSource(capture, blur: blur, in: canvas, context: context)
         case .wallpaper:
             guard let wallpaper else { return false }
-            if blurred, let small = downscaled(wallpaper, factor: backgroundBlurFactor) {
-                context.interpolationQuality = .high
-                drawFilling(small, in: canvas, context: context)
-                return true
-            }
-            drawFilling(wallpaper, in: canvas, context: context)
-            return true
+            return drawSource(wallpaper, blur: blur, in: canvas, context: context)
         case .gradient, .blurred, .plainColour:
             guard let sample = background.sample else { return false }
             switch sample.kind {
@@ -565,13 +549,53 @@ public enum CaptureBackdrop {
                 context.fill(canvas)
                 return true
             case .blurredCapture(let factor):
-                guard let small = downscaled(capture, factor: factor) else { return false }
-                context.interpolationQuality = .high
-                drawFilling(small, in: canvas, context: context)
-                return true
+                return drawSource(
+                    capture, blur: CaptureBackdropBlur(style: .box, amount: .none), boxFactor: factor,
+                    in: canvas, context: context)
             }
         }
     }
+
+    /// An image source filling the frame at its blur. Box is the reduce-and-
+    /// fill-back pair every earlier build drew (the Blurred category's and
+    /// the old switch's bytes); Smooth reduces less, runs a gaussian on the
+    /// small image, and fills that back, so it costs about what Box does.
+    @discardableResult
+    private static func drawSource(
+        _ image: CGImage,
+        blur: CaptureBackdropBlur,
+        boxFactor: Int? = nil,
+        in canvas: CGRect,
+        context: CGContext
+    ) -> Bool {
+        let factor = boxFactor ?? blur.amount.factor
+        guard factor > 0 else {
+            drawFilling(image, in: canvas, context: context)
+            return true
+        }
+        let blurred: CGImage?
+        switch boxFactor == nil ? blur.style : .box {
+        case .box:
+            blurred = downscaled(image, factor: factor)
+        case .smooth:
+            let reduction = max(1, factor / smoothReduction)
+            blurred = downscaled(image, factor: reduction).flatMap { small in
+                BlurEffect.crop(
+                    small, pixelRect: CGRect(x: 0, y: 0, width: small.width, height: small.height),
+                    radius: smoothRadius)
+            }
+        }
+        guard let blurred else { return false }
+        context.interpolationQuality = .high
+        drawFilling(blurred, in: canvas, context: context)
+        return true
+    }
+
+    /// Smooth reduces by a quarter of Box's factor and blurs the small image
+    /// at this radius: the same reach in source pixels as Box's amount,
+    /// gaussian instead of blocky.
+    static let smoothReduction = 4
+    static let smoothRadius: CGFloat = 3
 
     /// Draws the image over the rect the way a wallpaper fills a screen:
     /// scaled by its larger ratio and centred, so the frame is covered edge

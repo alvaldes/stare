@@ -169,58 +169,39 @@ final class BackgroundPanelTests: XCTestCase {
         )
     }
 
-    // MARK: The background-blur switch (B5/R4)
+    // MARK: The Blur row (background-tool S1/S2)
 
-    /// The switch is a declared control of the spec like every dial: a
-    /// switch the panel appears to draw but the spec does not carry binds
-    /// nothing, and a spec entry the view stops building never reaches the
-    /// state. The test drives the binding the view's Toggle drives, and the
-    /// typed state read-back is what proves what it edits.
-    func testThePanelCarriesTheBackgroundBlurSwitch() throws {
-        XCTAssertEqual(
-            EditorBackgroundPanelSpec.backgroundBlurSwitch.title, "Blur background",
-            "the panel's own word for the whole-background blur")
-        XCTAssertEqual(
-            EditorBackgroundPanelSpec.backgroundBlurSwitch.field,
-            \.backdropBackgroundBlur,
-            "and it edits the per-capture switch, not the stored document or a dial it is not")
+    /// The Blur row is a declared control of the spec like every dial: the
+    /// test drives the binding the view's pickers drive, and the typed state
+    /// read-back proves what it edits — the blur, and nothing else.
+    func testThePanelCarriesTheBlurRow() throws {
+        XCTAssertEqual(EditorBackgroundPanelSpec.blurRow.title, "Blur")
+        XCTAssertEqual(EditorBackgroundPanelSpec.blurRow.field, \EditorState.backdropBlur)
 
         let state = EditorState()
         let padding = state.backdropPadding
-        let corners = state.backdropCornerRadius
-        let shadow = state.backdropShadowStrength
         let background = state.backdropBackground
-        EditorBackgroundPanelSpec.backgroundBlurSwitch.binding(into: state).wrappedValue = true
+        let blur = CaptureBackdropBlur(style: .smooth, amount: .medium)
+        EditorBackgroundPanelSpec.blurRow.binding(into: state).wrappedValue = blur
 
-        XCTAssertTrue(state.backdropBackgroundBlur, "the binding edits the switch")
-        XCTAssertTrue(state.backdropStyle.backgroundBlur, "and the style the renderer takes follows it")
-        XCTAssertEqual(state.backdropPadding, padding, "moving the switch never rewrote Padding")
-        XCTAssertEqual(state.backdropCornerRadius, corners, "nor Corners")
-        XCTAssertEqual(
-            state.backdropShadowStrength, shadow, accuracy: 0.0001, "nor the Shadow")
+        XCTAssertEqual(state.backdropBlur, blur, "the binding edits the blur")
+        XCTAssertEqual(state.backdropStyle.blur, blur, "and the style the renderer takes follows it")
+        XCTAssertEqual(state.backdropPadding, padding, "moving the blur never rewrote Padding")
         XCTAssertEqual(state.backdropBackground, background, "nor the chosen background")
     }
 
-    /// The switch ABOVE the Blurred row is not shown (L13): that category's
-    /// chosen sample already IS a blur of the capture, and a second blur on
-    /// top of it is not what the owner chose the switch to do. It belongs to
-    /// the categories whose sample a blur has an effect on: a wallpaper, and
-    /// the shades the blur leaves untouched (a blurred colour is the colour,
-    /// a blurred gradient the gradient). One call, one place — the view's
-    /// Toggle is drawn from this answer, so a kind the panel shows or hides
-    /// shows or hides through the spec the test reads.
-    func testThePanelDrawsTheBlurSwitchOnlyOutsideTheBlurredRow() {
-        XCTAssertFalse(
-            EditorBackgroundPanelSpec.drawsBlurSwitch(for: .blurred),
-            "L13: with Blurred chosen the switch is not drawn — that row already is a blur")
-        for kind in [
-            CaptureBackdropBackground.Kind.gradient,
-            .wallpaper,
-            .plainColour,
+    /// The row is enabled only over an image source (S2): the capture or a
+    /// wallpaper. Over a gradient, a colour or None it stays drawn, disabled.
+    func testTheBlurRowIsEnabledOnlyOverAPicture() {
+        XCTAssertTrue(EditorBackgroundPanelSpec.blurIsEnabled(for: CaptureBackdropBackground(kind: .capture)))
+        XCTAssertTrue(EditorBackgroundPanelSpec.blurIsEnabled(
+            for: CaptureBackdropBackground(kind: .wallpaper, path: "/a.png")))
+        for background in [
+            CaptureBackdropBackground.none,
+            CaptureBackdropBackground(kind: .gradient, index: 1),
+            CaptureBackdropBackground(kind: .plainColour, index: 1),
         ] {
-            XCTAssertTrue(
-                EditorBackgroundPanelSpec.drawsBlurSwitch(for: kind),
-                "L13: the switch belongs to \(kind.rawValue) — the owner listed gradient, wallpaper and colours")
+            XCTAssertFalse(EditorBackgroundPanelSpec.blurIsEnabled(for: background), "\(background.kind)")
         }
     }
 

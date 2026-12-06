@@ -79,3 +79,42 @@ struct BackdropAlignmentGrid: View {
         }
     }
 }
+
+/// The blur of the image source behind the capture (background-tool S2):
+/// an amount and a style, shared by the Settings pane and the editor's
+/// background panel so both offer the same model. Over a source a blur
+/// changes nothing for (a gradient, a colour, None) it stays drawn but
+/// disabled, so the panel never jumps; the style waits for an amount.
+struct BackdropBlurControls: View {
+    let title: String
+    @Binding var blur: CaptureBackdropBlur
+    let isEnabled: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Picker("Amount", selection: $blur.amount) {
+                ForEach(CaptureBackdropBlur.Amount.allCases, id: \.self) { amount in
+                    Text(amount.title).tag(amount)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Picker("Style", selection: $blur.style) {
+                ForEach(CaptureBackdropBlur.Style.allCases, id: \.self) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(blur.isNone)
+        }
+        .controlSize(.small)
+        .disabled(!isEnabled)
+        .help(isEnabled
+            ? "How the picture behind the capture is blurred"
+            : "Blur applies to a picture: this capture or a wallpaper")
+    }
+}
