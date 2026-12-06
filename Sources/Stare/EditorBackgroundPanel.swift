@@ -684,6 +684,22 @@ struct SampleSwatch: View {
                 )
             case .colour(let rgb):
                 rgb.color
+            case .mesh(let start, let end, let blobs):
+                // The same paint as the composition, in SwiftUI's terms.
+                GeometryReader { proxy in
+                    let reach = max(proxy.size.width, proxy.size.height)
+                    ZStack {
+                        LinearGradient(
+                            colors: [start.color, end.color],
+                            startPoint: .topLeading, endPoint: .bottomTrailing)
+                        ForEach(Array(blobs.enumerated()), id: \.offset) { _, blob in
+                            RadialGradient(
+                                colors: [blob.colour.color.opacity(0.95), blob.colour.color.opacity(0)],
+                                center: UnitPoint(x: blob.x, y: blob.y),
+                                startRadius: 0, endRadius: blob.radius * reach)
+                        }
+                    }
+                }
             case .blurredCapture(let factor):
                 if let capture {
                     Image(decorative: capture, scale: 1)

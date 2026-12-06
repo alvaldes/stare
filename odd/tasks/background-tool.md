@@ -23,8 +23,10 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
   Presets, the stored default and the editor all follow.
 - **S4** Plain colour gets a custom colour picker (backlog item 3). *Note*: the backlog's "transparent
   swatch" already exists — `None` with padding leaves a transparent margin in PNG.
-- **S5** Gradients: rich multi-colour ones instead of the 20 two-stop linear ones (backlog item 1).
-  Open: replace the 20 or add beside them — to ask the owner when this task starts.
+- **S5** Gradients: rich multi-colour ones (backlog item 1). The owner (L9): *"van al lado"* — the
+  fifteen proposed (Sunset, Aurora, Ocean, Peach, Lavender, Forest, Candy, Midnight, Citrus, Mint,
+  Ember, Glacier, Dusk, Lagoon, Graphite) go after the twenty two-stop ones, so a stored `gradient:N`
+  keeps its look.
 
 ## Tasks
 
@@ -32,8 +34,8 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 |----|-------|------|-------|--------|--------|
 | T1 | S1-S3 | StareCore: `CaptureBackdropBlur` (style + amount), `.capture` source, legacy migration, smooth paint | inline | done | 41d973b |
 | T2 | S1-S2 | Editor panel + EditorState + Settings pane: capture tile first, blur Style/Amount, switch and Blurred row gone | inline | done | 41d973b |
-| T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | done | (this commit) |
-| T4 | S5 | Rich gradients | inline | blocked on the owner's choice | |
+| T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | done | 244e7c1 |
+| T4 | S5 | Rich gradients: 15 after the 20 | inline | done | (this commit) |
 
 Route evidence: one dependent chain on one model, no writer reason; inline.
 
@@ -64,3 +66,18 @@ Route evidence: one dependent chain on one model, no writer reason; inline.
   panel (`BackdropColourPanel`). Fixed with it: the editor's colour grid compared kind+index only, so a
   custom colour would have ringed library colour 1. RED: compile failure of
   `CaptureBackdropCustomColourTests`; GREEN. Headless 590/0 + 1209/0; panel classes 52/0.
+- **L7** (2026-12-06) Independent verifier on 41d973b: S1, S2, S3 pass; no blockers. Baseline-encoded
+  blobs (preference, style, presets; blurred:0-2, blurred:7, switch over wallpaper/gradient/colour/none)
+  composed 60/60 identical RGBA and PNG under HEAD. Advisories accepted: a degenerate style (None + switch,
+  no margin) now composes nothing instead of an identical canvas, so a JPEG save skips the flatten; an
+  unreadable new blur beside the old switch reads as Box Strong; a failed downscale paints no wallpaper.
+  Build 31 (ee44368) carries T1-T3.
+- **L8** (2026-12-06) Owner on build 31 asked "cuales son los nuevos?"; a rendered proposal of 15
+  diagonal-plus-blobs gradients was shown. Also added to odd/backlog.md: editor presets rename/delete,
+  the shadow (study CleanShot's), and the editor's background panel no longer fitting its popover
+  (caused by this branch's Blur row).
+- **L9** (2026-12-06) Owner: "van al lado". T4: `Fill.Kind.mesh(start:end:blobs:)`,
+  `classicGradients` (the 20, untouched) + `meshGradients` (15) = `gradients`; the swatch draws the same
+  paint in SwiftUI. RED: compile failure of `CaptureBackdropMeshGradientTests`; one assertion was wrong
+  about the sample's own colours (yellow carries more blue than the magenta) and was corrected. Headless
+  590/0 + 1213/0 (with the fix); panel classes 63/0.

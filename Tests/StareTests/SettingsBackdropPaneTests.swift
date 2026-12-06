@@ -76,7 +76,7 @@ final class SettingsBackdropPaneTests: XCTestCase {
     func testEachKindOffersItsOwnSamplesFromTheSharedLibrary() {
         XCTAssertEqual(BackdropPane.samples(for: .gradient), CaptureBackdropLibrary.gradients)
         XCTAssertEqual(BackdropPane.samples(for: .plainColour), CaptureBackdropLibrary.plainColours)
-        XCTAssertEqual(BackdropPane.samples(for: .gradient).count, 20)
+        XCTAssertEqual(BackdropPane.samples(for: .gradient).count, 35)
         XCTAssertEqual(BackdropPane.samples(for: .plainColour).count, 20)
         XCTAssertEqual(BackdropPane.samples(for: .none), [])
         XCTAssertEqual(BackdropPane.samples(for: .wallpaper), [])

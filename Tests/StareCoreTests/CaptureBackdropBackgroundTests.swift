@@ -162,10 +162,12 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
     }
 
     func testLibraryPublishesTheReferencesGridCounts() {
-        XCTAssertEqual(CaptureBackdropLibrary.gradients.count, 20, "Gradients is a 5-column, 4-row grid")
+        XCTAssertEqual(
+            CaptureBackdropLibrary.gradients.count, 35,
+            "Gradients: the reference's twenty, then the fifteen rich ones (background-tool S5)")
         XCTAssertEqual(CaptureBackdropLibrary.plainColours.count, 20, "Plain color is two rows of ten")
         XCTAssertEqual(
-            CaptureBackdropLibrary.fills(for: .gradient).count, 20,
+            CaptureBackdropLibrary.fills(for: .gradient).count, 35,
             "the category and the library are the same list"
         )
         XCTAssertTrue(
@@ -180,7 +182,7 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
 
     func testEveryGradientAndColourSampleIsDistinct() {
         let gradients = Set(CaptureBackdropLibrary.gradients.map { "\($0.kind)" })
-        XCTAssertEqual(gradients.count, 20, "twenty samples a person can tell apart")
+        XCTAssertEqual(gradients.count, 35, "thirty-five samples a person can tell apart")
         let colours = Set(CaptureBackdropLibrary.plainColours.map { "\($0.kind)" })
         XCTAssertEqual(colours.count, 20, "and twenty colours")
     }

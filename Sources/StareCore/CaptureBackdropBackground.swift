@@ -182,6 +182,14 @@ public enum CaptureBackdropLibrary {
             return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
         }
 
+        /// A colour from a `0xRRGGBB` literal — the library's own spelling.
+        init(_ value: UInt32) {
+            self.init(
+                red: Double((value >> 16) & 0xFF) / 255,
+                green: Double((value >> 8) & 0xFF) / 255,
+                blue: Double(value & 0xFF) / 255)
+        }
+
         /// Reads `#RRGGBB` in either case; nil for anything else. The
         /// components come back exactly as the bytes they stored.
         public init?(hex: String) {
@@ -201,11 +209,13 @@ public enum CaptureBackdropLibrary {
         /// Painted in sRGB explicitly, not in the generic space the bare
         /// initialiser picks: inside an sRGB context the two differ by more
         /// than rounding, and a sample must paint the colour it publishes.
-        public var cgColor: CGColor {
+        public var cgColor: CGColor { cgColor(alpha: 1) }
+
+        public func cgColor(alpha: Double) -> CGColor {
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                let colour = CGColor(colorSpace: space, components: [red, green, blue, 1])
+                let colour = CGColor(colorSpace: space, components: [red, green, blue, alpha])
             else {
-                return CGColor(red: red, green: green, blue: blue, alpha: 1)
+                return CGColor(red: red, green: green, blue: blue, alpha: alpha)
             }
             return colour
         }
@@ -225,6 +235,10 @@ public enum CaptureBackdropLibrary {
             /// row's first stop composed before this change, byte for byte
             /// (pinned in `testTheLegacyBlurredLookStillComposesItsRecordedBytes`).
             case blurredCapture(factor: Int)
+            /// A rich gradient (background-tool S5): a diagonal from the
+            /// visual top-left `start` to the bottom-right `end`, with soft
+            /// colour blobs over it.
+            case mesh(start: RGB, end: RGB, blobs: [Blob])
         }
 
         public var kind: Kind
@@ -234,8 +248,60 @@ public enum CaptureBackdropLibrary {
         }
     }
 
-    /// The reference's Gradients grid: five columns, four rows.
-    public static let gradients: [Fill] = [
+    /// One soft colour patch of a rich gradient: its centre as a fraction
+    /// of the frame from the VISUAL top-left, and its reach as a fraction of
+    /// the frame's longer side, fading from the colour to nothing.
+    public struct Blob: Equatable, Sendable {
+        public var colour: RGB
+        public var x: Double
+        public var y: Double
+        public var radius: Double
+
+        public init(_ colour: RGB, x: Double, y: Double, radius: Double) {
+            self.colour = colour
+            self.x = x
+            self.y = y
+            self.radius = radius
+        }
+    }
+
+    /// The Gradients grid: the twenty two-stop gradients, then the fifteen
+    /// rich ones (background-tool S5, the owner's choice: "van al lado"), so
+    /// a stored `gradient:N` keeps naming the gradient it always named.
+    public static let gradients: [Fill] = classicGradients + meshGradients
+
+    /// The fifteen rich gradients, in the order the owner saw them proposed:
+    /// Sunset, Aurora, Ocean, Peach, Lavender, Forest, Candy, Midnight,
+    /// Citrus, Mint, Ember, Glacier, Dusk, Lagoon, Graphite.
+    public static let meshGradients: [Fill] = [
+        mesh(0xFF5F6D, 0xFFC371, [(0xC2185B, 0.15, 0.85, 0.7), (0xFFE29F, 0.9, 0.15, 0.6)]),
+        mesh(0x0B1D3A, 0x1A0B3A, [(0x00F5A0, 0.2, 0.25, 0.65), (0x7B2FF7, 0.85, 0.8, 0.7), (0x00D9F5, 0.75, 0.2, 0.45)]),
+        mesh(0x0F2027, 0x2C5364, [(0x00C9FF, 0.8, 0.2, 0.7), (0x1E3C72, 0.1, 0.9, 0.6)]),
+        mesh(0xFFDEE9, 0xFFC3A0, [(0xB5FFFC, 0.85, 0.85, 0.7), (0xFF9A9E, 0.1, 0.15, 0.55)]),
+        mesh(0xE0C3FC, 0x8EC5FC, [(0xF9C5D1, 0.15, 0.8, 0.6), (0xA18CD1, 0.85, 0.2, 0.6)]),
+        mesh(0x134E5E, 0x71B280, [(0xF9D423, 0.9, 0.1, 0.55), (0x0B3D2E, 0.1, 0.9, 0.7)]),
+        mesh(0xFF9A9E, 0xFAD0C4, [(0xA18CD1, 0.85, 0.85, 0.7), (0xFBC2EB, 0.15, 0.2, 0.6)]),
+        mesh(0x141E30, 0x243B55, [(0x8E2DE2, 0.8, 0.75, 0.65), (0x4A00E0, 0.15, 0.2, 0.5)]),
+        mesh(0xF7971E, 0xFFD200, [(0xFF5E62, 0.1, 0.85, 0.7), (0xFFF6B7, 0.85, 0.15, 0.5)]),
+        mesh(0xD4FC79, 0x96E6A1, [(0x43C6AC, 0.85, 0.85, 0.7), (0xF8FFAE, 0.15, 0.15, 0.5)]),
+        mesh(0x200122, 0x6F0000, [(0xFF512F, 0.8, 0.8, 0.7), (0xDD2476, 0.2, 0.25, 0.55)]),
+        mesh(0xE6F0FF, 0xC9D6FF, [(0x89F7FE, 0.15, 0.85, 0.6), (0x66A6FF, 0.85, 0.2, 0.6)]),
+        mesh(0x2E1437, 0x948E99, [(0xFF7E5F, 0.85, 0.85, 0.65), (0x6A3093, 0.15, 0.2, 0.6)]),
+        mesh(0x11998E, 0x38EF7D, [(0x0575E6, 0.85, 0.2, 0.65), (0x00F260, 0.15, 0.85, 0.5)]),
+        mesh(0x232526, 0x414345, [(0x5C6B7A, 0.8, 0.2, 0.6), (0x0F1012, 0.15, 0.85, 0.6)]),
+    ]
+
+    private static func mesh(
+        _ start: UInt32, _ end: UInt32, _ blobs: [(UInt32, Double, Double, Double)]
+    ) -> Fill {
+        Fill(.mesh(
+            start: RGB(start), end: RGB(end),
+            blobs: blobs.map { Blob(RGB($0.0), x: $0.1, y: $0.2, radius: $0.3) }))
+    }
+
+    /// The reference's Gradients grid as it first shipped: five columns,
+    /// four rows of two-stop linear gradients.
+    public static let classicGradients: [Fill] = [
         Fill(.gradient(top: RGB(red: 0.16, green: 0.16, blue: 0.20), bottom: RGB(red: 0.05, green: 0.05, blue: 0.08))),
         Fill(.gradient(top: RGB(red: 0.28, green: 0.32, blue: 0.62), bottom: RGB(red: 0.72, green: 0.36, blue: 0.66))),
         Fill(.gradient(top: RGB(red: 0.10, green: 0.42, blue: 0.58), bottom: RGB(red: 0.05, green: 0.12, blue: 0.28))),

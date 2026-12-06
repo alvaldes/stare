@@ -548,12 +548,53 @@ public enum CaptureBackdrop {
                 context.setFillColor(rgb.cgColor)
                 context.fill(canvas)
                 return true
+            case .mesh(let start, let end, let blobs):
+                return drawMesh(start: start, end: end, blobs: blobs, in: canvas, context: context)
             case .blurredCapture(let factor):
                 return drawSource(
                     capture, blur: CaptureBackdropBlur(style: .box, amount: .none), boxFactor: factor,
                     in: canvas, context: context)
             }
         }
+    }
+
+    /// A rich gradient (background-tool S5): the diagonal from the visual
+    /// top-left to the bottom-right, then each blob as a radial fade from
+    /// its colour to nothing, sized by the frame's longer side so a wide
+    /// frame keeps the blobs' look.
+    private static func drawMesh(
+        start: CaptureBackdropLibrary.RGB,
+        end: CaptureBackdropLibrary.RGB,
+        blobs: [CaptureBackdropLibrary.Blob],
+        in canvas: CGRect,
+        context: CGContext
+    ) -> Bool {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)
+        guard let base = CGGradient(
+            colorsSpace: space, colors: [start.cgColor, end.cgColor] as CFArray, locations: [0, 1])
+        else { return false }
+        context.saveGState()
+        context.clip(to: canvas)
+        context.drawLinearGradient(
+            base,
+            start: CGPoint(x: canvas.minX, y: canvas.maxY),
+            end: CGPoint(x: canvas.maxX, y: canvas.minY),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        let reach = max(canvas.width, canvas.height)
+        for blob in blobs {
+            guard let fade = CGGradient(
+                colorsSpace: space,
+                colors: [blob.colour.cgColor(alpha: 0.95), blob.colour.cgColor(alpha: 0)] as CFArray,
+                locations: [0, 1])
+            else { continue }
+            let centre = CGPoint(
+                x: canvas.minX + blob.x * canvas.width, y: canvas.maxY - blob.y * canvas.height)
+            context.drawRadialGradient(
+                fade, startCenter: centre, startRadius: 0,
+                endCenter: centre, endRadius: blob.radius * reach, options: [])
+        }
+        context.restoreGState()
+        return true
     }
 
     /// An image source filling the frame at its blur. Box is the reduce-and-

@@ -29,6 +29,35 @@ sparse dots over coarse steps with a dot per stop). `SteppedSlider` is the one
 view all sixteen sliders draw; it snaps in its binding, so a stored value
 between two stops stays until the hand moves it.
 
+## The editor's background panel no longer fits where it opens
+
+- **What the user sees** (owner, build 31): the background panel's content no longer fits in the
+  popover that opens from the editor's bar; options are needed.
+- **Why**: build 31 (`feat/background-tool`) added the Blur row (two segmented pickers) under the
+  categories, on top of the presets row, None, the categories' scroll (capped at 320 pt), the
+  Layout row, seven dials and the note — one tall fixed column in a popover.
+- **Where**: `Sources/Stare/EditorBackgroundPanel.swift` (`EditorBackgroundControl.body`, the
+  `.frame(maxHeight: 320)` scroll), `BackgroundPanelPopover` in `Sources/Stare/CaptureEditor.swift`.
+- **Reported**: 2026-12-06.
+
+## The shadow looks poor — study CleanShot's
+
+- **What the user sees** (owner, 2026-12-06): "mejorar shadow porque es una porqueria lo que hay
+  ahora, revisa cleanshot a ver si ellos te pueden ayudar".
+- **Today**: one black halo at alpha 0.4 × Strength, thrown by Angle and Distance and blurred by
+  Diffusion (`CaptureBackdrop.drawShadow`, `shadowAlpha`, `Sources/StareCore/CaptureBackdrop.swift`).
+- **To do first**: measure CleanShot's backdrop shadow from its reference media (the `bgtool.mp4`
+  frames, see "How this was measured" below) before proposing a model.
+- **Reported**: 2026-12-06.
+
+## The editor's presets can't be renamed or deleted
+
+- **What the user sees** (owner, 2026-12-06): "elimnar y renombrar presets". The editor's panel
+  has only `Presets…` (apply) and `+` (save); Settings → Backdrop already has Rename… and Remove.
+- **Where**: `presetsRow` in `Sources/Stare/EditorBackgroundPanel.swift`; the Settings pane's
+  rename/remove in `Sources/Stare/SettingsView.swift` (`BackdropPane`) to reuse.
+- **Reported**: 2026-12-06.
+
 ## CleanShot parity, measured — the gaps the owner chose to close
 
 - **How this was measured** (2026-12-02): the references *can* be fetched — the direct
