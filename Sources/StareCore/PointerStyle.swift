@@ -125,6 +125,14 @@ public struct PointerStyle: Codable, Equatable, Sendable {
     /// it stands. The switch is the gate; this only decides how far it falls.
     public static let idleFadeRange: ClosedRange<Double> = 0...1
 
+    /// The slider stops of each range (sliders step in ticks): sizes in 4 pt,
+    /// the band in 2 %, the percentages in 5 %.
+    public static let sizeSteps = SliderSteps(range: sizeRange, step: 4)
+    public static let bandWidthSteps = SliderSteps(range: bandWidthRange, step: 0.02)
+    public static let glowSteps = SliderSteps(range: glowRange, step: 0.05)
+    public static let opacitySteps = SliderSteps(range: opacityRange, step: 0.05)
+    public static let idleFadeSteps = SliderSteps(range: idleFadeRange, step: 0.05)
+
     /// The factory idle fade: the drop the overlay drew before an amount was
     /// stored was to a quarter of its alpha, so the default reproduces
     /// today's look exactly.

@@ -110,6 +110,20 @@ public enum CaptureBackdrop {
     public static let maxShadowDistance = 32.0
     public static let maxShadowDiffusion = 48.0
 
+    /// The dials' slider stops (sliders step in ticks). Padding and inset
+    /// move in 2 px, corners and the shadow's reach and blur in 1 px, the
+    /// angle in 5°, a shadow strength in 5 % of its full range.
+    public static let paddingSteps = SliderSteps(range: 0...Double(maxPadding), step: 2)
+    public static let insetSteps = SliderSteps(range: 0...Double(maxInset), step: 2)
+    public static let cornerRadiusSteps = SliderSteps(range: 0...Double(maxCornerRadius), step: 1)
+    public static let shadowDistanceSteps = SliderSteps(range: 0...maxShadowDistance, step: 1)
+    public static let shadowDiffusionSteps = SliderSteps(range: 0...maxShadowDiffusion, step: 1)
+    public static let shadowAngleSteps = SliderSteps(range: 0...360, step: 5)
+    /// The Settings Shadow slider: 0 is off, 1 the strength the look drew.
+    public static let shadowStrengthSteps = SliderSteps(range: 0...1, step: 0.05)
+    /// The editor's Shadow dial reaches twice that strength.
+    public static let editorShadowStrengthSteps = SliderSteps(range: 0...2, step: 0.05)
+
     /// The shadow's offset derived from its angle and distance. The angle
     /// is a COMPASS BEARING for the direction the shadow is thrown: 0
     /// throws it up, 90 right, 180 DOWN — the shipped look — and 270 left.

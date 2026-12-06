@@ -428,6 +428,8 @@ public struct HistoryPreference: Codable, Equatable, Sendable {
     /// The floor keeps a cell's metadata line readable and the ceiling keeps
     /// two of them on one row of the shipped panel width.
     public static let thumbnailSizeRange: ClosedRange<Double> = 120...280
+    /// The thumbnail slider's stops: 10 pt, so the shipped 170 is one.
+    public static let thumbnailSizeSteps = SliderSteps(range: thumbnailSizeRange, step: 10)
     /// The size a fresh install gets: the grid the panel shipped with.
     public static let defaultThumbnailSize: Double = 170
 
