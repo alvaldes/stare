@@ -6,6 +6,7 @@ user gets.
 
 ## 0.5.0
 
+- Settings and the editor: every slider steps in ticks — a drag snaps to a stop that fits its setting (2 px for padding and inset, 1 px for corners, 5 % for the percentages, 4 pt for the highlight size, 5° for the shadow angle) and a row of small dots under the track shows where the stops are, a dot per stop when they fit and one every few stops when they do not
 - Board: scrolling pans the board — a wheel notch or a two-finger swipe moves the page up and down, a sideways swipe (or ⇧ + a wheel) moves it side to side without a modifier, a flick keeps the page moving, and ⌘ + scroll still zooms; the flick that follows a zoom never pans
 - Board: the dot grid became a choice — the Board card gains a "Dot grid" switch, on by default, and off leaves the page one plain colour
 - Settings: a row whose control is wide puts the control BELOW the text — the Backdrop Frame sliders (130 pt slider + value label ate a two-column card, leaving the copy ~114 pt beside an empty band), the File card's Format / Name template / Size / Max width rows, the history thumbnail slider, Drawing's "Draw on" picker and ink swatches, and the Pointer Highlight sliders, segmented controls and swatches all move onto their own line below the title and detail at the card's full width, where sliders fill it with the value at the far right; narrow controls (switches, short pickers, keycaps) still sit beside their text

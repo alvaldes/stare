@@ -21,24 +21,13 @@ never panning (`BoardScrollPan` in StareCore, which uses AppKit's raw
 content-directed deltas exactly as the zoom does). The dot grid became a
 choice in the Board card, on by default; off leaves the page one plain colour.
 
-## Sliders step in ticks — saved, not started
-
-- **What the owner sees**: every slider glides freely, so a drag lands on any value in between
-  and nothing tells the hand where the stops are. His words: *"Los sliders deben de tener estos
-  puntitos y hacer saltos puntuales, ya sea cada una unidad, cada 2 unidades o en dependencia de
-  lo que sea necesario. Esto permite que el usuario tenga una interacción más fluida y que no se
-  quede el slider abierto, sino que vaya haciendo estos pequeños saltos y el usuario pueda sentir
-  que se está modificando exactamente a un valor a 2 valores."* His reference: a dark slider with
-  a row of small tick dots under the track and the value ("6 px") at the right.
-- **What that means concretely**: each slider gets a step that fits its range (1 px, 2 px, or
-  whatever the setting needs), snaps to it while dragging, and draws a dot per stop under the
-  track. The step per slider is a decision to make per setting, not one global number.
-- **Why it is not done**: today every `Slider(value:in:)` is continuous, with no `step:`
-  (`SettingsView.swift:2196-2292` pointer, `:3459-3472` `pxSlider`/`strengthSlider` in Backdrop,
-  `SettingsHistoryPane.swift:210`, `EditorBackgroundPanel.swift:519`). SwiftUI's stepped slider
-  on macOS draws its own tick marks, which may not match the reference's dots, so this likely
-  needs one shared slider view.
-- **Reported**: 2026-12-04.
+Shipped after that, the owner's slider request: every slider steps in ticks.
+`SliderSteps` in StareCore holds each setting's step beside its range and
+decides where the dots go — a dot per stop when 20 or fewer fit, otherwise a
+dot every few stops with both ends marked (the owner chose fine steps with
+sparse dots over coarse steps with a dot per stop). `SteppedSlider` is the one
+view all sixteen sliders draw; it snaps in its binding, so a stored value
+between two stops stays until the hand moves it.
 
 ## The Backdrop card needs its own refinement pass — saved, not started
 
