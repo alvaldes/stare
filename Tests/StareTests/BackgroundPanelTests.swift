@@ -334,4 +334,18 @@ final class BackgroundPanelTests: XCTestCase {
             try dial("Diffusion").limits,
             0...Double(CaptureBackdrop.maxShadowDiffusion), "the blur's range")
     }
+
+    /// The owner on build 38: "el slider shadow solo muestra 2 nuermos 1 y 2
+    /// pero oviamente hay mas". A fractional dial shows its value as a
+    /// percentage, the way Settings shows the same strength; the pixel dials
+    /// keep their whole numbers.
+    func testTheShadowDialShowsEveryStepAsAPercentage() {
+        let shadow = EditorBackgroundPanelSpec.shadow
+        XCTAssertEqual(shadow.valueText(0), "0 %")
+        XCTAssertEqual(shadow.valueText(0.05), "5 %")
+        XCTAssertEqual(shadow.valueText(1.35), "135 %")
+        XCTAssertEqual(shadow.valueText(2), "200 %")
+        XCTAssertEqual(EditorBackgroundPanelSpec.shadowDistance.valueText(40), "40")
+        XCTAssertEqual(EditorBackgroundPanelSpec.shadowAngle.valueText(135), "135")
+    }
 }

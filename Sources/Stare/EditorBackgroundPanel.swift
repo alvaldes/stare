@@ -61,6 +61,16 @@ enum EditorBackgroundPanelSpec {
 
         var limits: ClosedRange<Double> { steps.range }
 
+        /// The value as the dial shows it: a dial that steps in fractions (the
+        /// Shadow strength) reads as a percentage, the way Settings shows the
+        /// same strength; the pixel and degree dials read as whole numbers.
+        func valueText(_ value: Double) -> String {
+            if steps.step < 1 {
+                return "\(Int((value * 100).rounded())) %"
+            }
+            return "\(Int(value.rounded()))"
+        }
+
         var showsValue: Bool {
             switch self {
             case .integral(_, _, _, let showsValue): return showsValue
@@ -603,7 +613,8 @@ struct EditorBackgroundControl: View {
             dial.title,
             value: dial.binding(into: state),
             steps: dial.steps,
-            showsValue: dial.showsValue
+            showsValue: dial.showsValue,
+            valueText: dial.valueText
         )
     }
 
@@ -613,7 +624,8 @@ struct EditorBackgroundControl: View {
         _ title: String,
         value: Binding<Double>,
         steps: SliderSteps,
-        showsValue: Bool
+        showsValue: Bool,
+        valueText: @escaping (Double) -> String
     ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
@@ -621,7 +633,7 @@ struct EditorBackgroundControl: View {
                     .font(.system(size: 11))
                 if showsValue {
                     Spacer(minLength: 4)
-                    Text("\(Int(value.wrappedValue.rounded()))")
+                    Text(valueText(value.wrappedValue))
                         .font(.system(size: 11))
                         .monospacedDigit()
                 }
