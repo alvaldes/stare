@@ -38,7 +38,7 @@ Assumptions (the reference does not show them; marked, revisit if the owner disa
 | T2 | S1 | Arming the crop stages the whole picture | inline | done | bb40c4d |
 | T3 | S2 | White frame, thin border, capsule handles, thirds grid | inline | done | 9c06555 |
 | T4 | S3, S4 | Crop toolbar replaces the bar while armed: presets, W×H + swap, Image size, Cancel / Crop; bottom: Snap to edges, Revert to Original | inline | done (rotate/flip left to T5; Revert covers the crop only) | 45203f9 |
-| T5 | S4 | Rotate 90° and flip, carrying marks and layers, journaled | inline | todo | |
+| T5 | S4 | Rotate 90° and flip, carrying marks and layers, journaled | inline | done | 38575fe, (this commit) |
 | T6 | S4 | Snap to edges (checkbox or ⌘) | inline | done | c326e64 |
 
 Route evidence: one dependent chain in one file family (CaptureEditor/EditorState), no parallel units;
@@ -76,3 +76,21 @@ inline.
   is held, and stood aside while Shift or a preset holds the shape. Checks: `serial-test.sh --headless`
   green (602 + 1224), the crop/editor on-screen classes green (79), the other crop-driving classes green
   (114); the full audited run had only the known `AreaCaptureGuidesViewTests` failure. Next: T5.
+- **L7** (2026-12-06) T5 done (38575fe StareCore, then the editor commit). RED: `EditorOrientationTests`
+  failed to compile (no `EditorOrientation`), then (no `CanvasLayer.reoriented` / `reorient`);
+  `EditorCropOrientationTests` and the extended `EditorCropToolbarTests` failed to compile (no `rotateLeft`,
+  `flipHorizontal`, `onCropRotate`, `onCropFlip`); the group-move test failed (white) with its fix disabled.
+  GREEN: `EditorOrientation` (StareCore: quarter turns left + horizontal mirror, exact pixel maps, lossless
+  `applied(to:)`, identity returns the image itself). The canvas keeps `originalImage` and derives `image`
+  from the journal's orientation, so the fit, crop rules, ground and save work in oriented pixels. A turn or
+  flip is one `.frame` journal step ("Rotate Left" / "Flip Horizontal") holding orientation, region and
+  layers together; layers re-derive their image from their own source; marks are never rewritten — their
+  recorded `EditorCropSpace` learns the turn (`turn`/`turnSource`), so draw, hit-test, edits and save follow
+  through the existing one route, and undo hands every space back exactly. "Revert to Original" with a turn
+  or flip is one "Revert to Original" step back to identity, no crop; unturned it is the old "Crop" step.
+  Text rule: a mark's points follow the picture; a turn keeps every mark's own rotation (rotations commute),
+  a flip negates it; a text box moves by its centre and keeps its size, so glyphs stay upright and are never
+  mirrored. Checks: `serial-test.sh --headless` green (618 + 1235); the 14 crop/editor on-screen classes green
+  (195); the audited full run had only the known `AreaCaptureGuidesViewTests` failure and left
+  `on-screen-tests.txt` unchanged (the new class stays offscreen). Open: the Background panel's preview is
+  built once from the unturned capture.

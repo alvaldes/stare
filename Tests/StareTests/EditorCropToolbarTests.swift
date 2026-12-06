@@ -295,6 +295,19 @@ final class EditorCropToolbarTests: XCTestCase {
         content.cropFooter.rootView.onRevert()
         XCTAssertNil(content.canvas.croppedRegion)
         XCTAssertTrue(content.state.isCropMarked)
+
+        // Rotate Left and Flip Horizontal (A2) run the canvas's commands.
+        bar.onCropRotate()
+        XCTAssertEqual(content.canvas.composedImage()?.width, 200, "300 × 200 turned is 200 × 300")
+        XCTAssertEqual(content.state.historyAvailability.undoTarget, "Rotate Left")
+        bar.onCropFlip()
+        XCTAssertEqual(content.state.historyAvailability.undoTarget, "Flip Horizontal")
+        XCTAssertTrue(content.state.cropCanRevert)
+        content.cropFooter.rootView.onRevert()
+        XCTAssertEqual(content.canvas.composedImage()?.width, 300)
+        XCTAssertFalse(content.state.cropCanRevert)
+        XCTAssertEqual(EditorCropToolbar.rotateHelp, "Rotate Left")
+        XCTAssertEqual(EditorCropToolbar.flipHelp, "Flip Horizontal")
         bar.onCropCancel()
         XCTAssertFalse(content.state.isCropMarked)
         withExtendedLifetime(window) {}

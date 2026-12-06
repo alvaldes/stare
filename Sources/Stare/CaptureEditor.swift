@@ -1000,7 +1000,9 @@ final class CaptureEditorContent: NSView {
             onCropWidth: { [weak self] in self?.canvas.setCropWidth($0) },
             onCropHeight: { [weak self] in self?.canvas.setCropHeight($0) },
             onCropSwap: { [weak self] in self?.canvas.swapCropSize() },
-            onCropAspect: { [weak self] in self?.canvas.applyCropAspect($0) }
+            onCropAspect: { [weak self] in self?.canvas.applyCropAspect($0) },
+            onCropRotate: { [weak self] in self?.canvas.rotateLeft() },
+            onCropFlip: { [weak self] in self?.canvas.flipHorizontal() }
         )
         cropFooter.rootView = EditorCropFooter(
             state: state,
@@ -1362,6 +1364,8 @@ struct EditorChrome: View {
     var onCropHeight: (CGFloat) -> Void = { _ in }
     var onCropSwap: () -> Void = {}
     var onCropAspect: (CropAspect) -> Void = { _ in }
+    var onCropRotate: () -> Void = {}
+    var onCropFlip: () -> Void = {}
 
     /// Whether the background control's panel is open (T2/S2, R23). The
     /// truth lives on `EditorState` (`state.showsBackgroundPanel`), so the
@@ -1461,7 +1465,9 @@ struct EditorChrome: View {
             onWidth: onCropWidth,
             onHeight: onCropHeight,
             onSwap: onCropSwap,
-            onAspect: onCropAspect)
+            onAspect: onCropAspect,
+            onRotate: onCropRotate,
+            onFlip: onCropFlip)
     }
 
     var body: some View {
@@ -1477,8 +1483,8 @@ struct EditorChrome: View {
 }
 
 /// The crop toolbar (crop-redesign S3/S4): [crop] [Freeform ▾] [W] ⇄ [H] |
-/// Image size: W × H px … Cancel [Crop]. Rotate and flip join it later (T5);
-/// the reference's unexplained round control is left out (A3).
+/// [rotate] [flip] | Image size: W × H px … Cancel [Crop]; the reference's
+/// unexplained round control is left out (A3).
 struct EditorCropToolbar: View {
     @ObservedObject var state: EditorState
     let onToggle: () -> Void
@@ -1488,6 +1494,12 @@ struct EditorCropToolbar: View {
     let onHeight: (CGFloat) -> Void
     let onSwap: () -> Void
     let onAspect: (CropAspect) -> Void
+    var onRotate: () -> Void = {}
+    var onFlip: () -> Void = {}
+
+    /// The rotate and flip buttons' tooltips (A2).
+    static let rotateHelp = "Rotate Left"
+    static let flipHelp = "Flip Horizontal"
 
     /// The live readout of the staged rectangle, in pixels.
     static func imageSizeText(for rect: CGRect) -> String {
@@ -1520,6 +1532,15 @@ struct EditorCropToolbar: View {
                 .buttonStyle(.borderless)
                 .help("Swap width and height")
             CropSideField(label: "H", value: draft.height, commit: onHeight)
+            Divider().frame(height: 18)
+            Button(action: onRotate) { Image(systemName: "rotate.left") }
+                .buttonStyle(.borderless)
+                .help(Self.rotateHelp)
+                .accessibilityLabel(Self.rotateHelp)
+            Button(action: onFlip) { Image(systemName: "flip.horizontal") }
+                .buttonStyle(.borderless)
+                .help(Self.flipHelp)
+                .accessibilityLabel(Self.flipHelp)
             Divider().frame(height: 18)
             Text(Self.imageSizeText(for: draft))
                 .monospacedDigit()
@@ -1559,7 +1580,7 @@ private struct CropSideField: View {
 
 /// The footer under the canvas while the crop is armed (crop-redesign S4):
 /// "Snap to edges" with its helper text, and "Revert to Original" once a
-/// crop is applied.
+/// crop is applied or the picture is turned or flipped (A2).
 struct EditorCropFooter: View {
     static let snapLabel = "Snap to edges"
     static let snapHelp = "Hold Command ⌘ to enable snapping."
@@ -1605,6 +1626,15 @@ enum CropHandle: Equatable {
 struct EditorCropSpace: Equatable {
     var display: CGRect
     var coverage: CGRect
+    /// How the picture has been turned or mirrored since this space was
+    /// recorded (crop-redesign A2), and the size of the pixel space
+    /// `coverage` names. A mark keeps its recorded space for life; when the
+    /// picture turns, the space learns the turn instead, so every read of
+    /// the mark — draw, hit-test, edit, save — lands on the turned picture
+    /// through the same one route. The identity (every space the editor
+    /// mints) leaves the mapping exactly as it always was.
+    var turn: EditorOrientation = .identity
+    var turnSource: CGSize = .zero
 
     /// Image pixels per view point.
     var pixelsPerPoint: CGFloat {
@@ -1630,19 +1660,34 @@ struct EditorCropSpace: Equatable {
 
     func pixelPoint(fromView point: CGPoint) -> CGPoint {
         let scale = pixelsPerPoint
-        return CGPoint(
+        let recorded = CGPoint(
             x: coverage.minX + (point.x - display.minX) * scale,
             y: coverage.minY + (point.y - display.minY) * scale
         )
+        guard !turn.isIdentity else { return recorded }
+        return turn.map(recorded, in: turnSource)
     }
 
     func viewPoint(fromPixel point: CGPoint) -> CGPoint {
         let scale = pixelsPerPoint
         guard scale > 0 else { return point }
+        let recorded = turn.isIdentity ? point : turn.inverse.map(point, in: turn.orientedSize(turnSource))
         return CGPoint(
-            x: display.minX + (point.x - coverage.minX) / scale,
-            y: display.minY + (point.y - coverage.minY) / scale
+            x: display.minX + (recorded.x - coverage.minX) / scale,
+            y: display.minY + (recorded.y - coverage.minY) / scale
         )
+    }
+
+    /// This space once the picture — `pictureSize` pixels as it stands — is
+    /// oriented by `delta` (crop-redesign A2): the view side is untouched,
+    /// the pixels it names are the turned picture's. Turns compose exactly,
+    /// so turning back hands the very same space back.
+    func reoriented(by delta: EditorOrientation, pictureSize: CGSize) -> EditorCropSpace {
+        var result = self
+        if turn.isIdentity { result.turnSource = pictureSize }
+        result.turn = turn.then(delta)
+        if result.turn.isIdentity { result.turnSource = .zero }
+        return result
     }
 
     func pixelRect(fromView rect: CGRect) -> CGRect {
@@ -1680,6 +1725,22 @@ struct EditorCropSpace: Equatable {
         }
         if let badge = result.badgeSize {
             result.badgeSize = badge * factor
+        }
+        // Between spaces of differently oriented pictures (crop-redesign A2)
+        // the points already turned with the picture. A turn keeps a mark's
+        // own rotation (turns commute); a mirror reverses it. Text stays
+        // readable: its box follows the picture by its centre, upright, never
+        // mirrored.
+        let relative = other.turn.then(turn.inverse)
+        guard !relative.isIdentity else { return result }
+        if relative.isMirrored { result.rotation = -stroke.rotation }
+        if stroke.tool == .text, let origin = stroke.points.first, let size = stroke.textSize {
+            let centre = viewPoint(fromPixel: other.pixelPoint(fromView: CGPoint(
+                x: origin.x + size.width / 2, y: origin.y + size.height / 2)))
+            let scaled = result.textSize ?? size
+            let corner = CGPoint(x: centre.x - scaled.width / 2, y: centre.y - scaled.height / 2)
+            let shift = CGPoint(x: corner.x - result.points[0].x, y: corner.y - result.points[0].y)
+            result.points = result.points.map { CGPoint(x: $0.x + shift.x, y: $0.y + shift.y) }
         }
         return result
     }
@@ -2034,6 +2095,9 @@ struct EditorDocumentFingerprint: Equatable {
     var cropRegion: CGRect?
     /// The canvas layers, in z-order.
     var canvasLayers: [CanvasLayer]
+    /// The picture's orientation (crop-redesign A2): a turn or a flip is an
+    /// edit, and turning back is the document the editor opened with.
+    var orientation: EditorOrientation = .identity
     /// The per-capture backdrop as the composed pixels draw it. nil only on
     /// a canvas no state was ever attached to: there is no backdrop question
     /// to answer.
@@ -2052,9 +2116,17 @@ struct EditorCropRecord: Equatable {
         /// an append, a remove, a restack or one whole drag. Layers are
         /// values, so the snapshot is the restore.
         case canvas(previous: [CanvasLayer])
+        /// One orientation step (crop-redesign A2) — a turn, a flip, or
+        /// "Revert to Original": the picture's orientation, the applied
+        /// region and the layers move together, so the step keeps all three
+        /// as they were.
+        case frame(previous: EditorCropFrame)
     }
 
     private(set) var region: CGRect?
+    /// The newest journal state of the picture's orientation (A2), kept
+    /// exactly like `region`.
+    private(set) var orientation: EditorOrientation = .identity
     /// The newest journal state of the canvas layers, exactly as `region` is
     /// the newest region: every journalled change refreshes it, undo and redo
     /// read the restore from it. ONE journal owns both directions; the canvas
@@ -2083,6 +2155,7 @@ struct EditorCropRecord: Equatable {
         static let canvas = "Layer"
         static let mark = "Mark"
         static let clearAll = "Clear All"
+        static let orientation = "Orientation"
     }
 
     /// The name of the step the next undo reverses (S3), or nil when there is
@@ -2097,6 +2170,12 @@ struct EditorCropRecord: Equatable {
     private enum RedoTarget: Equatable {
         case crop(CGRect?)
         case canvas([CanvasLayer])
+        case frame(EditorCropFrame)
+    }
+
+    /// The three things an orientation step moves, as they stand now.
+    var frame: EditorCropFrame {
+        EditorCropFrame(orientation: orientation, region: region, canvasLayers: canvasLayers)
     }
     private var redoTargets: [RedoTarget] = []
 
@@ -2123,6 +2202,24 @@ struct EditorCropRecord: Equatable {
         undoneTitles.removeAll()
         redoTargets.removeAll()
         canvasLayers = current
+    }
+
+    /// Journals one orientation step (A2) named `title` — "Rotate Left",
+    /// "Flip Horizontal", "Revert to Original": the orientation, the region
+    /// and the layers become `next` together, and undo restores them together.
+    mutating func reframe(to next: EditorCropFrame, named title: String) {
+        applied.append(.frame(previous: frame))
+        appliedTitles.append(title)
+        undone.removeAll()
+        undoneTitles.removeAll()
+        redoTargets.removeAll()
+        adopt(next)
+    }
+
+    private mutating func adopt(_ next: EditorCropFrame) {
+        orientation = next.orientation
+        region = next.region
+        canvasLayers = next.canvasLayers
     }
 
     /// Journals a committed mark so the shared journal keeps the true order.
@@ -2153,6 +2250,9 @@ struct EditorCropRecord: Equatable {
         case let .canvas(previous):
             redoTargets.append(.canvas(canvasLayers))
             canvasLayers = previous
+        case let .frame(previous):
+            redoTargets.append(.frame(frame))
+            adopt(previous)
         }
         return step
     }
@@ -2174,6 +2274,11 @@ struct EditorCropRecord: Equatable {
             if case let .canvas(target) = redoTargets.last {
                 redoTargets.removeLast()
                 canvasLayers = target
+            }
+        case .frame:
+            if case let .frame(target) = redoTargets.last {
+                redoTargets.removeLast()
+                adopt(target)
             }
         }
         return step
@@ -2235,8 +2340,18 @@ struct EditorCropRecord: Equatable {
         case .marks: return StepTitle.mark
         case .crop: return StepTitle.crop
         case .canvas: return StepTitle.canvas
+        case .frame: return StepTitle.orientation
         }
     }
+}
+
+/// What one orientation step moves together (crop-redesign A2): the picture's
+/// orientation, the applied region in the oriented picture's pixels, and the
+/// canvas layers placed over it.
+struct EditorCropFrame: Equatable {
+    var orientation: EditorOrientation
+    var region: CGRect?
+    var canvasLayers: [CanvasLayer]
 }
 
 /// The staged crop (T4/S6): dropping the marquee — or finishing a grip drag
@@ -2317,7 +2432,15 @@ final class CaptureEditorCanvas: NSView {
     /// pixels (S7). "Original" here means the capture as arrived, marks
     /// included — new marks compose over it at save and copy time instead of
     /// ever being baked into the region cut.
+    ///
+    /// Turned or flipped (crop-redesign A2), this is the capture as oriented
+    /// — derived from `originalImage`, never from a previous turn — so every
+    /// rule that reads the picture (the fit, the crop, the ground, the save)
+    /// works in the oriented picture's pixels without knowing about turns.
     private(set) var image: CGImage
+    /// The capture exactly as it arrived; `image` is it seen through the
+    /// journal's orientation, and the identity is this very image.
+    private let originalImage: CGImage
     /// Observes the single selection state: picking any tool drops the
     /// staged rectangle together with the crop's marking (T4/S6).
     private var selectionObservation: AnyCancellable?
@@ -2392,6 +2515,7 @@ final class CaptureEditorCanvas: NSView {
             strokes: session.strokes,
             cropRegion: record.region,
             canvasLayers: composition.layers,
+            orientation: record.orientation,
             backdrop: state?.backdropStyle)
     }
 
@@ -2721,6 +2845,7 @@ final class CaptureEditorCanvas: NSView {
 
     init(image: CGImage) {
         self.image = image
+        originalImage = image
         composition = CanvasComposition(base: image)
         super.init(frame: .zero)
         // Drop input (S19 slice 2) and paste input (slice 3): a second capture
@@ -4141,6 +4266,15 @@ final class CaptureEditorCanvas: NSView {
             // (`spaces[id]`, never a shared view transform).
             if !groupOriginals.isEmpty {
                 groupPreviews = groupOriginals.map { member in
+                    // A member recorded before a turn or flip (crop-redesign
+                    // A2) sees the travel turned: map both ends through the
+                    // pixels instead of scaling.
+                    guard member.space.turn == markSpace.turn else {
+                        let from = member.space.viewPoint(fromPixel: markSpace.pixelPoint(fromView: start))
+                        let to = member.space.viewPoint(fromPixel: markSpace.pixelPoint(fromView: point))
+                        return MarkTransform.translated(
+                            member.original, by: CGPoint(x: to.x - from.x, y: to.y - from.y))
+                    }
                     let ratio = member.space.pixelsPerPoint > 0
                         ? markSpace.pixelsPerPoint / member.space.pixelsPerPoint
                         : 1
@@ -4683,11 +4817,90 @@ final class CaptureEditorCanvas: NSView {
         needsDisplay = true
     }
 
-    /// "Revert to Original": the applied crop goes in ONE journal step (⌘Z
-    /// brings it back), and crop mode stays with the whole picture staged.
+    // MARK: Rotate and flip (crop-redesign S4, A2)
+
+    /// "Rotate Left": the picture turns 90° counter-clockwise, ONE journal
+    /// step, and everything on it turns with it — the applied region, the
+    /// staged frame, the layers and the marks.
+    func rotateLeft() {
+        reorient(to: record.orientation.rotatedLeft(), named: EditorCropToolbar.rotateHelp)
+    }
+
+    /// "Flip Horizontal": the picture mirrors left to right, ONE journal
+    /// step, carrying the same things along.
+    func flipHorizontal() {
+        reorient(to: record.orientation.flippedHorizontally(), named: EditorCropToolbar.flipHelp)
+    }
+
+    private func reorient(to next: EditorOrientation, named title: String) {
+        guard gesture == nil else { return }
+        let old = record.orientation
+        let delta = old.inverse.then(next)
+        let size = fullBounds.size
+        let layers = composition.layers.map { $0.reoriented(by: delta, inCanvasOf: size) }
+        let pending = stage.pending.map { delta.map($0, in: size) }
+        record.reframe(
+            to: EditorCropFrame(
+                orientation: next, region: record.region.map { delta.map($0, in: size) }, canvasLayers: layers),
+            named: title)
+        adoptFrame(from: old)
+        if isCropping, let pending {
+            // The frame turned with the picture, so a preset's ratio turns too.
+            if delta.swapsSides, let ratio = cropRatio { cropRatio = 1 / ratio }
+            stage.stage(pending)
+        }
+        publishHistoryAvailability()
+        needsDisplay = true
+        Diag.log("editor picture reoriented \(title) turns=\(next.quarterTurns) mirrored=\(next.isMirrored)")
+    }
+
+    /// Brings the canvas to the journal's frame after the orientation was
+    /// `old`: the oriented picture is derived afresh from the original, the
+    /// layers come back from the journal over it, and every mark's recorded
+    /// space learns the turn — the marks themselves are never rewritten, the
+    /// rule every crop already follows (S7). Turns compose exactly, so an
+    /// undo hands every space back as it was.
+    private func adoptFrame(from old: EditorOrientation) {
+        let next = record.orientation
+        if next != old {
+            let delta = old.inverse.then(next)
+            let size = fullBounds.size
+            spaces = spaces.mapValues { $0.reoriented(by: delta, pictureSize: size) }
+            image = next.applied(to: originalImage) ?? originalImage
+        }
+        composition.restore(record.canvasLayers, base: image)
+        if let id = selectedLayerID, composition.layer(withID: id) == nil {
+            selectedLayerID = nil
+        }
+    }
+
+    /// An undo or redo moved the frame under an armed crop: the staged frame
+    /// becomes what arming would stage now, Freeform.
+    private func restageAfterFrameChange() {
+        guard isCropping else { return }
+        cropRatio = nil
+        state?.cropAspect = .freeform
+        stage.stage(record.region ?? fullBounds)
+    }
+
+    /// "Revert to Original": the applied crop, and any turn or flip, go in
+    /// ONE journal step (⌘Z brings them all back), and crop mode stays with
+    /// the whole picture staged. With the picture unturned it is the plain
+    /// "Crop" step it always was.
     func revertCropToOriginal() {
-        guard record.region != nil else { return }
-        record.crop(to: nil)
+        let old = record.orientation
+        guard record.region != nil || !old.isIdentity else { return }
+        if old.isIdentity {
+            record.crop(to: nil)
+        } else {
+            let size = fullBounds.size
+            record.reframe(
+                to: EditorCropFrame(
+                    orientation: .identity, region: nil,
+                    canvasLayers: composition.layers.map { $0.reoriented(by: old.inverse, inCanvasOf: size) }),
+                named: EditorCropFooter.revertLabel)
+            adoptFrame(from: old)
+        }
         publishHistoryAvailability()
         if isCropping {
             cropRatio = nil
@@ -5323,11 +5536,15 @@ final class CaptureEditorCanvas: NSView {
     /// not move: undo restores the previous region and re-entering the crop
     /// shows it again.
     func undo() {
+        let orientation = record.orientation
         if let step = record.undo() {
             switch step {
             case .marks: _ = session.undo()
             case .canvas: adoptCanvasFromJournal()
             case .crop: break
+            case .frame:
+                adoptFrame(from: orientation)
+                restageAfterFrameChange()
             }
         } else {
             _ = session.undo()
@@ -5337,11 +5554,15 @@ final class CaptureEditorCanvas: NSView {
     }
 
     func redo() {
+        let orientation = record.orientation
         if let step = record.redo() {
             switch step {
             case .marks: _ = session.redo()
             case .canvas: adoptCanvasFromJournal()
             case .crop: break
+            case .frame:
+                adoptFrame(from: orientation)
+                restageAfterFrameChange()
             }
         } else {
             _ = session.redo()
@@ -5381,8 +5602,8 @@ final class CaptureEditorCanvas: NSView {
         onDocumentChange?()
         guard let state else { return }
         // crop-redesign S4: "Revert to Original" offers itself while a crop
-        // is applied.
-        let canRevert = record.region != nil
+        // is applied or the picture is turned or flipped (A2).
+        let canRevert = record.region != nil || !record.orientation.isIdentity
         if state.cropCanRevert != canRevert { state.cropCanRevert = canRevert }
         let availability = EditorHistoryAvailability(
             canUndo: record.canUndo,
