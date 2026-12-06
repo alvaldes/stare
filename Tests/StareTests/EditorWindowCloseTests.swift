@@ -77,6 +77,40 @@ final class CaptureEditorWindowCloseTests: XCTestCase {
     /// The dispatch route exists, named exactly: `Close` on ⌘W (E8/S8),
     /// routed through the one editor-only target — never nil-target
     /// validation, which would close whatever NON-editor window held the key.
+    /// The owner's pass on build 28: "settings no se cierra si presiono
+    /// cmd+w ni cmd+q". ⌘W closes the Settings window when it holds the key,
+    /// through its own close (no editor holds the key, so the editor gate
+    /// declines first).
+    func testCommandWClosesTheSettingsWindowWhenItHoldsTheKey() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no display: a window cannot be shown")
+        let settings = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 260, height: 160),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        settings.isReleasedWhenClosed = false
+        settings.title = ScreenContent.settingsWindowTitle
+        settings.confineToPrimaryScreen()
+        settings.orderFrontRegardless()
+        defer { settings.orderOut(nil) }
+        let menu = menu(closeEditor: EditorCloseShortcutTarget(
+            keyEditorWindow: { nil }, keySettingsWindow: { settings }))
+        NSApp.mainMenu = menu
+
+        XCTAssertTrue(menu.performKeyEquivalent(with: try commandW()))
+        XCTAssertFalse(settings.isVisible, "⌘W closes the Settings window that holds the key")
+    }
+
+    /// ⌘Q quits Stare from any of its windows, the standard (the owner's
+    /// choice): the main menu carries Quit, not only the status item's menu
+    /// whose key equivalents answer only while that menu is open.
+    func testTheAppMenuCarriesQuitOnCommandQ() throws {
+        let menu = menu(closeEditor: EditorCloseShortcutTarget())
+        let appMenu = try XCTUnwrap(menu.items.first?.submenu)
+        let quit = try XCTUnwrap(appMenu.items.first { $0.keyEquivalent == "q" }, "the app menu carries ⌘Q")
+        XCTAssertEqual(quit.title, "Quit Stare")
+        XCTAssertEqual(quit.keyEquivalentModifierMask, [.command])
+        XCTAssertEqual(quit.action, #selector(NSApplication.terminate(_:)))
+    }
+
     func testTheFileMenuCarriesCloseOnCommandW() throws {
         let menu = menu(closeEditor: EditorCloseShortcutTarget())
         NSApp.mainMenu = menu
@@ -161,7 +195,7 @@ final class CaptureEditorWindowCloseTests: XCTestCase {
         XCTAssertTrue(
             menu.performKeyEquivalent(with: try commandW()),
             "the item exists and answers, but its target's gate declined")
-        XCTAssertTrue(other.isVisible, "S8: ⌘W never closes the Settings window's kind of trade")
+        XCTAssertTrue(other.isVisible, "S8: ⌘W never closes a window that is neither an editor nor Settings")
         XCTAssertTrue(panel.isVisible, "S8: ⌘W never closes a floating panel either")
         XCTAssertTrue(editor.isVisible, "S8: ⌘W closed no editor without one holding the key")
         XCTAssertEqual(tail, 0)

@@ -198,23 +198,34 @@ final class SettingsShortcutTests: XCTestCase {
 
     // MARK: The open is visible from every mode
 
-    /// While a mode holds the screen the open lifts Settings above the app's
-    /// own surfaces; and the mode survives the open — nothing is cancelled
-    /// behind the user's back, the convention the status bar and the guide
-    /// already keep when they open the same window.
-    func testOpeningSettingsWhileADrawingSessionIsOpenLiftsTheWindowAndKeepsTheMode() throws {
+    /// The owner's pass on build 28: "settings desde cmd+, con dibujo abierto
+    /// abre de una forma diferente que desde el menu bar y además no se
+    /// cierra el dibujo". Opening Settings ends the drawing session first —
+    /// through the ONE open path every route shares — so the window opens at
+    /// its ordinary level, the same window whichever route opened it.
+    func testOpeningSettingsWhileADrawingSessionIsOpenEndsTheDrawingFirst() throws {
         try XCTSkipIf(NSScreen.main == nil, "no display: a window cannot be ordered on screen")
         let controller = self.controller()
         controller.activate()
-        defer { controller.deactivate() }
+        defer { if controller.isActive { controller.deactivate() } }
 
         let settings = self.makeSettingsController()
-        settings.show(aboveOverlay: controller.isAnyOverlaySurfaceActive)
+        AppDelegate.openSettings(settings, over: controller)
         let window = try self.settingsWindow()
         defer { window.orderOut(nil) }
 
-        XCTAssertEqual(window.level, SettingsWindowController.overlaySurfaceLevel, "round three S7: Settings sits in the overlay band; at its normal level the `.screenSaver` panels would cover it")
-        XCTAssertTrue(controller.isActive, "opening Settings does not cancel the drawing session")
+        XCTAssertFalse(controller.isActive, "opening Settings ends the drawing session")
+        XCTAssertEqual(window.level, .normal, "with the drawing gone nothing covers Settings")
+    }
+
+    /// The status bar's Settings item runs that same open path, so the menu
+    /// bar and ⌘, can never open Settings two different ways again.
+    func testTheStatusBarSettingsItemRunsTheSharedOpenPath() throws {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/AppDelegate.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("onOpenSettings: { [weak self] in self?.openSettings() }"),
+            "the status bar's item must call the shared openSettings()")
     }
 
     /// With nothing of Stare's own on screen, an open is back at the window's

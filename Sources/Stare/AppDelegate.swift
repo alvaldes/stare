@@ -40,16 +40,32 @@ final class EditorCloseShortcutTarget: NSObject {
     /// The dispatch's own question: the key window when it is an editor's,
     /// nil otherwise. Production reads `NSApp`; tests inject the witness.
     private let keyEditorWindow: () -> CaptureEditorWindow?
+    /// The owner's pass on build 28 ("settings no se cierra si presiono
+    /// cmd+w"): the Settings window when it holds the key, nil otherwise —
+    /// the one other window ⌘W closes. A floating panel and any other window
+    /// are still never touched.
+    private let keySettingsWindow: () -> NSWindow?
 
-    init(keyEditorWindow: @escaping () -> CaptureEditorWindow? = {
-        NSApp.keyWindow as? CaptureEditorWindow
-    }) {
+    init(
+        keyEditorWindow: @escaping () -> CaptureEditorWindow? = {
+            NSApp.keyWindow as? CaptureEditorWindow
+        },
+        keySettingsWindow: @escaping () -> NSWindow? = {
+            guard let key = NSApp.keyWindow, key.title == ScreenContent.settingsWindowTitle else { return nil }
+            return key
+        }
+    ) {
         self.keyEditorWindow = keyEditorWindow
+        self.keySettingsWindow = keySettingsWindow
         super.init()
     }
 
     @objc func closeEditorWindow(_ sender: Any?) {
-        keyEditorWindow()?.performClose(sender)
+        if let editor = keyEditorWindow() {
+            editor.performClose(sender)
+        } else {
+            keySettingsWindow()?.performClose(sender)
+        }
     }
 }
 
@@ -238,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onClear: { [weak self] in self?.overlay.clearAll() },
             onPointerToggle: { [weak self] in self?.overlay.togglePointer() },
             onBoardToggle: { [weak self] in self?.overlay.toggleBoard() },
-            onOpenSettings: { [weak self] in self?.settings.show() },
+            onOpenSettings: { [weak self] in self?.openSettings() },
             onRecognizeText: { [weak self] in self?.runRecogniseTextRoute() },
             // The three captures run the same routes their hotkeys run
             // (`hotkeyHandlers`), so the menu and the keyboard never diverge.
@@ -433,17 +449,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// S7: the ONE open path the keyboard's ⌘, shares with the status bar's
-    /// Settings item and the setup guide's continue. The mode decision is the
-    /// overlay controller's own: nothing is cancelled here — a drawing
-    /// session stays active underneath, as `settings.show()` has always left
-    /// it from the status bar — and while a surface holds the screen the
-    /// open lifts Settings above it, or the window would open behind the
-    /// `.screenSaver` panels and the shortcut would look like a no-op.
+    /// S7: the ONE open path the keyboard's ⌘, and the status bar's Settings
+    /// item share, so the two can never open Settings two different ways.
+    /// A drawing session ends first (the owner's pass on build 28 reversed
+    /// S7's keep-it-running rule); while the board or the pointer highlight
+    /// holds the screen the open lifts Settings above it, or the window would
+    /// open behind the `.screenSaver` panels and look like a no-op.
     @MainActor
     func openSettings() {
+        Self.openSettings(settings, over: overlay)
+    }
+
+    /// The open itself, on the two objects it touches (testable without the
+    /// delegate). The owner's pass on build 28 ("no se cierra el dibujo"):
+    /// a drawing session ends first, so Settings opens at its ordinary level
+    /// in front of the desk instead of being lifted over a live canvas. The
+    /// board and the pointer highlight are not drawing; while one of them
+    /// holds the screen the window is still lifted above it.
+    @MainActor
+    static func openSettings(_ settings: SettingsWindowController, over overlay: OverlayController) {
+        if overlay.isActive { overlay.deactivate(restoringFocus: false) }
         settings.show(aboveOverlay: overlay.isAnyOverlaySurfaceActive)
-        Diag.log("settings opened from shortcut aboveOverlay=\(overlay.isAnyOverlaySurfaceActive)")
+        Diag.log("settings opened aboveOverlay=\(overlay.isAnyOverlaySurfaceActive)")
     }
 
     /// Round four S6: the Finder's "Open With" half. The declared image document
@@ -485,6 +512,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         )
         for item in appMenu.items { item.target = openSettings }
+        // ⌘Q quits Stare from any of its windows (the owner's choice, the
+        // standard): the status item's own Quit answers only while that menu
+        // is open, so the main menu's key pass needs its own. Nil target: the
+        // action walks to NSApp, whose terminate runs the unsaved-edits walk.
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            NSMenuItem(title: "Quit Stare", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        )
         let appMenuItem = NSMenuItem()
         appMenuItem.submenu = appMenu
         let menu = NSMenu(title: "Main")
