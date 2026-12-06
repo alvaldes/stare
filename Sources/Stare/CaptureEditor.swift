@@ -2181,6 +2181,17 @@ struct EditorCropRecord: Equatable {
 
     var canUndo: Bool { !applied.isEmpty }
     var canRedo: Bool { !undone.isEmpty }
+    /// How many steps are applied: the point an armed crop's Cancel rolls
+    /// back to.
+    var depth: Int { applied.count }
+
+    /// Forgets every undone step: what a cancelled crop mode rolled back
+    /// must not come back with Redo.
+    mutating func discardRedo() {
+        undone.removeAll()
+        undoneTitles.removeAll()
+        redoTargets.removeAll()
+    }
 
     /// Applies a new region as one undoable step.
     mutating func crop(to newRegion: CGRect?) {
@@ -2572,8 +2583,12 @@ final class CaptureEditorCanvas: NSView {
         selectionObservation = state?.$captureSelection.sink { [weak self] selection in
             guard let self else { return }
             switch selection {
-            case .tool: self.dropStagedRectangle()
-            case .crop: self.stageArmedFrame()
+            case .tool:
+                self.cropArmedDepth = nil
+                self.dropStagedRectangle()
+            case .crop:
+                if self.cropArmedDepth == nil { self.cropArmedDepth = self.record.depth }
+                self.stageArmedFrame()
             }
         }
     }
@@ -3022,6 +3037,9 @@ final class CaptureEditorCanvas: NSView {
     private var isZoomScrolling = false
     private var lastZoomScrollDelta: CGFloat = 0
     private var scrollZoomGesture = ScrollZoom.Gesture()
+    /// The scroll gesture under way started as a zoom, so its momentum tail
+    /// is the zoom's and never pans (`BoardScrollPan`).
+    private var scrollGestureWasZoom = false
 
     /// The space strokes are placed in: a live gesture keeps the mapping it
     /// started with, everything else uses the current one.
@@ -4727,6 +4745,7 @@ final class CaptureEditorCanvas: NSView {
             let applied: CGRect? = confirmed == fullBounds ? nil : confirmed
             if applied != record.region {
                 record.crop(to: applied)
+                session.forkRedoHistory()
                 publishHistoryAvailability()
                 Diag.log("editor cropped to region \(applied.map { "\($0)" } ?? "none")")
             }
@@ -4759,15 +4778,33 @@ final class CaptureEditorCanvas: NSView {
     // MARK: - The crop toolbar's commands (crop-redesign S3/S4)
 
     /// Cancel — the toolbar's button and the crop toggle, exactly Escape:
-    /// the staged rectangle drops, nothing is journalled, and the mark goes
-    /// back to the remembered tool. An applied region stays live.
+    /// the staged rectangle drops, what the crop mode journalled is rolled
+    /// back, and the mark goes back to the remembered tool. A region applied
+    /// before arming stays live.
     func cancelCrop() {
         guard isCropping else { return }
+        rollBackCropMode()
         stage.cancel()
         gesture = nil
         gestureSpace = nil
         state?.endCropSelection()
         needsDisplay = true
+    }
+
+    /// The journal depth when the crop was armed, lowered by any undo made
+    /// while armed: Cancel rolls the journal back to it, nil while unarmed.
+    private var cropArmedDepth: Int?
+
+    /// Cancel gives up what the crop mode did (owner, build 41): every turn,
+    /// flip and Revert to Original made while armed is undone, and none of
+    /// them waits for Redo. What was done before arming stays.
+    private func rollBackCropMode() {
+        guard let floor = cropArmedDepth, record.depth > floor else { return }
+        while record.depth > floor { undo() }
+        record.discardRedo()
+        session.forkRedoHistory()
+        publishHistoryAvailability()
+        Diag.log("editor crop cancelled, journal rolled back to \(floor)")
     }
 
     /// Crop — the toolbar's prominent button, exactly Return.
@@ -4839,6 +4876,7 @@ final class CaptureEditorCanvas: NSView {
         let size = fullBounds.size
         let layers = composition.layers.map { $0.reoriented(by: delta, inCanvasOf: size) }
         let pending = stage.pending.map { delta.map($0, in: size) }
+        session.forkRedoHistory()
         record.reframe(
             to: EditorCropFrame(
                 orientation: next, region: record.region.map { delta.map($0, in: size) }, canvasLayers: layers),
@@ -4892,8 +4930,10 @@ final class CaptureEditorCanvas: NSView {
         guard record.region != nil || !old.isIdentity else { return }
         if old.isIdentity {
             record.crop(to: nil)
+            session.forkRedoHistory()
         } else {
             let size = fullBounds.size
+            session.forkRedoHistory()
             record.reframe(
                 to: EditorCropFrame(
                     orientation: .identity, region: nil,
@@ -4947,23 +4987,24 @@ final class CaptureEditorCanvas: NSView {
     /// uses (`ScrollZoom.Gesture`: direction lock, momentum rejection, the
     /// raw content-directed delta) and the same anchored zoom; plain scroll
     /// pans inside the clamp. What an event does — pan, zoom or nothing — is
-    /// the pure gate's decision (`ScrollPan.decide` in StareCore), so this
-    /// handler is only its adapter: it maps the `NSEvent` onto the gate's
-    /// event, applies the pan in the felt direction, and feeds the zoom
-    /// gesture the events the gate routes to it.
+    /// the board's own pure gate (`BoardScrollPan` in StareCore), so the
+    /// editor scrolls exactly as the board does: the raw delta, and a plain
+    /// flick coasts while a zoom's tail moves nothing.
     override func scrollWheel(with event: NSEvent) {
-        let decision = ScrollPan.decide(for: ScrollPan.Event(
+        let decision = BoardScrollPan.decide(for: BoardScrollPan.Event(
             deltaX: event.scrollingDeltaX,
             deltaY: event.scrollingDeltaY,
-            isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice,
             momentumPhase: ScrollZoom.MomentumPhase(rawValue: Int(event.momentumPhase.rawValue)) ?? .none,
             commandHeld: event.modifierFlags.contains(.command),
-            zoomGestureLive: isZoomScrolling
+            zoomGestureLive: isZoomScrolling,
+            coastedFromZoom: scrollGestureWasZoom
         ))
         switch decision {
         case let .pan(delta):
+            scrollGestureWasZoom = false
             pan(byPointerDelta: delta)
         case .zoom:
+            scrollGestureWasZoom = true
             defer {
                 // The gesture's closing phases release the lock (see the
                 // board's handler for the probed phase values).
@@ -4980,10 +5021,8 @@ final class CaptureEditorCanvas: NSView {
             lastZoomScrollDelta = factor > 1 ? 1 : -1
             reassertCursor()
         case .ignore:
-            // A non-⌘ event while the gesture holds is its wind-down (⌘ let
-            // go mid-gesture): the gesture ends instead of panning. Momentum
-            // belongs to no live gesture — the gate refused it, so the tail
-            // of a zoom or a plain flick moves nothing and prolongs nothing.
+            // ⌘ let go mid-gesture: the gesture ends instead of panning, and
+            // a zoom flick's tail moves nothing.
             if isZoomScrolling, !event.modifierFlags.contains(.command) { endZoomScroll() }
         }
     }
@@ -5103,6 +5142,7 @@ final class CaptureEditorCanvas: NSView {
         change(&updated)
         guard updated.layers != composition.layers else { return }
         record.canvas(from: composition.layers, to: updated.layers)
+        session.forkRedoHistory()
         composition = updated
         publishHistoryAvailability()
         needsDisplay = true
@@ -5160,6 +5200,7 @@ final class CaptureEditorCanvas: NSView {
         }
         guard let start = canvasDragStart, composition.layers != start else { return }
         record.canvas(from: start, to: composition.layers)
+        session.forkRedoHistory()
         publishHistoryAvailability()
         Diag.log("editor canvas layer step layers=\(composition.layers.count)")
     }
@@ -5537,6 +5578,7 @@ final class CaptureEditorCanvas: NSView {
     /// shows it again.
     func undo() {
         let orientation = record.orientation
+        defer { if let floor = cropArmedDepth { cropArmedDepth = min(floor, record.depth) } }
         if let step = record.undo() {
             switch step {
             case .marks: _ = session.undo()

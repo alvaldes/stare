@@ -134,10 +134,8 @@ final class CaptureEditorZoomTests: XCTestCase {
     /// tests drive `scrollWheel`. The CG phase fields are probe-verified
     /// (see `BoardScrollHardwarePhaseTests`): scroll phase 1/2/4/8 decode to
     /// `.began`/`.changed`/`.ended`/`.cancelled`, momentum phase 1/2/3 to
-    /// begin/continued/end. The inversion flag has no CG field this SDK
-    /// names, so synthesized events never report
-    /// `isDirectionInvertedFromDevice`; the felt-direction rule is pinned at
-    /// the pure seam (`ScrollPan`) instead.
+    /// begin/continued/end. The editor pans with the raw delta, exactly as
+    /// the board does (`BoardScrollPan`).
     private enum CGScrollPhase {
         static let began: Int64 = 1
         static let changed: Int64 = 2
@@ -387,6 +385,24 @@ final class CaptureEditorZoomTests: XCTestCase {
         XCTAssertEqual(
             editor.canvas.viewportState, atRest,
             "the momentum tail that follows the zoom's .ended belongs to no live gesture and must not kick the viewport")
+    }
+
+    /// Owner, build 41: the editor's scroll must feel like the board's. The
+    /// board pans with AppKit's raw delta and lets a plain flick coast, so
+    /// the editor takes the board's own gate (`BoardScrollPan`): a plain
+    /// scroll's momentum tail keeps panning, in the raw delta's direction.
+    func testAPlainFlickCoastsLikeTheBoard() throws {
+        let image = try XCTUnwrap(Self.splitImage(width: 300, height: 100))
+        let editor = Self.makeEditor(image: image, size: CGSize(width: 300, height: 200))
+
+        editor.canvas.scrollWheel(with: try XCTUnwrap(
+            scrollEvent(deltaY: 20, command: false, scrollPhase: CGScrollPhase.changed)))
+        XCTAssertEqual(editor.canvas.viewportState.pan.height, 20, accuracy: 0.5)
+        editor.canvas.scrollWheel(with: try XCTUnwrap(
+            scrollEvent(deltaY: 10, command: false, momentumPhase: CGMomentumPhase.continued)))
+        XCTAssertEqual(
+            editor.canvas.viewportState.pan.height, 30, accuracy: 0.5,
+            "a plain flick's tail coasts the pan, as it does on the board")
     }
 
     // MARK: - The viewport is relative to the current fit

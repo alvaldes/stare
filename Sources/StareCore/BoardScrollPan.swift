@@ -12,11 +12,9 @@ import Foundation
 /// setting, and a direction that reverses overnight is worse than one that
 /// differs between devices.
 ///
-/// This is the one place the board and the editor's viewport gate disagree by
-/// design, so the two are not shared: `ScrollPan` in `EditorViewport` negates
-/// for inverted devices because the editor's pan moves the viewport over the
-/// content, while the board's `pan(byPointerDelta:)` moves the content itself,
-/// which is the direction the raw delta already names.
+/// The capture editor takes this same gate (owner, build 41: its scroll felt
+/// inverted next to the board's): both views' `pan(byPointerDelta:)` move the
+/// content by the delta, so the raw delta names the right direction in both.
 ///
 /// Two rules keep the neighbourhood of a zoom gesture safe:
 ///

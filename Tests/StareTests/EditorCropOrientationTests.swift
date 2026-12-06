@@ -354,6 +354,138 @@ final class EditorCropOrientationTests: XCTestCase {
         XCTAssertFalse(editor.state.cropCanRevert, "two flips are the original again")
     }
 
+    // MARK: - Cancel gives up what the crop mode did (owner, build 41)
+
+    /// "arregla: cancel no deshace un giro": Cancel leaves the picture as it
+    /// was when the crop was armed — every turn and flip made while armed
+    /// goes, and none of them waits for Redo.
+    func testCancelUndoesTheTurnsMadeWhileArmed() throws {
+        let editor = Self.makeEditor()
+        editor.canvas.seedMarks([Self.cornerMark()])
+        let original = Self.pixels(try composed(editor))
+        editor.state.selectCrop()
+        editor.canvas.rotateLeft()
+        editor.canvas.flipHorizontal()
+
+        editor.canvas.cancelCrop()
+
+        XCTAssertFalse(editor.state.isCropMarked)
+        XCTAssertEqual(Self.pixels(try composed(editor)), original)
+        XCTAssertFalse(editor.state.historyAvailability.canUndo)
+        XCTAssertFalse(editor.state.historyAvailability.canRedo, "a cancelled turn is not redoable")
+    }
+
+    /// Revert to Original made while armed is crop-mode work too: Cancel
+    /// brings the applied crop and the turn back.
+    func testCancelUndoesARevertMadeWhileArmed() throws {
+        let editor = Self.makeEditor()
+        editor.state.selectCrop()
+        editor.canvas.setCropWidth(40)
+        editor.canvas.confirmCrop()
+        editor.canvas.rotateLeft()
+        let edited = Self.pixels(try composed(editor))
+        let region = editor.canvas.croppedRegion
+
+        editor.state.selectCrop()
+        editor.canvas.revertCropToOriginal()
+        editor.canvas.cancelCrop()
+
+        XCTAssertEqual(editor.canvas.croppedRegion, region)
+        XCTAssertEqual(Self.pixels(try composed(editor)), edited)
+        XCTAssertEqual(editor.state.historyAvailability.undoTarget, "Rotate Left")
+    }
+
+    /// What was done before arming stays: Cancel only reaches back to the
+    /// moment the crop was armed.
+    func testCancelKeepsATurnMadeBeforeArming() throws {
+        let editor = Self.makeEditor()
+        editor.canvas.rotateLeft()
+        let turned = Self.pixels(try composed(editor))
+        editor.state.selectCrop()
+
+        editor.canvas.cancelCrop()
+
+        XCTAssertEqual(Self.pixels(try composed(editor)), turned)
+        XCTAssertEqual(editor.state.historyAvailability.undoTarget, "Rotate Left")
+    }
+
+    /// Escape is the same Cancel.
+    func testEscapeUndoesATurnMadeWhileArmed() throws {
+        let editor = Self.makeEditor()
+        let original = Self.pixels(try composed(editor))
+        editor.state.selectCrop()
+        editor.canvas.rotateLeft()
+
+        let escape = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: editor.window.windowNumber, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        editor.canvas.keyDown(with: escape)
+
+        XCTAssertFalse(editor.state.isCropMarked)
+        XCTAssertEqual(Self.pixels(try composed(editor)), original)
+    }
+
+    // MARK: - A new step forks the redo history (owner, build 41)
+
+    /// "arregla el bug del trazo el recorte y el deshacer": undo a mark, then
+    /// turn the picture — the turn is a new change, so Redo has nothing left
+    /// and the undone mark stays gone.
+    func testRedoAfterATurnDoesNotBringAnUndoneMarkBack() throws {
+        let editor = Self.makeEditor()
+        editor.state.tool = .pen
+        try drag(editor, from: CGPoint(x: 60, y: 60), to: CGPoint(x: 120, y: 60))
+        editor.canvas.undo()
+        XCTAssertEqual(editor.canvas.marks.count, 0)
+
+        editor.canvas.rotateLeft()
+        XCTAssertFalse(editor.state.historyAvailability.canRedo)
+        editor.canvas.redo()
+
+        XCTAssertEqual(editor.canvas.marks.count, 0)
+        XCTAssertEqual(try composed(editor).width, 60, "the turn stays")
+    }
+
+    func testRedoAfterACropDoesNotBringAnUndoneMarkBack() throws {
+        let editor = Self.makeEditor()
+        editor.state.tool = .pen
+        try drag(editor, from: CGPoint(x: 60, y: 60), to: CGPoint(x: 120, y: 60))
+        editor.canvas.undo()
+
+        editor.state.selectCrop()
+        editor.canvas.setCropWidth(50)
+        editor.canvas.confirmCrop()
+        XCTAssertFalse(editor.state.historyAvailability.canRedo)
+        editor.canvas.redo()
+
+        XCTAssertEqual(editor.canvas.marks.count, 0)
+        XCTAssertNotNil(editor.canvas.croppedRegion, "the crop stays")
+    }
+
+    func testRedoAfterAPastedLayerDoesNotBringAnUndoneMarkBack() throws {
+        let editor = Self.makeEditor()
+        editor.state.tool = .pen
+        try drag(editor, from: CGPoint(x: 60, y: 60), to: CGPoint(x: 120, y: 60))
+        editor.canvas.undo()
+
+        _ = editor.canvas.receiveCapture(Self.blueSquare(), atView: CGPoint(x: 240, y: 40))
+        editor.canvas.redo()
+
+        XCTAssertEqual(editor.canvas.marks.count, 0)
+        XCTAssertEqual(editor.canvas.composition.layers.count, 1)
+    }
+
+    /// The fork only drops what was undone: an ordinary undo / redo of a
+    /// mark still works after the fix.
+    func testUndoThenRedoOfAMarkStillWorks() throws {
+        let editor = Self.makeEditor()
+        editor.state.tool = .pen
+        try drag(editor, from: CGPoint(x: 60, y: 60), to: CGPoint(x: 120, y: 60))
+        editor.canvas.undo()
+        editor.canvas.redo()
+        XCTAssertEqual(editor.canvas.marks.count, 1)
+    }
+
     // MARK: - Text keeps reading (A2)
 
     /// A text mark's box follows the picture by its centre, its glyphs stay

@@ -10,6 +10,9 @@ user gets.
 - Editor: while cropping, the bar becomes a crop toolbar — aspect presets (Freeform, Original, Square, 4:3, 3:2, 16:9), W × H fields in pixels with a ⇄ swap, a live "Image size: W × H px", Cancel and Crop (`↵` and `Esc` still work); the "Hit ↵ to crop" pill is gone
 - Editor: under the cropped picture, "Snap to edges" (or hold ⌘) pulls a dragged edge onto the picture's edges and thirds, and "Revert to Original" removes the applied crop in one undoable step
 - Editor: the crop toolbar's Rotate Left turns the picture 90° counter-clockwise and Flip Horizontal mirrors it; marks, added images and the crop go with the picture (text stays readable), each is one undoable step, and "Revert to Original" undoes the crop, the turns and the flips together
+- Editor: Cancel (or `Esc`) in crop mode undoes the turns, flips and Revert to Original made since the crop was opened
+- Editor: Redo no longer brings back an undone mark after a crop, a turn or an added image
+- Editor: scrolling pans the zoomed picture the same way the board does, and a plain flick coasts
 - Backdrop: the frame keeps a ratio — Auto follows the capture's own shape (held between 1:3 and 3:1) or pick 1:1, 4:3, 3:2, 16:10, 16:9, 3:4 or 9:16, and a 3×3 grid places the capture; raising the padding or the inset never changes the frame's shape
 - Settings: the Backdrop preview holds still in its ratio, with the ratio, the alignment and the presets beside it — save the current look, rename or remove one right there
 - Pointer highlight: "Fade when idle" fades again — a still pointer never redrew the highlight, so it stayed at full strength; it now falls to the Fade amount after 1.2 s and comes back the moment the pointer moves

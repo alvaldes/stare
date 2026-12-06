@@ -99,3 +99,14 @@ inline.
   identical bytes. Advisories: Redo after a fork (undo a mark, then crop or rotate) brings the mark back —
   pre-existing at baseline with a crop; Cancel keeps a rotation (each turn is its own step; owner to
   confirm); the Background panel preview stays unturned. Released as build 41.
+- **L9** (2026-12-06) Owner, on build 41: "el scroll en el editor para hacer mapping sobre algo con zoom esta
+  invertido, o asi lo siento en el mouse. No es igual al del whiteboard porque?"; "arregla: cancel no deshace
+  un giro"; "arregla el bug del trazo el recorte y el deshacer". Cause of the scroll: the editor's own gate
+  (`ScrollPan`) negated the delta under natural scrolling (the macOS default) on the belief that its pan
+  moves the viewport, but `EditorViewport.panned` moves the content exactly as the board's pan does; it also
+  refused a plain flick's momentum. Fix: the editor takes `BoardScrollPan` (`ScrollPan` and its 4 tests
+  removed). Cancel/Escape now roll the journal back to its depth at arming (lowered by any undo while
+  armed) and drop that redo. A crop, turn, revert or layer step now forks the drawing session's redo
+  (`DrawingSession.forkRedoHistory`). RED: 7 failing in `EditorCropOrientationTests`, 1 in
+  `CaptureEditorZoomTests`; GREEN with the related classes (116) and `--headless` (StareCore 1231).
+  The inversion flag cannot be synthesized, so the direction change has no RED of its own.

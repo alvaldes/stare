@@ -212,6 +212,13 @@ public struct DrawingSession: Equatable, Sendable {
 
     public var canRedo: Bool { !redoOps.isEmpty }
 
+    /// A change journalled outside the session — the editor's crop, turn or
+    /// layer step — is a new edit too: the marks waiting for redo can no
+    /// longer come back, exactly as after a new mark.
+    public mutating func forkRedoHistory() {
+        redoOps.removeAll()
+    }
+
     public var stepCount: Int { nextStepNumber - 1 }
 
     /// Starts a mark. Numbered steps complete immediately; text stays active
