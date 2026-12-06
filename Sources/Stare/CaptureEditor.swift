@@ -1532,21 +1532,28 @@ struct EditorCropSpace: Equatable {
     }
 }
 
-/// The crop frame's pure geometry (S1): what the owner's replacement of the
-/// dotted treatment is made of — four L brackets at the corners and four
-/// short handles centred on the edge midpoints, in the app's selection accent
-/// (the same blue the overlay's selection chrome draws). No segment runs
-/// along an edge between a bracket and a handle: the dim marks the boundary
-/// there instead. Segments are in view space, so the sizes stay what the
-/// pointer sees at any zoom.
+/// The crop frame's pure geometry (crop-redesign S2): a white thin
+/// continuous border, short white brackets at the corners, white capsule
+/// handles centred on the four edge midpoints and a rule-of-thirds grid inside
+/// the frame — the reference's look, replacing the accent-blue brackets.
+/// Everything is in view space, so the sizes stay what the pointer sees at any
+/// zoom.
 struct CropFrame {
-    /// The bracket arm's length and the frame's stroke weight, view points.
-    static let bracketLength: CGFloat = 18
-    static let edgeHandleLength: CGFloat = 16
-    static let bandWidth: CGFloat = 2.5
-    /// The app's selection accent, the same value the board's and overlay's
-    /// chrome paint with.
-    static let accent = CGColor(srgbRed: 0.25, green: 0.55, blue: 1, alpha: 1)
+    /// The border's stroke weight, view points.
+    static let borderWidth: CGFloat = 1
+    /// The corner brackets' arm length and weight, view points.
+    static let bracketLength: CGFloat = 16
+    static let bracketWidth: CGFloat = 4
+    /// The capsule edge handles: length along the edge, thickness across it.
+    static let edgeHandleLength: CGFloat = 26
+    static let edgeHandleThickness: CGFloat = 6
+    /// The thirds grid's stroke weight and opacity.
+    static let gridWidth: CGFloat = 1
+    static let gridAlpha: CGFloat = 0.6
+    /// The frame's colour: white over the dim, read against any picture by
+    /// the soft dark halo drawn under it.
+    static let colour = CGColor(gray: 1, alpha: 1)
+    static let halo = CGColor(gray: 0, alpha: 0.35)
 
     /// The eight bracket segments: at each corner two arms running inward
     /// along the edges.
@@ -1557,23 +1564,36 @@ struct CropFrame {
             (CGPoint(x: rect.minX, y: rect.maxY), CGVector(dx: 1, dy: -1)),
             (CGPoint(x: rect.maxX, y: rect.maxY), CGVector(dx: -1, dy: -1)),
         ]
+        let arm = min(bracketLength, rect.width / 2, rect.height / 2)
         return corners.flatMap { corner, inward in
             [
-                (corner, CGPoint(x: corner.x + inward.dx * bracketLength, y: corner.y)),
-                (corner, CGPoint(x: corner.x, y: corner.y + inward.dy * bracketLength)),
+                (corner, CGPoint(x: corner.x + inward.dx * arm, y: corner.y)),
+                (corner, CGPoint(x: corner.x, y: corner.y + inward.dy * arm)),
             ]
         }
     }
 
-    /// The four edge handles: short bars centred on each edge's midpoint,
-    /// running along the edge.
-    static func handles(of rect: CGRect) -> [(from: CGPoint, to: CGPoint)] {
-        let half = edgeHandleLength / 2
+    /// The four capsule handles, top, bottom, left, right: rects centred on
+    /// each edge's midpoint, long along the edge.
+    static func edgeHandles(of rect: CGRect) -> [CGRect] {
+        let long = edgeHandleLength, thick = edgeHandleThickness
         return [
-            (CGPoint(x: rect.midX - half, y: rect.minY), CGPoint(x: rect.midX + half, y: rect.minY)),
-            (CGPoint(x: rect.midX - half, y: rect.maxY), CGPoint(x: rect.midX + half, y: rect.maxY)),
-            (CGPoint(x: rect.minX, y: rect.midY - half), CGPoint(x: rect.minX, y: rect.midY + half)),
-            (CGPoint(x: rect.maxX, y: rect.midY - half), CGPoint(x: rect.maxX, y: rect.midY + half)),
+            CGRect(x: rect.midX - long / 2, y: rect.minY - thick / 2, width: long, height: thick),
+            CGRect(x: rect.midX - long / 2, y: rect.maxY - thick / 2, width: long, height: thick),
+            CGRect(x: rect.minX - thick / 2, y: rect.midY - long / 2, width: thick, height: long),
+            CGRect(x: rect.maxX - thick / 2, y: rect.midY - long / 2, width: thick, height: long),
+        ]
+    }
+
+    /// The rule-of-thirds grid: two vertical lines, then two horizontal ones.
+    static func thirds(of rect: CGRect) -> [(from: CGPoint, to: CGPoint)] {
+        let x1 = rect.minX + rect.width / 3, x2 = rect.minX + rect.width * 2 / 3
+        let y1 = rect.minY + rect.height / 3, y2 = rect.minY + rect.height * 2 / 3
+        return [
+            (CGPoint(x: x1, y: rect.minY), CGPoint(x: x1, y: rect.maxY)),
+            (CGPoint(x: x2, y: rect.minY), CGPoint(x: x2, y: rect.maxY)),
+            (CGPoint(x: rect.minX, y: y1), CGPoint(x: rect.maxX, y: y1)),
+            (CGPoint(x: rect.minX, y: y2), CGPoint(x: rect.maxX, y: y2)),
         ]
     }
 }
@@ -3377,12 +3397,11 @@ final class CaptureEditorCanvas: NSView {
         return removedAny
     }
 
-    /// The armed view (S1): the region's edges over the dimmed rest of the
-    /// picture, drawn as corner brackets and four edge handles in the accent
-    /// colour — the owner's idiom for the crop, replacing the old white border
-    /// and grip squares. No solid rule runs between bracket and handle: the
-    /// dim marks the boundary there, and the picture keeps its own brightness
-    /// inside the region.
+    /// The armed view (crop-redesign S2): the dimmed rest of the picture,
+    /// then the frame — the thirds grid, the thin white border, the corner
+    /// brackets and the capsule edge handles — over a soft dark halo so the
+    /// white reads on a white picture too. The picture keeps its own
+    /// brightness inside the region.
     private func drawCropOverlay(space: EditorCropSpace, region: CGRect?, in context: CGContext) {
         guard let region else { return }
         let viewRegion = space.viewRect(fromPixel: region)
@@ -3393,19 +3412,36 @@ final class CaptureEditorCanvas: NSView {
         context.addPath(shroud)
         context.fillPath(using: .evenOdd)
 
-        context.setStrokeColor(CropFrame.accent)
-        context.setLineWidth(CropFrame.bandWidth)
+        context.saveGState()
+        context.setShadow(offset: .zero, blur: 2, color: CropFrame.halo)
+        // The thirds grid.
+        context.setStrokeColor(CGColor(gray: 1, alpha: CropFrame.gridAlpha))
+        context.setLineWidth(CropFrame.gridWidth)
+        for (from, to) in CropFrame.thirds(of: viewRegion) {
+            context.move(to: from)
+            context.addLine(to: to)
+        }
+        context.strokePath()
+        // The continuous border.
+        context.setStrokeColor(CropFrame.colour)
+        context.setLineWidth(CropFrame.borderWidth)
+        context.stroke(viewRegion)
+        // The corner brackets.
+        context.setLineWidth(CropFrame.bracketWidth)
         context.setLineCap(.round)
         for (from, to) in CropFrame.brackets(of: viewRegion) {
             context.move(to: from)
             context.addLine(to: to)
-            context.strokePath()
         }
-        for (from, to) in CropFrame.handles(of: viewRegion) {
-            context.move(to: from)
-            context.addLine(to: to)
-            context.strokePath()
+        context.strokePath()
+        // The capsule edge handles.
+        context.setFillColor(CropFrame.colour)
+        for capsule in CropFrame.edgeHandles(of: viewRegion) {
+            let radius = min(capsule.width, capsule.height) / 2
+            context.addPath(CGPath(roundedRect: capsule, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
+        context.fillPath()
+        context.restoreGState()
     }
 
     /// The confirm hint (T4/S6): while a rectangle is staged the pixels are

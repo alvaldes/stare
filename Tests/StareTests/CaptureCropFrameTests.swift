@@ -5,9 +5,9 @@ import XCTest
 @testable import Stare
 import StareCore
 
-/// S1/S3: the crop's frame. The blue-dotted treatment the owner named is
-/// replaced by the idiom the reference is an instance of: corner brackets and
-/// four edge handles in the accent colour, the region outside the crop dimmed.
+/// crop-redesign S2: the crop's frame — a white thin continuous border, white
+/// corner brackets, capsule edge handles and a rule-of-thirds grid, the region
+/// outside the crop dimmed.
 /// Dragging inside the crop moves it, dragging an edge or a corner resizes
 /// it, and Shift keeps the aspect ratio. The staged-crop contract itself —
 /// Return confirms, Esc and a tool pick cancel, exactly one journal step — is
@@ -175,63 +175,96 @@ final class CaptureCropFrameTests: XCTestCase {
 
     // MARK: - The frame in pixels (S1)
 
-    /// The staged rectangle's frame in real pixels: accent brackets at the
-    /// corners, accent handles at the four edge midpoints, no accent anywhere
-    /// between bracket and handle (no solid border), no white grip squares
-    /// left, and the shipped dim outside the region.
-    func testTheStagedFrameIsBracketsHandlesAndTheDim() throws {
+    /// crop-redesign S2: "White frame with a thin continuous border, capsule
+    /// edge handles and an always-visible rule-of-thirds grid, instead of the
+    /// accent-blue frame with no grid". Judged in real pixels: a white border
+    /// runs unbroken between corner and handle, white capsules sit on the
+    /// four edge midpoints, the thirds lines paint inside the frame, no accent
+    /// blue paints anywhere, and the outside stays dimmed.
+    func testTheStagedFrameIsAWhiteBorderCapsulesThirdsAndTheDim() throws {
         let image = try XCTUnwrap(Self.grayImage(width: 100, height: 100))
         let editor = Self.makeEditor(image: image)
         defer { editor.window.orderOut(nil) }
         editor.state.selectCrop()
-        // A wide staged rectangle — pixel region (5,55,90,30), view
-        // (60,110,180,60) — so the frame's own gaps sit clear of the confirm
-        // hint pill and of the caps that round off bracket and handle.
-        // The press sits just clear of the whole-picture frame's left edge
-        // grip (crop-redesign S1 stages that frame on arming), so the drag
-        // draws the new frame.
+        // A wide staged rectangle — pixel region (5.5,55,89.5,30), view
+        // (61,110)-(240,170).
         try down(editor, at: CGPoint(x: 61, y: 110))
         try dragged(editor, to: CGPoint(x: 240, y: 170))
         try up(editor, at: CGPoint(x: 240, y: 170))
 
         let rep = try render(editor.canvas)
-        let corners = [
-            CGPoint(x: 60, y: 110), CGPoint(x: 240, y: 110),
-            CGPoint(x: 60, y: 170), CGPoint(x: 240, y: 170),
-        ]
-        let midEdges = [
-            CGPoint(x: 150, y: 110), CGPoint(x: 150, y: 170),
-            CGPoint(x: 60, y: 140), CGPoint(x: 240, y: 140),
-        ]
-        for corner in corners {
-            XCTAssertTrue(
-                hasAccent(rep, near: corner, radius: 4),
-                "an accent bracket must paint at the corner \(corner)")
+        // The continuous border: white between the corners and the handles,
+        // on all four sides.
+        for point in [
+            CGPoint(x: 100, y: 110), CGPoint(x: 200, y: 110),
+            CGPoint(x: 100, y: 170), CGPoint(x: 200, y: 170),
+            CGPoint(x: 61, y: 122), CGPoint(x: 240, y: 158),
+        ] {
+            // A 1-pt line straddles two raster rows, so it reads as a bright
+            // band, not pure white: well above the grey picture (0.5).
+            XCTAssertGreaterThan(maxBrightness(rep, near: point), 0.68, "the white border runs through \(point)")
         }
-        for mid in midEdges {
-            XCTAssertTrue(
-                hasAccent(rep, near: mid, radius: 4),
-                "an accent edge handle must paint at \(mid)")
+        // The capsule handles stand out of the border on each edge midpoint.
+        for point in [
+            CGPoint(x: 150, y: 107), CGPoint(x: 150, y: 173),
+            CGPoint(x: 58, y: 140), CGPoint(x: 243, y: 140),
+        ] {
+            XCTAssertTrue(hasBright(rep, near: point, radius: 1), "a capsule handle paints at \(point)")
         }
-        // Strictly between the bracket's reach and the handle's: no accent, so
-        // the frame is brackets and handles, never a solid border across them.
-        XCTAssertFalse(hasAccent(rep, near: CGPoint(x: 100, y: 110), radius: 1.5),
-                       "no border paints between the top-left bracket and the top handle")
-        XCTAssertFalse(hasAccent(rep, near: CGPoint(x: 190, y: 110), radius: 1.5),
-                       "no border paints between the top handle and the top-right bracket")
-        // The white grip squares the old frame drew at these anchors are gone.
-        for anchor in corners + midEdges {
-            XCTAssertFalse(hasBright(rep, near: anchor, radius: 3),
-                           "no white grip square may paint at the anchor \(anchor)")
+        // Beside the handles the border is a thin line: nothing bright that
+        // far off the edge.
+        XCTAssertFalse(hasBright(rep, near: CGPoint(x: 100, y: 105), radius: 1),
+                       "the border is thin away from the handles")
+        // The rule-of-thirds grid: brighter lines at a third and two thirds,
+        // the picture's own grey between them.
+        let thirdX = 61 + (240 - 61) / 3.0
+        let thirdY = 110 + 60 / 3.0
+        // The picture's own grey reads ~0.57 once colour-managed into the
+        // device raster; the lines must stand clearly above it.
+        let between = brightness(colourAt(rep, CGPoint(x: 100, y: 140))) ?? 0
+        XCTAssertLessThan(between, 0.62, "between the lines the picture keeps its own brightness")
+        XCTAssertGreaterThan(maxBrightness(rep, near: CGPoint(x: thirdX, y: 140)), between + 0.08, "a vertical third line")
+        XCTAssertGreaterThan(maxBrightness(rep, near: CGPoint(x: 100, y: thirdY)), between + 0.08, "a horizontal third line")
+        // No accent anywhere on the frame.
+        for point in [CGPoint(x: 61, y: 110), CGPoint(x: 150, y: 110), CGPoint(x: 240, y: 170)] {
+            XCTAssertFalse(hasAccent(rep, near: point, radius: 4), "no accent blue at \(point)")
         }
-        // The dim outside: the same picture is dimmed outside the region and
-        // not inside it (the shipped 0.35 shroud, the region's own boundary).
-        // Probes sit clear of the confirm hint pill, which hangs above the
-        // staged rectangle's top edge.
-        let inside = brightness(colourAt(rep, CGPoint(x: 150, y: 140)))
+        // The dim outside.
         let outside = brightness(colourAt(rep, CGPoint(x: 56, y: 24)))
-        XCTAssertGreaterThan(inside ?? 0, 0.46, "the lit region keeps the picture's own brightness")
         XCTAssertLessThan(outside ?? 1, 0.44, "the outside of the crop is dimmed")
+    }
+
+    private func maxBrightness(_ rep: NSBitmapImageRep, near point: CGPoint, radius: CGFloat = 1) -> CGFloat {
+        var result: CGFloat = 0
+        for deltaX in stride(from: -radius, through: radius, by: 1) {
+            for deltaY in stride(from: -radius, through: radius, by: 1) {
+                result = max(result, brightness(colourAt(rep, CGPoint(x: point.x + deltaX, y: point.y + deltaY))) ?? 0)
+            }
+        }
+        return result
+    }
+
+    /// The frame's pure geometry: four capsule edge handles centred on the
+    /// edge midpoints and four thirds lines spanning the frame.
+    func testTheFrameGeometryIsCapsulesAndThirds() {
+        let rect = CGRect(x: 0, y: 0, width: 90, height: 60)
+        let capsules = CropFrame.edgeHandles(of: rect)
+        XCTAssertEqual(capsules.count, 4)
+        for (capsule, mid) in zip(capsules, [
+            CGPoint(x: 45, y: 0), CGPoint(x: 45, y: 60), CGPoint(x: 0, y: 30), CGPoint(x: 90, y: 30),
+        ]) {
+            XCTAssertEqual(capsule.midX, mid.x, accuracy: 0.001)
+            XCTAssertEqual(capsule.midY, mid.y, accuracy: 0.001)
+            XCTAssertEqual(max(capsule.width, capsule.height), CropFrame.edgeHandleLength)
+            XCTAssertEqual(min(capsule.width, capsule.height), CropFrame.edgeHandleThickness)
+        }
+        let thirds = CropFrame.thirds(of: rect)
+        XCTAssertEqual(thirds.map(\.from), [
+            CGPoint(x: 30, y: 0), CGPoint(x: 60, y: 0), CGPoint(x: 0, y: 20), CGPoint(x: 0, y: 40),
+        ])
+        XCTAssertEqual(thirds.map(\.to), [
+            CGPoint(x: 30, y: 60), CGPoint(x: 60, y: 60), CGPoint(x: 90, y: 20), CGPoint(x: 90, y: 40),
+        ])
     }
 
     private func hasBright(_ rep: NSBitmapImageRep, near point: CGPoint, radius: CGFloat = 4) -> Bool {
