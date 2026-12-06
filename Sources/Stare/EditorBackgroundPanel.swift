@@ -203,9 +203,33 @@ struct EditorBackgroundControl: View {
     /// every one of them open, which is the state this starts in.
     @State private var collapsed: Set<CaptureBackdropBackground.Kind> = []
 
-    private static let panelWidth: CGFloat = 236
+    /// background-tool S6: two columns of the width the one column had —
+    /// the background on the left, the frame on the right, like Settings'
+    /// Background and Frame cards — so the panel's height is the taller
+    /// column instead of the sum of both, and fits its popover.
+    static let columnWidth: CGFloat = 208
+    static let columnGap: CGFloat = 20
+    static let panelWidth: CGFloat = 14 + columnWidth + columnGap + columnWidth + 14
 
     var body: some View {
+        HStack(alignment: .top, spacing: Self.columnGap) {
+            backgroundColumn
+                .frame(width: Self.columnWidth, alignment: .topLeading)
+            frameColumn
+                .frame(width: Self.columnWidth, alignment: .topLeading)
+        }
+        .padding(14)
+        .frame(width: Self.panelWidth)
+        // R5: the categories' scroll view brings its own fill — the light grey the
+        // grids already sat on — so the body is painted with THAT same colour
+        // instead of leaving the dials on the popover's material. Measured: the
+        // other way round (painting the body white) produced the very split the
+        // owner reported.
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    /// The left column: what paints behind the capture.
+    private var backgroundColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             presetsRow
             noneButton
@@ -225,20 +249,18 @@ struct EditorBackgroundControl: View {
                 blur: EditorBackgroundPanelSpec.blurRow.binding(into: state),
                 isEnabled: EditorBackgroundPanelSpec.blurIsEnabled(for: state.backdropBackground)
             )
+        }
+    }
+
+    /// The right column: the frame around the capture, and the note.
+    private var frameColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
             dials
             Text("Composed onto what this editor copies and saves. Applies to this capture only; Settings keeps the default.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
-        .frame(width: Self.panelWidth)
-        // R5: the categories' scroll view brings its own fill — the light grey the
-        // grids already sat on — so the body is painted with THAT same colour
-        // instead of leaving the dials on the popover's material. Measured: the
-        // other way round (painting the body white) produced the very split the
-        // owner reported.
-        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     // MARK: The presets row and None
@@ -378,7 +400,7 @@ struct EditorBackgroundControl: View {
 
     private func swatchSize(columns: Int) -> CGFloat {
         let spacing = CGFloat(columns - 1) * 5
-        return max(10, (Self.panelWidth - 28 - spacing) / CGFloat(columns))
+        return max(10, (Self.columnWidth - spacing) / CGFloat(columns))
     }
 
     private func sampleButton(

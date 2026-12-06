@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import Stare
@@ -167,6 +168,25 @@ final class BackgroundPanelTests: XCTestCase {
             },
             "R24: no Auto-balance row is drawn on the panel — the dials are Padding, Inset, Shadow, Angle, Distance, Diffusion and Corners"
         )
+    }
+
+    // MARK: Two columns (background-tool S6)
+
+    /// The panel stopped fitting its popover once the Blur row joined one
+    /// tall column (owner, build 31). It is two columns now — the background
+    /// on the left, the frame on the right, the way Settings lays out its
+    /// Background and Frame cards — so its height is the taller column, not
+    /// the sum of both.
+    @MainActor
+    func testThePanelIsTwoColumnsAndShortEnoughToFit() {
+        let state = EditorState()
+        state.backdropWallpapers = ["/tmp/a.png", "/tmp/b.png"]
+        let controller = NSHostingController(rootView: EditorBackgroundControl(state: state, capture: nil))
+        controller.sizingOptions = [.intrinsicContentSize]
+        let size = controller.view.fittingSize
+        XCTAssertEqual(size.width, EditorBackgroundControl.panelWidth, accuracy: 1)
+        XCTAssertGreaterThan(EditorBackgroundControl.panelWidth, 400, "two columns side by side")
+        XCTAssertLessThanOrEqual(size.height, 560, "short enough for a popover under the bar (got \(size.height))")
     }
 
     // MARK: The Blur row (background-tool S1/S2)

@@ -29,7 +29,7 @@ sparse dots over coarse steps with a dot per stop). `SteppedSlider` is the one
 view all sixteen sliders draw; it snaps in its binding, so a stored value
 between two stops stays until the hand moves it.
 
-## The editor's background panel no longer fits where it opens
+## The editor's background panel no longer fits where it opens — shipped (background-tool S6, two columns)
 
 - **What the user sees** (owner, build 31): the background panel's content no longer fits in the
   popover that opens from the editor's bar; options are needed.

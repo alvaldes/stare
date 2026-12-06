@@ -119,7 +119,9 @@ final class EditorReduceMotionTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.15))
         XCTAssertTrue(popover.isShown, "the panel is UP on the presented popover")
         XCTAssertFalse(popover.animates, "Reduce Motion on: no slide")
-        XCTAssertEqual(popover.contentSize.width, 236, accuracy: 2, "the panel's own width, ready at once")
+        XCTAssertEqual(
+            popover.contentSize.width, EditorBackgroundControl.panelWidth, accuracy: 2,
+            "the panel's own width, ready at once")
         XCTAssertEqual(popover.behavior, .transient, "the dismissal style the chrome's binding gave the pop")
     }
 

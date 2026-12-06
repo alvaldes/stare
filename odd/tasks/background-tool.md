@@ -27,6 +27,9 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
   fifteen proposed (Sunset, Aurora, Ocean, Peach, Lavender, Forest, Candy, Midnight, Citrus, Mint,
   Ember, Glacier, Dusk, Lagoon, Graphite) go after the twenty two-stop ones, so a stored `gradient:N`
   keeps its look.
+- **S6** The editor's background panel fits its popover (owner, L8: "el contenido de bg en el editro ya
+  no vabe el lo que se abre ver opciones"; L10: "1" — two columns): presets, None, categories and Blur
+  on the left; Layout, the dials and the note on the right, like Settings' Background and Frame cards.
 
 ## Tasks
 
@@ -35,7 +38,8 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 | T1 | S1-S3 | StareCore: `CaptureBackdropBlur` (style + amount), `.capture` source, legacy migration, smooth paint | inline | done | 41d973b |
 | T2 | S1-S2 | Editor panel + EditorState + Settings pane: capture tile first, blur Style/Amount, switch and Blurred row gone | inline | done | 41d973b |
 | T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | done | 244e7c1 |
-| T4 | S5 | Rich gradients: 15 after the 20 | inline | done | (this commit) |
+| T4 | S5 | Rich gradients: 15 after the 20 | inline | done | 3ee3b55 |
+| T5 | S6 | Editor background panel in two columns | inline | done | (this commit) |
 
 Route evidence: one dependent chain on one model, no writer reason; inline.
 
@@ -81,3 +85,7 @@ Route evidence: one dependent chain on one model, no writer reason; inline.
   paint in SwiftUI. RED: compile failure of `CaptureBackdropMeshGradientTests`; one assertion was wrong
   about the sample's own colours (yellow carries more blue than the magenta) and was corrected. Headless
   590/0 + 1213/0 (with the fix); panel classes 63/0.
+- **L10** (2026-12-06) Options offered: two columns (recommended), Background/Frame tabs, one scroll.
+  Owner: "1". T5: RED — the one-column panel measured 236 × 872 pt; GREEN — two 208 pt columns,
+  464 pt wide, height ≤ 560 pt (pinned in `BackgroundPanelTests`). Headless 591/0 + 1213/0; on-screen
+  EditorReduceMotionTests, CaptureEditorBackdropTests, EditorWindowBackgroundTests 47/0.
