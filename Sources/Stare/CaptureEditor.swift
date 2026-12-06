@@ -1982,6 +1982,14 @@ struct EditorCropStage: Equatable {
     /// Whether the canvas must draw the confirm hint right now.
     var showsHint: Bool { pending != nil && !isDragging }
 
+    /// Stages a resting rectangle with no drag in flight (crop-redesign S1):
+    /// arming the crop stages the whole picture — or the applied region when
+    /// the crop is re-entered — so the frame is on screen before any drag.
+    mutating func stage(_ rect: CGRect) {
+        pending = rect
+        isDragging = false
+    }
+
     /// Adopts the drag's live rectangle as the staged preview.
     mutating func updatePreview(_ rect: CGRect) {
         pending = rect
@@ -2148,8 +2156,11 @@ final class CaptureEditorCanvas: NSView {
     /// state owns the marking; the three knobs own the composed ground.
     private func observeSelection() {
         selectionObservation = state?.$captureSelection.sink { [weak self] selection in
-            guard case .tool = selection else { return }
-            self?.dropStagedRectangle()
+            guard let self else { return }
+            switch selection {
+            case .tool: self.dropStagedRectangle()
+            case .crop: self.stageArmedFrame()
+            }
         }
     }
 
@@ -2395,6 +2406,10 @@ final class CaptureEditorCanvas: NSView {
         case adjusting(handle: CropHandle, start: CGRect)
         /// The staged rectangle is being moved by its interior.
         case moving(start: CGRect, grab: CGPoint)
+        /// A press on an edge grip of the untouched whole-picture frame
+        /// (crop-redesign S1): the first drag decides — straight across the
+        /// edge moves it, anything else draws a new frame from the press.
+        case edgeOrMarquee(handle: CropHandle, start: CGRect, press: CGPoint)
         /// A canvas layer is being moved by its interior: the placement where
         /// the drag began and the pixel the grab took (S19 slice 2).
         case layerMove(id: UUID, start: CGRect, grab: CGPoint)
@@ -3987,8 +4002,18 @@ final class CaptureEditorCanvas: NSView {
             // staged.
             if let pending = stage.pending {
                 let viewPending = space.viewRect(fromPixel: pending)
+                let isWholePicture = pending == fullBounds
                 if let grip = EditorCropRule.handle(at: point, on: viewPending) {
-                    gesture = .adjusting(handle: grip, start: pending)
+                    // The whole-picture frame's edges lie on the picture's
+                    // border: a press there may also mean "draw a new frame",
+                    // so the first drag decides. Corners are always grips.
+                    let isEdge = [.top, .bottom, .left, .right].contains(grip)
+                    gesture = isWholePicture && isEdge
+                        ? .edgeOrMarquee(handle: grip, start: pending, press: pixel)
+                        : .adjusting(handle: grip, start: pending)
+                } else if isWholePicture {
+                    // Nothing to move inside the whole picture: draw anew.
+                    gesture = .marquee(start: pixel)
                 } else if viewPending.contains(point) {
                     gesture = .moving(start: pending, grab: pixel)
                 } else {
@@ -4115,6 +4140,16 @@ final class CaptureEditorCanvas: NSView {
             let pixel = space.pixelPoint(fromView: point)
             // Every drag only reshapes the STAGED preview (T4/S6): the
             // pixels on screen are still the whole original until Return.
+            var gesture = gesture
+            if case let .edgeOrMarquee(handle, start, press) = gesture {
+                let dx = abs(pixel.x - press.x), dy = abs(pixel.y - press.y)
+                let across = (handle == .left || handle == .right) ? dx : dy
+                let along = (handle == .left || handle == .right) ? dy : dx
+                gesture = across >= along * 2
+                    ? .adjusting(handle: handle, start: start)
+                    : .marquee(start: press)
+                self.gesture = gesture
+            }
             switch gesture {
             case let .marquee(start):
                 stage.updatePreview(EditorCropRule.clamped(
@@ -4241,6 +4276,9 @@ final class CaptureEditorCanvas: NSView {
     /// `confirmStagedCrop`, one journal step, exactly as the old apply ran.
     private func endCropDrag() {
         stage.endPreview()
+        // A drag too small to take falls back to the armed frame: while the
+        // crop is armed a frame is always on screen (crop-redesign S1).
+        if !stage.isWaiting { stage.stage(record.region ?? fullBounds) }
         gesture = nil
         gestureSpace = nil
         needsDisplay = true
@@ -4256,10 +4294,16 @@ final class CaptureEditorCanvas: NSView {
         defer { needsDisplay = true }
         gesture = nil
         gestureSpace = nil
-        if let applied = stage.confirm(in: fullBounds), applied != record.region {
-            record.crop(to: applied)
-            publishHistoryAvailability()
-            Diag.log("editor cropped to region \(applied)")
+        // The whole picture is no crop (crop-redesign S1): confirming the
+        // untouched frame journals nothing, and widening an applied region
+        // back to the whole picture is the step that removes the crop.
+        if let confirmed = stage.confirm(in: fullBounds) {
+            let applied: CGRect? = confirmed == fullBounds ? nil : confirmed
+            if applied != record.region {
+                record.crop(to: applied)
+                publishHistoryAvailability()
+                Diag.log("editor cropped to region \(applied.map { "\($0)" } ?? "none")")
+            }
         }
         state?.endCropSelection()
     }
@@ -4273,12 +4317,25 @@ final class CaptureEditorCanvas: NSView {
         needsDisplay = true
     }
 
+    /// Arming the crop stages its frame at once (crop-redesign S1): the
+    /// applied region when one is live, the whole picture otherwise. A
+    /// re-arm while a rectangle already waits keeps the user's rectangle.
+    private func stageArmedFrame() {
+        guard !stage.isWaiting else { return }
+        stage.stage(record.region ?? fullBounds)
+        needsDisplay = true
+    }
+
     /// Whether the confirm hint is drawn right now — the staged crop's
     /// observable state, which the tests pin instead of reading pixels off
     /// a rendered bitmap.
     var showsCropHint: Bool {
         isCropping && stage.showsHint
     }
+
+    /// The rectangle staged right now, in original-pixel space, or nil —
+    /// the read seam the crop tests and the crop toolbar judge through.
+    var stagedCropRegion: CGRect? { stage.pending }
 
     // MARK: - Zoom and pan input (S16/T9)
 

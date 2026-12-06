@@ -187,7 +187,10 @@ final class CaptureCropFrameTests: XCTestCase {
         // A wide staged rectangle — pixel region (5,55,90,30), view
         // (60,110,180,60) — so the frame's own gaps sit clear of the confirm
         // hint pill and of the caps that round off bracket and handle.
-        try down(editor, at: CGPoint(x: 60, y: 110))
+        // The press sits just clear of the whole-picture frame's left edge
+        // grip (crop-redesign S1 stages that frame on arming), so the drag
+        // draws the new frame.
+        try down(editor, at: CGPoint(x: 61, y: 110))
         try dragged(editor, to: CGPoint(x: 240, y: 170))
         try up(editor, at: CGPoint(x: 240, y: 170))
 

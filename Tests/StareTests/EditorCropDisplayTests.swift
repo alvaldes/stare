@@ -49,12 +49,15 @@ final class EditorCropDisplayTests: XCTestCase {
             context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
-    /// Crops the visual top half: the view's (50, 0)–(250, 100).
-    private func cropTheTopHalf(_ editor: Editor) throws {
+    /// Crops the visual top half: arming stages the whole picture (the view's
+    /// (50, 0)–(250, 200)), and its bottom edge is dragged straight up to
+    /// view y 100. `bottomEdge` is the picture's bottom edge in view points —
+    /// a backdrop's padding pulls it inside the canvas.
+    private func cropTheTopHalf(_ editor: Editor, bottomEdge: CGFloat = 200) throws {
         editor.state.selectCrop()
-        editor.canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 50, y: 0), editor))
-        editor.canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 250, y: 100), editor))
-        editor.canvas.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 250, y: 100), editor))
+        editor.canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 150, y: bottomEdge), editor))
+        editor.canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 150, y: 100), editor))
+        editor.canvas.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 150, y: 100), editor))
         let enter = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: editor.window.windowNumber, context: nil, characters: "\r",
@@ -87,7 +90,9 @@ final class EditorCropDisplayTests: XCTestCase {
         defer { editor.window.orderOut(nil) }
         editor.state.backdropBackground = try XCTUnwrap(CaptureBackdropBackground(token: "colour:#FF0000"))
         editor.state.backdropPadding = 40
-        try cropTheTopHalf(editor)
+        // Armed, the canvas fits the 180×180 ground (picture plus padding)
+        // at 10/9 pt per px: the picture spans view y 44.4...155.6.
+        try cropTheTopHalf(editor, bottomEdge: 155.5)
         // The cropped 100×50 picture plus 40 px of padding keeps its 2:1
         // shape: a 260×130 ground fitted at (0, 25, 300, 150), the picture at
         // view y 71...129. Below it is padding, never more picture.

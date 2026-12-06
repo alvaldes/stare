@@ -161,6 +161,89 @@ final class CaptureStagedCropTests: XCTestCase {
         return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
+    // MARK: - crop-redesign S1: arming stages the whole picture
+
+    /// S1 "Start with the whole image selected, the frame on the image
+    /// bounds": arming the crop stages the whole picture at once, so the
+    /// frame is drawn before any drag, and nothing is cut yet.
+    func testArmingTheCropStagesTheWholePicture() throws {
+        let image = try XCTUnwrap(Self.splitImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        XCTAssertNil(editor.canvas.stagedCropRegion, "nothing is staged before the crop is armed")
+
+        editor.state.selectCrop()
+
+        XCTAssertEqual(editor.canvas.stagedCropRegion, CGRect(x: 0, y: 0, width: 100, height: 100))
+        XCTAssertTrue(editor.canvas.showsCropHint, "the whole-picture frame waits for Crop / Return")
+        let composed = try XCTUnwrap(editor.canvas.composedImage())
+        XCTAssertEqual(composed.width, 100, "arming cuts nothing")
+        XCTAssertEqual(composed.height, 100)
+    }
+
+    /// Re-entering the crop stages the applied region, not the whole picture:
+    /// the frame comes back where the last crop left it.
+    func testReArmingStagesTheAppliedRegion() throws {
+        let image = try XCTUnwrap(Self.splitImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        try stageStandingRectangle(editor)
+        try pressReturn(editor)
+        XCTAssertNil(editor.canvas.stagedCropRegion, "confirming empties the stage")
+
+        editor.state.selectCrop()
+
+        // The events are window points (bottom-left origin) over the flipped
+        // canvas: the standing marquee spans the pixel region (0,0,50,50).
+        XCTAssertEqual(editor.canvas.stagedCropRegion, CGRect(x: 0, y: 0, width: 50, height: 50))
+    }
+
+    /// Return on the untouched whole picture leaves crop mode and journals
+    /// nothing: cropping to the whole picture is no crop.
+    func testReturnOnTheUntouchedWholePictureJournalsNothing() throws {
+        let image = try XCTUnwrap(Self.splitImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        editor.state.selectCrop()
+
+        try pressReturn(editor)
+
+        XCTAssertFalse(editor.state.isCropMarked, "Return leaves crop mode")
+        XCTAssertNil(editor.canvas.croppedRegion, "the whole picture is no crop")
+        XCTAssertFalse(editor.state.historyAvailability.canUndo, "no journal step for a no-op")
+        XCTAssertEqual(try XCTUnwrap(editor.canvas.composedImage()).width, 100)
+    }
+
+    /// A drag that starts inside the untouched whole-picture frame draws a
+    /// new frame (there is nothing to move), and so does a diagonal drag that
+    /// starts on one of its edges.
+    func testADragOverTheWholePictureFrameDrawsANewFrame() throws {
+        let image = try XCTUnwrap(Self.splitImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        editor.state.selectCrop()
+        try down(editor, at: CGPoint(x: 70, y: 40))
+        try dragged(editor, to: CGPoint(x: 130, y: 120))
+        try up(editor, at: CGPoint(x: 130, y: 120))
+        // Window points (bottom-left origin) over the flipped canvas at
+        // 0.5 px/pt: view (70,160)-(130,80) is the pixel region (10,40,30,40).
+        XCTAssertEqual(editor.canvas.stagedCropRegion, CGRect(x: 10, y: 40, width: 30, height: 40))
+
+        // The standing marquee starts on the frame's left edge, diagonally.
+        editor.state.select(.pen)
+        try stageStandingRectangle(editor)
+        XCTAssertEqual(editor.canvas.stagedCropRegion, CGRect(x: 0, y: 0, width: 50, height: 50))
+    }
+
+    /// A straight drag on an edge of the whole-picture frame moves that edge.
+    func testAStraightDragOnTheWholePictureFrameEdgeMovesThatEdge() throws {
+        let image = try XCTUnwrap(Self.splitImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        editor.state.selectCrop()
+        // Window y 0 is the canvas's bottom edge (flipped view y 200); drag
+        // it straight up 40 pt = 20 px.
+        try down(editor, at: CGPoint(x: 150, y: 0))
+        try dragged(editor, to: CGPoint(x: 150, y: 40))
+        try up(editor, at: CGPoint(x: 150, y: 40))
+        XCTAssertEqual(editor.canvas.stagedCropRegion, CGRect(x: 0, y: 0, width: 100, height: 80))
+    }
+
     // MARK: - Deliverable 1: the marquee no longer applies the crop
 
     func testAStagedMarqueeLeavesTheImageWholeWithItsRectangleWaiting() throws {
@@ -364,16 +447,18 @@ final class CaptureStagedCropTests: XCTestCase {
         XCTAssertEqual(undone.height, 100)
     }
 
-    /// With no rectangle staged, Return is not the editor's key: it falls
+    /// With the crop not armed nothing is staged (crop-redesign S1: arming
+    /// always stages a frame), and Return is not the editor's key: it falls
     /// through to `super.keyDown` (and up the responder chain) instead of
     /// being swallowed. Not a crash assert — the pass-through is the claim.
     func testReturnWithNothingStagedFallsThroughToTheResponderChain() throws {
         let image = try XCTUnwrap(Self.solidImage(width: 100, height: 100))
         let (editor, spy) = makeEditorInsideSpyWindow(image: image)
-        // Crop armed, nothing staged: the (T4/S6) hint and the rectangle are
-        // both gone, but the editor is still the key owner.
+        // Armed and given up again: nothing is staged any more.
         editor.state.selectCrop()
+        editor.state.endCropSelection()
         XCTAssertFalse(editor.canvas.showsCropHint)
+        XCTAssertNil(editor.canvas.stagedCropRegion)
 
         try pressKey(editor, keyCode: 36, characters: "\r", ignoring: "\r")
 
