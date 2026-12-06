@@ -189,6 +189,7 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         for key in [
             "backdropBackground", "backdropInset", "backdropAutoBalance",
             "backdropShadowStrength", "backdropWallpapers", "backdropPresets",
+            "backdropShadowAngle", "backdropShadowDistance", "backdropShadowDiffusion",
         ] {
             object.removeValue(forKey: key)
         }

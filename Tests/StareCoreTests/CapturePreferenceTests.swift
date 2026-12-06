@@ -203,6 +203,7 @@ final class CapturePreferenceTests: XCTestCase {
         // remembered — so the decode differs from the fresh standard
         // document, whose save is on.
         let stored = CapturePreference(format: .png, destination: .clipboard, fileNamePrefix: "Stare")
+            .withShippedShadowGeometry
         XCTAssertEqual(try decode(#"{}"#), stored)
         XCTAssertNotEqual(
             try decode(#"{}"#), CapturePreference.standard,
@@ -322,7 +323,7 @@ final class CapturePreferenceTests: XCTestCase {
         expected.backdropPadding = 40
         expected.backdropCornerRadius = 12
         expected.backdropShadow = true
-        XCTAssertEqual(decoded, expected)
+        XCTAssertEqual(decoded, expected.withShippedShadowGeometry)
     }
 
     /// Whatever this build itself saved is never migrated again: the document

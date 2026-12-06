@@ -55,6 +55,11 @@ final class CaptureEditorBackdropTests: XCTestCase {
         preference.backdropPadding = 12
         preference.backdropCornerRadius = 8
         preference.backdropShadow = true
+        // The literal dims these tests check were measured at the shipped
+        // shadow geometry (blur 12, offset 6).
+        preference.backdropShadowAngle = CaptureBackdrop.shippedShadowAngle
+        preference.backdropShadowDistance = CaptureBackdrop.shippedShadowDistance
+        preference.backdropShadowDiffusion = CaptureBackdrop.shippedShadowDiffusion
         return preference
     }
 

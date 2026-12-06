@@ -97,7 +97,7 @@ public enum CaptureBackdrop {
     static let shadowOffset = CGSize(width: 0, height: -6)
 
     /// The shipped shadow's geometry as the three B4/R1 dials decode to when
-    /// a blob carries none (and what a fresh style starts on): thrown
+    /// a blob carries none: thrown
     /// downward, distance 6, blur 12 — exactly the fixed look above (the
     /// fixed offset's −6 height is a shadow BELOW the capture, measured in
     /// the composed pixels).
@@ -105,10 +105,19 @@ public enum CaptureBackdrop {
     public static let shippedShadowDistance = 6.0
     public static let shippedShadowDiffusion = 12.0
 
-    /// The largest Distance and Diffusion a dial may ask for, in pixels.
-    /// Same budgets as the style's other dials: a clamp, not a feature.
-    public static let maxShadowDistance = 32.0
-    public static let maxShadowDiffusion = 48.0
+    /// The geometry a FRESH style starts on: a large soft drop shadow,
+    /// measured from CleanShot's backdrop (its Shadow slider at 46 fits a
+    /// blur of about 170 px thrown about 80 px down, at 0.6 alpha, beside an
+    /// 820 px card). These sit a little under that, so the default strength's
+    /// 0.4 alpha still reads as soft. A saved look keeps its own numbers, and
+    /// a blob without the dials still decodes to the shipped ones above.
+    public static let defaultShadowDistance = 40.0
+    public static let defaultShadowDiffusion = 100.0
+
+    /// The largest Distance and Diffusion a dial may ask for, in pixels:
+    /// far enough for a CleanShot-sized shadow on a large capture.
+    public static let maxShadowDistance = 120.0
+    public static let maxShadowDiffusion = 200.0
 
     /// The dials' slider stops (sliders step in ticks). Padding and inset
     /// move in 2 px, corners and the shadow's reach and blur in 1 px, the

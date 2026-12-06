@@ -315,7 +315,7 @@ final class CaptureFileNameTemplateTests: XCTestCase {
             format: .jpeg, destination: .folder(path: "/tmp/shots"), fileNamePrefix: "Shots"
         )
         expected.fileNameTemplate = ""
-        XCTAssertEqual(currentGeneration, expected)
+        XCTAssertEqual(currentGeneration, expected.withShippedShadowGeometry)
     }
 
     func testUnknownOrUnsafeTemplateInBlobDecodesEmptyAndKeepsTheRest() throws {

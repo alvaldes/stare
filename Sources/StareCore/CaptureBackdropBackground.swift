@@ -443,13 +443,11 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         autoBalance: Bool = false,
         cornerRadius: Int = 0,
         shadowStrength: Double = 0,
-        // B4/R1, appended: the three defaults ARE the shipped shadow's look,
-        // so a style nobody moved the new dials on composes exactly what the
-        // fixed path composed (pinned byte for byte in
-        // `testAStyleAtTheDefaultGeometryComposesTheLegacyShadowBytes`).
+        // A fresh style starts on the soft drop shadow; a blob without the
+        // dials decodes to the shipped geometry instead (see the decoder).
         shadowAngle: Double = 180,
-        shadowDistance: Double = 6,
-        shadowDiffusion: Double = 12,
+        shadowDistance: Double = CaptureBackdrop.defaultShadowDistance,
+        shadowDiffusion: Double = CaptureBackdrop.defaultShadowDiffusion,
         // background-tool S2: no blur is the look every style composed
         // before the blur existed.
         blur: CaptureBackdropBlur = .none,

@@ -40,7 +40,7 @@ between two stops stays until the hand moves it.
   `.frame(maxHeight: 320)` scroll), `BackgroundPanelPopover` in `Sources/Stare/CaptureEditor.swift`.
 - **Reported**: 2026-12-06.
 
-## The shadow looks poor — study CleanShot's
+## The shadow looks poor — study CleanShot's — shipped (fresh soft drop shadow, wider dials)
 
 - **What the user sees** (owner, 2026-12-06): "mejorar shadow porque es una porqueria lo que hay
   ahora, revisa cleanshot a ver si ellos te pueden ayudar".
@@ -48,6 +48,12 @@ between two stops stays until the hand moves it.
   Diffusion (`CaptureBackdrop.drawShadow`, `shadowAlpha`, `Sources/StareCore/CaptureBackdrop.swift`).
 - **To do first**: measure CleanShot's backdrop shadow from its reference media (the `bgtool.mp4`
   frames, see "How this was measured" below) before proposing a model.
+- **Measured** (2026-12-06): CleanShot has one Shadow slider. At 46, below an 820 px card, the edge
+  darkens ~53 % and fades over ~200 px; beside it only ~20 %, so it is thrown down. A CoreGraphics fit:
+  blur ≈ 170, offset ≈ 80 down, alpha ≈ 0.6.
+- **Owner's choice**: "A" — keep the four dials; a fresh style starts on distance 40 / diffusion 100
+  (`defaultShadowDistance/Diffusion`), and the dials reach 120 / 200. A blob without the dials still
+  decodes to 6 / 12, and a saved look keeps its own numbers.
 - **Reported**: 2026-12-06.
 
 ## The editor's presets can't be renamed or deleted — shipped (background-tool S7.7)

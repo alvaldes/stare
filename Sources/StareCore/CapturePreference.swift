@@ -438,8 +438,8 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // dials were never moved composes exactly what every earlier build
         // composed.
         backdropShadowAngle: Double = 180,
-        backdropShadowDistance: Double = 6,
-        backdropShadowDiffusion: Double = 12,
+        backdropShadowDistance: Double = CaptureBackdrop.defaultShadowDistance,
+        backdropShadowDiffusion: Double = CaptureBackdrop.defaultShadowDiffusion,
         // background-tool S2, in the retired switch's place: the default IS
         // today's look (no blur).
         backdropBlur: CaptureBackdropBlur = .none,

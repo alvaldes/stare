@@ -336,7 +336,7 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
             "no shadow reserves no canvas margin"
         )
 
-        var full = CaptureBackdropStyle()
+        var full = CaptureBackdropStyle().withShippedShadowGeometry
         full.padding = 10
         full.shadowStrength = 1
         let shadowed = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: full))
@@ -683,7 +683,7 @@ extension CaptureBackdropBackgroundTests {
         XCTAssertNil(
             CaptureBackdrop.composed(edgeCapture, style: CaptureBackdropStyle()),
             "background None and the switch off: today's nothing")
-        var style = CaptureBackdropStyle()
+        var style = CaptureBackdropStyle().withShippedShadowGeometry
         style.background = CaptureBackdropBackground(kind: .gradient, index: 0)
         style.padding = 12
         style.cornerRadius = 8
@@ -834,12 +834,13 @@ extension CaptureBackdropBackgroundTests {
 
     // MARK: The three dials own the shadow's geometry
 
-    /// A fresh style carries the shipped look: angle 90, distance 6,
-    /// diffusion 12 — the offset the constants drew. This is BOTH the default
-    /// a new style composes with AND what an old blob decodes to, so nothing
-    /// stored composes into a look nobody chose.
-    func testShadowGeometryDefaultsToTheShippedLook() {
-        let style = CaptureBackdropStyle()
+    /// An old blob without the dials decodes to the shipped look: angle 180,
+    /// distance 6, diffusion 12 — the offset the constants drew — so nothing
+    /// stored composes into a look nobody chose. A fresh style starts on the
+    /// soft drop shadow instead (`CaptureBackdropShadowLookTests`).
+    func testShadowGeometryDefaultsToTheShippedLook() throws {
+        let style = try JSONDecoder().decode(
+            CaptureBackdropStyle.self, from: Data(#"{"shadowStrength":1}"#.utf8))
         XCTAssertEqual(style.shadowAngle, 180, "the shipped direction: thrown down")
         XCTAssertEqual(style.shadowDistance, 6, "the shipped offset distance")
         XCTAssertEqual(style.shadowDiffusion, 12, "the shipped blur")
@@ -927,8 +928,8 @@ extension CaptureBackdropBackgroundTests {
     /// capture, because the legacy path pads uniformly and the Auto ratio
     /// (backdrop-ratio S1) gives a non-square capture the slack the legacy
     /// path never had — the shadow is the same, the frame is not.
-    func testAStyleAtTheDefaultGeometryComposesTheLegacyShadowBytes() throws {
-        var style = CaptureBackdropStyle()
+    func testAStyleAtTheShippedGeometryComposesTheLegacyShadowBytes() throws {
+        var style = CaptureBackdropStyle().withShippedShadowGeometry
         style.padding = 10
         style.shadowStrength = 1
         let throughStyle = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: style))
@@ -936,7 +937,7 @@ extension CaptureBackdropBackgroundTests {
             CaptureBackdrop.composed(squareImage, padding: 10, cornerRadius: 0, shadow: true))
         XCTAssertEqual(
             pngData(throughStyle), pngData(legacy),
-            "the default geometry is the shipped shadow, byte for byte")
+            "the shipped geometry is the legacy shadow, byte for byte")
     }
 
     // MARK: The new geometry is real pixels, not arithmetic alone
@@ -1254,7 +1255,9 @@ extension CaptureBackdropBackgroundTests {
     /// actually be painted inside the canvas.
     func testTheSpreadReserveKeepsTheGrownHaloUnclippedAtTheFarEndOfTheDials() throws {
         let angle = 45.0
-        let distance = CaptureBackdrop.maxShadowDistance
+        // The far end the padding twin can still prove: its margin must fit
+        // under maxPadding (128), which the dials' full reach outgrows.
+        let distance = 60.0
         let diffusion = 4.0
         let style = shadowStyle(angle: angle, distance: distance, diffusion: diffusion)
         let margin = CaptureBackdrop.layout(

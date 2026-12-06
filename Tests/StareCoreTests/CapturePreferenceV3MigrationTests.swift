@@ -82,7 +82,7 @@ final class CapturePreferenceV3MigrationTests: XCTestCase {
         }
         expected.fileNamePrefix = "Shots"
         expected.fileNameTemplate = "" // the v2 stamped blob carries no template key
-        return expected
+        return expected.withShippedShadowGeometry
     }
 
     func testAllEightV2CombinationsMigrateEquallyThroughDecodeAndInit() throws {

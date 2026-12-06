@@ -64,12 +64,19 @@ final class EditorGroundSpeedTests: XCTestCase {
     private func wallpaperStyle(path: String, padding: Int = 24) -> CaptureBackdropStyle {
         CaptureBackdropStyle(
             background: CaptureBackdropBackground(kind: .wallpaper, path: path),
-            padding: padding, inset: 0, cornerRadius: 0, shadowStrength: 1
+            padding: padding, inset: 0, cornerRadius: 0, shadowStrength: 1,
+            shadowAngle: CaptureBackdrop.shippedShadowAngle,
+            shadowDistance: CaptureBackdrop.shippedShadowDistance,
+            shadowDiffusion: CaptureBackdrop.shippedShadowDiffusion
         )
     }
 
     private func backedCanvas(folder: URL, wallpaperPath: String) -> (CaptureEditorContent, CaptureEditorCanvas) {
-        let preference = CapturePreference(format: .png, destination: .folder(path: folder.path))
+        var preference = CapturePreference(format: .png, destination: .folder(path: folder.path))
+        // The literal dims below were measured at the shipped shadow geometry.
+        preference.backdropShadowAngle = CaptureBackdrop.shippedShadowAngle
+        preference.backdropShadowDistance = CaptureBackdrop.shippedShadowDistance
+        preference.backdropShadowDiffusion = CaptureBackdrop.shippedShadowDiffusion
         let content = CaptureEditorContent(image: solid(200, 120), capture: preference, redactionStyle: .blur)
         content.canvas.state?.backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: wallpaperPath)
         content.canvas.state?.backdropPadding = 24
