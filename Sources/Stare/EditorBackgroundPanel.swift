@@ -296,9 +296,11 @@ struct EditorBackgroundControl: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeader(EditorBackgroundPanelSpec.rightColumnSections[0])
-                pair(labeledDial(EditorBackgroundPanelSpec.padding), labeledDial(EditorBackgroundPanelSpec.inset))
-                pair(labeledDial(EditorBackgroundPanelSpec.corners), ratioCell)
-                alignRow
+                // background-tool S9, the owner's order: Padding the whole
+                // width; Inset and Corners; Ratio and Align.
+                labeledDial(EditorBackgroundPanelSpec.padding)
+                pair(labeledDial(EditorBackgroundPanelSpec.inset), labeledDial(EditorBackgroundPanelSpec.corners))
+                pair(ratioCell, alignCell)
             }
             VStack(alignment: .leading, spacing: 8) {
                 sectionHeader(EditorBackgroundPanelSpec.rightColumnSections[1])
@@ -327,7 +329,7 @@ struct EditorBackgroundControl: View {
 
     /// Two controls side by side, each half the column.
     private func pair<Leading: View, Trailing: View>(_ leading: Leading, _ trailing: Trailing) -> some View {
-        HStack(alignment: .bottom, spacing: 14) {
+        HStack(alignment: .top, spacing: 14) {
             leading.frame(maxWidth: .infinity, alignment: .leading)
             trailing.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -345,11 +347,10 @@ struct EditorBackgroundControl: View {
     }
 
     /// backdrop-ratio S8: where the capture sits when the frame has room.
-    private var alignRow: some View {
-        HStack(alignment: .center) {
+    private var alignCell: some View {
+        VStack(alignment: .leading, spacing: 3) {
             Text("Align")
                 .font(.system(size: 11))
-            Spacer(minLength: 0)
             BackdropAlignmentGrid(selection: EditorBackgroundPanelSpec.layoutRow.alignmentBinding(into: state))
                 .help("Where the capture sits when the frame has room to spare")
         }

@@ -91,18 +91,30 @@ struct BackdropBlurControls: View {
     @Binding var blur: CaptureBackdropBlur
     let isEnabled: Bool
 
+    private var amountPicker: some View {
+        Picker("Amount", selection: $blur.amount) {
+            ForEach(CaptureBackdropBlur.Amount.allCases, id: \.self) { amount in
+                Text(amount.title).tag(amount)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
-            Picker("Amount", selection: $blur.amount) {
-                ForEach(CaptureBackdropBlur.Amount.allCases, id: \.self) { amount in
-                    Text(amount.title).tag(amount)
-                }
+            // background-tool S9: the four amounts at the largest size that
+            // FITS the column. Wider than its column, the segmented control
+            // overflowed — "Strong" was cut, and the row shifted whenever a
+            // slider's value changed width.
+            ViewThatFits(in: .horizontal) {
+                amountPicker.controlSize(.small)
+                amountPicker.controlSize(.mini)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Picker("Style", selection: $blur.style) {
                 ForEach(CaptureBackdropBlur.Style.allCases, id: \.self) { style in
                     Text(style.title).tag(style)
@@ -113,6 +125,7 @@ struct BackdropBlurControls: View {
             .disabled(blur.isNone)
         }
         .controlSize(.small)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(!isEnabled)
         .help(isEnabled
             ? "How the picture behind the capture is blurred"

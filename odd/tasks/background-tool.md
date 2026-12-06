@@ -52,6 +52,10 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
   use el defecto preset+# y un btn crear o cancelar. Con esto revisa que estos cambios tambien se hayan
   aplicado a settigns/bg"*. The selected preset is the one the current look matches (every dial, the
   retired auto-balance ignored); rename and delete act on it and are disabled when none matches.
+- **S9** Build 35 fixes, the owner's words (L15): *"el cursor sobre el popup del bg debe ser el normal no el
+  del tool"*; *"cuando hago cualquier movimiento sobre los slider se modifica el selector del blur y hace
+  que no se vea strong, eso no se deberia mover corrige"*; *"en la col 2 seccion frame quedaria mejor esta
+  organizacion: fila 1: padding todo el ancho, fila 2: inset y corners, fila 3: ratio y align"*.
 
 ## Tasks
 
@@ -63,7 +67,8 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 | T4 | S5 | Rich gradients: 15 after the 20 | inline | done | 3ee3b55 |
 | T5 | S6 | Editor background panel in two columns | inline | done | cfba706 |
 | T6 | S7 | Panel redesign: no initial focus, paired dials + Blur on the right, taller scroll, two gradient sections, folds, preset rename/delete | inline | done | 2c4cb8f |
-| T7 | S8 | Shared `BackdropPresetsBar` in the editor and Settings → Backdrop: select-only dropdown with the selection, `+`/rename/delete icons, name prompt | inline | done | (this commit) |
+| T7 | S8 | Shared `BackdropPresetsBar` in the editor and Settings → Backdrop: select-only dropdown with the selection, `+`/rename/delete icons, name prompt | inline | done | 4c93e39 |
+| T8 | S9 | Arrow over the open background panel; blur amounts fit their column (small, else mini); Frame rows Padding / Inset+Corners / Ratio+Align | inline | done | (this commit) |
 
 Route evidence: one dependent chain on one model, no writer reason; inline.
 
@@ -138,3 +143,13 @@ Route evidence: one dependent chain on one model, no writer reason; inline.
   `[CaptureBackdropPreset].selectedIndex(for:)`; one SwiftUI `BackdropPresetsBar` drawn by both surfaces
   (Settings' chips and their context menu are gone). RED: compile failure of the new selection/naming
   tests; GREEN. Headless 597/0 + 1217/0; on-screen editor + Settings backdrop classes 66/0.
+- **L15** (2026-12-06) Owner on build 35, with a screenshot: "issues: - el cursor sobre el popup del bg debe
+  ser el normal no el del tool - cuando hago cualquier movimiento sobre los slider se modifica el selector
+  del blur y hace que no se vea strong, eso no se deberia mover corrige - en la col 2 seccion frame quedaria
+  mejor esta organizacion: fila 1: padding todo el ancho fila 2: inset y corners fila 3: ratio y align".
+  T8: the canvas answers the arrow where the open panel covers the point (`isCovered`), and its
+  cursorUpdate/mouseEntered/mouseMoved go through that answer. The blur's four amounts overflowed the
+  208 pt column, so the segmented control resized as the column relaid out; it now takes the small size
+  when it fits, else mini, pinned to the column's leading edge. RED: the new pointer test returned the
+  tool cursor over the panel; GREEN. Headless 597/0 + 1217/0; on-screen editor, cursor and Settings
+  backdrop classes 78/0.

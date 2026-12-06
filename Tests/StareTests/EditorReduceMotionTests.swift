@@ -131,6 +131,31 @@ final class EditorReduceMotionTests: XCTestCase {
             "no control holds the focus when the panel opens (got \(String(describing: panelWindow.firstResponder)))")
     }
 
+    /// background-tool S9: over the open panel the pointer is the plain
+    /// arrow, never the armed tool's glyph — the canvas under the popover
+    /// kept re-asserting the tool on every move.
+    func testThePointerOverTheOpenPanelIsTheArrowNotTheTool() throws {
+        let (window, content) = try liveEditor()
+        defer { window.orderOut(nil) }
+        content.state.tool = .pen
+        content.fixedReduceMotion = .fixed(true)
+        content.state.showsBackgroundPanel = true
+        let popover = try XCTUnwrap(content.backgroundPopover)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        let panelWindow = try XCTUnwrap(popover.contentViewController?.view.window)
+        let canvasOnScreen = window.convertToScreen(
+            content.canvas.convert(content.canvas.bounds, to: nil))
+        let overlap = panelWindow.frame.intersection(canvasOnScreen)
+        guard !overlap.isNull, overlap.width > 4, overlap.height > 4 else {
+            throw XCTSkip("the panel does not cover the canvas on this screen")
+        }
+        let point = window.convertPoint(fromScreen: CGPoint(x: overlap.midX, y: overlap.midY))
+        XCTAssertTrue(
+            content.canvas.cursor(atWindowPoint: point) === NSCursor.arrow,
+            "under the open panel the canvas answers the arrow")
+        XCTAssertTrue(content.cursor(atWindowPoint: point) === NSCursor.arrow)
+    }
+
     /// S3 + S6: without Reduce Motion the live pop keeps the system's
     /// animation — exactly the appearance the panel showed when the
     /// chrome's `.popover` carried it — and closing the state takes the pop

@@ -791,6 +791,11 @@ final class CaptureEditorContent: NSView {
         popover.animates = EditorAccessibility.backgroundPanelAnimates(with: reduceMotion)
         popover.delegate = self
         backgroundPopover = popover
+        // background-tool S9: over the panel the pointer is the arrow, not
+        // the tool the canvas under it would re-assert on every move.
+        canvas.isCovered = { [weak self] point in
+            self?.backgroundPopoverCovers(windowPoint: point) ?? false
+        }
         // E11/S5: from the Background button's own cell — the arrow points
         // at the button. The .minY edge keeps its meaning of old: the bar
         // is the one row at the top (S4), so the pop still presents under
@@ -811,6 +816,14 @@ final class CaptureEditorContent: NSView {
         }
         releaseFocus()
         DispatchQueue.main.async(execute: releaseFocus)
+    }
+
+    /// Whether the open background panel covers a point of this window.
+    func backgroundPopoverCovers(windowPoint point: CGPoint) -> Bool {
+        guard let popover = backgroundPopover, popover.isShown,
+            let panelWindow = popover.contentViewController?.view.window,
+            let window else { return false }
+        return panelWindow.frame.contains(window.convertPoint(toScreen: point))
     }
 
     /// E11/S5: the toolbar's frame report for the background cell. The
@@ -4477,11 +4490,18 @@ final class CaptureEditorCanvas: NSView {
     func cursor(atWindowPoint point: CGPoint) -> NSCursor {
         let local = convert(point, from: nil)
         guard bounds.contains(local) else { return NSCursor.arrow }
+        // background-tool S9: a surface floating over the picture (the
+        // background panel's popover) is not the picture — the arrow there.
+        if gestureCursor == nil, isCovered?(point) == true { return NSCursor.arrow }
         return gestureCursor ?? toolCursor
     }
 
+    /// Whether a floating surface covers this window point — the content
+    /// answers it for its background panel's popover (S9).
+    var isCovered: ((CGPoint) -> Bool)?
+
     override func cursorUpdate(with event: NSEvent) {
-        reassertCursor()
+        cursor(atWindowPoint: event.locationInWindow).set()
     }
 
     override func updateTrackingAreas() {
@@ -4508,7 +4528,7 @@ final class CaptureEditorCanvas: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        reassertCursor()
+        cursor(atWindowPoint: event.locationInWindow).set()
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -4525,7 +4545,7 @@ final class CaptureEditorCanvas: NSView {
             content.applyEditorCursor(atWindowPoint: event.locationInWindow)
             return
         }
-        reassertCursor()
+        cursor(atWindowPoint: event.locationInWindow).set()
     }
 
     override func mouseExited(with event: NSEvent) {
