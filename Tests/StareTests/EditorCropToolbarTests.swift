@@ -42,17 +42,22 @@ final class EditorCropToolbarTests: XCTestCase {
         return Editor(canvas: canvas, state: state, window: window)
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ viewPoint: CGPoint, _ editor: Editor) throws -> NSEvent {
+    private func mouse(
+        _ type: NSEvent.EventType, _ viewPoint: CGPoint, _ editor: Editor,
+        flags: NSEvent.ModifierFlags = []
+    ) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(
             with: type, location: CGPoint(x: viewPoint.x, y: editor.window.frame.height - viewPoint.y),
-            modifierFlags: [], timestamp: 0, windowNumber: editor.window.windowNumber,
+            modifierFlags: flags, timestamp: 0, windowNumber: editor.window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
-    private func drag(_ editor: Editor, from start: CGPoint, to end: CGPoint) throws {
-        editor.canvas.mouseDown(with: try mouse(.leftMouseDown, start, editor))
-        editor.canvas.mouseDragged(with: try mouse(.leftMouseDragged, end, editor))
-        editor.canvas.mouseUp(with: try mouse(.leftMouseUp, end, editor))
+    private func drag(
+        _ editor: Editor, from start: CGPoint, to end: CGPoint, flags: NSEvent.ModifierFlags = []
+    ) throws {
+        editor.canvas.mouseDown(with: try mouse(.leftMouseDown, start, editor, flags: flags))
+        editor.canvas.mouseDragged(with: try mouse(.leftMouseDragged, end, editor, flags: flags))
+        editor.canvas.mouseUp(with: try mouse(.leftMouseUp, end, editor, flags: flags))
     }
 
     // MARK: - Aspect presets (S4, A1)
@@ -201,6 +206,45 @@ final class EditorCropToolbarTests: XCTestCase {
         editor.canvas.undo()
         XCTAssertEqual(editor.canvas.croppedRegion, CGRect(x: 30, y: 0, width: 40, height: 100))
         XCTAssertTrue(editor.state.cropCanRevert)
+    }
+
+    // MARK: - Snap to edges (S4, A4)
+
+    /// "Snap to edges": with the checkbox on, or ⌘ held, a dragged edge
+    /// snaps to the picture's thirds and edges; with neither it lands where
+    /// the pointer put it.
+    func testSnapToEdgesSnapsADraggedEdgeWhenOnOrWithCommand() throws {
+        let editor = Self.makeEditor()
+        // The whole picture's right edge (view x 250) dragged straight in to
+        // view x 186 → pixel 68, 1.3 px from the 66.7 third (the reach is
+        // 8 pt = 4 px at this fit).
+        func dragRightEdge(flags: NSEvent.ModifierFlags = []) throws -> CGRect {
+            editor.state.selectCrop()
+            try drag(editor, from: CGPoint(x: 250, y: 100), to: CGPoint(x: 186, y: 100), flags: flags)
+            let staged = try XCTUnwrap(editor.canvas.stagedCropRegion)
+            editor.canvas.cancelCrop()
+            return staged
+        }
+
+        XCTAssertEqual(try dragRightEdge().width, 68, "no snapping: the pointer decides")
+
+        editor.state.cropSnapsToEdges = true
+        XCTAssertEqual(try dragRightEdge().width, 100.0 * 2 / 3, accuracy: 0.001,
+                       "the checkbox snaps the edge to the third")
+
+        editor.state.cropSnapsToEdges = false
+        XCTAssertEqual(try dragRightEdge(flags: .command).width, 100.0 * 2 / 3, accuracy: 0.001,
+                       "holding ⌘ snaps it too")
+
+        // A marquee's free corner snaps the same way: drawn from pixel
+        // (10,10) to (31,59) — view (70,20)-(112,118) — its right side lands
+        // on the 33.3 third; its bottom is out of every line's reach.
+        editor.state.cropSnapsToEdges = true
+        editor.state.selectCrop()
+        try drag(editor, from: CGPoint(x: 70, y: 20), to: CGPoint(x: 112, y: 118))
+        let marquee = try XCTUnwrap(editor.canvas.stagedCropRegion)
+        XCTAssertEqual(marquee.maxX, 100.0 / 3, accuracy: 0.001)
+        XCTAssertEqual(marquee.maxY, 59, accuracy: 0.001, "59 is 7 px from every line: unchanged")
     }
 
     // MARK: - The real editor wires the bar and the footer (S3/S4)

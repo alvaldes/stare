@@ -4408,30 +4408,58 @@ final class CaptureEditorCanvas: NSView {
                     : .marquee(start: press)
                 self.gesture = gesture
             }
+            // crop-redesign S4/A4: "Snap to edges" — the footer's checkbox
+            // or ⌘ held — snaps the dragged edges to the picture's edges and
+            // thirds. A held shape (Shift or an aspect preset) is never
+            // bent by a snap, so snapping stands aside while one holds.
+            let locksShape = event.modifierFlags.contains(.shift) || cropRatio != nil
+            let snaps = !locksShape
+                && (state?.cropSnapsToEdges == true || event.modifierFlags.contains(.command))
+            let reach = Self.cropSnapReach * space.pixelsPerPoint
             switch gesture {
             case let .marquee(start):
                 if let ratio = cropRatio {
                     stage.updatePreview(EditorCropRule.marquee(
                         between: start, and: pixel, ratio: ratio, in: fullBounds))
                 } else {
-                    stage.updatePreview(EditorCropRule.clamped(
-                        EditorCropRule.marquee(between: start, and: pixel), in: fullBounds))
+                    var rect = EditorCropRule.clamped(
+                        EditorCropRule.marquee(between: start, and: pixel), in: fullBounds)
+                    if snaps {
+                        // The free corner is the pointer's: its two edges snap.
+                        let edges: EditorCropSnap.Edges = [
+                            pixel.x >= start.x ? .maxX : .minX,
+                            pixel.y >= start.y ? .maxY : .minY,
+                        ]
+                        rect = EditorCropSnap.snapped(
+                            rect, edges: edges, in: fullBounds, threshold: reach,
+                            minimumSide: EditorCropRule.minimumSide)
+                    }
+                    stage.updatePreview(rect)
                 }
             case let .adjusting(handle, start):
                 // Shift holds the start rectangle's aspect ratio (S1): the
                 // same locked rule the canvas layers resize with — free drag
                 // otherwise. An aspect preset (crop-redesign S4) holds it
                 // the same way: the staged rectangle already has its ratio.
-                stage.updatePreview(
-                    event.modifierFlags.contains(.shift) || cropRatio != nil
-                        ? EditorCropRule.lockedRegion(from: start, dragging: handle, to: pixel, in: fullBounds)
-                        : EditorCropRule.region(from: start, dragging: handle, to: pixel, in: fullBounds))
+                var rect = locksShape
+                    ? EditorCropRule.lockedRegion(from: start, dragging: handle, to: pixel, in: fullBounds)
+                    : EditorCropRule.region(from: start, dragging: handle, to: pixel, in: fullBounds)
+                if snaps {
+                    rect = EditorCropSnap.snapped(
+                        rect, edges: Self.snapEdges(of: handle), in: fullBounds, threshold: reach,
+                        minimumSide: EditorCropRule.minimumSide)
+                }
+                stage.updatePreview(rect)
             case let .moving(start, grab):
-                stage.updatePreview(EditorCropRule.region(
+                var rect = EditorCropRule.region(
                     from: start,
                     movedBy: CGPoint(x: pixel.x - grab.x, y: pixel.y - grab.y),
                     in: fullBounds
-                ))
+                )
+                if snaps {
+                    rect = EditorCropSnap.snappedMove(rect, in: fullBounds, threshold: reach)
+                }
+                stage.updatePreview(rect)
             default: break
             }
             needsDisplay = true
@@ -4668,6 +4696,24 @@ final class CaptureEditorCanvas: NSView {
         }
         needsDisplay = true
         Diag.log("editor crop reverted to original")
+    }
+
+    /// How close, in view points, a dragged crop edge comes to a snap line
+    /// before "Snap to edges" pulls it on (crop-redesign A4).
+    static let cropSnapReach: CGFloat = 8
+
+    /// The edges a grip drag moves — the ones "Snap to edges" may snap.
+    private static func snapEdges(of handle: CropHandle) -> EditorCropSnap.Edges {
+        switch handle {
+        case .topLeft: return [.minX, .minY]
+        case .topRight: return [.maxX, .minY]
+        case .bottomLeft: return [.minX, .maxY]
+        case .bottomRight: return [.maxX, .maxY]
+        case .top: return .minY
+        case .bottom: return .maxY
+        case .left: return .minX
+        case .right: return .maxX
+        }
     }
 
     /// Whether a staged rectangle waits for Crop / Return right now — the
