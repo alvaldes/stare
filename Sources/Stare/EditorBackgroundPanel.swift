@@ -245,9 +245,6 @@ struct EditorBackgroundControl: View {
     /// every one of them open, which is the state this starts in.
     @State private var collapsed: Set<String> = EditorBackgroundPanelSpec.initiallyFolded
 
-    /// The preset the rename alert edits, and the name typed so far.
-    @State private var renamingIndex: Int?
-    @State private var renameDraft = ""
 
     /// background-tool S6: two columns of the width the one column had —
     /// the background on the left, the frame on the right, like Settings'
@@ -360,74 +357,17 @@ struct EditorBackgroundControl: View {
 
     // MARK: The presets row and None
 
-    /// The reference's `Presets…` control with its `+`: picking one writes
-    /// every dial it stored, and `+` saves what is on screen as a new one.
+    /// background-tool S8: the shared presets bar — the dropdown selects
+    /// and shows the selected look; `+`, rename and delete sit beside it.
     private var presetsRow: some View {
-        HStack(spacing: 6) {
-            Menu {
-                if state.backdropPresets.isEmpty {
-                    Text("No presets yet")
-                } else {
-                    ForEach(state.backdropPresets.indices, id: \.self) { index in
-                        Button(state.backdropPresets[index].name) {
-                            apply(state.backdropPresets[index])
-                        }
-                    }
-                    // background-tool S7.7: rename and delete, stored through
-                    // the same seam as `+`.
-                    Divider()
-                    Menu("Rename") {
-                        ForEach(state.backdropPresets.indices, id: \.self) { index in
-                            Button("\(state.backdropPresets[index].name)…") {
-                                renameDraft = state.backdropPresets[index].name
-                                renamingIndex = index
-                            }
-                        }
-                    }
-                    Menu("Delete") {
-                        ForEach(state.backdropPresets.indices, id: \.self) { index in
-                            Button(state.backdropPresets[index].name, role: .destructive) {
-                                state.removeBackdropPreset(at: index)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                // B4/R1: the label is the text alone. The custom chevron is
-                // gone — .borderlessButton draws its own indicator, and the
-                // hand-added one drew doubled on top of it and squeezed the
-                // label (the owner's screenshot).
-                Text("Presets…")
-                    .font(.system(size: 11))
-            }
-            .menuStyle(.borderlessButton)
-            .focusEffectDisabled()
-            .frame(maxWidth: .infinity)
-
-            Button {
-                savePreset()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .buttonStyle(.borderless)
-            .help("Save the current background as a preset")
-        }
-        .alert("Rename preset", isPresented: Binding(
-            get: { renamingIndex != nil },
-            set: { if !$0 { renamingIndex = nil } }
-        )) {
-            TextField("Name", text: $renameDraft)
-            Button("Rename") {
-                if let index = renamingIndex {
-                    state.renameBackdropPreset(at: index, to: renameDraft)
-                }
-                renamingIndex = nil
-            }
-            Button("Cancel", role: .cancel) {
-                renamingIndex = nil
-            }
-        }
+        BackdropPresetsBar(
+            presets: state.backdropPresets,
+            current: state.backdropStyle,
+            onApply: { index in apply(state.backdropPresets[index]) },
+            onCreate: { name in state.saveBackdropPreset(named: name) },
+            onRename: { index, name in state.renameBackdropPreset(at: index, to: name) },
+            onDelete: { index in state.removeBackdropPreset(at: index) }
+        )
     }
 
     /// The reference's full-width `None`: no background at all, which is the
@@ -703,12 +643,6 @@ struct EditorBackgroundControl: View {
     /// preset that moved only some of them would not be the look it names.
     private func apply(_ preset: CaptureBackdropPreset) {
         state.applyBackdropPreset(preset)
-    }
-
-    /// Saves what is on screen as a new preset, named by its position so the
-    /// list never holds two entries a person cannot tell apart.
-    private func savePreset() {
-        state.saveBackdropPreset()
     }
 
     /// Asks for an image and, once it is readable, adds it to this capture's

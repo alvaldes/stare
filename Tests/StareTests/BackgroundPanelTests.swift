@@ -245,6 +245,20 @@ final class BackgroundPanelTests: XCTestCase {
         XCTAssertEqual(stored.count, 1, "an index out of range changes nothing")
     }
 
+    /// background-tool S8: `+` asks for a name; the typed one or the
+    /// default "Preset N" is stored through the seam.
+    @MainActor
+    func testANewPresetTakesTheTypedNameOrTheDefault() {
+        let state = EditorState()
+        var stored: [CaptureBackdropPreset] = []
+        state.backdropPersist = { stored = $0 }
+        state.saveBackdropPreset(named: "  Warm frame ")
+        state.saveBackdropPreset(named: "")
+        XCTAssertEqual(stored.map(\.name), ["Warm frame", "Preset 2"])
+        XCTAssertEqual(state.backdropPresets.selectedIndex(for: state.backdropStyle), 0,
+            "the look just saved is the selected one")
+    }
+
     // MARK: The Blur row (background-tool S1/S2)
 
     /// The Blur row is a declared control of the spec like every dial: the

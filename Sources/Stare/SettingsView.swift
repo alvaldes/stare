@@ -3292,12 +3292,10 @@ struct BackdropPane: View {
         Self.previewImage(for: model.capture, capture: Self.sampleCapture) ?? Self.sampleCapture
     }
 
-    /// The saved looks as chips beside the preview: click applies every dial
-    /// of the look it was saved from; the context menu renames it or removes
-    /// it from the ONE list both surfaces read (T1/S2 — the editor's panel
-    /// and this pane never hold two copies that sync sometimes). "Save
-    /// current" authors one from here (backdrop-ratio S6: the pane used to
-    /// have no way to make a preset).
+    /// The saved looks beside the preview (background-tool S8): the same
+    /// presets bar the editor's panel draws — a dropdown that selects and
+    /// shows the selected look, with `+`, rename and delete beside it —
+    /// over the ONE list both surfaces read (T1/S2).
     @ViewBuilder
     private var presetChips: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -3305,83 +3303,17 @@ struct BackdropPane: View {
                 .font(.system(size: 10, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Button("Save current") {
-                    saveCurrentPreset()
-                }
-                .controlSize(.small)
-                .help("Save the look above as a preset the editor's panel lists too")
-                if model.capture.backdropPresets.isEmpty {
-                    Text("No presets yet")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if !model.capture.backdropPresets.isEmpty {
-                ToolbarPoolFlowLayout(spacing: 6) {
-                    ForEach(Array(model.capture.backdropPresets.enumerated()), id: \.offset) {
-                        index, preset in
-                        chip(preset, index: index)
-                    }
-                }
-            }
+            BackdropPresetsBar(
+                presets: model.capture.backdropPresets,
+                current: model.capture.backdropStyle,
+                onApply: { index in apply(model.capture.backdropPresets[index]) },
+                onCreate: { name in saveCurrentPreset(named: name) },
+                onRename: { index, name in renamePreset(at: index, to: name) },
+                onDelete: { index in removePreset(at: index) }
+            )
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .explicitAccessibility(label: BackdropPane.presetsRowTitle, hint: BackdropPane.presetsRowDetail)
-        .alert("Rename preset", isPresented: renameAlertShown) {
-            TextField("Name", text: $renameDraft)
-            Button("Rename") {
-                if let index = renamingIndex {
-                    renamePreset(at: index, to: renameDraft)
-                }
-                renamingIndex = nil
-            }
-            Button("Cancel", role: .cancel) {
-                renamingIndex = nil
-            }
-        }
-    }
-
-    /// Which preset the rename alert edits, and the name typed so far: view
-    /// state only — the stored list changes once, through `renamePreset`,
-    /// when the person confirms.
-    @State private var renamingIndex: Int?
-    @State private var renameDraft = ""
-
-    private var renameAlertShown: Binding<Bool> {
-        Binding(
-            get: { renamingIndex != nil },
-            set: { if !$0 { renamingIndex = nil } }
-        )
-    }
-
-    private func chip(_ preset: CaptureBackdropPreset, index: Int) -> some View {
-        Button {
-            apply(preset)
-        } label: {
-            Text(preset.name)
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(Color(nsColor: .controlBackgroundColor))
-                        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
-                )
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .help("Apply this saved look to everything the next save carries")
-        .accessibilityLabel("Apply preset \(preset.name)")
-        .contextMenu {
-            Button("Rename…") {
-                renameDraft = preset.name
-                renamingIndex = index
-            }
-            Button("Remove \(preset.name)") {
-                removePreset(at: index)
-            }
-        }
     }
 
     // MARK: The Background card
@@ -3768,11 +3700,11 @@ struct BackdropPane: View {
     /// Appends the stored look as a new preset, named by the editor's own
     /// rule (`EditorState.saveBackdropPreset`: "Preset N+1") so a preset
     /// reads the same whichever surface saved it.
-    func saveCurrentPreset() {
+    func saveCurrentPreset(named name: String = "") {
         let presets = model.capture.backdropPresets
         model.capture.backdropPresets = presets + [
             CaptureBackdropPreset(
-                name: "Preset \(presets.count + 1)",
+                name: CaptureBackdropPreset.resolvedName(name, existing: presets.count),
                 style: model.capture.backdropStyle
             ),
         ]

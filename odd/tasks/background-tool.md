@@ -45,6 +45,13 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
      open; Classic gradients, Wallpapers and Plain color start folded to their first row.
   7. *"tener en cuenta en el nuevo disenno que los preset se van a eliminar y remobrar"* — the Presets
      menu gains Rename… and Delete, saved through the same seam as `+` (closes that backlog entry).
+- **S8** Presets, the owner's words on build 34 (L13): *"los preset en el desplegable es para seleccionar y
+  debe mostrar cual es el que esta selecionado. ademas del icono afuerea de '+' debe de mostarse ahi mismo el
+  de delete y el de rename para no tener que entrar al desplegable. asi se quita esos botones del desplegable
+  y solo queda el seleccionar. Ademas al crear uno nuevo debe de salir algo que permita ponerle nombre o que
+  use el defecto preset+# y un btn crear o cancelar. Con esto revisa que estos cambios tambien se hayan
+  aplicado a settigns/bg"*. The selected preset is the one the current look matches (every dial, the
+  retired auto-balance ignored); rename and delete act on it and are disabled when none matches.
 
 ## Tasks
 
@@ -55,7 +62,8 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 | T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | done | 244e7c1 |
 | T4 | S5 | Rich gradients: 15 after the 20 | inline | done | 3ee3b55 |
 | T5 | S6 | Editor background panel in two columns | inline | done | cfba706 |
-| T6 | S7 | Panel redesign: no initial focus, paired dials + Blur on the right, taller scroll, two gradient sections, folds, preset rename/delete | inline | done | (this commit) |
+| T6 | S7 | Panel redesign: no initial focus, paired dials + Blur on the right, taller scroll, two gradient sections, folds, preset rename/delete | inline | done | 2c4cb8f |
+| T7 | S8 | Shared `BackdropPresetsBar` in the editor and Settings → Backdrop: select-only dropdown with the selection, `+`/rename/delete icons, name prompt | inline | done | (this commit) |
 
 Route evidence: one dependent chain on one model, no writer reason; inline.
 
@@ -120,3 +128,13 @@ Route evidence: one dependent chain on one model, no writer reason; inline.
   through `backdropPersist`. Focus: the popover releases its first responder after `show` (RED observed by
   removing the release: the Reduce Motion pop test failed on the focus line). Headless 595/0 + 1213/0;
   on-screen editor classes 53/0.
+- **L13** (2026-12-06) Owner: "todo funciona pero una mejora: 7. los preset en el desplegable es para
+  seleccionar y debe mostrar cual es el que esta selecionado. ademas del icono afuerea de '+' debe de
+  mostarse ahi mismo el de delete y el de rename para no tener que entrar al desplegable. asi se quita esos
+  botones del desplegable y solo queda el seleccionar. Ademas al crear uno nuevo debe de salir algo que
+  permita ponerle nombre o que use el defecto preset+# y un btn crear o cancelar. Con esto revisa que estos
+  cambios tambien se hayan aplicado a settigns/bg"
+- **L14** (2026-12-06) T7: StareCore `CaptureBackdropPreset.defaultName/resolvedName/matches` and
+  `[CaptureBackdropPreset].selectedIndex(for:)`; one SwiftUI `BackdropPresetsBar` drawn by both surfaces
+  (Settings' chips and their context menu are gone). RED: compile failure of the new selection/naming
+  tests; GREEN. Headless 597/0 + 1217/0; on-screen editor + Settings backdrop classes 66/0.

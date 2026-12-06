@@ -193,3 +193,114 @@ final class BackdropColourPanel: NSObject {
         NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
     }
 }
+
+/// The presets bar (background-tool S8), shared by the editor's background
+/// panel and Settings → Backdrop so both work the same: a dropdown that
+/// SELECTS — its label and checkmark name the preset the current look is —
+/// and beside it `+`, rename and delete. `+` asks for a name (empty keeps
+/// the default "Preset N") with Create and Cancel; rename asks for the new
+/// one; both act on nothing until confirmed. Rename and delete act on the
+/// selected preset, so they are disabled while the look matches none.
+struct BackdropPresetsBar: View {
+    let presets: [CaptureBackdropPreset]
+    let current: CaptureBackdropStyle
+    let onApply: (Int) -> Void
+    let onCreate: (String) -> Void
+    let onRename: (Int, String) -> Void
+    let onDelete: (Int) -> Void
+
+    private enum Prompt: Equatable {
+        case create
+        case rename(Int)
+    }
+    @State private var prompt: Prompt?
+    @State private var draft = ""
+
+    private var selected: Int? { presets.selectedIndex(for: current) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Menu {
+                if presets.isEmpty {
+                    Text("No presets yet")
+                } else {
+                    ForEach(presets.indices, id: \.self) { index in
+                        Toggle(isOn: Binding(
+                            get: { index == selected },
+                            set: { _ in onApply(index) }
+                        )) {
+                            Text(presets[index].name)
+                        }
+                    }
+                }
+            } label: {
+                Text(selected.map { presets[$0].name } ?? "Presets…")
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+            }
+            .menuStyle(.borderlessButton)
+            .focusEffectDisabled()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("Choose a saved look")
+
+            iconButton("plus", help: "Save the current look as a new preset") {
+                draft = ""
+                prompt = .create
+            }
+            iconButton("pencil", help: "Rename the selected preset") {
+                guard let selected else { return }
+                draft = presets[selected].name
+                prompt = .rename(selected)
+            }
+            .disabled(selected == nil)
+            iconButton("trash", help: "Delete the selected preset") {
+                guard let selected else { return }
+                onDelete(selected)
+            }
+            .disabled(selected == nil)
+        }
+        .alert(promptTitle, isPresented: Binding(
+            get: { prompt != nil },
+            set: { if !$0 { prompt = nil } }
+        )) {
+            TextField(
+                "Name", text: $draft,
+                prompt: Text(CaptureBackdropPreset.defaultName(existing: presets.count)))
+            Button(prompt == .create ? "Create" : "Rename") {
+                switch prompt {
+                case .create:
+                    onCreate(CaptureBackdropPreset.resolvedName(draft, existing: presets.count))
+                case .rename(let index):
+                    onRename(index, draft)
+                case nil:
+                    break
+                }
+                prompt = nil
+            }
+            Button("Cancel", role: .cancel) {
+                prompt = nil
+            }
+        } message: {
+            Text(prompt == .create
+                ? "Leave it empty to call it \(CaptureBackdropPreset.defaultName(existing: presets.count))."
+                : "")
+        }
+    }
+
+    private var promptTitle: String {
+        prompt == .create ? "New preset" : "Rename preset"
+    }
+
+    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .focusEffectDisabled()
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}

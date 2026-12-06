@@ -372,9 +372,11 @@ final class EditorState: ObservableObject {
     /// opening and the app relaunching. A detached state (no seam) keeps it
     /// this capture's own, as T1 established.
     @discardableResult
-    func saveBackdropPreset() -> CaptureBackdropPreset {
+    func saveBackdropPreset(named name: String = "") -> CaptureBackdropPreset {
+        // background-tool S8: the name typed in the create prompt, or the
+        // default "Preset N".
         let preset = CaptureBackdropPreset(
-            name: "Preset \(backdropPresets.count + 1)",
+            name: CaptureBackdropPreset.resolvedName(name, existing: backdropPresets.count),
             style: backdropStyle
         )
         backdropPresets.append(preset)

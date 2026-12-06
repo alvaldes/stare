@@ -608,6 +608,38 @@ public struct CaptureBackdropPreset: Equatable, Sendable, Codable {
         self.name = name
         self.style = style
     }
+
+    /// The name a new preset takes when none is typed (background-tool S8):
+    /// its position, so the list never holds two a person cannot tell apart.
+    public static func defaultName(existing count: Int) -> String {
+        "Preset \(count + 1)"
+    }
+
+    /// The typed name, trimmed, or the default when nothing was typed.
+    public static func resolvedName(_ typed: String, existing count: Int) -> String {
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? defaultName(existing: count) : trimmed
+    }
+
+    /// Whether this preset IS the look: every dial equal once both are
+    /// clamped. The retired auto-balance flag is ignored — the layout
+    /// ignores it, and Settings never writes it back.
+    public func matches(_ style: CaptureBackdropStyle) -> Bool {
+        var mine = self.style.clamped
+        var theirs = style.clamped
+        mine.autoBalance = false
+        theirs.autoBalance = false
+        return mine == theirs
+    }
+}
+
+extension Array where Element == CaptureBackdropPreset {
+    /// The preset the Presets dropdown shows as selected (background-tool
+    /// S8): the first whose look is the current one, or nil once a dial has
+    /// moved off every preset.
+    public func selectedIndex(for style: CaptureBackdropStyle) -> Int? {
+        firstIndex { $0.matches(style) }
+    }
 }
 
 /// Reads a wallpaper off disk as a `CGImage` (T4/S2). StareCore never opens a

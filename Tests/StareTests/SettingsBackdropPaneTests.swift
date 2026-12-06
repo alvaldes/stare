@@ -175,6 +175,22 @@ final class SettingsBackdropPaneTests: XCTestCase {
         XCTAssertEqual(pane.model.capture.backdropPresets.map(\.name), ["Other"])
     }
 
+    /// background-tool S8: Settings' presets work like the editor's — a new
+    /// one takes the typed name or "Preset N", and applying one makes it
+    /// the selected one.
+    func testSettingsPresetsCreateWithANameAndShowTheSelection() {
+        let pane = makePane()
+        pane.model.capture.backdropPadding = 24
+        pane.saveCurrentPreset(named: "Roomy")
+        pane.model.capture.backdropPadding = 4
+        pane.saveCurrentPreset(named: " ")
+        XCTAssertEqual(pane.model.capture.backdropPresets.map(\.name), ["Roomy", "Preset 2"])
+        let presets = pane.model.capture.backdropPresets
+        XCTAssertEqual(presets.selectedIndex(for: pane.model.capture.backdropStyle), 1)
+        pane.apply(presets[0])
+        XCTAssertEqual(presets.selectedIndex(for: pane.model.capture.backdropStyle), 0)
+    }
+
     // MARK: S6 — the wallpaper grid
 
     /// Removing a wallpaper thumbnail goes through the stored list too — the
