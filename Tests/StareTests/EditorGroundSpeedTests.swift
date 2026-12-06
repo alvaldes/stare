@@ -108,9 +108,11 @@ final class EditorGroundSpeedTests: XCTestCase {
                 wallpaper: CaptureBackdropImage.load(path: wallpaperPath)))
         // The full-resolution dims in literal pixels: the capture plus the
         // padding (2 × 24) plus the shadow reserve (blur 12 + offset 6, so
-        // 18 a side) — the surface Copy and Save must hand out.
-        XCTAssertEqual(expected.width, 200 + 2 * (24 + 18))
+        // 18 a side) on the short side, and the width that keeps the
+        // capture's own 5:3 shape under Auto (backdrop-ratio S1):
+        // 204 · 200 / 120 = 340 — the surface Copy and Save must hand out.
         XCTAssertEqual(expected.height, 120 + 2 * (24 + 18))
+        XCTAssertEqual(expected.width, 340)
 
         XCTAssertEqual(
             pngData(try XCTUnwrap(content.canvas.composedImage())), pngData(expected),

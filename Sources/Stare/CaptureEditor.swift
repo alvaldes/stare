@@ -2306,9 +2306,9 @@ final class CaptureEditorCanvas: NSView {
         // it by the ONE layout is what keeps the live surface on the exact
         // pixels the save path produces, inset and auto-balance included.
         return CGRect(
-            x: coverage.minX - CGFloat(layout.horizontalMargin),
+            x: coverage.minX - CGFloat(layout.leftMargin),
             y: coverage.minY - CGFloat(layout.topMargin),
-            width: coverage.width + CGFloat(2 * layout.horizontalMargin),
+            width: coverage.width + CGFloat(layout.leftMargin + layout.rightMargin),
             height: coverage.height + CGFloat(layout.topMargin + layout.bottomMargin)
         )
     }
@@ -2563,7 +2563,7 @@ final class CaptureEditorCanvas: NSView {
         // the ground sideways by one margin — the inset reached the left and
         // bottom edges twice and no top or right edge at all.
         let bitmapOrigin = ground.map { ground in
-            CGPoint(x: CGFloat(-ground.layout.horizontalMargin), y: CGFloat(-ground.layout.topMargin))
+            CGPoint(x: CGFloat(-ground.layout.leftMargin), y: CGFloat(-ground.layout.topMargin))
         } ?? .zero
         let frame = CGRect(
             x: space.display.minX - (space.coverage.minX - bitmapOrigin.x) * pointsPerPixel,

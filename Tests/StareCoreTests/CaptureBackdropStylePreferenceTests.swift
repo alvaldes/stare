@@ -175,7 +175,9 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
     }
 
     /// The consequence of the line above, on the pixels: an old blob with the
-    /// shadow on saves exactly what the old backdrop saved.
+    /// shadow on saves exactly what the old backdrop saved. A square capture,
+    /// because Auto keeps a square frame square — the one shape the uniform
+    /// legacy frame and the ratio rule (backdrop-ratio S1) still agree on.
     func testAnOldBlobWithTheShadowSavesTheShadowItAlwaysDid() throws {
         let date = Date(timeIntervalSince1970: 1_763_702_733)
         var old = folderPreference()
@@ -195,10 +197,11 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
             from: try JSONSerialization.data(withJSONObject: object)
         )
 
-        let url = try XCTUnwrap(CaptureFile.write(sampleImage, preference: decoded, date: date))
+        let square = solidImage(width: 40, height: 40)
+        let url = try XCTUnwrap(CaptureFile.write(square, preference: decoded, date: date))
         let written = try XCTUnwrap(NSBitmapImageRep(data: try Data(contentsOf: url)))
         let today = try XCTUnwrap(
-            CaptureBackdrop.composed(sampleImage, padding: 10, cornerRadius: 0, shadow: true)
+            CaptureBackdrop.composed(square, padding: 10, cornerRadius: 0, shadow: true)
         )
         XCTAssertEqual(
             written.pixelsWide, today.width,
@@ -244,8 +247,11 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         let written = try XCTUnwrap(NSBitmapImageRep(data: try Data(contentsOf: url)))
         let image = try XCTUnwrap(written.cgImage)
 
-        XCTAssertEqual(written.pixelsWide, 80, "the padding grows the canvas")
-        XCTAssertEqual(written.pixelsHigh, 50, "on every side")
+        // 40×10 is 4:1, past Auto's 3:1 limit (backdrop-ratio L6): the
+        // short side keeps exactly the padding (10 + 2·20 = 50) and the frame
+        // holds 3:1, so 150 wide — the 80 of the padding alone plus slack.
+        XCTAssertEqual(written.pixelsWide, 150, "the padding grows the canvas, held at Auto's 3:1 limit")
+        XCTAssertEqual(written.pixelsHigh, 50, "the short side carries exactly the padding")
         XCTAssertEqual(
             alpha(image, x: 0, y: 0), 255,
             "and the frame is the background's, so no margin is transparent"

@@ -239,14 +239,15 @@ final class CaptureBackdropTests: XCTestCase {
 
     /// With the shadow off nothing is reserved: the canvas is the capture
     /// plus the dials alone, exactly the size the old fixed 16 stopped
-    /// adding by itself.
+    /// adding by itself. A square capture, so the Auto ratio (backdrop-ratio
+    /// S1) leaves no slack and both axes read the margin alone.
     func testWithTheShadowOffNothingIsReserved() {
         var style = CaptureBackdropStyle()
         style.padding = 6
         style.inset = 0
-        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 40), style: style)
         XCTAssertEqual(
-            Int(layout.canvas.height), 10 + 2 * 6,
+            Int(layout.canvas.height), 40 + 2 * 6,
             "R20: shadow off — the canvas is the capture plus the dials, no shadow reserve"
         )
         XCTAssertEqual(
@@ -264,9 +265,12 @@ final class CaptureBackdropTests: XCTestCase {
         let rep = try XCTUnwrap(
             writtenRep(for: folderPreference(format: .jpeg, padding: 5))
         )
-        XCTAssertEqual(rep.pixelsWide, 50, "the padded canvas is written whole")
+        // backdrop-ratio S1/L6: the 40×10 capture is 4:1, past Auto's 3:1
+        // limit, so padded by 5 the frame holds 3:1 at 60×20 — the short axis
+        // carries the padding, the long one the slack — capture centred.
+        XCTAssertEqual(rep.pixelsWide, 60, "the padded canvas is written whole")
         XCTAssertEqual(rep.pixelsHigh, 20)
-        let interior = try XCTUnwrap(rep.colorAt(x: 25, y: 10))
+        let interior = try XCTUnwrap(rep.colorAt(x: 40, y: 10))
         // JPEG is lossy, so the interior is pinned by hue, not by exact bytes:
         // the capture survived the flatten and is visibly not the base.
         XCTAssertGreaterThan(interior.blueComponent - interior.redComponent, 0.1,
@@ -285,23 +289,25 @@ final class CaptureBackdropTests: XCTestCase {
 
     func testWriteAppliesPaddingBeforeTheDownscaleResamplesIt() throws {
         // A 40×10 capture with padding 10 and a 20-pixel max width: the
-        // padded 60×30 canvas is scaled to 20 wide, so the file is 20×10 and
-        // the capture fills two thirds of it. Applied after the downscale
-        // instead, the file would be 40×25 — this dimension would fail.
+        // padded canvas holds Auto's 3:1 limit (backdrop-ratio S1/L6), 90×30,
+        // and is scaled to 20 wide, so the file is 20×7 (6.67 rounded).
+        // Applied after the downscale instead, the 20×5 capture would pad to
+        // 75×25 and never come back to 20 wide — this dimension would fail.
         let rep = try XCTUnwrap(
             writtenRep(for: folderPreference(padding: 10, downscaleMode: .maxWidth, maxSaveWidth: 20))
         )
         XCTAssertEqual(rep.pixelsWide, 20)
-        XCTAssertEqual(rep.pixelsHigh, 10)
+        XCTAssertEqual(rep.pixelsHigh, 7)
     }
 
     func testWriteOneXScalesThePaddedCanvasToItsOwnLogicalSize() throws {
-        // A 2× 40×10 capture padded by 5 becomes a 50×20 canvas whose
-        // logical size is 25×10; 1× scales that whole canvas, padding and all.
+        // A 2× 40×10 capture padded by 5 becomes a 60×20 canvas (Auto's 3:1
+        // limit, backdrop-ratio S1/L6) whose logical size is 30×10; 1×
+        // scales that whole canvas, padding and all.
         let rep = try XCTUnwrap(
             writtenRep(for: folderPreference(padding: 5, downscaleMode: .oneX), scale: 2)
         )
-        XCTAssertEqual(rep.pixelsWide, 25)
+        XCTAssertEqual(rep.pixelsWide, 30)
         XCTAssertEqual(rep.pixelsHigh, 10)
     }
 

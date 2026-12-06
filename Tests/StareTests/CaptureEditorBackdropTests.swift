@@ -133,8 +133,11 @@ final class CaptureEditorBackdropTests: XCTestCase {
         // The backdrop must really be on: bigger than the capture by the
         // padding on both axes, plus the derived shadow reserve (R20) on
         // each side — ceil(blur 12 + |offset y 6|) = 18 px a side
-        // (2 × 18 = 36), which replaced the old fixed 16 a side (32).
-        XCTAssertEqual(fileImage.width, 100 + 2 * 12 + 36)
+        // (2 × 18 = 36), which replaced the old fixed 16 a side (32). The
+        // short axis carries exactly that; the frame keeps the 100×80
+        // capture's 5:4 shape (backdrop-ratio S1), so the width follows it.
+        XCTAssertEqual(fileImage.height, 80 + 2 * 12 + 36)
+        XCTAssertEqual(fileImage.width, (80 + 2 * 12 + 36) * 5 / 4)
     }
 
     /// A JPEG cannot carry the backdrop's transparent margin:
@@ -335,6 +338,11 @@ final class CaptureEditorBackdropTests: XCTestCase {
     /// (the core suite pins them), so the live presentation is what is under
     /// test here. The picture found by its own colour, not by arithmetic:
     /// whatever the canvas draws, this reads what it shows.
+    ///
+    /// A square capture (backdrop-ratio S1): under the Auto ratio a square's
+    /// frame stays square, so the inset is the whole band on every side. A
+    /// non-square capture's frame keeps its own shape and the long axis
+    /// carries slack on top of the inset, which is not what R21 measures.
     func testTheLiveCanvasInsetsTheCaptureOnAllFourSides() throws {
         var preference = CapturePreference(destination: .clipboard)
         preference.backdropBackground = CaptureBackdropBackground(kind: .plainColour, index: 9)
@@ -343,7 +351,7 @@ final class CaptureEditorBackdropTests: XCTestCase {
         preference.backdropShadow = false
         preference.backdropShadowStrength = 0
 
-        let image = solid(60, 40)
+        let image = solid(40, 40)
         let content = CaptureEditorContent(image: image, capture: preference, redactionStyle: .blur)
         let window = NSWindow(
             contentRect: CGRect(origin: .zero, size: CGSize(width: 480, height: 400)),
@@ -385,9 +393,9 @@ final class CaptureEditorBackdropTests: XCTestCase {
         let layout = CaptureBackdrop.layout(for: CGSize(width: image.width, height: image.height), style: state.backdropStyle)
         var coverage = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         coverage = CGRect(
-            x: coverage.minX - CGFloat(layout.horizontalMargin),
+            x: coverage.minX - CGFloat(layout.leftMargin),
             y: coverage.minY - CGFloat(layout.topMargin),
-            width: coverage.width + CGFloat(2 * layout.horizontalMargin),
+            width: coverage.width + CGFloat(layout.leftMargin + layout.rightMargin),
             height: coverage.height + CGFloat(layout.topMargin + layout.bottomMargin))
         let display = EditorCropSpace.fitted(coverage: coverage, inCanvas: canvas.bounds).display
         let pixelsPerPoint = coverage.width / display.width
@@ -496,7 +504,9 @@ extension CaptureEditorBackdropTests {
         XCTAssertEqual(state.backdropBackground.index, 2, "with the stored sample")
 
         let composed = try XCTUnwrap(content.canvas.composedImage())
-        XCTAssertEqual(composed.width, 140, "the padding grows the editor's canvas too")
+        // The short axis grows by the padding on both sides; the frame keeps
+        // the 100×80 capture's 5:4 shape (backdrop-ratio S1): 150×120.
+        XCTAssertEqual(composed.width, 150, "the padding grows the editor's canvas too")
         XCTAssertEqual(composed.height, 120)
         XCTAssertEqual(
             alpha(composed, x: 0, y: 0), 255,

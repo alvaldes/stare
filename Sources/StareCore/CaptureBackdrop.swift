@@ -326,20 +326,57 @@ public enum CaptureBackdrop {
         // auto-balance had nothing left to balance under this rule; the
         // stored flag still decodes from saved blobs but is ignored here.
         let side = style.padding + margin + style.inset
+        let canvas = canvasSize(for: imageSize, side: side, ratio: style.ratio)
+        // backdrop-ratio S3: the slack beyond the uniform margin is what the
+        // alignment hands out. Every side keeps `side` first; the leading
+        // and visual-top shares are floored so the capture lands on whole
+        // pixels, and the trailing and bottom sides take the remainder.
+        let slackWidth = max(0, canvas.width - imageSize.width - CGFloat(2 * side))
+        let slackHeight = max(0, canvas.height - imageSize.height - CGFloat(2 * side))
+        let left = side + Int((slackWidth * style.alignment.horizontal).rounded(.down))
+        let top = side + Int((slackHeight * style.alignment.vertical).rounded(.down))
+        let right = Int(canvas.width - imageSize.width) - left
+        let bottom = Int(canvas.height - imageSize.height) - top
         return CaptureBackdropLayout(
-            canvas: CGSize(
-                width: imageSize.width + CGFloat(2 * side),
-                height: imageSize.height + CGFloat(2 * side)
-            ),
+            canvas: canvas,
+            // CoreGraphics counts from the bottom-left, so the rect sits the
+            // BOTTOM margin above the canvas' origin, not the top one.
             imageRect: CGRect(
-                x: CGFloat(side),
-                y: CGFloat(side),
+                x: CGFloat(left),
+                y: CGFloat(bottom),
                 width: imageSize.width,
                 height: imageSize.height
             ),
-            horizontalMargin: side,
-            topMargin: side,
-            bottomMargin: side
+            leftMargin: left,
+            rightMargin: right,
+            topMargin: top,
+            bottomMargin: bottom
+        )
+    }
+
+    /// The canvas a style composes into (backdrop-ratio S1): the smallest
+    /// frame in the style's ratio that still holds the capture plus the
+    /// uniform margin on every side. Growing the padding grows this frame
+    /// without changing its shape — the owner's "no odd jumps" — and the
+    /// capture keeps its pixels 1:1 (it only looks smaller in a preview
+    /// scaled to fit).
+    ///
+    /// With no margin under Auto the canvas IS the capture, exactly: a style
+    /// that frames nothing must not gain a stray pixel from float rounding.
+    static func canvasSize(for imageSize: CGSize, side: Int, ratio: CaptureBackdropRatio) -> CGSize {
+        if side == 0, ratio == .auto { return imageSize }
+        let innerWidth = imageSize.width + CGFloat(2 * side)
+        let innerHeight = imageSize.height + CGFloat(2 * side)
+        let aspect = ratio.aspect(for: imageSize)
+        let height = max(innerHeight, innerWidth / aspect)
+        let width = height * aspect
+        // Whole pixels, rounded UP so the frame never cuts the margin; a
+        // hair of tolerance keeps a float like 448.0000001 from becoming 449,
+        // and the max keeps the inner box whole if rounding fell short.
+        let tolerance: CGFloat = 1e-6
+        return CGSize(
+            width: max(innerWidth, (width - tolerance).rounded(.up)),
+            height: max(innerHeight, (height - tolerance).rounded(.up))
         )
     }
 

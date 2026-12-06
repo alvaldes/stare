@@ -321,6 +321,14 @@ public struct CapturePreference: Codable, Equatable, Sendable {
     /// round composed without it.
     public var backdropBackgroundBlur: Bool
 
+    /// The canvas' ratio (backdrop-ratio S2/S4): the stored default the
+    /// editor seeds from. Auto, the capture's own shape, because every look
+    /// before this round composed in it.
+    public var backdropRatio: CaptureBackdropRatio
+    /// Where the capture sits in the ratio's slack (backdrop-ratio S3/S4).
+    /// Centre, the even split every earlier look had.
+    public var backdropAlignment: CaptureBackdropAlignment
+
     /// The whole backdrop as one value, built here and nowhere else, so
     /// Settings and the editor cannot drift: the stored shadow switch gates
     /// the dial, and an off switch composes no shadow whatever the dial says.
@@ -349,7 +357,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
             shadowAngle: backdropShadowAngle,
             shadowDistance: backdropShadowDistance,
             shadowDiffusion: backdropShadowDiffusion,
-            backgroundBlur: backdropBackgroundBlur
+            backgroundBlur: backdropBackgroundBlur,
+            ratio: backdropRatio,
+            alignment: backdropAlignment
         )
     }
 
@@ -432,7 +442,11 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         backdropShadowDiffusion: Double = 12,
         // B5/R4, appended last like every other generational field: the
         // default IS today's look (off).
-        backdropBackgroundBlur: Bool = false
+        backdropBackgroundBlur: Bool = false,
+        // backdrop-ratio S4, appended last like every other generational
+        // field: the defaults ARE today's look (the capture's shape, centred).
+        backdropRatio: CaptureBackdropRatio = .auto,
+        backdropAlignment: CaptureBackdropAlignment = .center
     ) {
         self.format = format
         // The delivery decision (S4/IA): the legacy `destination:`
@@ -486,6 +500,8 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         self.backdropShadowDistance = CaptureBackdrop.clampedShadowDistance(backdropShadowDistance)
         self.backdropShadowDiffusion = CaptureBackdrop.clampedShadowDiffusion(backdropShadowDiffusion)
         self.backdropBackgroundBlur = backdropBackgroundBlur
+        self.backdropRatio = backdropRatio
+        self.backdropAlignment = backdropAlignment
     }
 
     /// Encodes the document with its shape version first (S8): whatever this
@@ -522,6 +538,9 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         try container.encode(backdropShadowDiffusion, forKey: .backdropShadowDiffusion)
         // B5/R4, appended last like every other generational field.
         try container.encode(backdropBackgroundBlur, forKey: .backdropBackgroundBlur)
+        // backdrop-ratio S4, appended last like every other generational field.
+        try container.encode(backdropRatio, forKey: .backdropRatio)
+        try container.encode(backdropAlignment, forKey: .backdropAlignment)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -558,6 +577,10 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // The background-blur switch (B5/R4) sits after those, appended all
         // the same — an older blob decodes it OFF, today's look.
         case backdropBackgroundBlur
+        // The canvas' ratio and the capture's alignment (backdrop-ratio S4)
+        // sit after those, appended all the same — an older blob decodes
+        // Auto + centre, today's look.
+        case backdropRatio, backdropAlignment
     }
 
     /// Lenient decoding. The v3 fields are read leniently like every other
@@ -681,6 +704,13 @@ public struct CapturePreference: Codable, Equatable, Sendable {
         // without it composed with.
         self.backdropBackgroundBlur =
             (try? container.decode(Bool.self, forKey: .backdropBackgroundBlur)) ?? false
+        // The ratio and alignment (backdrop-ratio S4), appended after
+        // everything else: an older blob — or a value from a newer build this
+        // one cannot read — decodes Auto + centre, the look it composed with.
+        self.backdropRatio =
+            (try? container.decode(CaptureBackdropRatio.self, forKey: .backdropRatio)) ?? .auto
+        self.backdropAlignment =
+            (try? container.decode(CaptureBackdropAlignment.self, forKey: .backdropAlignment)) ?? .center
     }
 
     /// Builds a capture file name: `<prefix>-<YYYY>-<MM>-<DD>-at-<HH>-<MM>-<SS>`

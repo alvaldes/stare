@@ -305,6 +305,14 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// this round composed.
     public var backgroundBlur: Bool
 
+    /// The shape the canvas keeps (backdrop-ratio S1/S2): the padding, inset
+    /// and shadow grow the frame inside this ratio instead of reshaping it.
+    /// Auto is the capture's own shape.
+    public var ratio: CaptureBackdropRatio
+    /// Where the ratio's slack goes (backdrop-ratio S3); the uniform margin
+    /// stays on every side whatever this says.
+    public var alignment: CaptureBackdropAlignment
+
     public init(
         background: CaptureBackdropBackground = .none,
         padding: Int = 0,
@@ -323,7 +331,12 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         // so a style nobody moved it on composes exactly what every earlier
         // build composed (pinned byte for byte in
         // `testAStyleThatNeverUsedTheBlurSwitchComposesTheSameBytesItAlwaysDid`).
-        backgroundBlur: Bool = false
+        backgroundBlur: Bool = false,
+        // backdrop-ratio S2/S3, appended: Auto keeps the capture's own shape
+        // and centre splits the slack evenly — the look a style saved before
+        // them composes.
+        ratio: CaptureBackdropRatio = .auto,
+        alignment: CaptureBackdropAlignment = .center
     ) {
         self.background = background
         self.padding = padding
@@ -335,11 +348,16 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
         self.shadowDistance = shadowDistance
         self.shadowDiffusion = shadowDiffusion
         self.backgroundBlur = backgroundBlur
+        self.ratio = ratio
+        self.alignment = alignment
     }
 
     /// Whether this style composes anything: a background to paint, or any
     /// dial off its rest. The editor's save path asks this to know whether
-    /// the JPEG flatten applies.
+    /// the JPEG flatten applies. The ratio and alignment are not dials of
+    /// their own here (backdrop-ratio S4): a ratio with nothing to paint and
+    /// no margin would only pad the capture with transparency nobody asked
+    /// for, so on their own they compose nothing.
     public var isActive: Bool {
         !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0
             || shadowStrength > 0 || backgroundBlur
@@ -359,7 +377,9 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
             shadowAngle: CaptureBackdrop.clampedShadowAngle(shadowAngle),
             shadowDistance: CaptureBackdrop.clampedShadowDistance(shadowDistance),
             shadowDiffusion: CaptureBackdrop.clampedShadowDiffusion(shadowDiffusion),
-            backgroundBlur: backgroundBlur
+            backgroundBlur: backgroundBlur,
+            ratio: ratio,
+            alignment: alignment
         )
     }
 }
@@ -373,6 +393,9 @@ extension CaptureBackdropStyle: Codable {
         // B5/R4, appended: the background-blur switch. A blob written before
         // it carries none and decodes off.
         case backgroundBlur
+        // backdrop-ratio S4, appended: the canvas' ratio and the capture's
+        // alignment in it. A blob written before them decodes Auto + centre.
+        case ratio, alignment
     }
 
     /// Lenient on every field, like the preference that stores styles: a
@@ -396,7 +419,12 @@ extension CaptureBackdropStyle: Codable {
                 ?? CaptureBackdrop.shippedShadowDistance,
             shadowDiffusion: (try? container.decodeIfPresent(Double.self, forKey: .shadowDiffusion))
                 ?? CaptureBackdrop.shippedShadowDiffusion,
-            backgroundBlur: (try? container.decodeIfPresent(Bool.self, forKey: .backgroundBlur)) ?? false
+            backgroundBlur: (try? container.decodeIfPresent(Bool.self, forKey: .backgroundBlur)) ?? false,
+            // A ratio or alignment from a newer build (or none at all) reads
+            // as Auto + centre: the capture's own shape, never a crop of it.
+            ratio: (try? container.decodeIfPresent(CaptureBackdropRatio.self, forKey: .ratio)) ?? .auto,
+            alignment: (try? container.decodeIfPresent(CaptureBackdropAlignment.self, forKey: .alignment))
+                ?? .center
         )
         self = style.clamped
     }
@@ -410,10 +438,20 @@ public struct CaptureBackdropLayout: Equatable, Sendable {
     /// The capture's rect in the canvas' own coordinates, origin bottom-left
     /// as CoreGraphics draws.
     public var imageRect: CGRect
-    /// The side margin, even on both sides.
-    public var horizontalMargin: Int
+    /// The margins on each side, in pixels. They differ once the ratio
+    /// leaves slack (backdrop-ratio S3): the alignment hands it to one side
+    /// or splits it, and the uniform margin is always the floor of each.
+    public var leftMargin: Int
+    public var rightMargin: Int
+    /// The margin above the capture as a person sees it (the VISUAL top), and
+    /// below it — not CoreGraphics' bottom-left order.
     public var topMargin: Int
     public var bottomMargin: Int
+
+    /// The smaller of the two side margins — what a caller means when it asks
+    /// for "the side margin" without caring which side holds the slack. Kept
+    /// for callers written when both sides were always even.
+    public var horizontalMargin: Int { min(leftMargin, rightMargin) }
 
     /// The smaller of the two vertical margins — what a caller means when it
     /// asks for "the margin" without caring which side is taller.

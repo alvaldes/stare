@@ -16,6 +16,11 @@ import XCTest
 /// composition stays today's nothing — the capture is written as it was.
 final class CaptureBackdropBackgroundTests: XCTestCase {
     private var sampleImage: CGImage { solidImage(width: 40, height: 10) }
+    /// A square capture: under the Auto ratio (backdrop-ratio S1) its frame
+    /// keeps the square, so the uniform margin is ALL the frame adds on every
+    /// side — the tests about margins, insets and the shadow's reserve read
+    /// their numbers without the ratio's slack mixed in.
+    private var squareImage: CGImage { solidImage(width: 40, height: 40) }
 
     private func solidImage(width: Int, height: Int) -> CGImage {
         let context = CGContext(
@@ -79,11 +84,11 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         style.background = CaptureBackdropBackground(kind: .gradient, index: 0)
         style.padding = 20
         let composed = try XCTUnwrap(
-            CaptureBackdrop.composed(sampleImage, style: style),
+            CaptureBackdrop.composed(squareImage, style: style),
             "a gradient with padding must compose"
         )
-        XCTAssertEqual(composed.width, sampleImage.width + 40, "the padding grows the canvas")
-        XCTAssertEqual(composed.height, sampleImage.height + 40, "on every side")
+        XCTAssertEqual(composed.width, squareImage.width + 40, "the padding grows the canvas")
+        XCTAssertEqual(composed.height, squareImage.height + 40, "on every side")
         let corner = pixel(composed, x: 0, y: 0)
         XCTAssertEqual(corner.a, 255, "the frame is the background's: its corner is opaque")
         let farCorner = pixel(composed, x: composed.width - 1, y: composed.height - 1)
@@ -188,10 +193,10 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         style.background = CaptureBackdropBackground(kind: .wallpaper, path: "/tmp/anything.png")
         style.padding = 20
         let composed = try XCTUnwrap(
-            CaptureBackdrop.composed(sampleImage, style: style, wallpaper: wallpaper),
+            CaptureBackdrop.composed(squareImage, style: style, wallpaper: wallpaper),
             "a readable wallpaper composes"
         )
-        XCTAssertEqual(composed.width, sampleImage.width + 40, "the frame keeps the padding's size")
+        XCTAssertEqual(composed.width, squareImage.width + 40, "the frame keeps the padding's size")
         XCTAssertEqual(pixel(composed, x: 0, y: 0).a, 255, "and the wallpaper covers it corner to corner")
     }
 
@@ -218,12 +223,13 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         var style = CaptureBackdropStyle()
         style.padding = 10
         style.inset = 12
-        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 40), style: style)
         XCTAssertEqual(layout.topMargin, 22, "the inset applies above as well (R21)")
         XCTAssertEqual(layout.bottomMargin, 22, "and below")
-        XCTAssertEqual(layout.horizontalMargin, 22, "the horizontal axis receives the inset too (R21)")
+        XCTAssertEqual(layout.leftMargin, 22, "the horizontal axis receives the inset too (R21)")
+        XCTAssertEqual(layout.rightMargin, 22, "on both sides")
         XCTAssertEqual(layout.verticalMargin, 22, "the two vertical margins are the same")
-        XCTAssertEqual(Int(layout.canvas.height), 10 + 2 * 22, "the frame grows by the inset on both vertical sides")
+        XCTAssertEqual(Int(layout.canvas.height), 40 + 2 * 22, "the frame grows by the inset on both vertical sides")
         XCTAssertEqual(Int(layout.canvas.width), 40 + 2 * 22, "and by the inset on both horizontal sides")
     }
 
@@ -239,8 +245,8 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         style.background = CaptureBackdropBackground(kind: .plainColour, index: 1)
         style.padding = 10
         style.inset = 12
-        let composed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
-        let sample = pixel(sampleImage, x: 0, y: 0)
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: style))
+        let sample = pixel(squareImage, x: 0, y: 0)
 
         var minX = composed.width, minY = composed.height, maxX = -1, maxY = -1
         for y in 0..<composed.height {
@@ -265,11 +271,11 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         style.background = CaptureBackdropBackground(kind: .plainColour, index: 1)
         style.padding = 10
         style.inset = 12
-        let composed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
+        let composed = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: style))
         XCTAssertEqual(composed.width, 40 + 2 * 22, "the horizontal sides grew by the inset")
-        XCTAssertEqual(composed.height, 10 + 2 * 22, "and the vertical sides")
-        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
-        XCTAssertEqual(layerImageRect(composed, layout), CGRect(x: 22, y: 22, width: 40, height: 10),
+        XCTAssertEqual(composed.height, 40 + 2 * 22, "and the vertical sides")
+        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 40), style: style)
+        XCTAssertEqual(layerImageRect(composed, layout), CGRect(x: 22, y: 22, width: 40, height: 40),
             "the capture sits inset from all four edges, not lifted above a bottom space")
     }
 
@@ -277,7 +283,7 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
     /// the compose's own placement can be asserted in one value.
     private func layerImageRect(_ composed: CGImage, _ layout: CaptureBackdropLayout) -> CGRect {
         CGRect(
-            x: CGFloat(layout.horizontalMargin),
+            x: CGFloat(layout.leftMargin),
             y: CGFloat(composed.height) - CGFloat(layout.bottomMargin) - layout.imageRect.height,
             width: layout.imageRect.width,
             height: layout.imageRect.height
@@ -320,18 +326,20 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         var off = CaptureBackdropStyle()
         off.padding = 10
         off.shadowStrength = 0
-        let noShadow = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: off))
+        // A square capture: the legacy path pads uniformly, and only a frame
+        // that keeps the square under Auto (backdrop-ratio S1) matches it.
+        let noShadow = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: off))
         XCTAssertEqual(
-            noShadow.width, sampleImage.width + 20,
+            noShadow.width, squareImage.width + 20,
             "no shadow reserves no canvas margin"
         )
 
         var full = CaptureBackdropStyle()
         full.padding = 10
         full.shadowStrength = 1
-        let shadowed = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: full))
+        let shadowed = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: full))
         let today = try XCTUnwrap(
-            CaptureBackdrop.composed(sampleImage, padding: 10, cornerRadius: 0, shadow: true)
+            CaptureBackdrop.composed(squareImage, padding: 10, cornerRadius: 0, shadow: true)
         )
         XCTAssertEqual(
             shadowed.width, today.width,
@@ -526,6 +534,11 @@ extension CaptureBackdropBackgroundTests {
     /// composed is still IN the product as the medium variant — its bytes
     /// recorded from the build before this change, FNV-1a over the PNG's
     /// bytes with a murmur3 finaliser.
+    ///
+    /// Re-recorded for backdrop-ratio S1 (the owner's decision, L4): the
+    /// 160×80 capture's frame now keeps the capture's 2:1 shape (240×120)
+    /// instead of padding uniformly (200×120), so the bytes moved with the
+    /// frame. The pre-ratio digest was 3835da4a44ea992a.
     func testTheLegacyBlurredLookStillComposesItsRecordedBytes() throws {
         var style = CaptureBackdropStyle()
         style.background = CaptureBackdropBackground(kind: .blurred, index: 1)
@@ -540,7 +553,7 @@ extension CaptureBackdropBackgroundTests {
         hash = hash &* 0xc4ceb9fe1a85ec53
         hash = hash ^ (hash >> 33)
         XCTAssertEqual(
-            String(hash, radix: 16), "3835da4a44ea992a",
+            String(hash, radix: 16), "2a11d839bba1ce8d",
             "the medium blur is the blur the old first stop composed, byte for byte "
                 + "(recorded \(String(hash, radix: 16)))")
     }
@@ -665,6 +678,11 @@ extension CaptureBackdropBackgroundTests {
     /// switch off composes NOTHING (a fresh preference's shape), and the same
     /// style recorded before this round without the flag composes the same
     /// bytes it always did — the digest recorded from the pre-B5 build.
+    ///
+    /// Re-recorded for backdrop-ratio S1 (the owner's decision, L4): the
+    /// frame now keeps the 160×80 capture's 2:1 shape instead of padding
+    /// uniformly, so the bytes moved with the frame. The pre-ratio digest
+    /// was 8f99bbd370ed735c.
     func testAStyleThatNeverUsedTheBlurSwitchComposesTheSameBytesItAlwaysDid() throws {
         XCTAssertNil(
             CaptureBackdrop.composed(edgeCapture, style: CaptureBackdropStyle()),
@@ -684,7 +702,7 @@ extension CaptureBackdropBackgroundTests {
         hash = hash &* 0xc4ceb9fe1a85ec53
         hash = hash ^ (hash >> 33)
         XCTAssertEqual(
-            String(hash, radix: 16), "8f99bbd370ed735c",
+            String(hash, radix: 16), "316949bb6cd857ad",
             "the recorded pre-B5 bytes of a style that never uses the switch (got \(String(hash, radix: 16)))")
     }
 
@@ -908,14 +926,17 @@ extension CaptureBackdropBackgroundTests {
 
     /// The PRESERVE pin for the geometry change: a style whose geometry dials
     /// sit at their defaults composes byte for byte what the legacy fixed
-    /// path composes, so any old stored style keeps its exact pixels.
+    /// path composes, so the shadow's own pixels never moved. On a square
+    /// capture, because the legacy path pads uniformly and the Auto ratio
+    /// (backdrop-ratio S1) gives a non-square capture the slack the legacy
+    /// path never had — the shadow is the same, the frame is not.
     func testAStyleAtTheDefaultGeometryComposesTheLegacyShadowBytes() throws {
         var style = CaptureBackdropStyle()
         style.padding = 10
         style.shadowStrength = 1
-        let throughStyle = try XCTUnwrap(CaptureBackdrop.composed(sampleImage, style: style))
+        let throughStyle = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: style))
         let legacy = try XCTUnwrap(
-            CaptureBackdrop.composed(sampleImage, padding: 10, cornerRadius: 0, shadow: true))
+            CaptureBackdrop.composed(squareImage, padding: 10, cornerRadius: 0, shadow: true))
         XCTAssertEqual(
             pngData(throughStyle), pngData(legacy),
             "the default geometry is the shipped shadow, byte for byte")
@@ -1053,10 +1074,12 @@ extension CaptureBackdropBackgroundTests {
     /// further.
     func testTheDerivedReserveKeepsTheHaloUnclippedWhenTheDialsPull() throws {
         let margin = CaptureBackdrop.shadowCanvasMargin
+        // A square capture, so the extra padding grows the frame by exactly
+        // one margin per side (backdrop-ratio S1 adds no slack to a square).
         let inner = try XCTUnwrap(CaptureBackdrop.composed(
-            sampleImage, style: shadowStyle(angle: 135, distance: 10, diffusion: 24)))
+            squareImage, style: shadowStyle(angle: 135, distance: 10, diffusion: 24)))
         let outer = try XCTUnwrap(CaptureBackdrop.composed(
-            sampleImage, style: shadowStyle(angle: 135, distance: 10, diffusion: 24, padding: margin)))
+            squareImage, style: shadowStyle(angle: 135, distance: 10, diffusion: 24, padding: margin)))
 
         let innerData = raster(inner)
         let outerData = raster(outer)
