@@ -94,3 +94,8 @@ inline.
   (195); the audited full run had only the known `AreaCaptureGuidesViewTests` failure and left
   `on-screen-tests.txt` unchanged (the new class stays offscreen). Open: the Background panel's preview is
   built once from the unturned capture.
+- **L8** (2026-12-06) Independent verify (baseline 23d3811): no blockers, S1-S5 pass. Unturned compositions
+  are byte-identical to the baseline (7 SHA-256 probes); rotate ×4, flip ×2 and undo/redo chains give back
+  identical bytes. Advisories: Redo after a fork (undo a mark, then crop or rotate) brings the mark back —
+  pre-existing at baseline with a crop; Cancel keeps a rotation (each turn is its own step; owner to
+  confirm); the Background panel preview stays unturned. Released as build 41.
