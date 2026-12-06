@@ -480,6 +480,24 @@ final class EditorClosePromptTests: XCTestCase {
         XCTAssertTrue(content.hasUnsavedEdits, "the edits still stand")
     }
 
+    /// The bar's own close button is a fifth road in, and the owner found it
+    /// closing an edited editor without a word while ⌘W asked: it must run
+    /// the ONE gate too.
+    func testAnEditedEditorAsksBeforeClosingFromTheBarsCloseButton() throws {
+        var tail = 0
+        let window = makeEditorWindow(image: solid(40, 20)) { tail += 1 }
+        let content = try XCTUnwrap(window.editorContent)
+        content.canvas.seedMarks([mark()])
+        var prompts: [EditorClosePrompt] = []
+        content.presentClosePrompt = { prompts.append($0); return .cancel }
+
+        content.chrome.rootView.onClose()
+
+        XCTAssertEqual(prompts.count, 1, "the bar's close button asks with unsaved changes")
+        XCTAssertEqual(tail, 0, "the window did not close")
+        XCTAssertTrue(content.hasUnsavedEdits, "the edits still stand")
+    }
+
     func testAnEditedEditorAsksBeforeClosingOnEscape() throws {
         var tail = 0
         let window = makeEditorWindow(image: solid(40, 20)) { tail += 1 }

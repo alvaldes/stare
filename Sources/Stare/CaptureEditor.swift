@@ -943,7 +943,17 @@ final class CaptureEditorContent: NSView {
                 guard let self else { return }
                 _ = self.saveInPlace()
             },
-            onClose: { [weak self] in self?.window?.close() },
+            // The bar's close button runs the ONE close gate (T3/S1) like
+            // ⌘W, the red button and Escape: closing it straight through
+            // `close()` dropped an edited document without asking. A bare
+            // window that is not an editor's still closes plainly.
+            onClose: { [weak self] in
+                if let editorWindow = self?.window as? CaptureEditorWindow {
+                    editorWindow.requestClose()
+                } else {
+                    self?.window?.close()
+                }
+            },
             // E11/S5: the bar's one cell report lands on the presenter.
             onBackgroundFrame: { [weak self] frame in self?.noteBackgroundAnchor(frame) }
         )
