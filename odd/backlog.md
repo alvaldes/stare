@@ -138,8 +138,16 @@ between two stops stays until the hand moves it.
 - **Where**: `landing/src/demo/card.ts` and the bar/demo sources beside it.
 - **Reported**: 2026-11-25, by the worker that changed the card.
 
-## The crop cuts a different region than the one marked
+## The crop cuts a different region than the one marked — fixed
 
 - **What the user sees** (owner, 2026-12-06): "revisa que hace bien el crop porque en los ultimos
   build no recorta bien recorta otra cosa y no lo que esta marcado".
+- **Cause**: the saved bytes were right; the canvas was wrong. `draw` flipped the whole context
+  about the display's centre, which places a bitmap right only when it is centred on the display:
+  after a crop the full bitmap is offset, so the canvas showed the vertically mirrored band. With a
+  background on, the live ground also wrapped the whole capture with the whole capture's margins,
+  so picture pixels showed where the padding goes. The live blur sampled the ground without its
+  margins.
+- **Fix**: each bitmap is drawn upright about its own rect; the ground wraps the applied crop (as the
+  save does); the live blur reads the ground at its real origin. `EditorCropDisplayTests`.
 - **Reported**: 2026-12-06.

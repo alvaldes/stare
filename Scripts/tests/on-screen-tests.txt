@@ -49,6 +49,7 @@ CardCursorRoutingTests
 CardPlacementTests
 DisplayPickerCaptureRouteTests
 DrawingDisplayChoiceTests
+EditorCropDisplayTests
 EditorReduceMotionTests
 EditorSaveInPlaceTests
 EditorShapeStyleTests

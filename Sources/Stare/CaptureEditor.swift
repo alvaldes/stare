@@ -2232,29 +2232,62 @@ final class CaptureEditorCanvas: NSView {
         let style = state.backdropStyle.clamped
         let wallpaperPath = style.background.kind == .wallpaper ? style.background.path : ""
         let scale = liveGroundScale
+        let region = groundRegion
         if let cached = groundCache,
-            cached.source === image,
+            cached.source === image, cached.region == region,
             cached.style == style, cached.wallpaperPath == wallpaperPath,
             cached.scale == scale {
             return cached.ground
         }
         let wallpaper = wallpaperVaulted(wallpaperPath)
-        guard let surface = CaptureBackdrop.composed(image, style: style, wallpaper: wallpaper, scale: scale) else { return nil }
+        // An applied crop is what the save wraps, so it is what the ground
+        // wraps too: the cropped picture with ITS layout, never the whole
+        // capture with the whole capture's margins.
+        let picture = region.flatMap { image.cropping(to: $0) } ?? image
+        guard let surface = CaptureBackdrop.composed(picture, style: style, wallpaper: wallpaper, scale: scale) else { return nil }
         // The layout, not a division: the Inset dial makes the vertical
         // margins differ, so the picture inside the surface is NOT at the
         // uniform margin this used to assume. It stays the FULL-resolution
         // layout under a preview, too: the preview is the same composition
         // scaled, and draw anchors whatever surface with the same frame.
         let layout = CaptureBackdrop.layout(
-            for: CGSize(width: image.width, height: image.height),
+            for: CGSize(width: picture.width, height: picture.height),
             style: style
         )
         let ground = (surface: surface, scale: scale, layout: layout)
-        groundCache = (source: image, style: style, wallpaperPath: wallpaperPath, scale: scale, ground: ground)
+        groundCache = (
+            source: image, region: region, style: style, wallpaperPath: wallpaperPath, scale: scale,
+            ground: ground)
         return ground
     }
+
+    /// The part of the capture the ground wraps: the applied crop, except
+    /// while the crop is armed, when the whole picture shows to be re-marked.
+    private var groundRegion: CGRect? {
+        isCropping ? nil : record.region
+    }
+
+    /// Where the drawn bitmap's top-left sits in the capture's pixels: the
+    /// capture's own corner with no ground; with one, one margin before the
+    /// corner of the picture it wraps (the applied crop's corner when there
+    /// is one).
+    private func groundBitmapOrigin(_ layout: CaptureBackdropLayout?) -> CGPoint {
+        guard let layout else { return .zero }
+        let corner = groundRegion?.origin ?? .zero
+        return CGPoint(
+            x: corner.x - CGFloat(layout.leftMargin),
+            y: corner.y - CGFloat(layout.topMargin))
+    }
+
+    /// The picture's own pixels as the canvas shows them: the applied crop,
+    /// or the whole capture while the crop is armed or nothing is cropped.
+    /// Layers and marks are clipped to it, as the save crops them.
+    private var shownPictureBounds: CGRect {
+        groundRegion ?? fullBounds
+    }
+
     private var groundCache: (
-        source: CGImage, style: CaptureBackdropStyle, wallpaperPath: String, scale: CGFloat,
+        source: CGImage, region: CGRect?, style: CaptureBackdropStyle, wallpaperPath: String, scale: CGFloat,
         ground: (surface: CGImage, scale: CGFloat, layout: CaptureBackdropLayout)
     )?
 
@@ -2573,6 +2606,17 @@ final class CaptureEditorCanvas: NSView {
 
     // MARK: - Drawing
 
+    /// Draws a bitmap upright into a rect of this flipped view: CoreGraphics
+    /// draws images bottom-up, so the flip is about the rect's own centre.
+    static func drawUpright(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: 0, y: rect.midY)
+        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: 0, y: -rect.midY)
+        context.draw(image, in: rect)
+        context.restoreGState()
+    }
+
     /// The side of one checkerboard square, in points.
     static let checkerboardSquare: CGFloat = 8
 
@@ -2618,9 +2662,7 @@ final class CaptureEditorCanvas: NSView {
         // coverage grows by. Anchoring at the picture's (0,0) anyway slid
         // the ground sideways by one margin — the inset reached the left and
         // bottom edges twice and no top or right edge at all.
-        let bitmapOrigin = ground.map { ground in
-            CGPoint(x: CGFloat(-ground.layout.leftMargin), y: CGFloat(-ground.layout.topMargin))
-        } ?? .zero
+        let bitmapOrigin = groundBitmapOrigin(ground?.layout)
         let frame = CGRect(
             x: space.display.minX - (space.coverage.minX - bitmapOrigin.x) * pointsPerPixel,
             y: space.display.minY - (space.coverage.minY - bitmapOrigin.y) * pointsPerPixel,
@@ -2635,9 +2677,6 @@ final class CaptureEditorCanvas: NSView {
         )
         context.saveGState()
         context.clip(to: space.display)
-        context.translateBy(x: 0, y: space.display.midY)
-        context.scaleBy(x: 1, y: -1)
-        context.translateBy(x: 0, y: -space.display.midY)
         // What the picture leaves transparent shows as the usual checkerboard
         // (the owner on build 37): a shadow cast into a None background's
         // transparent padding is visible while it is edited. Only under the
@@ -2646,7 +2685,11 @@ final class CaptureEditorCanvas: NSView {
         context.setFillColor(Self.checkerboardColour.cgColor)
         context.fill(frame)
         context.restoreGState()
-        context.draw(base, in: frame)
+        // Each bitmap is drawn upright about its OWN rect: flipping the whole
+        // context about the display's centre placed a bitmap right only when
+        // it was centred on the display, so an applied crop showed the
+        // mirrored band of the picture ("recorta otra cosa").
+        Self.drawUpright(base, in: frame, context: context)
         // The layers ride the same flip and the same mapping (S19 slice 2):
         // z-order bottom to top, each drawn into the view rect its placement
         // maps to through the space — what the save flattens is what shows.
@@ -2654,10 +2697,10 @@ final class CaptureEditorCanvas: NSView {
         // them over the CAPTURE before the backdrop wraps it, so the clip
         // is the picture's own rect (the display's when the background is
         // off — today's exact behaviour).
-        let pictureRect = space.display.intersection(space.viewRect(fromPixel: fullBounds))
+        let pictureRect = space.display.intersection(space.viewRect(fromPixel: shownPictureBounds))
         context.clip(to: pictureRect)
         for layer in composition.layers {
-            context.draw(layer.image, in: space.viewRect(fromPixel: layer.placement))
+            Self.drawUpright(layer.image, in: space.viewRect(fromPixel: layer.placement), context: context)
         }
         context.restoreGState()
 
@@ -2675,7 +2718,7 @@ final class CaptureEditorCanvas: NSView {
         // live through the ONE dispatch (`drawLiveMark` below, whose blur
         // branch is `drawLiveBlur` — the compositor's own crop rule).
         context.saveGState()
-        context.clip(to: space.display.intersection(space.viewRect(fromPixel: fullBounds)))
+        context.clip(to: space.display.intersection(space.viewRect(fromPixel: shownPictureBounds)))
         let livePreview = selectionPreview
         let liveGroup = groupPreviews
         var marks = session.visibleStrokes
@@ -3465,9 +3508,13 @@ final class CaptureEditorCanvas: NSView {
         // compositor's intersection rule. The surface's OWN rect names the
         // limit in capture px first (`groundScale` over) so a preview clips
         // the same view frame its draw runs in.
+        // The surface sits where the canvas draws it: one margin before the
+        // picture it wraps (`groundBitmapOrigin`), not at the capture's own
+        // corner.
+        let origin = groundBitmapOrigin(ground?.layout)
         let surfaceRect = space.viewRect(
             fromPixel: CGRect(
-                x: 0, y: 0,
+                x: origin.x, y: origin.y,
                 width: CGFloat(source.width) / groundScale,
                 height: CGFloat(source.height) / groundScale))
         let visible = rect.intersection(surfaceRect)
@@ -3479,8 +3526,8 @@ final class CaptureEditorCanvas: NSView {
         // scale, which is one on the full-resolution surface.
         let viewPixelRect = space.pixelRect(fromView: visible)
         let pixelRect = CGRect(
-            x: viewPixelRect.minX * groundScale,
-            y: CGFloat(source.height) - viewPixelRect.maxY * groundScale,
+            x: (viewPixelRect.minX - origin.x) * groundScale,
+            y: CGFloat(source.height) - (viewPixelRect.maxY - origin.y) * groundScale,
             width: viewPixelRect.width * groundScale,
             height: viewPixelRect.height * groundScale
         )
