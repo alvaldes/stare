@@ -114,11 +114,11 @@ between two stops stays until the hand moves it.
   so the card stays (`:715-720`).
 - **Background tool** (`Sources/StareCore/CaptureBackdropBackground.swift`,
   `Sources/Stare/EditorBackgroundPanel.swift`):
-  1. Gradients: rich multi-colour ones instead of the 20 two-stop linear gradients
+  1. **Shipped (background-tool S5)** — Gradients: rich multi-colour ones instead of the 20 two-stop linear gradients
      (`CaptureBackdropBackground.swift:170-190`).
-  2. Blurred: three real blurred backgrounds instead of the blurred capture plus plain white
+  2. **Shipped (background-tool S1-S3, as a Style/Amount blur over the capture or a wallpaper)** — Blurred: three real blurred backgrounds instead of the blurred capture plus plain white
      and grey (`:219-223`); overlaps B5 in `odd/tasks/backdrop-round-two.md`.
-  3. Plain colour: a custom colour picker and a transparent swatch.
+  3. **Shipped (background-tool S4; transparency is None plus the editor's checkerboard)** — Plain colour: a custom colour picker and a transparent swatch.
   4. **Shipped (backdrop-ratio)** — Ratio and alignment: a "Ratio" dropdown ("Auto" plus fixed aspect ratios such as 16:9
      or 1:1) that sets the canvas's shape, and a 3×3 alignment grid that places the capture
      inside a canvas larger than it needs. Today the canvas is always the capture plus a
