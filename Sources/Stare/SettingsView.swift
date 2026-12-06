@@ -3467,6 +3467,15 @@ struct BackdropPane: View {
             ForEach(Array(fills.enumerated()), id: \.offset) { index, fill in
                 swatchButton(fill, index: index, kind: kind, total: fills.count)
             }
+            // background-tool S4: the person's own colour after the library's.
+            if kind == .plainColour {
+                BackdropCustomColourTile(
+                    current: model.capture.backdropBackground.customColour,
+                    size: Self.swatchCell
+                ) { rgb in
+                    model.capture.backdropBackground = .customColour(rgb)
+                }
+            }
         }
     }
 

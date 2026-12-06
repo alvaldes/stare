@@ -32,7 +32,9 @@ public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
     /// The sample's position inside its category. Ignored by `none` and
     /// `wallpaper`, which have no library of their own.
     public var index: Int
-    /// The wallpaper image's path. Only `wallpaper` reads it.
+    /// The wallpaper image's path. Only `wallpaper` reads it — and
+    /// `plainColour`, where it holds a custom colour's `#RRGGBB`
+    /// (background-tool S4) instead of a library index.
     public var path: String
 
     public init(kind: Kind = .none, index: Int = 0, path: String = "") {
@@ -50,6 +52,20 @@ public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
     /// Whether a blur changes what this paints (background-tool S2): only
     /// an image source — the capture, a wallpaper — has pixels a blur moves.
     public var takesBlur: Bool { kind == .capture || kind == .wallpaper }
+
+    /// A plain colour the person picked rather than one of the library's
+    /// twenty (background-tool S4). Stored as `#RRGGBB`, so the components
+    /// are clamped into `0...1` and rounded to a byte each.
+    public static func customColour(_ rgb: CaptureBackdropLibrary.RGB) -> CaptureBackdropBackground {
+        CaptureBackdropBackground(kind: .plainColour, path: rgb.hex)
+    }
+
+    /// The custom colour this value paints, or nil for a library colour and
+    /// for every other kind.
+    public var customColour: CaptureBackdropLibrary.RGB? {
+        guard kind == .plainColour, !path.isEmpty else { return nil }
+        return CaptureBackdropLibrary.RGB(hex: path)
+    }
 
     /// The category's samples, resolved once so the panel's grid and the
     /// renderer read the same list. Empty for `none` and for `wallpaper`,
@@ -73,7 +89,9 @@ public struct CaptureBackdropBackground: Equatable, Hashable, Sendable {
         case .none: return "None"
         case .gradient: return "Gradient \(index + 1)"
         case .blurred: return "Blurred \(index + 1)"
-        case .plainColour: return "Colour \(index + 1)"
+        case .plainColour:
+            if customColour != nil { return "Colour \(path)" }
+            return "Colour \(index + 1)"
         case .wallpaper: return (path as NSString).lastPathComponent
         case .capture: return "This capture"
         }
@@ -87,7 +105,7 @@ extension CaptureBackdropBackground: Codable {
         case .none: return "none"
         case .capture: return "capture"
         case .wallpaper: return "wallpaper:\(path)"
-        case .plainColour: return "colour:\(index)"
+        case .plainColour: return customColour != nil ? "colour:\(path)" : "colour:\(index)"
         case .gradient, .blurred: return "\(kind.rawValue):\(index)"
         }
     }
@@ -105,7 +123,17 @@ extension CaptureBackdropBackground: Codable {
         case "blurred":
             self.init(kind: .blurred, index: Int(tail) ?? 0)
         case "colour", "plainColour":
-            self.init(kind: .plainColour, index: Int(tail) ?? 0)
+            if tail.hasPrefix("#") {
+                // background-tool S4: a custom colour. A malformed one paints
+                // nothing rather than a colour nobody picked.
+                guard let rgb = CaptureBackdropLibrary.RGB(hex: tail) else {
+                    self.init()
+                    return
+                }
+                self = .customColour(rgb)
+            } else {
+                self.init(kind: .plainColour, index: Int(tail) ?? 0)
+            }
         case "wallpaper":
             self.init(kind: tail.isEmpty ? .none : .wallpaper, path: tail)
         case "capture":
@@ -146,6 +174,25 @@ public enum CaptureBackdropLibrary {
         }
 
         public static let white = RGB(red: 1, green: 1, blue: 1)
+
+        /// `#RRGGBB`, upper case: each component clamped into `0...1` and
+        /// rounded to a byte.
+        public var hex: String {
+            func byte(_ value: Double) -> Int { Int((min(1, max(0, value)) * 255).rounded()) }
+            return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
+        }
+
+        /// Reads `#RRGGBB` in either case; nil for anything else. The
+        /// components come back exactly as the bytes they stored.
+        public init?(hex: String) {
+            guard hex.hasPrefix("#") else { return nil }
+            let digits = hex.dropFirst()
+            guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+            self.init(
+                red: Double((value >> 16) & 0xFF) / 255,
+                green: Double((value >> 8) & 0xFF) / 255,
+                blue: Double(value & 0xFF) / 255)
+        }
         /// A light grey kept for the plain-colour vocabulary. It WAS the
         /// reference's third Blurred sample until R4 replaced that row with
         /// three blurs of the capture.
@@ -264,6 +311,7 @@ public enum CaptureBackdropLibrary {
     /// the index is out of range — an index from a newer build paints
     /// nothing rather than a sample nobody chose.
     public static func sample(_ background: CaptureBackdropBackground) -> Fill? {
+        if let custom = background.customColour { return Fill(.colour(custom)) }
         let fills = fills(for: background.kind)
         guard fills.indices.contains(background.index) else { return nil }
         return fills[background.index]

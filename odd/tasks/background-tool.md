@@ -30,9 +30,9 @@ Background tool items 1-3. Branch `feat/background-tool` · strategy `ask-on-ris
 
 | ID | Specs | What | Route | Status | Commit |
 |----|-------|------|-------|--------|--------|
-| T1 | S1-S3 | StareCore: `CaptureBackdropBlur` (style + amount), `.capture` source, legacy migration, smooth paint | inline | done | (T1+T2 commit) |
-| T2 | S1-S2 | Editor panel + EditorState + Settings pane: capture tile first, blur Style/Amount, switch and Blurred row gone | inline | done | (T1+T2 commit) |
-| T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | todo | |
+| T1 | S1-S3 | StareCore: `CaptureBackdropBlur` (style + amount), `.capture` source, legacy migration, smooth paint | inline | done | 41d973b |
+| T2 | S1-S2 | Editor panel + EditorState + Settings pane: capture tile first, blur Style/Amount, switch and Blurred row gone | inline | done | 41d973b |
+| T3 | S4 | Custom plain colour: token, paint, picker in both panels | inline | done | (this commit) |
 | T4 | S5 | Rich gradients | inline | blocked on the owner's choice | |
 
 Route evidence: one dependent chain on one model, no writer reason; inline.
@@ -57,3 +57,10 @@ Route evidence: one dependent chain on one model, no writer reason; inline.
   migrated form (pinned). Smooth = reduce by factor/4 then CIGaussianBlur radius 3 (`BlurEffect.crop`).
   Old blur-switch tests rewritten to the new model. Headless: StareTests 587/0, StareCoreTests 1203/0;
   on-screen backdrop/panel/settings classes 84/0. Risk: item 1 (persisted preference/preset format).
+- **L6** (2026-12-06) RDD on 41d973b: assess high (item 1 escalated), owner chose "Saltar esta vez" —
+  declined for that candidate; an independent verifier runs for item 1. T3: custom colour stored as
+  `colour:#RRGGBB` in the plain colour's `path` (library tokens unchanged; a malformed hex reads None;
+  an older build reads it as library colour 1). A rainbow tile after the twenty opens the system colour
+  panel (`BackdropColourPanel`). Fixed with it: the editor's colour grid compared kind+index only, so a
+  custom colour would have ringed library colour 1. RED: compile failure of
+  `CaptureBackdropCustomColourTests`; GREEN. Headless 590/0 + 1209/0; panel classes 52/0.

@@ -1,3 +1,4 @@
+import AppKit
 import StareCore
 import SwiftUI
 
@@ -116,5 +117,79 @@ struct BackdropBlurControls: View {
         .help(isEnabled
             ? "How the picture behind the capture is blurred"
             : "Blur applies to a picture: this capture or a wallpaper")
+    }
+}
+
+/// The Plain colour category's own-colour tile (background-tool S4): a
+/// rainbow well that opens the system colour panel, or — once a custom
+/// colour is the background — that colour with the selection ring. Shared
+/// by the Settings pane and the editor's background panel.
+struct BackdropCustomColourTile: View {
+    /// The custom colour the background paints, nil when it is not one.
+    let current: CaptureBackdropLibrary.RGB?
+    let size: CGFloat
+    let onPick: (CaptureBackdropLibrary.RGB) -> Void
+
+    var body: some View {
+        Button {
+            BackdropColourPanel.shared.open(with: current, onChange: onPick)
+        } label: {
+            Group {
+                if let current {
+                    Rectangle().fill(Color(nsColor: BackdropColourPanel.nsColor(current)))
+                } else {
+                    AngularGradient(
+                        colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                        center: .center)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(current != nil ? Color.accentColor : Color.clear, lineWidth: current != nil ? 2 : 0)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Custom colour…")
+        .accessibilityLabel(current.map { "Custom colour \($0.hex)" } ?? "Custom colour")
+    }
+}
+
+/// The bridge to the shared system colour panel: one owner at a time — the
+/// last tile that opened it — receives the colours the person moves through.
+@MainActor
+final class BackdropColourPanel: NSObject {
+    static let shared = BackdropColourPanel()
+    private var onChange: ((CaptureBackdropLibrary.RGB) -> Void)?
+
+    func open(with initial: CaptureBackdropLibrary.RGB?, onChange: @escaping (CaptureBackdropLibrary.RGB) -> Void) {
+        let panel = NSColorPanel.shared
+        // Detach first, so seeding the panel's colour does not report it back.
+        panel.setTarget(nil)
+        panel.showsAlpha = false
+        if let initial { panel.color = Self.nsColor(initial) }
+        self.onChange = onChange
+        panel.isContinuous = true
+        panel.setTarget(self)
+        panel.setAction(#selector(colourChanged(_:)))
+        panel.orderFront(nil)
+    }
+
+    @objc private func colourChanged(_ sender: NSColorPanel) {
+        guard let rgb = Self.rgb(from: sender.color) else { return }
+        onChange?(rgb)
+    }
+
+    /// The panel's colour in sRGB — the space the backdrop paints in — or
+    /// nil for a colour that has no sRGB form (a pattern).
+    static func rgb(from colour: NSColor) -> CaptureBackdropLibrary.RGB? {
+        guard let srgb = colour.usingColorSpace(.sRGB) else { return nil }
+        return CaptureBackdropLibrary.RGB(
+            red: Double(srgb.redComponent), green: Double(srgb.greenComponent), blue: Double(srgb.blueComponent))
+    }
+
+    static func nsColor(_ rgb: CaptureBackdropLibrary.RGB) -> NSColor {
+        NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
     }
 }

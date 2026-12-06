@@ -350,6 +350,16 @@ struct EditorBackgroundControl: View {
                     ForEach(Array(shown.enumerated()), id: \.offset) { index, fill in
                         sampleButton(fill, index: index, kind: kind, total: fills.count)
                     }
+                    // background-tool S4: the person's own colour after the
+                    // library's twenty.
+                    if kind == .plainColour {
+                        BackdropCustomColourTile(
+                            current: state.backdropBackground.customColour,
+                            size: swatchSize(columns: columns)
+                        ) { rgb in
+                            state.backdropBackground = .customColour(rgb)
+                        }
+                    }
                 }
             }
         }
@@ -377,7 +387,9 @@ struct EditorBackgroundControl: View {
         kind: CaptureBackdropBackground.Kind,
         total: Int
     ) -> some View {
-        let selected = state.backdropBackground.kind == kind && state.backdropBackground.index == index
+        // A custom colour shares the library colours' kind and index 0, so
+        // the whole value decides — never kind and index alone.
+        let selected = state.backdropBackground == CaptureBackdropBackground(kind: kind, index: index)
         let label = EditorAccessibility.swatchLabel(kind: kind, index: index, total: total)
         // L12: ONE cell metric for the row, the way the wallpapers got theirs
         // (R2/B1). A blurredCapture swatch is an Image with `scaledToFill`, and
