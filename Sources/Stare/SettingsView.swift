@@ -3186,21 +3186,89 @@ struct BackdropPane: View {
 
     /// The stage (S6): the note verbatim above a preview of what a save
     /// would carry — `CaptureBackdrop.composed` at the stored look, or the
-    /// capture as it is when the look composes nothing — with the presets as
-    /// chips beside it.
+    /// capture as it is when the look composes nothing — with the layout
+    /// controls and the presets in a column beside it (backdrop-ratio S5:
+    /// the right side used to be an empty `.infinity` band beside the chips).
     private var backdropStage: some View {
         SettingsStage(
             label: "Live preview",
             note: BackdropPane.savesNote
         ) {
-            HStack(alignment: .center, spacing: 18) {
-                Image(decorative: previewImage, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 380, maxHeight: SettingsMetrics.stageMaxPreviewHeight)
-                    .accessibilityLabel("Preview of the backdrop a saved capture would carry")
-                presetChips
+            HStack(alignment: .top, spacing: 18) {
+                previewBox
+                stageColumn
             }
+        }
+    }
+
+    /// The preview's slot and box (backdrop-ratio S5): the slot is the same
+    /// size whatever the look, so the stage never moves; the box inside it
+    /// has the ratio's shape, so a padding or inset change shrinks the
+    /// capture inside a frame that holds still instead of resizing it. The
+    /// composed image already has the ratio's shape (T1's layout), so fitting
+    /// it fills the box exactly.
+    private var previewBox: some View {
+        let box = Self.previewBoxSize(for: model.capture, capture: Self.sampleCapture)
+        return Image(decorative: previewImage, scale: 1)
+            .resizable()
+            .scaledToFit()
+            .frame(width: box.width, height: box.height)
+            .accessibilityLabel("Preview of the backdrop a saved capture would carry")
+            .frame(width: Self.previewMaxWidth, height: Self.previewMaxHeight)
+    }
+
+    /// The preview slot's caps: inside the stage's own height limit, and
+    /// narrow enough that the column beside it keeps its fixed width at the
+    /// two-column fold.
+    static let previewMaxWidth: CGFloat = 340
+    static let previewMaxHeight: CGFloat = 220
+    /// The stage column's fixed width — wide enough for the preset chips to
+    /// flow two or three to a line, never a band that stretches with the
+    /// window.
+    static let stageColumnWidth: CGFloat = 220
+
+    /// The preview box for a look: the ratio's shape (Auto: the sample's own,
+    /// held in the model's limit) at the largest size the slot allows. Only
+    /// the ratio enters — padding, inset and shadow change what the box
+    /// shows, never its size (S5: no jumps between edits).
+    static func previewBoxSize(for preference: CapturePreference, capture: CGImage) -> CGSize {
+        let aspect = preference.backdropRatio.aspect(
+            for: CGSize(width: capture.width, height: capture.height)
+        )
+        guard aspect > 0 else { return CGSize(width: previewMaxHeight, height: previewMaxHeight) }
+        if previewMaxWidth / aspect <= previewMaxHeight {
+            return CGSize(width: previewMaxWidth, height: previewMaxWidth / aspect)
+        }
+        return CGSize(width: previewMaxHeight * aspect, height: previewMaxHeight)
+    }
+
+    /// The column beside the preview: the canvas's Ratio and Alignment — the
+    /// two dials that change the frame's shape, so they sit next to the
+    /// picture they shape — then the presets.
+    private var stageColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            stageRow("Ratio") {
+                BackdropRatioPicker(selection: ratioBinding)
+                    .fixedSize()
+            }
+            stageRow("Alignment") {
+                BackdropAlignmentGrid(selection: alignmentBinding)
+            }
+            presetChips
+        }
+        .frame(width: Self.stageColumnWidth, alignment: .topLeading)
+    }
+
+    private func stageRow<Control: View>(
+        _ title: String, @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 68, alignment: .leading)
+                .padding(.top, 3)
+            control()
         }
     }
 
@@ -3213,9 +3281,11 @@ struct BackdropPane: View {
     }
 
     /// The saved looks as chips beside the preview: click applies every dial
-    /// of the look it was saved from; the context menu removes it from the
-    /// ONE list both surfaces read (T1/S2 — the editor's panel and this
-    /// pane never hold two copies that sync sometimes).
+    /// of the look it was saved from; the context menu renames it or removes
+    /// it from the ONE list both surfaces read (T1/S2 — the editor's panel
+    /// and this pane never hold two copies that sync sometimes). "Save
+    /// current" authors one from here (backdrop-ratio S6: the pane used to
+    /// have no way to make a preset).
     @ViewBuilder
     private var presetChips: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -3223,11 +3293,19 @@ struct BackdropPane: View {
                 .font(.system(size: 10, weight: .bold))
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
-            if model.capture.backdropPresets.isEmpty {
-                Text("No presets yet")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
+            HStack(spacing: 8) {
+                Button("Save current") {
+                    saveCurrentPreset()
+                }
+                .controlSize(.small)
+                .help("Save the look above as a preset the editor's panel lists too")
+                if model.capture.backdropPresets.isEmpty {
+                    Text("No presets yet")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if !model.capture.backdropPresets.isEmpty {
                 ToolbarPoolFlowLayout(spacing: 6) {
                     ForEach(Array(model.capture.backdropPresets.enumerated()), id: \.offset) {
                         index, preset in
@@ -3238,6 +3316,31 @@ struct BackdropPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .explicitAccessibility(label: BackdropPane.presetsRowTitle, hint: BackdropPane.presetsRowDetail)
+        .alert("Rename preset", isPresented: renameAlertShown) {
+            TextField("Name", text: $renameDraft)
+            Button("Rename") {
+                if let index = renamingIndex {
+                    renamePreset(at: index, to: renameDraft)
+                }
+                renamingIndex = nil
+            }
+            Button("Cancel", role: .cancel) {
+                renamingIndex = nil
+            }
+        }
+    }
+
+    /// Which preset the rename alert edits, and the name typed so far: view
+    /// state only — the stored list changes once, through `renamePreset`,
+    /// when the person confirms.
+    @State private var renamingIndex: Int?
+    @State private var renameDraft = ""
+
+    private var renameAlertShown: Binding<Bool> {
+        Binding(
+            get: { renamingIndex != nil },
+            set: { if !$0 { renamingIndex = nil } }
+        )
     }
 
     private func chip(_ preset: CaptureBackdropPreset, index: Int) -> some View {
@@ -3259,6 +3362,10 @@ struct BackdropPane: View {
         .help("Apply this saved look to everything the next save carries")
         .accessibilityLabel("Apply preset \(preset.name)")
         .contextMenu {
+            Button("Rename…") {
+                renameDraft = preset.name
+                renamingIndex = index
+            }
             Button("Remove \(preset.name)") {
                 removePreset(at: index)
             }
@@ -3273,19 +3380,23 @@ struct BackdropPane: View {
     @ViewBuilder
     private var backgroundCard: some View {
         SettingsCard(title: "Background", symbol: "paintpalette") {
-            // The five segments must fit a half-width column at the shell's
-            // fold (325 pt of card interior at 720 cards): the compact size
-            // is what keeps the control's own width inside the column — a
-            // regular-size five-way picker draws wider than the column and
-            // its last segment bled across the seam towards the Frame card.
-            Picker("", selection: kindSelection) {
-                ForEach(Self.backgroundKinds, id: \.self) { kind in
-                    Text(Self.kindTitle(for: kind)).tag(kind)
-                }
+            // backdrop-ratio S7: the kinds at the regular size, the one a
+            // person reads without leaning in (the mini size read as fine
+            // print), filling the card's width. A segmented control never
+            // draws narrower than its labels, and how wide those labels draw
+            // depends on the screen: at the two-column fold (~325 pt of
+            // interior at 720 cards) the regular five-way control is wider
+            // than the card on every screen, and even the small one is on a
+            // 1x display — the last segment then bled across the seam into
+            // the Frame card. So the control takes the largest size that
+            // really fits where it is drawn, measured by the layout itself,
+            // and falls back to the mini size only when nothing larger fits.
+            ViewThatFits(in: .horizontal) {
+                kindPicker.controlSize(.regular)
+                kindPicker.controlSize(.small)
+                kindPicker.controlSize(.mini)
             }
-            .pickerStyle(.segmented)
-            .controlSize(.mini)
-            .labelsHidden()
+            .frame(maxWidth: .infinity)
             switch kindSelection.wrappedValue {
             case .none:
                 Text("The capture as it is.")
@@ -3298,6 +3409,17 @@ struct BackdropPane: View {
             }
         }
         .disabled(isClipboard)
+    }
+
+    /// The five kinds as one segmented picker, sized by the caller.
+    private var kindPicker: some View {
+        Picker("", selection: kindSelection) {
+            ForEach(Self.backgroundKinds, id: \.self) { kind in
+                Text(Self.kindTitle(for: kind)).tag(kind)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     /// Which kind the segment shows. The stored look decides when the person
@@ -3315,17 +3437,39 @@ struct BackdropPane: View {
 
     /// One kind's swatches in the editor panel's own grid idiom — the SAME
     /// `SampleSwatch` surface, the system's accent ring on the stored look.
+    /// The cells are a FIXED size (backdrop-ratio S7): flexible columns
+    /// stretched three blurred samples into tiles a third of the card wide
+    /// and squeezed twenty colours into slivers. An adaptive column of one
+    /// fixed width fits as many as the card holds and leaves the rest of the
+    /// line empty, the way a palette reads.
     private func swatchGrid(kind: CaptureBackdropBackground.Kind) -> some View {
-        let columns = kind == .plainColour ? 10 : kind == .blurred ? 3 : 5
         let fills = Self.samples(for: kind)
-        return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: columns),
-            spacing: 5
-        ) {
+        return fixedCellGrid {
             ForEach(Array(fills.enumerated()), id: \.offset) { index, fill in
                 swatchButton(fill, index: index, kind: kind, total: fills.count)
             }
         }
+    }
+
+    /// The swatch grids' one cell size and gap, shared by the samples and the
+    /// wallpapers so both kinds read as the same palette.
+    static let swatchCell: CGFloat = 28
+    static let swatchSpacing: CGFloat = 6
+
+    private func fixedCellGrid<Cells: View>(@ViewBuilder cells: () -> Cells) -> some View {
+        LazyVGrid(
+            columns: [
+                GridItem(
+                    .adaptive(minimum: Self.swatchCell, maximum: Self.swatchCell),
+                    spacing: Self.swatchSpacing,
+                    alignment: .leading
+                ),
+            ],
+            alignment: .leading,
+            spacing: Self.swatchSpacing,
+            content: cells
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func swatchButton(
@@ -3341,7 +3485,7 @@ struct BackdropPane: View {
             model.capture.backdropBackground = CaptureBackdropBackground(kind: kind, index: index)
         } label: {
             SampleSwatch(fill: fill, capture: Self.sampleCapture)
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: Self.swatchCell, height: Self.swatchCell)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
@@ -3357,10 +3501,7 @@ struct BackdropPane: View {
     /// dashed Add… tile, and a Remove in the context menu so every value
     /// today's Manage… menu carried stays reachable (S12).
     private var wallpaperGrid: some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5),
-            spacing: 5
-        ) {
+        fixedCellGrid {
             ForEach(Array(model.capture.backdropWallpapers.enumerated()), id: \.offset) {
                 _, path in
                 wallpaperButton(path)
@@ -3376,7 +3517,7 @@ struct BackdropPane: View {
             model.capture.backdropBackground = CaptureBackdropBackground(kind: .wallpaper, path: path)
         } label: {
             wallpaperThumbnail(path)
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: Self.swatchCell, height: Self.swatchCell)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
@@ -3414,7 +3555,7 @@ struct BackdropPane: View {
                     style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                 )
                 .overlay(Image(systemName: "plus").font(.system(size: 11)).foregroundStyle(.secondary))
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: Self.swatchCell, height: Self.swatchCell)
                 .contentShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
@@ -3524,6 +3665,22 @@ struct BackdropPane: View {
         )
     }
 
+    /// The stage's Ratio and Alignment, straight into the stored default the
+    /// save path composes from (backdrop-ratio S4/S5).
+    var ratioBinding: Binding<CaptureBackdropRatio> {
+        Binding(
+            get: { model.capture.backdropRatio },
+            set: { model.capture.backdropRatio = $0 }
+        )
+    }
+
+    var alignmentBinding: Binding<CaptureBackdropAlignment> {
+        Binding(
+            get: { model.capture.backdropAlignment },
+            set: { model.capture.backdropAlignment = $0 }
+        )
+    }
+
     // MARK: The seams the bindings and menus run
 
     /// Writes every dial of the preset, which is what it was saved from: a
@@ -3551,6 +3708,32 @@ struct BackdropPane: View {
         preference.backdropShadowDistance = style.shadowDistance
         preference.backdropShadowDiffusion = style.shadowDiffusion
         preference.backdropBackgroundBlur = style.backgroundBlur
+        // backdrop-ratio S4: the frame's shape and where the capture sits in
+        // it are part of the look a preset names.
+        preference.backdropRatio = style.ratio
+        preference.backdropAlignment = style.alignment
+    }
+
+    /// Appends the stored look as a new preset, named by the editor's own
+    /// rule (`EditorState.saveBackdropPreset`: "Preset N+1") so a preset
+    /// reads the same whichever surface saved it.
+    func saveCurrentPreset() {
+        let presets = model.capture.backdropPresets
+        model.capture.backdropPresets = presets + [
+            CaptureBackdropPreset(
+                name: "Preset \(presets.count + 1)",
+                style: model.capture.backdropStyle
+            ),
+        ]
+    }
+
+    /// Renames a preset in the stored list. A blank name is refused and the
+    /// old one kept: a chip with no text would be a button nobody can read
+    /// or tell apart from its neighbours.
+    func renamePreset(at index: Int, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, model.capture.backdropPresets.indices.contains(index) else { return }
+        model.capture.backdropPresets[index].name = trimmed
     }
 
     /// Removes the chip's preset from the ONE stored list — the same
