@@ -42,8 +42,8 @@ and a refined Background card. Branch `feat/backdrop-ratio` · strategy `ask-on-
 | ID | Specs | What | Route | Status | Commit |
 |----|-------|------|-------|--------|--------|
 | T1 | S1-S4 | StareCore: ratio + alignment on `CaptureBackdropStyle` and `CapturePreference` (lenient Codable), `layout(for:style:)` with per-side margins, `composed` follows; shared SwiftUI Ratio picker + alignment grid | delegated (context backstop) | done | (this commit) |
-| T2 | S4, S8 | Editor: `EditorState` fields + sync, `CaptureEditor` uses left/right margins, panel gets Ratio + alignment | inline | open | |
-| T3 | S5-S7 | Settings Backdrop pane: fixed preview in ratio, right column (Ratio, alignment, presets save/rename/delete), Background card pass | inline | open | |
+| T2 | S4, S8 | Editor: `EditorState` fields + sync, `CaptureEditor` uses left/right margins, panel gets Ratio + alignment | delegated (parallel, disjoint surfaces) | done | 8d18192 |
+| T3 | S5-S7 | Settings Backdrop pane: fixed preview in ratio, right column (Ratio, alignment, presets save/rename/delete), Background card pass | delegated (parallel, disjoint surfaces) | done | ba89ec9 |
 
 Route evidence: one feature, units depend on T1's model, so inline in order; no writer reason yet
 (context backstop may delegate T2/T3 later, recorded here if so). T1 was delegated to one bounded
@@ -79,3 +79,11 @@ writer for the context backstop.
   (`CaptureBackdropRatio.autoAspectLimit`); four limit tests RED then GREEN. Headless: StareTests 573/0,
   StareCoreTests 1186/0; on-screen CaptureEditorBackdropTests, EditorWindowBackgroundTests,
   BackgroundPanelTests pass.
+- **L7** (2026-12-06) T2 (8d18192): editor state, presets and panel Layout row; the parent added
+  `backdropRatio`/`backdropAlignment` to the canvas's observer grid — without them an alignment pick
+  was not a document change (RED in CaptureEditorBackdropTests, then GREEN). T3 (ba89ec9): fixed
+  340×220 preview slot, 220 pt right column, Save current / Rename… / Remove, 28 pt swatch cells.
+  Deviation on S7: the kind control uses `ViewThatFits` (regular → small → mini), so at the narrow
+  two-column width on a 1x screen it is still mini. Full suite: StareTests 1257 with 1 failure,
+  StareCoreTests 1186/0 — the failure (AreaCaptureGuidesViewTests, highlighter cursor) also fails on
+  `main`, pre-existing, not this branch. RDD assess over main..HEAD: medium, under_budget.

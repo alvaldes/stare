@@ -6,6 +6,8 @@ user gets.
 
 ## 0.5.0
 
+- Backdrop: the frame keeps a ratio — Auto follows the capture's own shape (held between 1:3 and 3:1) or pick 1:1, 4:3, 3:2, 16:10, 16:9, 3:4 or 9:16, and a 3×3 grid places the capture; raising the padding or the inset never changes the frame's shape
+- Settings: the Backdrop preview holds still in its ratio, with the ratio, the alignment and the presets beside it — save the current look, rename or remove one right there
 - Pointer highlight: "Fade when idle" fades again — a still pointer never redrew the highlight, so it stayed at full strength; it now falls to the Fade amount after 1.2 s and comes back the moment the pointer moves
 - Settings and the editor: every slider steps in ticks — a drag snaps to a stop that fits its setting (2 px for padding and inset, 1 px for corners, 5 % for the percentages, 4 pt for the highlight size, 5° for the shadow angle) and a row of small dots under the track shows where the stops are, a dot per stop when they fit and one every few stops when they do not
 - Board: scrolling pans the board — a wheel notch or a two-finger swipe moves the page up and down, a sideways swipe (or ⇧ + a wheel) moves it side to side without a modifier, a flick keeps the page moving, and ⌘ + scroll still zooms; the flick that follows a zoom never pans

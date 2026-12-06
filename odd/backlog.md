@@ -29,31 +29,6 @@ sparse dots over coarse steps with a dot per stop). `SteppedSlider` is the one
 view all sixteen sliders draw; it snaps in its binding, so a stored value
 between two stops stays until the hand moves it.
 
-## The Backdrop card needs its own refinement pass — saved, not started
-
-- **What the owner sees**: the Backdrop pane (T4 of the settings work) is a first shape, not
-  the finished one. His words: *"el backdrop necesita refinarse sobre todo la card background
-  y cada uno de los elementos ahi dentro. tambien el preview ocupa mucho espacio y tiene
-  espacio desaprovechado a la derecha. no hay forma de configurar presets desde ahi."* And the
-  geometry rule: *"la preview debe tener un aspect ratio con un height y un width que al
-  cambiar el padding el inset debe bajar el tamano de la captura no agregar tamano del bg
-  para mantener una homogeneidad y que no se vean saltos raros."*
-- **What that means concretely**: (1) the Background card and every control inside it get a
-  design pass of their own — spacing, grouping, the swatch grid's proportions; (2) the
-  preview stops reserving a wide empty column at its right; (3) presets become manageable
-  FROM the pane (today a preset can be applied and removed but not authored); (4) the preview
-  holds a fixed aspect with a fixed height and width, so raising padding or inset SHRINKS the
-  capture inside it instead of growing the composed background — no size jumps between edits.
-- **Why it is not a quick fix**: (4) changes the layout model, not a control. Today the canvas
-  is the capture plus a uniform margin and the capture is always centred
-  (`CaptureBackdrop.swift:180-200`, whose header says "no ratios"), so a fixed preview aspect
-  means deciding what the saved file's own geometry becomes when the aspect does not match the
-  capture — the same question CleanShot's ratio list answers, and the same one the parity
-  backlog entry already carries as "Ratio and alignment".
-- **Where**: `Sources/Stare/SettingsView.swift` (`BackdropPane`), `Sources/StareCore/CaptureBackdrop.swift`,
-  `Sources/StareCore/CaptureBackdropBackground.swift`, `EditorBackgroundPanel.swift` (the swatch idiom).
-- **Reported**: 2026-12-04, owner's first hands-on pass on build 19.
-
 ## CleanShot parity, measured — the gaps the owner chose to close
 
 - **How this was measured** (2026-12-02): the references *can* be fetched — the direct
@@ -99,7 +74,7 @@ between two stops stays until the hand moves it.
   2. Blurred: three real blurred backgrounds instead of the blurred capture plus plain white
      and grey (`:219-223`); overlaps B5 in `odd/tasks/backdrop-round-two.md`.
   3. Plain colour: a custom colour picker and a transparent swatch.
-  4. Ratio and alignment: a "Ratio" dropdown ("Auto" plus fixed aspect ratios such as 16:9
+  4. **Shipped (backdrop-ratio)** — Ratio and alignment: a "Ratio" dropdown ("Auto" plus fixed aspect ratios such as 16:9
      or 1:1) that sets the canvas's shape, and a 3×3 alignment grid that places the capture
      inside a canvas larger than it needs. Today the canvas is always the capture plus a
      uniform margin and the capture is always centred (`Sources/StareCore/CaptureBackdrop.swift:180-200`;
