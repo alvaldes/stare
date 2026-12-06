@@ -17,6 +17,9 @@ Two backlog items about how the editor's chrome reads.
 - **S3** No new tools. The spotlight keeps its one button and picks its shape from a
   control; the crop keeps its one mode and changes only how its frame is drawn and
   how it is grabbed.
+  *Superseded for the crop (2026-12-06) by `odd/tasks/crop-redesign.md` S4/S5: the
+  crop keeps its one tool button, but while armed the editor's bar becomes the crop
+  toolbar (presets, W × H, rotate, flip, Cancel / Crop). The spotlight clause stands.*
 
 ## Decisions taken here (the reference could not be studied)
 
