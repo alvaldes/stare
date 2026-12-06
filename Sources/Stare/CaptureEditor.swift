@@ -2164,6 +2164,11 @@ final class CaptureEditorCanvas: NSView {
             // grid — a toggle invalidates the canvas exactly like every
             // other backdrop knob does.
             observe(state.$backdropBackgroundBlur),
+            // backdrop-ratio S8: the frame's ratio and where the capture sits
+            // in its slack are knobs like every other — a pick redraws and
+            // is an edit the unsaved-changes question hears of.
+            observe(state.$backdropRatio),
+            observe(state.$backdropAlignment),
         ]
         // S4: the drag's own signal. The flag is the ONLY writer-owner — the
         // panel's Buttons never touch it — and both of its edges matter to

@@ -243,6 +243,15 @@ final class EditorState: ObservableObject {
     /// preference, and deliberately NOT persisted back.
     @Published var backdropBackgroundBlur = false
 
+    /// The canvas' ratio (backdrop-ratio S4/S8): per capture like the dials,
+    /// seeded from the stored default and carried by presets, so the frame
+    /// the editor shows, copies and saves keeps the shape the panel picked
+    /// whatever the padding or inset do. Auto is the capture's own shape.
+    @Published var backdropRatio: CaptureBackdropRatio = .auto
+    /// Where the capture sits in the ratio's slack (backdrop-ratio S4/S8).
+    /// Per capture and carried exactly like the ratio it depends on.
+    @Published var backdropAlignment: CaptureBackdropAlignment = .center
+
     /// The wallpapers the panel's Wallpapers category shows (T4/S2). Seeded
     /// from the stored default like the dials, and per capture for the same
     /// reason: the capture editor's state is detached from the preferences
@@ -299,7 +308,9 @@ final class EditorState: ObservableObject {
             shadowAngle: backdropShadowAngle,
             shadowDistance: backdropShadowDistance,
             shadowDiffusion: backdropShadowDiffusion,
-            backgroundBlur: backdropBackgroundBlur
+            backgroundBlur: backdropBackgroundBlur,
+            ratio: backdropRatio,
+            alignment: backdropAlignment
         )
     }
     /// Whether the per-capture background composes anything at all with the
@@ -329,6 +340,8 @@ final class EditorState: ObservableObject {
         backdropShadowDistance = style.shadowDistance
         backdropShadowDiffusion = style.shadowDiffusion
         backdropBackgroundBlur = style.backgroundBlur
+        backdropRatio = style.ratio
+        backdropAlignment = style.alignment
         backdropWallpapers = preference.backdropWallpapers
         backdropPresets = preference.backdropPresets
     }
@@ -349,6 +362,8 @@ final class EditorState: ObservableObject {
         backdropShadowDistance = style.shadowDistance
         backdropShadowDiffusion = style.shadowDiffusion
         backdropBackgroundBlur = style.backgroundBlur
+        backdropRatio = style.ratio
+        backdropAlignment = style.alignment
     }
 
     /// Saves what the panel is showing as a new preset, named by its position

@@ -305,6 +305,27 @@ final class CaptureEditorBackdropTests: XCTestCase {
         XCTAssertNotEqual(
             pngData(try XCTUnwrap(canvas.composedImage())), beforeComposed,
             "the shadow must change the composed pixels")
+
+        // Ratio and alignment (backdrop-ratio S8): the canvas redraws only
+        // for the fields its observer grid names, so each new knob must be
+        // there. The flag is cleared first so a stale invalidation from the
+        // shadow above cannot pass for this one.
+        canvas.needsDisplay = false
+        state.backdropRatio = .square
+        XCTAssertTrue(canvas.needsDisplay, "a ratio pick must invalidate the canvas")
+        canvas.needsDisplay = false
+        state.backdropAlignment = .topLeading
+        XCTAssertTrue(canvas.needsDisplay, "an alignment pick must invalidate the canvas")
+        // And each pick is an edit: the unsaved-changes question hears of
+        // it, so closing the editor never discards a ratio silently.
+        var published = 0
+        canvas.onDocumentChange = { published += 1 }
+        state.backdropRatio = .sixteenNine
+        canvas.flushPendingDocumentChange()
+        XCTAssertEqual(published, 1, "a ratio pick is a document change")
+        state.backdropAlignment = .bottom
+        canvas.flushPendingDocumentChange()
+        XCTAssertEqual(published, 2, "an alignment pick is a document change")
     }
 
     // MARK: - R21: the inset is the frame's thickness on all four sides

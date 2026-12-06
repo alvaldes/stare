@@ -156,6 +156,36 @@ enum EditorBackgroundPanelSpec {
         kind != .blurred
     }
 
+    /// backdrop-ratio S8: the frame's Layout row — the canvas' ratio and
+    /// where the capture sits in its slack. Not a dial (a menu and a 3×3
+    /// grid), but declared here like the dials and the switch are, so the
+    /// row on the panel binds exactly the fields the test reads and the
+    /// editor offers the same model the Settings pane does (S4).
+    struct LayoutRow: Equatable {
+        let title: String
+        let ratioField: ReferenceWritableKeyPath<EditorState, CaptureBackdropRatio>
+        let alignmentField: ReferenceWritableKeyPath<EditorState, CaptureBackdropAlignment>
+
+        /// The binding the shared `BackdropRatioPicker` speaks.
+        func ratioBinding(into state: EditorState) -> Binding<CaptureBackdropRatio> {
+            Binding(
+                get: { state[keyPath: ratioField] },
+                set: { state[keyPath: ratioField] = $0 }
+            )
+        }
+
+        /// The binding the shared `BackdropAlignmentGrid` speaks.
+        func alignmentBinding(into state: EditorState) -> Binding<CaptureBackdropAlignment> {
+            Binding(
+                get: { state[keyPath: alignmentField] },
+                set: { state[keyPath: alignmentField] = $0 }
+            )
+        }
+    }
+    static let layoutRow = LayoutRow(
+        title: "Layout", ratioField: \.backdropRatio, alignmentField: \.backdropAlignment
+    )
+
     /// All of them, drawn order.
     static let dials: [Dial] = [
         padding, inset, shadow, shadowAngle, shadowDistance, shadowDiffusion, corners,
@@ -465,6 +495,7 @@ struct EditorBackgroundControl: View {
                     .frame(width: 92)
                 Spacer(minLength: 0)
             }
+            layoutRow
             // B4/R1: Shadow and Corners get their own rows — they shared one
             // crowded row whose labels misaligned and whose tracks overlapped
             // (the owner's screenshot). The shadow's Angle and Distance
@@ -485,6 +516,34 @@ struct EditorBackgroundControl: View {
                 Spacer(minLength: 0)
             }
             labeledDial(EditorBackgroundPanelSpec.corners)
+        }
+    }
+
+    /// backdrop-ratio S8: the Layout row beside the frame dials, because the
+    /// ratio is what Padding and Inset now grow the frame inside of. The
+    /// ratio menu leads; the alignment grid sits at the trailing edge under
+    /// a secondary label, since it only places the capture when the frame
+    /// has slack to spare. Both are the shared controls the Settings pane
+    /// draws, so the two can never list different choices.
+    private var layoutRow: some View {
+        let row = EditorBackgroundPanelSpec.layoutRow
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.title)
+                    .font(.system(size: 11))
+                BackdropRatioPicker(selection: row.ratioBinding(into: state))
+                    .controlSize(.mini)
+                    .frame(width: 92, alignment: .leading)
+                    .help("The shape the frame keeps; Auto follows the capture")
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text("Align")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                BackdropAlignmentGrid(selection: row.alignmentBinding(into: state))
+                    .help("Where the capture sits when the frame has room to spare")
+            }
         }
     }
 

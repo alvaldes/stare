@@ -224,6 +224,27 @@ final class BackgroundPanelTests: XCTestCase {
         }
     }
 
+    // MARK: backdrop-ratio S8 — the Layout row
+
+    /// The panel offers the canvas' ratio and the alignment grid (S8), and
+    /// the row's bindings edit the per-capture fields the style is built
+    /// from — so a pick on the panel reaches the composed canvas (S4).
+    func testThePanelCarriesTheLayoutRowBindingRatioAndAlignment() {
+        let row = EditorBackgroundPanelSpec.layoutRow
+        XCTAssertEqual(row.title, "Layout", "S8: the row's own word")
+        XCTAssertEqual(row.ratioField, \.backdropRatio, "S8: it edits the per-capture ratio")
+        XCTAssertEqual(row.alignmentField, \.backdropAlignment, "S8: and the per-capture alignment")
+
+        let state = EditorState()
+        let padding = state.backdropPadding
+        row.ratioBinding(into: state).wrappedValue = .sixteenTen
+        row.alignmentBinding(into: state).wrappedValue = .trailing
+
+        XCTAssertEqual(state.backdropStyle.ratio, .sixteenTen, "the style the renderer takes follows the ratio")
+        XCTAssertEqual(state.backdropStyle.alignment, .trailing, "and the alignment")
+        XCTAssertEqual(state.backdropPadding, padding, "moving the row never rewrote Padding")
+    }
+
     // MARK: B4/R1 — the shadow's geometry dials sit inside their ranges
 
     /// The sliders' ranges are the dials' clamped ranges, so a drag can be
