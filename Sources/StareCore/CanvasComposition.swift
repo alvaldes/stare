@@ -21,7 +21,9 @@ import Foundation
 /// means today's image" and every capture composed so far is unaffected.
 public struct CanvasComposition: Equatable {
     /// The capture the layers are added onto; its pixel size is the canvas.
-    public let base: CGImage
+    /// Only a reorientation (crop-redesign S4, A2) replaces it, together with
+    /// the layers that ride on it.
+    public private(set) var base: CGImage
     /// The added layers in z-order: index 0 is the bottom (drawn first),
     /// the last index the top.
     public private(set) var layers: [CanvasLayer]
@@ -215,6 +217,24 @@ public struct CanvasComposition: Equatable {
         self.layers = layers
     }
 
+    /// The picture turned or mirrored (crop-redesign S4, A2): `base` is the
+    /// picture already oriented by `delta`, and every layer follows it — its
+    /// placement through the same pixel map, its own image turned with it.
+    /// No clamp: the map moves a placement onto exactly the pixels it
+    /// covered, which stay inside the oriented canvas.
+    public mutating func reorient(by delta: EditorOrientation, base newBase: CGImage) {
+        let size = pixelSize
+        layers = layers.map { $0.reoriented(by: delta, inCanvasOf: size) }
+        base = newBase
+    }
+
+    /// The journal's restore of a whole orientation step: the base and the
+    /// layers as they were, together.
+    public mutating func restore(_ layers: [CanvasLayer], base newBase: CGImage) {
+        self.layers = layers
+        base = newBase
+    }
+
     // MARK: - Flattening
 
     /// Writes the composition out as one image at the base's pixel
@@ -269,10 +289,28 @@ public struct CanvasLayer: Equatable {
     /// the image is drawn into, so the rect's size relative to the image's
     /// own size is the layer's scale.
     public var placement: CGRect
+    /// The image as the layer arrived, and how the picture has been turned
+    /// since (crop-redesign A2): `image` is always this source oriented, so
+    /// turning back derives the very image the layer arrived with — four
+    /// turns or two flips never resample it.
+    public private(set) var sourceImage: CGImage
+    public private(set) var orientation: EditorOrientation = .identity
 
     public init(image: CGImage, placement: CGRect) {
         self.id = UUID()
         self.image = image
         self.placement = placement
+        self.sourceImage = image
+    }
+
+    /// The same layer once the picture under it — a canvas of `size` pixels —
+    /// is oriented by `delta`: same identity, the placement mapped onto the
+    /// pixels it covered, the image turned with the picture.
+    public func reoriented(by delta: EditorOrientation, inCanvasOf size: CGSize) -> CanvasLayer {
+        var layer = self
+        layer.placement = delta.map(placement, in: size)
+        layer.orientation = orientation.then(delta)
+        layer.image = layer.orientation.applied(to: sourceImage) ?? image
+        return layer
     }
 }
