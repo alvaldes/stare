@@ -258,7 +258,7 @@ final class CaptureStagedCropTests: XCTestCase {
         // One selection state, as today: the crop stays the armed item
         // while its rectangle waits, so the user can go on adjusting it.
         XCTAssertTrue(editor.state.isCropMarked)
-        XCTAssertTrue(editor.canvas.showsCropHint, "the hint names how to confirm")
+        XCTAssertTrue(editor.canvas.showsCropHint, "the rectangle waits for Crop / Return")
     }
 
     // MARK: - Deliverable 4: Return confirms, exactly as the old apply did
@@ -380,22 +380,27 @@ final class CaptureStagedCropTests: XCTestCase {
         XCTAssertEqual(box.height, 20, accuracy: 1.5, "the crop kept the resized height")
     }
 
-    // MARK: - Deliverable 3: the hint
+    // MARK: - Deliverable 3: the Crop button (crop-redesign S3)
 
-    func testTheHintShowsWhileTheRectangleIsPendingAndGoesAfterConfirming() throws {
+    /// The "Hit ↵ to crop" pill is gone (crop-redesign S3): the crop
+    /// toolbar's Crop button confirms instead, enabled exactly while a
+    /// rectangle is staged — the state's `cropDraft` it reads — and no pill
+    /// text paints over the picture.
+    func testTheCropButtonHasARectangleWhileOneIsStagedAndNoneAfterConfirming() throws {
         let image = try XCTUnwrap(Self.solidImage(width: 100, height: 100))
         let editor = Self.makeEditor(image: image)
-        XCTAssertFalse(editor.canvas.showsCropHint, "nothing pending, nothing to hint")
+        XCTAssertFalse(editor.canvas.showsCropHint, "nothing pending, nothing to confirm")
+        XCTAssertNil(editor.state.cropDraft)
 
         try stageStandingRectangle(editor)
-        XCTAssertTrue(
-            editor.canvas.showsCropHint,
-            "a staged rectangle must say how to confirm it — Hit ↵ to crop")
+        XCTAssertTrue(editor.canvas.showsCropHint, "a staged rectangle waits for Crop / Return")
+        XCTAssertEqual(editor.state.cropDraft, editor.canvas.stagedCropRegion,
+                       "the Crop button and the readout read the staged rectangle")
 
-        try pressReturn(editor)
-        XCTAssertFalse(
-            editor.canvas.showsCropHint,
-            "after the pixels are cut the hint goes away")
+        editor.canvas.confirmCrop()
+        XCTAssertFalse(editor.canvas.showsCropHint, "after the pixels are cut nothing waits")
+        XCTAssertNil(editor.state.cropDraft, "the Crop button has nothing left to confirm")
+        XCTAssertEqual(try XCTUnwrap(editor.canvas.composedImage()).width, 50, "the button cut like Return")
     }
 
     // MARK: - Deliverable 5: picking a tool drops the rectangle
@@ -409,7 +414,7 @@ final class CaptureStagedCropTests: XCTestCase {
         editor.state.tool = .number
         XCTAssertTrue(editor.state.isToolMarked(.number), "one selection state: the tool is marked")
         XCTAssertFalse(editor.state.isCropMarked, "the crop is not, as today")
-        XCTAssertFalse(editor.canvas.showsCropHint, "the dropped rectangle stops hinting")
+        XCTAssertFalse(editor.canvas.showsCropHint, "the dropped rectangle no longer waits")
 
         let composed = try XCTUnwrap(editor.canvas.composedImage())
         XCTAssertEqual(composed.width, 100, "dropping the rectangle applies nothing")

@@ -35,8 +35,8 @@ Assumptions (the reference does not show them; marked, revisit if the owner disa
 | ID | Specs | What | Route | Status | Commit |
 |----|-------|------|-------|--------|--------|
 | T1 | S5 | Supersede editor-chrome S3's crop clause | inline | done | (this commit) |
-| T2 | S1 | Arming the crop stages the whole picture | inline | todo | |
-| T3 | S2 | White frame, thin border, capsule handles, thirds grid | inline | todo | |
+| T2 | S1 | Arming the crop stages the whole picture | inline | done | bb40c4d |
+| T3 | S2 | White frame, thin border, capsule handles, thirds grid | inline | done | 9c06555 |
 | T4 | S3, S4 | Crop toolbar replaces the bar while armed: presets, W×H + swap, Image size, Cancel / Crop; bottom: Snap to edges, Revert to Original | inline | todo | |
 | T5 | S4 | Rotate 90° and flip, carrying marks and layers, journaled | inline | todo | |
 | T6 | S4 | Snap to edges (checkbox or ⌘) | inline | todo | |
@@ -52,3 +52,11 @@ inline.
   [crop] [Freeform ▾] [W] ⇄ [H] [◯ ▾] | [rotate] [flip] | Image size: W × H px ▾ … Cancel [Crop]; the
   bottom bar shows the zoom, "Snap to edges  Hold Command ⌘ to enable snapping." and, once changed,
   "Revert to Original"; the canvas is dimmed grey with the whole picture framed.
+- **L3** (2026-12-06) T2 done (bb40c4d). RED: 5 new `CaptureStagedCropTests` failed (nothing staged on
+  arming). GREEN: arming stages `record.region ?? fullBounds`; confirming the whole picture is no crop (no
+  journal step); a drag inside the untouched whole-picture frame, or a diagonal drag from one of its edges,
+  draws a new frame, a straight drag across an edge moves it (keeps the existing marquee-from-the-edge
+  tests in other classes green). The fall-through test now arms and disarms first.
+- **L4** (2026-12-06) T3 done (9c06555). RED: `CaptureCropFrameTests` failed to compile (no
+  `CropFrame.edgeHandles` / `thirds`). GREEN: white 1-pt border, white corner brackets, white capsule edge
+  handles, 60% white thirds grid over a soft dark halo; the 0.35 dim kept; pixel test re-pinned to the look.

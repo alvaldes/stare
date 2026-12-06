@@ -1,4 +1,5 @@
 import Combine
+import CoreGraphics
 import Foundation
 import StareCore
 
@@ -278,6 +279,17 @@ final class EditorState: ObservableObject {
     /// surface that never sets it keeps the shipped value above, which is
     /// today's always-enabled bar with its key-bearing tooltips (S9).
     @Published var historyAvailability = EditorHistoryAvailability()
+    /// crop-redesign S3/S4: the crop toolbar's live values, published by the
+    /// capture editor's canvas. `cropDraft` is the staged rectangle in
+    /// original-pixel space (nil while nothing is staged) — the W and H
+    /// fields and the "Image size" readout read it; `cropAspect` is the
+    /// preset the "Freeform ▾" menu shows; `cropSnapsToEdges` is the footer's
+    /// "Snap to edges" checkbox; `cropCanRevert` enables "Revert to Original"
+    /// while a crop is applied. Per capture, never persisted.
+    @Published var cropDraft: CGRect?
+    @Published var cropAspect: CropAspect = .freeform
+    @Published var cropSnapsToEdges = false
+    @Published var cropCanRevert = false
     /// Whether the background panel's popover is open (R23). It lives here,
     /// not in the chrome's local view state, so there is ONE truth: the
     /// toolbar pill sets it, the G key toggles it, and the popover binds it.

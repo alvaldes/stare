@@ -553,6 +553,12 @@ final class CaptureEditorContent: NSView {
     /// The chrome, exposed (not private) as the test seam the layout pins
     /// assert chrome geometry through, the same way `canvas` already is.
     let chrome: NSHostingView<EditorChrome>
+    /// The crop footer (crop-redesign S4): "Snap to edges" and "Revert to
+    /// Original", laid out under the canvas only while the crop is armed.
+    let cropFooter: NSHostingView<EditorCropFooter>
+    /// Re-lays the content out when the crop arms or disarms: the footer
+    /// comes and goes, and the bar's height may change with the crop toolbar.
+    private var cropModeCancellable: AnyCancellable?
     /// The editor's own state — one instance, seeded here, shared by the
     /// canvas, the chrome and every handler. Created `.detached` from the
     /// app's model (T1/S1's read-only contract stands even though the
@@ -919,9 +925,16 @@ final class CaptureEditorContent: NSView {
                 onClose: {}
             )
         )
+        cropFooter = NSHostingView(rootView: EditorCropFooter(state: state, onRevert: {}))
         super.init(frame: .zero)
         chrome.sizingOptions = [.intrinsicContentSize]
+        cropFooter.sizingOptions = [.intrinsicContentSize]
+        cropFooter.isHidden = true
         canvas.state = state
+        // @Published fires before the value lands; the layout pass this asks
+        // for reads the landed value.
+        cropModeCancellable = state.$captureSelection
+            .sink { [weak self] _ in self?.needsLayout = true }
         // T3/S1: the fingerprint machinery rides the state attach inside
         // the canvas (the baseline is stamped there, the sinks publish from
         // there), so this fastens the ONE observer to the content — the
@@ -939,6 +952,7 @@ final class CaptureEditorContent: NSView {
         rebuildChrome()
         addSubview(canvas)
         addSubview(chrome)
+        addSubview(cropFooter)
     }
 
     @available(*, unavailable)
@@ -978,8 +992,19 @@ final class CaptureEditorContent: NSView {
                 }
             },
             // E11/S5: the bar's one cell report lands on the presenter.
-            onBackgroundFrame: { [weak self] frame in self?.noteBackgroundAnchor(frame) }
+            onBackgroundFrame: { [weak self] frame in self?.noteBackgroundAnchor(frame) },
+            // crop-redesign S3/S4: the crop toolbar runs the canvas commands
+            // Return, Escape and the drags share.
+            onCropCancel: { [weak self] in self?.canvas.cancelCrop() },
+            onCropConfirm: { [weak self] in self?.canvas.confirmCrop() },
+            onCropWidth: { [weak self] in self?.canvas.setCropWidth($0) },
+            onCropHeight: { [weak self] in self?.canvas.setCropHeight($0) },
+            onCropSwap: { [weak self] in self?.canvas.swapCropSize() },
+            onCropAspect: { [weak self] in self?.canvas.applyCropAspect($0) }
         )
+        cropFooter.rootView = EditorCropFooter(
+            state: state,
+            onRevert: { [weak self] in self?.canvas.revertCropToOriginal() })
     }
 
     /// Hands the composed image to `onDeliver`, if any: one call site for both
@@ -1284,7 +1309,14 @@ final class CaptureEditorContent: NSView {
         let chromeSize = chrome.fittingSize
         let height = chromeSize.height
         chrome.frame = CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
-        canvas.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - height)
+        // crop-redesign S4: while the crop is armed the footer docks at the
+        // bottom and the canvas sits on it.
+        let armed = state.isCropMarked
+        cropFooter.isHidden = !armed
+        let footerHeight = armed ? cropFooter.fittingSize.height : 0
+        cropFooter.frame = CGRect(x: 0, y: 0, width: bounds.width, height: footerHeight)
+        canvas.frame = CGRect(
+            x: 0, y: footerHeight, width: bounds.width, height: bounds.height - height - footerHeight)
     }
 }
 
@@ -1320,6 +1352,16 @@ struct EditorChrome: View {
     /// for. The editor wires the presenter; a render check (nil) leaves the
     /// hook inert and its chrome unchanged.
     var onBackgroundFrame: ((CGRect) -> Void)? = nil
+    /// crop-redesign S3/S4: the crop toolbar's routes — Cancel (and the crop
+    /// toggle), Crop, the W and H fields, the ⇄ swap and the aspect menu.
+    /// Defaults keep the render-check callers' shape; the editor wires the
+    /// canvas commands.
+    var onCropCancel: () -> Void = {}
+    var onCropConfirm: () -> Void = {}
+    var onCropWidth: (CGFloat) -> Void = { _ in }
+    var onCropHeight: (CGFloat) -> Void = { _ in }
+    var onCropSwap: () -> Void = {}
+    var onCropAspect: (CropAspect) -> Void = { _ in }
 
     /// Whether the background control's panel is open (T2/S2, R23). The
     /// truth lives on `EditorState` (`state.showsBackgroundPanel`), so the
@@ -1407,9 +1449,138 @@ struct EditorChrome: View {
         )
     }
 
+    /// The bar while the crop is armed (crop-redesign S3/S4, S5): the
+    /// editor's bar becomes the crop toolbar until Crop, Cancel, Return or
+    /// Escape gives the crop up.
+    var cropToolbar: EditorCropToolbar {
+        EditorCropToolbar(
+            state: state,
+            onToggle: onCropCancel,
+            onCancel: onCropCancel,
+            onConfirm: onCropConfirm,
+            onWidth: onCropWidth,
+            onHeight: onCropHeight,
+            onSwap: onCropSwap,
+            onAspect: onCropAspect)
+    }
+
     var body: some View {
-        chromeToolbar
-            .padding(.vertical, 6)
+        Group {
+            if state.isCropMarked {
+                cropToolbar
+            } else {
+                chromeToolbar
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// The crop toolbar (crop-redesign S3/S4): [crop] [Freeform ▾] [W] ⇄ [H] |
+/// Image size: W × H px … Cancel [Crop]. Rotate and flip join it later (T5);
+/// the reference's unexplained round control is left out (A3).
+struct EditorCropToolbar: View {
+    @ObservedObject var state: EditorState
+    let onToggle: () -> Void
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+    let onWidth: (CGFloat) -> Void
+    let onHeight: (CGFloat) -> Void
+    let onSwap: () -> Void
+    let onAspect: (CropAspect) -> Void
+
+    /// The live readout of the staged rectangle, in pixels.
+    static func imageSizeText(for rect: CGRect) -> String {
+        "Image size: \(Int(rect.width.rounded())) × \(Int(rect.height.rounded())) px"
+    }
+
+    var body: some View {
+        let draft = state.cropDraft ?? .zero
+        HStack(spacing: 10) {
+            Button(action: onToggle) {
+                Image(systemName: "crop")
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.25)))
+            }
+            .buttonStyle(.plain)
+            .help("Leave crop")
+            .accessibilityLabel("Crop")
+            Menu {
+                ForEach(CropAspect.allCases) { aspect in
+                    Button(aspect.title) { onAspect(aspect) }
+                }
+            } label: {
+                Text(state.cropAspect.title)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Aspect ratio")
+            CropSideField(label: "W", value: draft.width, commit: onWidth)
+            Button(action: onSwap) { Image(systemName: "arrow.left.arrow.right") }
+                .buttonStyle(.borderless)
+                .help("Swap width and height")
+            CropSideField(label: "H", value: draft.height, commit: onHeight)
+            Divider().frame(height: 18)
+            Text(Self.imageSizeText(for: draft))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 16)
+            Button("Cancel", action: onCancel)
+            Button("Crop", action: onConfirm)
+                .buttonStyle(.borderedProminent)
+                .disabled(state.cropDraft == nil)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+    }
+}
+
+/// One of the crop toolbar's W / H fields: whole pixels, committed on Return
+/// or when the field gives up focus.
+private struct CropSideField: View {
+    let label: String
+    let value: CGFloat
+    let commit: (CGFloat) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(label).foregroundStyle(.secondary)
+            TextField(
+                label,
+                value: Binding(get: { Int(value.rounded()) }, set: { commit(CGFloat($0)) }),
+                format: .number)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 64)
+                .accessibilityLabel(label == "W" ? "Width" : "Height")
+        }
+    }
+}
+
+/// The footer under the canvas while the crop is armed (crop-redesign S4):
+/// "Snap to edges" with its helper text, and "Revert to Original" once a
+/// crop is applied.
+struct EditorCropFooter: View {
+    static let snapLabel = "Snap to edges"
+    static let snapHelp = "Hold Command ⌘ to enable snapping."
+    static let revertLabel = "Revert to Original"
+
+    @ObservedObject var state: EditorState
+    let onRevert: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Toggle(Self.snapLabel, isOn: $state.cropSnapsToEdges)
+                .toggleStyle(.checkbox)
+            Text(Self.snapHelp)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 16)
+            Button(Self.revertLabel, action: onRevert)
+                .disabled(!state.cropCanRevert)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
     }
 }
 
@@ -1598,9 +1769,98 @@ struct CropFrame {
     }
 }
 
+/// The crop toolbar's aspect presets (crop-redesign S4, A1): the
+/// "Freeform ▾" menu's entries. A preset constrains the staged rectangle and
+/// every later resize to its width-to-height ratio; Freeform constrains
+/// nothing.
+enum CropAspect: String, CaseIterable, Identifiable {
+    case freeform, original, square, fourThree, threeTwo, sixteenNine
+
+    var id: String { rawValue }
+
+    /// The menu's label.
+    var title: String {
+        switch self {
+        case .freeform: return "Freeform"
+        case .original: return "Original"
+        case .square: return "Square (1:1)"
+        case .fourThree: return "4:3"
+        case .threeTwo: return "3:2"
+        case .sixteenNine: return "16:9"
+        }
+    }
+
+    /// Width over height, or nil for Freeform. Original is the picture's own.
+    func ratio(original: CGSize) -> CGFloat? {
+        switch self {
+        case .freeform: return nil
+        case .original: return original.height > 0 ? original.width / original.height : nil
+        case .square: return 1
+        case .fourThree: return 4.0 / 3.0
+        case .threeTwo: return 3.0 / 2.0
+        case .sixteenNine: return 16.0 / 9.0
+        }
+    }
+}
+
 /// Pure crop geometry: regions are rects in the original capture's pixel
 /// space, so every rule here is testable without AppKit.
 struct EditorCropRule {
+    /// The largest rect of `ratio` (width over height) inside `rect`,
+    /// centred on it, its size and origin rounded to whole pixels — what an
+    /// aspect preset makes of the staged rectangle (crop-redesign S4).
+    static func fitted(_ rect: CGRect, toRatio ratio: CGFloat) -> CGRect {
+        guard ratio > 0, rect.width > 0, rect.height > 0 else { return rect }
+        var width = rect.width, height = rect.width / ratio
+        if height > rect.height {
+            height = rect.height
+            width = height * ratio
+        }
+        width = max(1, width.rounded(.down))
+        height = max(1, height.rounded(.down))
+        return CGRect(
+            x: (rect.midX - width / 2).rounded(),
+            y: (rect.midY - height / 2).rounded(),
+            width: width, height: height)
+    }
+
+    /// The W and H fields' rule (crop-redesign S4): `rect` resized to `size`
+    /// about its centre. Each side clamps between the smallest side and the
+    /// picture's; with a `ratio` the two sides shrink together so the shape
+    /// holds. The result is moved back inside `bounds` and rounded to whole
+    /// pixels.
+    static func resized(_ rect: CGRect, to size: CGSize, ratio: CGFloat? = nil, in bounds: CGRect) -> CGRect {
+        var width = min(max(size.width, minimumSide), bounds.width)
+        var height = min(max(size.height, minimumSide), bounds.height)
+        if let ratio, ratio > 0 {
+            // Keep the shape: shrink whichever side overshoots the ratio.
+            if width / height > ratio { width = height * ratio } else { height = width / ratio }
+        }
+        width = width.rounded()
+        height = height.rounded()
+        var x = (rect.midX - width / 2).rounded()
+        var y = (rect.midY - height / 2).rounded()
+        x = min(max(x, bounds.minX), bounds.maxX - width)
+        y = min(max(y, bounds.minY), bounds.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// A marquee held to `ratio`: the drag's larger extent drives, the other
+    /// follows, anchored at `first` in the drag's direction, then clamped and
+    /// re-fitted inside `bounds`.
+    static func marquee(between first: CGPoint, and second: CGPoint, ratio: CGFloat, in bounds: CGRect) -> CGRect {
+        let dx = second.x - first.x, dy = second.y - first.y
+        var width = abs(dx), height = abs(dy)
+        if width / ratio >= height { height = width / ratio } else { width = height * ratio }
+        let rect = CGRect(
+            x: dx < 0 ? first.x - width : first.x,
+            y: dy < 0 ? first.y - height : first.y,
+            width: width, height: height)
+        let inside = clamped(rect, in: bounds)
+        guard inside != rect, !inside.isEmpty else { return rect }
+        return fitted(inside, toRatio: ratio)
+    }
+
     /// Smallest side a region can keep, in original-image pixels.
     static let minimumSide: CGFloat = 8
     /// How close to a grip the pointer grabs it, in view points.
@@ -2154,7 +2414,17 @@ final class CaptureEditorCanvas: NSView {
     /// The staged rectangle waiting for the user's Return (T4/S6). No drag
     /// applies the crop any more — the pointer only reshapes this through the
     /// stage's rules, and Return is the only route into the journal.
-    private var stage = EditorCropStage()
+    private var stage = EditorCropStage() {
+        // crop-redesign S3/S4: the toolbar's W and H fields and its "Image
+        // size" readout read the staged rectangle through the state.
+        didSet {
+            if stage.pending != oldValue.pending { state?.cropDraft = stage.pending }
+        }
+    }
+    /// The aspect preset's ratio (width over height) the staged rectangle is
+    /// held to, or nil for Freeform (crop-redesign S4, A1). The swap inverts
+    /// it, so a 4:3 frame swapped is held to 3:4.
+    private var cropRatio: CGFloat?
     /// The crop gesture is armed exactly when crop is the editor's selected
     /// item (S6): one state drives the palette's marking and the mouse, never
     /// two flags.
@@ -2780,9 +3050,6 @@ final class CaptureEditorCanvas: NSView {
 
         if isCropping {
             drawCropOverlay(space: space, region: stage.pending ?? record.region, in: context)
-            if stage.showsHint {
-                drawCropHint(space: space, region: stage.pending, in: context)
-            }
         } else {
             // The selected layer's outline, the ⌥-selection made visible —
             // the same white-square vocabulary the crop's grips draw.
@@ -3442,51 +3709,6 @@ final class CaptureEditorCanvas: NSView {
         }
         context.fillPath()
         context.restoreGState()
-    }
-
-    /// The confirm hint (T4/S6): while a rectangle is staged the pixels are
-    /// not cut yet, so the picture has to say how to commit. Drawn as a dark
-    /// pill with white text — the same vocabulary the overlay's hint uses —
-    /// centred above the staged rectangle's top edge so it reads against the
-    /// shroud; when the rectangle touches the display's top, it slips inside
-    /// under the top edge instead, clamped so it never leaves the picture.
-    private func drawCropHint(space: EditorCropSpace, region: CGRect?, in context: CGContext) {
-        guard let region else { return }
-        let viewRegion = space.viewRect(fromPixel: region)
-        let text = "Hit ↵ to crop" as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ]
-        let textSize = text.size(withAttributes: attributes)
-        let padding = CGSize(width: 14, height: 8)
-        let pillWidth = textSize.width + padding.width * 2
-        let pillHeight = textSize.height + padding.height * 2
-        var y = viewRegion.minY - pillHeight - 10
-        if y < space.display.minY + 4 {
-            y = viewRegion.minY + 10
-        }
-        y = min(max(y, space.display.minY), space.display.maxY - pillHeight)
-        let pill = CGRect(
-            x: space.display.midX - pillWidth / 2,
-            y: y,
-            width: pillWidth,
-            height: pillHeight
-        )
-        context.setFillColor(CGColor(gray: 0, alpha: 0.74))
-        context.addPath(
-            CGPath(
-                roundedRect: pill,
-                cornerWidth: pill.height / 2,
-                cornerHeight: pill.height / 2,
-                transform: nil
-            )
-        )
-        context.fillPath()
-        text.draw(
-            at: CGPoint(x: pill.minX + padding.width, y: pill.minY + padding.height),
-            withAttributes: attributes
-        )
     }
 
     /// One mark's live rendering (round four S3): blur paints the content
@@ -4188,14 +4410,20 @@ final class CaptureEditorCanvas: NSView {
             }
             switch gesture {
             case let .marquee(start):
-                stage.updatePreview(EditorCropRule.clamped(
-                    EditorCropRule.marquee(between: start, and: pixel), in: fullBounds))
+                if let ratio = cropRatio {
+                    stage.updatePreview(EditorCropRule.marquee(
+                        between: start, and: pixel, ratio: ratio, in: fullBounds))
+                } else {
+                    stage.updatePreview(EditorCropRule.clamped(
+                        EditorCropRule.marquee(between: start, and: pixel), in: fullBounds))
+                }
             case let .adjusting(handle, start):
                 // Shift holds the start rectangle's aspect ratio (S1): the
                 // same locked rule the canvas layers resize with — free drag
-                // otherwise.
+                // otherwise. An aspect preset (crop-redesign S4) holds it
+                // the same way: the staged rectangle already has its ratio.
                 stage.updatePreview(
-                    event.modifierFlags.contains(.shift)
+                    event.modifierFlags.contains(.shift) || cropRatio != nil
                         ? EditorCropRule.lockedRegion(from: start, dragging: handle, to: pixel, in: fullBounds)
                         : EditorCropRule.region(from: start, dragging: handle, to: pixel, in: fullBounds))
             case let .moving(start, grab):
@@ -4358,13 +4586,94 @@ final class CaptureEditorCanvas: NSView {
     /// re-arm while a rectangle already waits keeps the user's rectangle.
     private func stageArmedFrame() {
         guard !stage.isWaiting else { return }
+        // Each arming starts Freeform: the staged frame is the applied region
+        // as it stands, which no stale preset may reshape.
+        cropRatio = nil
+        state?.cropAspect = .freeform
         stage.stage(record.region ?? fullBounds)
         needsDisplay = true
     }
 
-    /// Whether the confirm hint is drawn right now — the staged crop's
-    /// observable state, which the tests pin instead of reading pixels off
-    /// a rendered bitmap.
+    // MARK: - The crop toolbar's commands (crop-redesign S3/S4)
+
+    /// Cancel — the toolbar's button and the crop toggle, exactly Escape:
+    /// the staged rectangle drops, nothing is journalled, and the mark goes
+    /// back to the remembered tool. An applied region stays live.
+    func cancelCrop() {
+        guard isCropping else { return }
+        stage.cancel()
+        gesture = nil
+        gestureSpace = nil
+        state?.endCropSelection()
+        needsDisplay = true
+    }
+
+    /// Crop — the toolbar's prominent button, exactly Return.
+    func confirmCrop() {
+        guard isCropping, stage.isWaiting else { return }
+        confirmStagedCrop()
+    }
+
+    /// The "Freeform ▾" menu: holds the staged rectangle, and every later
+    /// resize, to the preset's ratio — the largest such rectangle inside the
+    /// staged one, centred.
+    func applyCropAspect(_ aspect: CropAspect) {
+        state?.cropAspect = aspect
+        cropRatio = aspect.ratio(original: fullBounds.size)
+        if let ratio = cropRatio, let pending = stage.pending {
+            stage.stage(EditorCropRule.fitted(pending, toRatio: ratio))
+        }
+        needsDisplay = true
+    }
+
+    /// The W field: the staged rectangle's width in pixels, about its centre,
+    /// clamped to the picture; a preset's ratio carries the height along.
+    func setCropWidth(_ width: CGFloat) {
+        guard let pending = stage.pending, width > 0 else { return }
+        let height = cropRatio.map { width / $0 } ?? pending.height
+        stageResized(CGSize(width: width, height: height))
+    }
+
+    /// The H field, the same way.
+    func setCropHeight(_ height: CGFloat) {
+        guard let pending = stage.pending, height > 0 else { return }
+        let width = cropRatio.map { height * $0 } ?? pending.width
+        stageResized(CGSize(width: width, height: height))
+    }
+
+    /// The ⇄ button: W × H becomes H × W (A1), and a preset's ratio turns
+    /// with it.
+    func swapCropSize() {
+        guard let pending = stage.pending else { return }
+        if let ratio = cropRatio { cropRatio = 1 / ratio }
+        stageResized(CGSize(width: pending.height, height: pending.width))
+    }
+
+    private func stageResized(_ size: CGSize) {
+        guard let pending = stage.pending else { return }
+        stage.stage(EditorCropRule.resized(pending, to: size, ratio: cropRatio, in: fullBounds))
+        needsDisplay = true
+    }
+
+    /// "Revert to Original": the applied crop goes in ONE journal step (⌘Z
+    /// brings it back), and crop mode stays with the whole picture staged.
+    func revertCropToOriginal() {
+        guard record.region != nil else { return }
+        record.crop(to: nil)
+        publishHistoryAvailability()
+        if isCropping {
+            cropRatio = nil
+            state?.cropAspect = .freeform
+            stage.stage(fullBounds)
+        }
+        needsDisplay = true
+        Diag.log("editor crop reverted to original")
+    }
+
+    /// Whether a staged rectangle waits for Crop / Return right now — the
+    /// staged crop's observable state, which the tests pin. The "Hit ↵ to
+    /// crop" pill it once drew is gone (crop-redesign S3): the crop
+    /// toolbar's Cancel and Crop buttons say how to finish instead.
     var showsCropHint: Bool {
         isCropping && stage.showsHint
     }
@@ -4763,11 +5072,8 @@ final class CaptureEditorCanvas: NSView {
                 // remembered tool (T4/S6). The picture stays exactly as it
                 // was — no journal step — and an applied region stays live;
                 // undo can still take the applied one back afterwards (S7).
-                stage.cancel()
-                gesture = nil
-                gestureSpace = nil
-                state?.endCropSelection()
-                needsDisplay = true
+                // The toolbar's Cancel runs the same route.
+                cancelCrop()
             } else if selectedMarkID != nil || selectionDrag != nil {
                 // S3: with a mark selected, Escape first gives the selection
                 // up instead of costing the user their editor window.
@@ -5028,6 +5334,10 @@ final class CaptureEditorCanvas: NSView {
         // the unsaved-changes answer follows every edit without polling.
         onDocumentChange?()
         guard let state else { return }
+        // crop-redesign S4: "Revert to Original" offers itself while a crop
+        // is applied.
+        let canRevert = record.region != nil
+        if state.cropCanRevert != canRevert { state.cropCanRevert = canRevert }
         let availability = EditorHistoryAvailability(
             canUndo: record.canUndo,
             undoTarget: record.undoTitle,
