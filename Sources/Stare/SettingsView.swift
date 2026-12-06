@@ -3042,12 +3042,12 @@ struct BackdropPane: View {
     static let presetsRowDetail =
         "The saved presets the editor's panel lists — one list both surfaces read. Removing one here drops it from the editor's next opening."
 
-    /// The pane's note, verbatim (S6): the backdrop reaches saved files, and
-    /// the copy to the clipboard is the plain capture. The editor's own copy
-    /// still composes the look the user explicitly asked to copy — a user
-    /// action on an opened capture, not this default — and the saved-file
-    /// claim here is about exactly what the capture of the moment writes.
-    static let savesNote = "Applies to saved files. A copy to the clipboard stays the plain capture."
+    /// The pane's note, verbatim (S6, reworded by the owner's L8 in
+    /// backdrop-ratio): the backdrop reaches saved files AND is the look the
+    /// editor's background panel opens with, which is why the pane stays
+    /// editable whatever the delivery; the capture's own copy to the
+    /// clipboard is still the plain capture.
+    static let savesNote = "Applies to saved files and to the background the editor starts with. A copy to the clipboard stays the plain capture."
 
     /// The kind segments in the order the spec names them: None, Gradient,
     /// Blurred, Colour, Wallpaper (S6).
@@ -3408,7 +3408,6 @@ struct BackdropPane: View {
                 swatchGrid(kind: kindSelection.wrappedValue)
             }
         }
-        .disabled(isClipboard)
     }
 
     /// The five kinds as one segmented picker, sized by the caller.
@@ -3598,7 +3597,6 @@ struct BackdropPane: View {
                 content: strengthSlider(shadowBinding)
             )
         }
-        .disabled(isClipboard)
     }
 
     /// The frame card's px slider, S19-stacked: no fixed 130-pt frame — the
@@ -3776,13 +3774,6 @@ struct BackdropPane: View {
         let wallpaper = style.background.kind == .wallpaper
             ? CaptureBackdropImage.load(path: style.background.path) : nil
         return CaptureBackdrop.composed(capture, style: style, wallpaper: wallpaper)
-    }
-
-    /// The condition the cards share: the backdrop reaches folder saves (and
-    /// the editor's composed clipboard copy), so while only the clipboard is
-    /// the delivery the controls stand down exactly as the card did.
-    private var isClipboard: Bool {
-        !model.capture.saveToFile
     }
 }
 

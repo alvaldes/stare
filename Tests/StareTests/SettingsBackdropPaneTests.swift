@@ -45,7 +45,7 @@ final class SettingsBackdropPaneTests: XCTestCase {
     func testThePaneCarriesTheVerbatimSaveNote() {
         XCTAssertEqual(
             BackdropPane.savesNote,
-            "Applies to saved files. A copy to the clipboard stays the plain capture."
+            "Applies to saved files and to the background the editor starts with. A copy to the clipboard stays the plain capture."
         )
     }
 

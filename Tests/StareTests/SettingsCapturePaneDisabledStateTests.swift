@@ -70,9 +70,13 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
             pane.segment,
             "the kind segment is rendered"
         )
-        XCTAssertFalse(
+        // backdrop-ratio L8, the owner: "siempre editable, con la nota
+        // ajustada" — the stored look is also the editor's starting
+        // background, so the Backdrop pane stays editable whatever the
+        // delivery; only the File card stands down.
+        XCTAssertTrue(
             segment.isEnabled,
-            "the backdrop controls keep their own condition and stand down alongside the File card — the segment is the one control the AppKit tree materializes"
+            "the backdrop controls stay editable with the clipboard as the only delivery — the segment is the one control the AppKit tree materializes"
         )
         XCTAssertFalse(
             pane.hasPrefixRow,
@@ -334,7 +338,7 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
     func testTheBackdropPaneCarriesTheVerbatimSaveNote() {
         XCTAssertEqual(
             BackdropPane.savesNote,
-            "Applies to saved files. A copy to the clipboard stays the plain capture."
+            "Applies to saved files and to the background the editor starts with. A copy to the clipboard stays the plain capture."
         )
     }
 
@@ -592,18 +596,18 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
         return segments.first
     }
 
-    /// The sliders' shared condition, pinned at the source the way the Open
-    /// History button's wiring is (this SDK draws SwiftUI sliders with no
-    /// NSView backing, so no AppKit walk can read them): both cards of the
-    /// pane carry the SAME `.disabled(isClipboard)` modifier, so the frame's
-    /// sliders stand down with the background exactly when the segment does.
-    func testBothBackdropCardsShareTheDeliveryConditionInTheSource() throws {
+    /// The sliders' condition, pinned at the source the way the Open History
+    /// button's wiring is (this SDK draws SwiftUI sliders with no NSView
+    /// backing, so no AppKit walk can read them): neither card of the pane
+    /// stands down on the delivery any more (backdrop-ratio L8), so the
+    /// source carries no `.disabled(isClipboard)` at all.
+    func testNeitherBackdropCardStandsDownOnTheDeliveryInTheSource() throws {
         var url = URL(fileURLWithPath: #filePath)
         for _ in 0..<3 { url.deleteLastPathComponent() }
         let source = try String(contentsOf: url.appendingPathComponent("Sources/Stare/SettingsView.swift"), encoding: .utf8)
         XCTAssertEqual(
-            source.components(separatedBy: ".disabled(isClipboard)").count - 1, 2,
-            "the Background and Frame cards must each carry the SAME disabled condition — the one isClipboard the segment's isEnabled reads"
+            source.components(separatedBy: ".disabled(isClipboard)").count - 1, 0,
+            "the Background and Frame cards stay editable whatever the delivery"
         )
     }
 }

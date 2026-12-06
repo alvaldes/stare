@@ -87,3 +87,9 @@ writer for the context backstop.
   two-column width on a 1x screen it is still mini. Full suite: StareTests 1257 with 1 failure,
   StareCoreTests 1186/0 — the failure (AreaCaptureGuidesViewTests, highlighter cursor) also fails on
   `main`, pre-existing, not this branch. RDD assess over main..HEAD: medium, under_budget.
+- **L8** (2026-12-06) Owner on build 28: the Backdrop cards were locked — with "Save to file" off the
+  pane disabled them (`isClipboard`), with no word why, though the stored look is also the editor's
+  starting background. Owner: "siempre editable, con la nota ajustada". Both `.disabled(isClipboard)`
+  removed; note now "Applies to saved files and to the background the editor starts with. A copy to
+  the clipboard stays the plain capture." Same pass: the editor bar's close button closed an edited
+  document without asking (it called `window.close()`); it now runs `requestClose()` (604495b).
