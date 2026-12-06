@@ -6,6 +6,9 @@ user gets.
 
 ## 0.5.0
 
+- Editor: the crop opens with the whole picture already framed — a white frame with a thin border, capsule edge handles and a rule-of-thirds grid; drag an edge in, or draw a new frame over the picture
+- Editor: while cropping, the bar becomes a crop toolbar — aspect presets (Freeform, Original, Square, 4:3, 3:2, 16:9), W × H fields in pixels with a ⇄ swap, a live "Image size: W × H px", Cancel and Crop (`↵` and `Esc` still work); the "Hit ↵ to crop" pill is gone
+- Editor: under the cropped picture, "Snap to edges" (or hold ⌘) pulls a dragged edge onto the picture's edges and thirds, and "Revert to Original" removes the applied crop in one undoable step
 - Backdrop: the frame keeps a ratio — Auto follows the capture's own shape (held between 1:3 and 3:1) or pick 1:1, 4:3, 3:2, 16:10, 16:9, 3:4 or 9:16, and a 3×3 grid places the capture; raising the padding or the inset never changes the frame's shape
 - Settings: the Backdrop preview holds still in its ratio, with the ratio, the alignment and the presets beside it — save the current look, rename or remove one right there
 - Pointer highlight: "Fade when idle" fades again — a still pointer never redrew the highlight, so it stayed at full strength; it now falls to the Fade amount after 1.2 s and comes back the moment the pointer moves

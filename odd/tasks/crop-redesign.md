@@ -37,9 +37,9 @@ Assumptions (the reference does not show them; marked, revisit if the owner disa
 | T1 | S5 | Supersede editor-chrome S3's crop clause | inline | done | (this commit) |
 | T2 | S1 | Arming the crop stages the whole picture | inline | done | bb40c4d |
 | T3 | S2 | White frame, thin border, capsule handles, thirds grid | inline | done | 9c06555 |
-| T4 | S3, S4 | Crop toolbar replaces the bar while armed: presets, W×H + swap, Image size, Cancel / Crop; bottom: Snap to edges, Revert to Original | inline | todo | |
+| T4 | S3, S4 | Crop toolbar replaces the bar while armed: presets, W×H + swap, Image size, Cancel / Crop; bottom: Snap to edges, Revert to Original | inline | done (rotate/flip left to T5; Revert covers the crop only) | 45203f9 |
 | T5 | S4 | Rotate 90° and flip, carrying marks and layers, journaled | inline | todo | |
-| T6 | S4 | Snap to edges (checkbox or ⌘) | inline | todo | |
+| T6 | S4 | Snap to edges (checkbox or ⌘) | inline | done | c326e64 |
 
 Route evidence: one dependent chain in one file family (CaptureEditor/EditorState), no parallel units;
 inline.
@@ -60,3 +60,19 @@ inline.
 - **L4** (2026-12-06) T3 done (9c06555). RED: `CaptureCropFrameTests` failed to compile (no
   `CropFrame.edgeHandles` / `thirds`). GREEN: white 1-pt border, white corner brackets, white capsule edge
   handles, 60% white thirds grid over a soft dark halo; the 0.35 dim kept; pixel test re-pinned to the look.
+- **L5** (2026-12-06) T4 done (45203f9). RED: `EditorCropToolbarTests` failed to compile (no `CropAspect`,
+  `cropFooter`, canvas commands). GREEN: while armed `EditorChrome` renders `EditorCropToolbar` ([crop
+  toggle] [Freeform ▾] [W] ⇄ [H] | Image size: W × H px … Cancel [Crop]); `EditorCropFooter` docks under
+  the canvas ("Snap to edges", "Hold Command ⌘ to enable snapping.", "Revert to Original"); the canvas
+  publishes `cropDraft` / `cropCanRevert` through `EditorState`; presets fit the largest rect of the ratio
+  inside the staged one, centred, and hold later drags and field edits to it; W/H edits resize about the
+  centre, clamped to the picture; the swap inverts a preset's ratio. Revert is one `Crop` journal step and
+  keeps crop mode with the whole picture staged. The "Hit ↵ to crop" pill is removed (`showsCropHint`
+  stays as the "a rectangle waits" seam other classes use). Rotate / flip left out for T5.
+- **L6** (2026-12-06) T6 done (c326e64). RED: `EditorCropSnapTests` failed to compile (no
+  `EditorCropSnap`), the canvas snap test failed (68 px, no snap). GREEN: `EditorCropSnap` (StareCore)
+  snaps moved edges to the picture's edges and thirds within 8 view points, a move snaps its nearer edge
+  keeping its size, a snap never leaves a side under 8 px; applied on drags while the checkbox is on or ⌘
+  is held, and stood aside while Shift or a preset holds the shape. Checks: `serial-test.sh --headless`
+  green (602 + 1224), the crop/editor on-screen classes green (79), the other crop-driving classes green
+  (114); the full audited run had only the known `AreaCaptureGuidesViewTests` failure. Next: T5.
