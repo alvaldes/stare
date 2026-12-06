@@ -2573,6 +2573,24 @@ final class CaptureEditorCanvas: NSView {
 
     // MARK: - Drawing
 
+    /// The side of one checkerboard square, in points.
+    static let checkerboardSquare: CGFloat = 8
+
+    /// The checkerboard drawn under the picture: white and light grey
+    /// squares, the convention every image editor uses for transparency.
+    static let checkerboardColour: NSColor = {
+        let side = checkerboardSquare
+        let tile = NSImage(size: CGSize(width: 2 * side, height: 2 * side), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            NSColor(white: 0.84, alpha: 1).setFill()
+            CGRect(x: 0, y: 0, width: side, height: side).fill()
+            CGRect(x: side, y: side, width: side, height: side).fill()
+            return true
+        }
+        return NSColor(patternImage: tile)
+    }()
+
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         // Adaptive backdrop: the editor has to read in both system appearances.
@@ -2620,6 +2638,14 @@ final class CaptureEditorCanvas: NSView {
         context.translateBy(x: 0, y: space.display.midY)
         context.scaleBy(x: 1, y: -1)
         context.translateBy(x: 0, y: -space.display.midY)
+        // What the picture leaves transparent shows as the usual checkerboard
+        // (the owner on build 37): a shadow cast into a None background's
+        // transparent padding is visible while it is edited. Only under the
+        // picture's own frame; the window around it keeps its backdrop.
+        context.saveGState()
+        context.setFillColor(Self.checkerboardColour.cgColor)
+        context.fill(frame)
+        context.restoreGState()
         context.draw(base, in: frame)
         // The layers ride the same flip and the same mapping (S19 slice 2):
         // z-order bottom to top, each drawn into the view rect its placement

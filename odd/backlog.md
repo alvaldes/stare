@@ -54,6 +54,16 @@ between two stops stays until the hand moves it.
 - **Owner's choice**: "A" — keep the four dials; a fresh style starts on distance 40 / diffusion 100
   (`defaultShadowDistance/Diffusion`), and the dials reach 120 / 200. A blob without the dials still
   decodes to 6 / 12, and a saved look keeps its own numbers.
+- **Build 37 feedback** (owner): "los elementos como la distancia la difucion y el angulo no solo cambian
+  el shadow sino que reducen el tamanno de la captura en el editor y eso no debe pasar"; "parece que hay 2
+  tipos uno que es como un cuadrado del tamanno de la captura y otro que es solo el borde"; and a
+  checkerboard instead of white for transparency. Owner's choice: "que necesite padding también en None,
+  con los cuadritos".
+- **Shipped**: the shadow reserves no canvas margin (the frame is the padding's; the shadow clips at its
+  edge; a shadow alone composes nothing). One halo: the L15 spread/attached-halo path is gone; the clear
+  no longer runs under the shadow (it erased a ring next to the capture); the silhouette is swept along
+  the offset so a long throw stays attached without growing sideways. The editor draws a checkerboard
+  under the picture. Saved looks with a shadow now export without the old reserve (smaller frame).
 - **Reported**: 2026-12-06.
 
 ## The editor's presets can't be renamed or deleted — shipped (background-tool S7.7)

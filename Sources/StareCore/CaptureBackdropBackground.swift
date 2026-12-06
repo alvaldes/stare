@@ -478,8 +478,9 @@ public struct CaptureBackdropStyle: Equatable, Sendable {
     /// no margin would only pad the capture with transparency nobody asked
     /// for, so on their own they compose nothing.
     public var isActive: Bool {
+        // A shadow alone has no room to draw in (it lives inside the frame
+        // the padding makes), so on its own it composes nothing.
         !background.isNone || padding > 0 || inset > 0 || cornerRadius > 0
-            || shadowStrength > 0
     }
 
     /// The same style with every dial inside its range, the way the

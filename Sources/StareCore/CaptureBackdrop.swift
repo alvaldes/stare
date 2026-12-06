@@ -51,36 +51,6 @@ public enum CaptureBackdrop {
         return Int(ceil(blur + reach))
     }
 
-    /// The style halo's SPREAD (L15, "Spread que arranca donde aparece el
-    /// hueco"): how far the casting silhouette inflates so the displaced
-    /// halo never detaches from the capture. The physics: with offset
-    /// magnitude `d` and blur `b`, the halo's near edge sits at `d − b`
-    /// from the picture's edge, so once `d > b` the space between them is
-    /// empty by construction — the owner's "el shadoe solo muesrtra un
-    /// vorde ... espacios en blanco". Growth by exactly `max(0, d − b)`
-    /// moves the halo's near edge back onto the picture's edge, so the
-    /// shipped look (d 6 ≤ b 12) never grows, byte for byte what it always
-    /// composed, and the gap closes as the distance rises.
-    static func shadowSpread(distance: Double, diffusion: Double) -> CGFloat {
-        guard distance.isFinite, diffusion.isFinite else { return 0 }
-        return CGFloat(max(0, distance - diffusion))
-    }
-
-    /// The reserve the STYLE halo needs (B4/R1 with L15's spread): the
-    /// one-geometry reserve of a displaced, blurred silhouette — diffusion
-    /// plus the offset's larger reach — plus the spread the silhouette
-    /// grows by, so the grown halo can never clip against the canvas edge
-    /// on any side. Same shape for every angle: on each axis the halo's
-    /// edge sits the offset component plus the spread beyond the picture,
-    /// and the sum of the ceils keeps a hair of room over it, exactly the
-    /// safety the shipped `blur + reach` reserve always carried.
-    static func shadowCanvasMargin(angle: Double, distance: Double, diffusion: Double) -> Int {
-        shadowCanvasMargin(
-            offset: shadowOffset(angle: angle, distance: distance),
-            diffusion: CGFloat(diffusion))
-            + Int(shadowSpread(distance: distance, diffusion: diffusion).rounded(.up))
-    }
-
     /// The base the backdrop paints behind the image: the shadow's fill
     /// shape colour, and the background the composition flattens a canvas
     /// onto when the written format cannot carry alpha. One colour, defined
@@ -182,20 +152,6 @@ public enum CaptureBackdrop {
         return max(0, min(maxShadowDiffusion, diffusion))
     }
 
-    /// The shadow parameters a PREVIEW context needs: read the context's own
-    /// transform so a bent (composed) context — the one a preview's halo
-    /// rides — scales this halo's blur and offset by the same ratios the
-    /// path rides, instead of the SDK's device-pixel blur that does not.
-    private static func scaledShadowOffset(
-        deviceOffset: CGSize, blur: CGFloat, context: CGContext
-    ) -> (offset: CGSize, blur: CGFloat) {
-        let matrix = context.ctm
-        guard matrix.a != 1 || matrix.d != 1 else { return (offset: deviceOffset, blur: blur) }
-        return (
-            offset: CGSize(width: deviceOffset.width * matrix.a, height: deviceOffset.height * matrix.d),
-            blur: blur * ((matrix.a + matrix.d) / 2)
-        )
-    }
     static let shadowAlpha: CGFloat = 0.4
 
     /// The stored padding clamped into `0...maxPadding` — below zero
@@ -323,18 +279,15 @@ public enum CaptureBackdrop {
         style: CaptureBackdropStyle
     ) -> CaptureBackdropLayout {
         let style = style.clamped
-        let margin = style.shadowStrength > 0
-            ? shadowCanvasMargin(
-                angle: style.shadowAngle,
-                distance: style.shadowDistance,
-                diffusion: style.shadowDiffusion)
-            : 0
         // R21: the inset is the frame's inner thickness — it applies to all
         // four sides alike, so the capture is inset from every edge of the
         // frame equally and nothing reads as "bottom space". The old
         // auto-balance had nothing left to balance under this rule; the
         // stored flag still decodes from saved blobs but is ignored here.
-        let side = style.padding + margin + style.inset
+        // The shadow reserves nothing: it draws inside the frame the padding
+        // makes and clips at its edge, so its dials never resize the frame
+        // (the owner on build 37). No padding, no room for a shadow.
+        let side = style.padding + style.inset
         let canvas = canvasSize(for: imageSize, side: side, ratio: style.ratio)
         // backdrop-ratio S3: the slack beyond the uniform margin is what the
         // alignment hands out. Every side keeps `side` first; the leading
@@ -460,7 +413,7 @@ public enum CaptureBackdrop {
             context.scaleBy(x: CGFloat(width) / layout.canvas.width, y: CGFloat(height) / layout.canvas.height)
         }
         let canvas = CGRect(x: 0, y: 0, width: layout.canvas.width, height: layout.canvas.height)
-        let painted = paint(
+        paint(
             style.background, blur: style.blur,
             in: canvas, capture: image, wallpaper: wallpaper, context: context)
         let honestRadius = CGFloat(max(0, min(style.cornerRadius, image.width / 2, image.height / 2)))
@@ -471,34 +424,16 @@ public enum CaptureBackdrop {
             transform: nil
         )
         if style.shadowStrength > 0 {
-            // L15: past the detachment point (distance > diffusion) the
-            // casting silhouette inflates by exactly the gap it would leave
-            // — `shadowSpread` — with its corner radius growing by the same
-            // amount, and the halo composites only-light on a scratch layer
-            // (the interior cleared from the capture's own shape, never the
-            // grown one). Below that point the path is the capture's own
-            // silhouette and everything composes exactly what it always
-            // did — byte for byte, the pins hold.
-            let spread = shadowSpread(distance: style.shadowDistance, diffusion: style.shadowDiffusion)
-            let shadowPath = spread > 0
-                ? CGPath(
-                    roundedRect: layout.imageRect.insetBy(dx: -spread, dy: -spread),
-                    cornerWidth: honestRadius + spread,
-                    cornerHeight: honestRadius + spread,
-                    transform: nil)
-                : path
             drawShadow(
-                behind: shadowPath,
+                behind: path,
                 over: canvas,
-                overBackground: painted,
                 strength: style.shadowStrength,
                 angle: style.shadowAngle,
                 distance: style.shadowDistance,
                 diffusion: style.shadowDiffusion,
                 context: context,
                 pixelWidth: bent ? width : nil,
-                pixelHeight: bent ? height : nil,
-                clearing: spread > 0 ? path : nil)
+                pixelHeight: bent ? height : nil)
         }
         context.addPath(path)
         context.clip()
@@ -683,72 +618,34 @@ public enum CaptureBackdrop {
         return context.makeImage()
     }
 
-    /// Paints the capture's shadow. Over nothing it fills the shape with the
-    /// base colour, exactly as this backdrop always did. Over a background an
-    /// opaque fill would cover the picture, so the halo is built on its own
-    /// layer and its interior cleared: the capture covers that interior
-    /// anyway, and a capture with rounded corners must not sit on a tinted
-    /// plate.
+    /// Paints the capture's shadow: one soft halo, whatever the dials, built
+    /// on its own layer with the capture's own shape cleared back off. Over
+    /// a background an opaque fill would cover the picture, and over nothing
+    /// it would show through a capture's transparent pixels; the capture is
+    /// drawn over its rect afterwards anyway.
     private static func drawShadow(
         behind path: CGPath,
         over canvas: CGRect,
-        overBackground: Bool,
         strength: Double,
         angle: Double,
         distance: Double,
         diffusion: Double,
         context: CGContext,
         pixelWidth: Int? = nil,
-        pixelHeight: Int? = nil,
-        clearing: CGPath? = nil
+        pixelHeight: Int? = nil
     ) {
         // S4: a preview composes the halo into its own layer at the same
-        // scaled size the composition draws to — a full-resolution scratch
-        // canvas per preview step would spend the saving the preview exists
-        // to make, and the bend below keeps the layer's halo the same look
-        // the scaled composition draws everywhere else. The defaults are the
-        // composition's own canvas, which is exactly what the full-resolution
-        // path always did.
+        // scaled size the composition draws to; the defaults are the
+        // composition's own canvas.
         let layerWidth = pixelWidth ?? Int(canvas.width)
         let layerHeight = pixelHeight ?? Int(canvas.height)
+        guard layerWidth > 0, layerHeight > 0 else { return }
         let alpha = CGFloat(shadowAlpha) * CGFloat(strength)
         let colour = CGColor(red: 0, green: 0, blue: 0, alpha: alpha)
-        // B4/R1: the offset and the blur are the dials' — angle and distance
-        // derive the offset, diffusion IS the blur radius. At the dials'
-        // defaults these are exactly the fixed constants, so every style
-        // without the new fields composes what it always composed.
-        let offset = shadowOffset(angle: angle, distance: distance)
-        let blur = CGFloat(diffusion)
-        // L15: a grown silhouette never composites as an opaque fill — the
-        // plate it would ring the capture with and the erase-annulus a
-        // shadow-active clear casts are both the wrong look. The grown halo
-        // composites shadow-only through its own route below; at spread 0
-        // (no clearing) the fill is today's exact bytes.
-        if let interior = clearing {
-            // A preview passes its bent bitmap's size; nil is full resolution.
-            return drawAttachedHalo(
-                behind: path, keepingClearOf: interior, canvas: canvas,
-                offset: offset, blur: blur, alpha: alpha, context: context,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight)
-        }
-        guard overBackground else {
-            context.saveGState()
-            context.setShadow(
-                offset: scaledShadowOffset(
-                    deviceOffset: offset, blur: blur, context: context).offset,
-                blur: scaledShadowOffset(
-                    deviceOffset: offset, blur: blur, context: context).blur,
-                color: colour)
-            context.addPath(path)
-            context.setFillColor(baseColour)
-            context.fillPath()
-            context.restoreGState()
-            return
-        }
-        guard layerWidth > 0, layerHeight > 0 else { return }
         return drawHaloLayer(
             behind: path, clearing: path, over: canvas,
-            offset: offset, blur: blur, colour: colour, context: context,
+            offset: shadowOffset(angle: angle, distance: distance), blur: CGFloat(diffusion),
+            colour: colour, context: context,
             pixelWidth: layerWidth, pixelHeight: layerHeight)
     }
 
@@ -802,13 +699,29 @@ public enum CaptureBackdrop {
         // halo is the shape the reduction shows with double the reach. At
         // one the factor is identity and the shadow is typed at its usual
         // full-resolution constants.
+        // The shadow is cast by the silhouette SWEPT from the capture to
+        // where the offset throws it, so a distance larger than the capture
+        // never detaches the halo, and it never grows sideways. The shape
+        // itself is drawn off the layer and only its shadow lands back on
+        // it: the swept shape reaches past the capture, where an opaque fill
+        // would show.
+        let swept = sweptSilhouette(path, by: offset)
+        let away = canvas.width + canvas.height + 4 * blur
+        var aside = CGAffineTransform(translationX: -away, y: 0)
+        scratch.saveGState()
         scratch.setShadow(
-            offset: CGSize(width: offset.width * factorX, height: offset.height * factorY),
+            offset: CGSize(width: away * factorX, height: 0),
             blur: blur * ((factorX + factorY) / 2),
             color: colour)
-        scratch.addPath(path)
+        if let moved = swept.copy(using: &aside) {
+            scratch.addPath(moved)
+        }
         scratch.setFillColor(baseColour)
         scratch.fillPath()
+        // The clear runs with the shadow unset: a clear under a shadow casts
+        // the shadow of what it clears, and that erased a ring of the halo
+        // right around the capture (the "solo el borde" look).
+        scratch.restoreGState()
         scratch.setBlendMode(.clear)
         scratch.addPath(clearing)
         scratch.fillPath()
@@ -816,100 +729,24 @@ public enum CaptureBackdrop {
         context.draw(halo, in: canvas)
     }
 
-    /// The ATTACHED halo (L15, "Spread que arranca donde aparece el hueco"):
-    /// the grown silhouette's shadow drawn as INK ONLY, on a bitmap of its
-    /// own. Two reasons it never composites as a plain fill: the grown
-    /// shape's opaque plate would ring the capture, and a shadow-active
-    /// clear erases an annulus around the displaced shape (measured: the
-    /// clear pass casts the shadow of what it clears) — the border-and-blank
-    /// defect the owner photographed. Instead: ink the silhouette displaced
-    /// by the offset, soften it with the backdrop's own two-pass box blur
-    /// (the same downscale-then-high-quality-upscale the Blurred row
-    /// composes with), keep the capture's own shape clear (the corner rule
-    /// the halo layer already keeps), and composite at the strength's
-    /// alpha. The result covers the capture's edge continuously — the halo
-    /// the spread grew actually attaches — on the side the offset throws
-    /// and across its perpendiculars, exactly as the displaced silhouette
-    /// physically does.
-    ///
-    /// The bitmap is sized from the halo's OWN geometry (the silhouette and
-    /// its displacement, one blur of margin), not from the canvas: the ink's
-    /// pixel grid is the same for the same style however large the padding
-    /// around it is — a full-resolution halo composes identically whatever
-    /// the canvas reserve is, and the preview's bend only rescales the same
-    /// bitmap.
-    private static func drawAttachedHalo(
-        behind silhouette: CGPath,
-        keepingClearOf capture: CGPath,
-        canvas: CGRect,
-        offset: CGSize,
-        blur: CGFloat,
-        alpha: CGFloat,
-        context: CGContext,
-        pixelWidth: Int?,
-        pixelHeight: Int?
-    ) {
-        var placement = CGAffineTransform(translationX: offset.width, y: offset.height)
-        guard let displaced = silhouette.copy(using: &placement) else { return }
-        // One blur of margin on every side of where the ink can reach: the
-        // displaced ink, blurred, never touches the bitmap's edge, so no
-        // halo pixel is cut by the bitmap itself.
-        let pad = (blur / 2).rounded(.up) + 1
-        let frame = silhouette.boundingBox
-            .union(displaced.boundingBox)
-            .insetBy(dx: -pad, dy: -pad)
-        let origin = CGPoint(x: frame.minX.rounded(.down), y: frame.minY.rounded(.down))
-        let size = CGSize(
-            width: (frame.maxX - origin.x).rounded(.up),
-            height: (frame.maxY - origin.y).rounded(.up))
-        // A preview composes at the composition's bend: the halo bitmap is
-        // the halo's own geometry at the ratios the composition's context
-        // scales by over the full canvas.
-        let bendX = pixelWidth.map { CGFloat($0) / canvas.width } ?? 1
-        let bendY = pixelHeight.map { CGFloat($0) / canvas.height } ?? 1
-        let bitmapWidth = max(1, Int((size.width * bendX).rounded(.up)))
-        let bitmapHeight = max(1, Int((size.height * bendY).rounded(.up)))
-        guard let scratch = CGContext(
-            data: nil,
-            width: bitmapWidth,
-            height: bitmapHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
-        if bendX != 1 || bendY != 1 {
-            scratch.scaleBy(x: bendX, y: bendY)
+    /// The capture's silhouette swept along the shadow's offset: copies of
+    /// the shape from where it sits to where the offset throws it, close
+    /// enough (half the shape's smaller side apart) that they always overlap,
+    /// filled as one shape. With no offset it is the silhouette itself.
+    static func sweptSilhouette(_ path: CGPath, by offset: CGSize) -> CGPath {
+        let reach = hypot(offset.width, offset.height)
+        let box = path.boundingBox
+        guard reach > 0, box.width > 0, box.height > 0 else {
+            var displaced = CGAffineTransform(translationX: offset.width, y: offset.height)
+            return path.copy(using: &displaced) ?? path
         }
-        scratch.translateBy(x: -origin.x, y: -origin.y)
-        // The ink is the shadow the offset threw: the silhouette's own shape
-        // displaced, filled flat — the blur step supplies the softness, so
-        // no context shadow is set at all (no device-pixel surprises, and
-        // no erase-annulus clear).
-        scratch.addPath(displaced)
-        scratch.setFillColor(baseColour)
-        scratch.fillPath()
-        guard let ink = scratch.makeImage() else { return }
-        // The two-pass blur in the BITMAP's own pixel size: the divisor is
-        // the blur as the bitmap sees it, so a bent preview softens its halo
-        // by the same fraction the composition shows — the S4 rule the
-        // scaled shadow offset rides by.
-        let soft = max(1, Int((blur * ((bendX + bendY) / 2)).rounded(.up)))
-        guard let reduced = downscaled(ink, factor: soft) else { return }
-        let haloRect = CGRect(origin: origin, size: size)
-        scratch.clear(haloRect)
-        scratch.interpolationQuality = CGInterpolationQuality.high
-        drawFilling(reduced, in: haloRect, context: scratch)
-        // The capture's own shape stays clear of the halo — the corner rule
-        // the halo layer already kept. The capture is drawn over its rect
-        // afterwards, so only the rounded corners could ever show.
-        scratch.setBlendMode(.clear)
-        scratch.addPath(capture)
-        scratch.fillPath()
-        guard let halo = scratch.makeImage() else { return }
-        context.saveGState()
-        context.setAlpha(alpha)
-        context.draw(halo, in: haloRect)
-        context.restoreGState()
+        let stride = max(1, min(box.width, box.height) / 2)
+        let steps = max(1, Int((reach / stride).rounded(.up)))
+        let swept = CGMutablePath()
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            swept.addPath(path, transform: CGAffineTransform(translationX: offset.width * t, y: offset.height * t))
+        }
+        return swept
     }
 }

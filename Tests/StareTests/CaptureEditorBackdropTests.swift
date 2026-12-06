@@ -136,13 +136,11 @@ final class CaptureEditorBackdropTests: XCTestCase {
             NSImage(data: try Data(contentsOf: written))?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         XCTAssertEqual(pngData(fileImage), pngData(copyPixels), "the file's own composition matches the editor's")
         // The backdrop must really be on: bigger than the capture by the
-        // padding on both axes, plus the derived shadow reserve (R20) on
-        // each side — ceil(blur 12 + |offset y 6|) = 18 px a side
-        // (2 × 18 = 36), which replaced the old fixed 16 a side (32). The
-        // short axis carries exactly that; the frame keeps the 100×80
-        // capture's 5:4 shape (backdrop-ratio S1), so the width follows it.
-        XCTAssertEqual(fileImage.height, 80 + 2 * 12 + 36)
-        XCTAssertEqual(fileImage.width, (80 + 2 * 12 + 36) * 5 / 4)
+        // padding on both axes — the shadow draws inside the padding and
+        // reserves nothing (build 37). The frame keeps the 100×80 capture's
+        // 5:4 shape (backdrop-ratio S1), so the width follows it.
+        XCTAssertEqual(fileImage.height, 80 + 2 * 12)
+        XCTAssertEqual(fileImage.width, (80 + 2 * 12) * 5 / 4)
     }
 
     /// A JPEG cannot carry the backdrop's transparent margin:
@@ -300,15 +298,19 @@ final class CaptureEditorBackdropTests: XCTestCase {
             pngData(try XCTUnwrap(canvas.composedImage())), beforeComposed,
             "the corner radius must change the composed pixels")
 
-        // Shadow: the fixed shadow shows around the capture.
+        // Shadow: it shows in the padding around the capture (it draws
+        // inside the frame, so it needs the padding's room).
         state.backdropCornerRadius = 0
+        state.backdropPadding = 24
+        let paddedShown = pngData(try XCTUnwrap(renderedCanvas(canvas)))
+        let paddedComposed = pngData(try XCTUnwrap(canvas.composedImage()))
         state.backdropShadow = true
         XCTAssertTrue(canvas.needsDisplay)
         XCTAssertNotEqual(
-            pngData(try XCTUnwrap(renderedCanvas(canvas))), before,
+            pngData(try XCTUnwrap(renderedCanvas(canvas))), paddedShown,
             "the shadow must change what the editor shows")
         XCTAssertNotEqual(
-            pngData(try XCTUnwrap(canvas.composedImage())), beforeComposed,
+            pngData(try XCTUnwrap(canvas.composedImage())), paddedComposed,
             "the shadow must change the composed pixels")
 
         // Ratio and alignment (backdrop-ratio S8): the canvas redraws only

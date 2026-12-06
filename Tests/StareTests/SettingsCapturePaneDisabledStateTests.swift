@@ -590,10 +590,19 @@ final class SettingsCapturePaneDisabledStateTests: XCTestCase {
             for child in view.subviews { walk(child) }
         }
         walk(hosting)
-        // Exactly one segmented control: the five kinds. Anything else
-        // segment-shaped would be a control nobody named.
-        XCTAssertEqual(segments.count, 1, "the Backdrop pane carries exactly the one kind segment")
-        return segments.first
+        // Exactly one KIND segmented control; the blur's Style and Amount
+        // pickers (background-tool S2) are the only other segment-shaped
+        // controls. Anything else would be a control nobody named.
+        let blurTitles = Set(CaptureBackdropBlur.Style.allCases.map(\.title)
+            + CaptureBackdropBlur.Amount.allCases.map(\.title))
+        let labels = { (segment: NSSegmentedControl) in
+            Set((0..<segment.segmentCount).compactMap { segment.label(forSegment: $0) })
+        }
+        let blur = segments.filter { labels($0).isSubset(of: blurTitles) }
+        let kinds = segments.filter { !labels($0).isSubset(of: blurTitles) }
+        XCTAssertEqual(blur.count, 2, "the blur's Style and Amount")
+        XCTAssertEqual(kinds.count, 1, "the Backdrop pane carries exactly the one kind segment")
+        return kinds.first
     }
 
     /// The sliders' condition, pinned at the source the way the Open History

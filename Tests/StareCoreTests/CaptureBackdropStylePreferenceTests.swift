@@ -201,14 +201,10 @@ final class CaptureBackdropStylePreferenceTests: XCTestCase {
         let square = solidImage(width: 40, height: 40)
         let url = try XCTUnwrap(CaptureFile.write(square, preference: decoded, date: date))
         let written = try XCTUnwrap(NSBitmapImageRep(data: try Data(contentsOf: url)))
-        let today = try XCTUnwrap(
-            CaptureBackdrop.composed(square, padding: 10, cornerRadius: 0, shadow: true)
-        )
-        XCTAssertEqual(
-            written.pixelsWide, today.width,
-            "the frame an old preference produces is the frame it always produced"
-        )
-        XCTAssertEqual(written.pixelsHigh, today.height)
+        // The shadow draws inside the padding's frame (the owner's decision
+        // on build 37): the frame is the capture plus the padding, no reserve.
+        XCTAssertEqual(written.pixelsWide, 40 + 2 * 10, "the frame is the padding's alone")
+        XCTAssertEqual(written.pixelsHigh, 40 + 2 * 10)
     }
 
     // MARK: The blur (background-tool S2/S3)

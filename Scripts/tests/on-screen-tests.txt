@@ -48,10 +48,12 @@ CaptureSpotlightShapeTests
 CardCursorRoutingTests
 CardPlacementTests
 DisplayPickerCaptureRouteTests
+DrawingDisplayChoiceTests
 EditorReduceMotionTests
 EditorSaveInPlaceTests
 EditorShapeStyleTests
 EditorShortcutMapTests
+EditorTransparencyCheckerboardTests
 EditorWindowBackgroundTests
 EditorWindowFloorTests
 FullDisplayCaptureSeamTests

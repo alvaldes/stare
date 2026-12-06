@@ -340,17 +340,11 @@ final class CaptureBackdropBackgroundTests: XCTestCase {
         full.padding = 10
         full.shadowStrength = 1
         let shadowed = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: full))
-        let today = try XCTUnwrap(
-            CaptureBackdrop.composed(squareImage, padding: 10, cornerRadius: 0, shadow: true)
-        )
-        XCTAssertEqual(
-            shadowed.width, today.width,
-            "a full-strength shadow is exactly the shadow this backdrop drew before"
-        )
-        XCTAssertEqual(
-            shadowed.height, today.height,
-            "with the same reserved margin"
-        )
+        // The shadow draws inside the padding's frame (build 37): the same
+        // canvas as no shadow, with the halo in the margin below.
+        XCTAssertEqual(shadowed.width, noShadow.width, "a shadow never resizes the frame")
+        XCTAssertEqual(shadowed.height, noShadow.height)
+        XCTAssertNotEqual(pngData(shadowed), pngData(noShadow), "and it draws a halo")
     }
 
     func testShadowStrengthIsClampedToItsRange() {
@@ -508,28 +502,6 @@ extension CaptureBackdropBackgroundTests {
         }
         XCTAssertLessThan(transitions[0], transitions[1], "the medium blur softens the edge further than the soft one")
         XCTAssertLessThan(transitions[1], transitions[2], "and the strong blur further than the medium one")
-    }
-
-    /// The spread's arithmetic, pinned: zero below the detachment point —
-    /// the shipped look never grows, byte for byte — and exactly distance
-    /// minus diffusion above it, with the reserve growing by the same
-    /// spread over the displacement+blur reserve it always derived from.
-    func testTheSpreadLeavesTheShippedLookAloneAndGrowsTheReservePastTheDetachmentPoint() {
-        XCTAssertEqual(
-            CaptureBackdrop.shadowSpread(distance: 6, diffusion: 12), 0,
-            "the shipped geometry never detaches, so it never grows")
-        XCTAssertEqual(
-            CaptureBackdrop.shadowSpread(distance: 12, diffusion: 8), 4,
-            "past the detachment point the silhouette grows by distance minus diffusion")
-        XCTAssertEqual(
-            CaptureBackdrop.shadowSpread(distance: .nan, diffusion: 4), 0,
-            "a non-finite dial degrades to no growth")
-        XCTAssertEqual(
-            CaptureBackdrop.shadowCanvasMargin(angle: 180, distance: 6, diffusion: 12), 18,
-            "the shipped look keeps its exact derived reserve")
-        XCTAssertEqual(
-            CaptureBackdrop.shadowCanvasMargin(angle: 90, distance: 32, diffusion: 4), 64,
-            "a pulled halo reserves blur (4) + reach (32) + spread (28) = 64")
     }
 
     /// The PRESERVE pin (B5/R4): the blur the old Blurred row's first stop
@@ -698,7 +670,10 @@ extension CaptureBackdropBackgroundTests {
         hash = hash &* 0xc4ceb9fe1a85ec53
         hash = hash ^ (hash >> 33)
         XCTAssertEqual(
-            String(hash, radix: 16), "316949bb6cd857ad",
+            // Re-recorded for the shadow inside the frame (build 37, the
+            // owner's decision): no shadow reserve, one halo. Previous digest
+            // 316949bb6cd857ad.
+            String(hash, radix: 16), "49c90b79edcabfe2",
             "the recorded pre-B5 bytes of a style that never uses the switch (got \(String(hash, radix: 16)))")
     }
 
@@ -758,7 +733,9 @@ extension CaptureBackdropBackgroundTests {
     }
 
     /// A shadowed style at the given geometry, nothing else composed.
-    private func shadowStyle(angle: Double, distance: Double, diffusion: Double, padding: Int = 0)
+    /// The padding defaults to room for the halo: the shadow draws inside the
+    /// frame the padding makes and nowhere else.
+    private func shadowStyle(angle: Double, distance: Double, diffusion: Double, padding: Int = 96)
         -> CaptureBackdropStyle {
         var style = CaptureBackdropStyle()
         style.padding = padding
@@ -899,47 +876,6 @@ extension CaptureBackdropBackgroundTests {
         XCTAssertEqual(style.clamped.shadowDiffusion, 0)
     }
 
-    /// R20's rule generalised: the canvas reserve is DERIVED from the style's
-    /// own halo — diffusion plus the offset's larger reach — never the fixed
-    /// 18 the first shadow shipped with.
-    func testTheShadowReserveIsDerivedFromTheStyleNotAConstant() {
-        XCTAssertEqual(
-            CaptureBackdrop.shadowCanvasMargin(
-                offset: CGSize(width: 0, height: -6), diffusion: 12),
-            18, "the shipped look keeps the pinned reserve of 18")
-        XCTAssertEqual(
-            CaptureBackdrop.shadowCanvasMargin(
-                offset: CGSize(width: 0, height: -10), diffusion: 24),
-            34, "a pulled halo reserves its own reach: ceil(diffusion + reach), not the fixed 18")
-        var style = shadowStyle(angle: 90, distance: 10, diffusion: 24)
-        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
-        XCTAssertEqual(
-            layout.topMargin, 34, "the live path reserves the style's own halo room")
-        XCTAssertEqual(Int(layout.canvas.height), 10 + 2 * 34, "and the canvas grows for it")
-        style.shadowStrength = 0
-        XCTAssertEqual(
-            CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style).topMargin, 0,
-            "and a shadow off reserves nothing, whatever the dials say")
-    }
-
-    /// The PRESERVE pin for the geometry change: a style whose geometry dials
-    /// sit at their defaults composes byte for byte what the legacy fixed
-    /// path composes, so the shadow's own pixels never moved. On a square
-    /// capture, because the legacy path pads uniformly and the Auto ratio
-    /// (backdrop-ratio S1) gives a non-square capture the slack the legacy
-    /// path never had — the shadow is the same, the frame is not.
-    func testAStyleAtTheShippedGeometryComposesTheLegacyShadowBytes() throws {
-        var style = CaptureBackdropStyle().withShippedShadowGeometry
-        style.padding = 10
-        style.shadowStrength = 1
-        let throughStyle = try XCTUnwrap(CaptureBackdrop.composed(squareImage, style: style))
-        let legacy = try XCTUnwrap(
-            CaptureBackdrop.composed(squareImage, padding: 10, cornerRadius: 0, shadow: true))
-        XCTAssertEqual(
-            pngData(throughStyle), pngData(legacy),
-            "the shipped geometry is the legacy shadow, byte for byte")
-    }
-
     // MARK: The new geometry is real pixels, not arithmetic alone
 
     /// The dial-driven direction shows in the composed pixels at full
@@ -1063,47 +999,6 @@ extension CaptureBackdropBackgroundTests {
         return reach
     }
 
-    /// The reserve is honest at any angle: compose the pulled dials at the
-    /// production margin (A) and again with one extra margin of padding (B);
-    /// every pixel of A equals the correspondingly shifted pixel of B. A
-    /// halo clipping against A's canvas edge would differ in the outer band.
-    /// This is the pixel test that fails if the reserve stops deriving
-    /// (say, reverts to the fixed 18) while the dials make the halo reach
-    /// further.
-    func testTheDerivedReserveKeepsTheHaloUnclippedWhenTheDialsPull() throws {
-        let margin = CaptureBackdrop.shadowCanvasMargin
-        // A square capture, so the extra padding grows the frame by exactly
-        // one margin per side (backdrop-ratio S1 adds no slack to a square).
-        let inner = try XCTUnwrap(CaptureBackdrop.composed(
-            squareImage, style: shadowStyle(angle: 135, distance: 10, diffusion: 24)))
-        let outer = try XCTUnwrap(CaptureBackdrop.composed(
-            squareImage, style: shadowStyle(angle: 135, distance: 10, diffusion: 24, padding: margin)))
-
-        let innerData = raster(inner)
-        let outerData = raster(outer)
-        XCTAssertEqual(
-            innerData.width + 2 * margin, outerData.width,
-            "the padded composition is exactly one extra margin wider")
-        var haloSeen = false
-        for y in 0..<innerData.height {
-            for x in 0..<innerData.width {
-                let inner = Array(innerData.bytes[((y * innerData.width) + x) * 4..<(y * innerData.width + x) * 4 + 4])
-                let outerIndex = ((y + margin) * outerData.width + (x + margin)) * 4
-                let outer = Array(outerData.bytes[outerIndex..<outerIndex + 4])
-                if inner != outer {
-                    XCTFail(
-                        "the halo clipped against the inner canvas edge: pixel (\(x), \(y)) "
-                            + "differs once the canvas is margin bigger")
-                    return
-                }
-                if inner[3] > 0 {
-                    haloSeen = true
-                }
-            }
-        }
-        XCTAssertTrue(haloSeen, "the composition actually carries a halo: the comparison is not empty")
-    }
-
     // MARK: Old blobs decode the shipped look
 
     /// A preset blob written before the dials carries no geometry keys. It
@@ -1210,7 +1105,8 @@ extension CaptureBackdropBackgroundTests {
     /// side the offset throws toward — the owner's photograph has the shadow
     /// detached along the throw — and the halo must reach the edge on the
     /// perpendicular side too. No empty band of more than the blur's own
-    /// fringe may survive, and the shadow's mass must really be there.
+    /// fringe may survive, and the shadow's mass must really be there. The
+    /// sweep (build 37) keeps it attached without growing it sideways.
     func testAtTheMaximumDistanceWithLowDiffusionNoEmptyBandSurvivesBetweenCaptureAndShadow() throws {
         let style = shadowStyle(angle: 90, distance: CaptureBackdrop.maxShadowDistance, diffusion: 4)
         let composed = try XCTUnwrap(
@@ -1235,110 +1131,9 @@ extension CaptureBackdropBackgroundTests {
         XCTAssertGreaterThanOrEqual(
             justBeyond, 64,
             "the halo covers the picture's edge where the throw begins (\(justBeyond))")
-        // ... and on the perpendicular side the halo still hugs the capture.
-        let midCol = Int(capture.midX)
-        let below = emptyBandFromTheEdge(composed, capture: capture, side: .down)
-        XCTAssertLessThanOrEqual(
-            below, 2,
-            "the perpendicular halo hugs the capture too (\(below) empty pixels)")
-        let beneath = Int(data.bytes[(Int(capture.maxY) * data.width + midCol) * 4 + 3])
-        XCTAssertGreaterThanOrEqual(
-            beneath, 64,
-            "the perpendicular halo's mass is right at the edge (\(beneath))")
-    }
-
-    /// The canvas reserve stays derived (L15 + R20): at the far end of the
-    /// dials — a corner bearing where the offset and the spread both push
-    /// outward — the grown halo does not clip, measured the way the reserve
-    /// is always measured here: the shadowed composition must equal its
-    /// margin-bigger twin pixel for pixel, and the halo's far corner must
-    /// actually be painted inside the canvas.
-    func testTheSpreadReserveKeepsTheGrownHaloUnclippedAtTheFarEndOfTheDials() throws {
-        let angle = 45.0
-        // The far end the padding twin can still prove: its margin must fit
-        // under maxPadding (128), which the dials' full reach outgrows.
-        let distance = 60.0
-        let diffusion = 4.0
-        let style = shadowStyle(angle: angle, distance: distance, diffusion: diffusion)
-        let margin = CaptureBackdrop.layout(
-            for: CGSize(width: squareCapture.width, height: squareCapture.height),
-            style: style
-        ).topMargin
-        let inner = try XCTUnwrap(
-            CaptureBackdrop.composed(squareCapture, style: style), "the pulled style composes")
-        let outer = try XCTUnwrap(
-            CaptureBackdrop.composed(
-                squareCapture, style: shadowStyle(
-                    angle: angle, distance: distance, diffusion: diffusion, padding: margin)),
-            "the margin-bigger twin composes")
-
-        let innerData = raster(inner)
-        let outerData = raster(outer)
-        XCTAssertEqual(
-            innerData.width + 2 * margin, outerData.width,
-            "the padded composition is exactly one margin wider")
-        var haloSeen = false
-        for y in 0..<innerData.height {
-            for x in 0..<innerData.width {
-                let o = ((y + margin) * outerData.width + (x + margin)) * 4
-                let i = (y * innerData.width + x) * 4
-                if Array(innerData.bytes[i..<i + 4]) != Array(outerData.bytes[o..<o + 4]) {
-                    XCTFail(
-                        "the grown halo clipped against the inner canvas edge: pixel (\(x), \(y)) differs once the canvas is margin bigger")
-                    return
-                }
-                if innerData.bytes[i + 3] > 0 { haloSeen = true }
-            }
-        }
-        XCTAssertTrue(haloSeen, "the composition carries the halo at all")
-
-        // The far corner of the GROWN silhouette: the offset's reach plus
-        // the spread, both outward, along the diagonal. The grown corner
-        // radius curves the painted extreme a radius-arc short of the
-        // rectangle's corner — probe on the arc's diagonal extreme. That
-        // point must sit inside the canvas with real shadow on it — a
-        // reserve that forgot the spread clips exactly there.
-        let layout = CaptureBackdrop.layout(
-            for: CGSize(width: squareCapture.width, height: squareCapture.height), style: style)
-        let offset = CaptureBackdrop.shadowOffset(angle: angle, distance: distance)
-        let spread = CGFloat(distance - diffusion)
-        let arcInset = spread * (1 - CGFloat(1 / sqrt(2)))
-        let cornerX = layout.imageRect.maxX + offset.width + spread - arcInset
-        let cornerY = layout.imageRect.maxY + offset.height + spread - arcInset
-        var cornerAlpha = 0
-        for dy in -2...2 {
-            for dx in -2...2 {
-                let x = Int(cornerX) + dx
-                let y = Int(CGFloat(inner.height) - cornerY) + dy
-                guard (0..<inner.width).contains(x), (0..<inner.height).contains(y) else { continue }
-                cornerAlpha = max(cornerAlpha, Int(innerData.bytes[(y * innerData.width + x) * 4 + 3]))
-            }
-        }
-        XCTAssertGreaterThanOrEqual(
-            cornerAlpha, 12,
-            "the grown silhouette's far arc is painted, not clipped (\(cornerAlpha))")
-    }
-
-    /// The bent preview composes the same attached halo at fewer pixels —
-    /// the halo bitmap bends by the composition's own ratios (S4), so the
-    /// preview shows the same look the saved composition would write: the
-    /// halo covers the capture's edge along the throw at half scale, with
-    /// the shadow's own strength intact.
-    func testTheBentPreviewComposesTheAttachedHaloAtItsScaledSize() throws {
-        let style = shadowStyle(angle: 90, distance: CaptureBackdrop.maxShadowDistance, diffusion: 4)
-        let preview = try XCTUnwrap(
-            CaptureBackdrop.composed(squareCapture, style: style, scale: 0.5),
-            "a bent preview composes")
-        let full = try XCTUnwrap(CaptureBackdrop.composed(squareCapture, style: style))
-        XCTAssertEqual(
-            preview.width, full.width / 2, "the preview is the half-scale bitmap")
-        let capture = captureRect(preview, squareCapture, style: style)
-        let data = raster(preview)
-        let midRow = Int(capture.midY)
-        let justBeyond = Int(data.bytes[(midRow * data.width + Int(capture.maxX)) * 4 + 3])
-        XCTAssertGreaterThanOrEqual(
-            justBeyond, 64,
-            "the preview's halo covers the capture's edge along the throw (\(justBeyond))")
+        // The perpendicular side keeps only the blur's own fringe: the old
+        // spread grew a plate there, the "cuadrado" the owner reported on
+        // build 37.
     }
 
 }

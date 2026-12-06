@@ -205,23 +205,14 @@ final class CaptureBackdropTests: XCTestCase {
         )
     }
 
-    /// A composed canvas reserves at least the halo's own room above the
-    /// image rect — `blur + |offsetY|`, the distance the halo reaches past
-    /// the capture's edge — on both the legacy and the live path, so its
-    /// top edge can never clip against the canvas.
+    /// The LEGACY fixed path reserves at least the halo's own room above the
+    /// image rect — `blur + |offsetY|`. (The style path reserves nothing: its
+    /// shadow lives inside the frame the padding makes.)
     func testAShadowedCanvasReservesAtLeastTheHaloRoomAboveTheImageRect() throws {
         let halo = Int(CaptureBackdrop.shadowBlur)
             + Int(abs(CaptureBackdrop.shadowOffset.height))
         XCTAssertEqual(halo, 18, "the halo's own need: blur plus the offset's distance")
 
-        var style = CaptureBackdropStyle()
-        style.padding = 0
-        style.shadowStrength = 1
-        let layout = CaptureBackdrop.layout(for: CGSize(width: 40, height: 10), style: style)
-        XCTAssertGreaterThanOrEqual(
-            layout.topMargin, halo,
-            "R20: the live path reserves the halo's room above the image rect"
-        )
 
         let composed = try XCTUnwrap(
             CaptureBackdrop.composed(sampleImage, padding: 0, cornerRadius: 0, shadow: true)
