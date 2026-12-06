@@ -207,7 +207,7 @@ struct HistoryPreviewsCard: View {
                 title: "Thumbnail size",
                 detail: "How wide each capture is in the history grid. Bigger previews mean fewer per row.",
                 content: HStack(spacing: 8) {
-                    Slider(value: $model.history.thumbnailSize, in: HistoryPreference.thumbnailSizeRange)
+                    SteppedSlider(value: $model.history.thumbnailSize, steps: HistoryPreference.thumbnailSizeSteps)
                         .frame(width: 130)
                     Text("\(Int(model.history.thumbnailSize)) pt")
                         .font(.caption)

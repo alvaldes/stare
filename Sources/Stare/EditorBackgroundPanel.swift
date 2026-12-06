@@ -23,13 +23,13 @@ enum EditorBackgroundPanelSpec {
         case integral(
             title: String,
             field: ReferenceWritableKeyPath<EditorState, Int>,
-            limits: ClosedRange<Double>,
+            steps: SliderSteps,
             showsValue: Bool
         )
         case fractional(
             title: String,
             field: ReferenceWritableKeyPath<EditorState, Double>,
-            limits: ClosedRange<Double>,
+            steps: SliderSteps,
             showsValue: Bool
         )
 
@@ -51,12 +51,15 @@ enum EditorBackgroundPanelSpec {
             }
         }
 
-        var limits: ClosedRange<Double> {
+        /// The dial's stops (sliders step in ticks); its range is theirs.
+        var steps: SliderSteps {
             switch self {
-            case .integral(_, _, let limits, _): return limits
-            case .fractional(_, _, let limits, _): return limits
+            case .integral(_, _, let steps, _): return steps
+            case .fractional(_, _, let steps, _): return steps
             }
         }
+
+        var limits: ClosedRange<Double> { steps.range }
 
         var showsValue: Bool {
             switch self {
@@ -90,15 +93,15 @@ enum EditorBackgroundPanelSpec {
     /// only what composes (test: `BackgroundPanelTests`).
     static let padding = Dial.integral(
         title: "Padding", field: \.backdropPadding,
-        limits: 0...Double(CaptureBackdrop.maxPadding), showsValue: true
+        steps: CaptureBackdrop.paddingSteps, showsValue: true
     )
     static let inset = Dial.integral(
         title: "Inset", field: \.backdropInset,
-        limits: 0...Double(CaptureBackdrop.maxInset), showsValue: true
+        steps: CaptureBackdrop.insetSteps, showsValue: true
     )
     static let shadow = Dial.fractional(
         title: "Shadow", field: \.backdropShadowStrength,
-        limits: 0...2, showsValue: true
+        steps: CaptureBackdrop.editorShadowStrengthSteps, showsValue: true
     )
     /// B4/R1: the shadow's three geometry dials. Angle counts degrees
     /// counterclockwise from due east (90 is the shipped straight-up
@@ -106,19 +109,19 @@ enum EditorBackgroundPanelSpec {
     /// radius — the same three numbers the composition draws from.
     static let shadowAngle = Dial.fractional(
         title: "Angle", field: \.backdropShadowAngle,
-        limits: 0...360, showsValue: true
+        steps: CaptureBackdrop.shadowAngleSteps, showsValue: true
     )
     static let shadowDistance = Dial.fractional(
         title: "Distance", field: \.backdropShadowDistance,
-        limits: 0...Double(CaptureBackdrop.maxShadowDistance), showsValue: true
+        steps: CaptureBackdrop.shadowDistanceSteps, showsValue: true
     )
     static let shadowDiffusion = Dial.fractional(
         title: "Diffusion", field: \.backdropShadowDiffusion,
-        limits: 0...Double(CaptureBackdrop.maxShadowDiffusion), showsValue: true
+        steps: CaptureBackdrop.shadowDiffusionSteps, showsValue: true
     )
     static let corners = Dial.integral(
         title: "Corners", field: \.backdropCornerRadius,
-        limits: 0...Double(CaptureBackdrop.maxCornerRadius), showsValue: true
+        steps: CaptureBackdrop.cornerRadiusSteps, showsValue: true
     )
 
     /// B5/R4, the owner's follow-up (L13): the background-blur switch —
@@ -492,7 +495,7 @@ struct EditorBackgroundControl: View {
         labeledDial(
             dial.title,
             value: dial.binding(into: state),
-            range: dial.limits,
+            steps: dial.steps,
             showsValue: dial.showsValue
         )
     }
@@ -502,7 +505,7 @@ struct EditorBackgroundControl: View {
     private func labeledDial(
         _ title: String,
         value: Binding<Double>,
-        range: ClosedRange<Double>,
+        steps: SliderSteps,
         showsValue: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -516,7 +519,7 @@ struct EditorBackgroundControl: View {
                         .monospacedDigit()
                 }
             }
-            Slider(value: value, in: range) { editing in
+            SteppedSlider(value: value, steps: steps) { editing in
                 // S4: SwiftUI's own drag signal for a slider — the ONE
                 // writer of the canvas's preview decision. Drag begin arms
                 // the ground's preview, release composes full resolution

@@ -2200,12 +2200,12 @@ struct MarkerPane: View {
             // S19 — as the four slider rows below).
             SettingStackedRow(
                 title: "Size",
-                content: stackedSlider(value: $model.pointer.size, in: PointerStyle.sizeRange, label: "\(Int(model.pointer.size)) pt")
+                content: stackedSlider(value: $model.pointer.size, steps: PointerStyle.sizeSteps, label: "\(Int(model.pointer.size)) pt")
             )
             SettingStackedRow(
                 title: "Band width",
                 detail: bandDetail,
-                content: stackedSlider(value: $model.pointer.bandWidth, in: PointerStyle.bandWidthRange, label: "\(Int((model.pointer.bandWidth * 100).rounded())) %")
+                content: stackedSlider(value: $model.pointer.bandWidth, steps: PointerStyle.bandWidthSteps, label: "\(Int((model.pointer.bandWidth * 100).rounded())) %")
                     .disabled(!bandApplies)
             )
             Text(MarkerPane.shapeCardCaption)
@@ -2232,7 +2232,7 @@ struct MarkerPane: View {
             SettingStackedRow(
                 title: "Opacity",
                 detail: "How translucent the whole highlight is, glow included.",
-                content: stackedSlider(value: $model.pointer.opacity, in: PointerStyle.opacityRange, label: "\(Int((model.pointer.opacity * 100).rounded())) %")
+                content: stackedSlider(value: $model.pointer.opacity, steps: PointerStyle.opacitySteps, label: "\(Int((model.pointer.opacity * 100).rounded())) %")
             )
         }
     }
@@ -2256,7 +2256,7 @@ struct MarkerPane: View {
             SettingStackedRow(
                 title: "Glow",
                 detail: "Soft halo outside the edge; zero turns it off.",
-                content: stackedSlider(value: $model.pointer.glowIntensity, in: PointerStyle.glowRange, label: glowLabel)
+                content: stackedSlider(value: $model.pointer.glowIntensity, steps: PointerStyle.glowSteps, label: glowLabel)
             )
             SettingRow(
                 title: "Fade when idle",
@@ -2271,7 +2271,7 @@ struct MarkerPane: View {
                 SettingStackedRow(
                     title: "Fade amount",
                     detail: "How far the highlight falls while the pointer rests.",
-                    content: stackedSlider(value: $model.pointer.idleFadeAmount, in: PointerStyle.idleFadeRange, label: "\(Int((model.pointer.idleFadeAmount * 100).rounded())) %")
+                    content: stackedSlider(value: $model.pointer.idleFadeAmount, steps: PointerStyle.idleFadeSteps, label: "\(Int((model.pointer.idleFadeAmount * 100).rounded())) %")
                 )
             }
         }
@@ -2310,10 +2310,10 @@ struct MarkerPane: View {
     /// the slider fills the row's full width, the value label rides the far
     /// right inside `SettingStackedRow`'s full-width control band.
     private func stackedSlider(
-        value: Binding<Double>, in range: ClosedRange<Double>, label: String
+        value: Binding<Double>, steps: SliderSteps, label: String
     ) -> some View {
         HStack(spacing: 8) {
-            Slider(value: value, in: range)
+            SteppedSlider(value: value, steps: steps)
             Text(label)
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -2781,7 +2781,7 @@ struct CapturePane: View {
                 title: "Thumbnail size",
                 detail: "How wide each capture is in the history grid. Bigger previews mean fewer per row.",
                 content: HStack(spacing: 8) {
-                    Slider(value: $model.history.thumbnailSize, in: HistoryPreference.thumbnailSizeRange)
+                    SteppedSlider(value: $model.history.thumbnailSize, steps: HistoryPreference.thumbnailSizeSteps)
                     Text("\(Int(model.history.thumbnailSize)) pt")
                         .font(.caption)
                         .monospacedDigit()
@@ -3439,17 +3439,17 @@ struct BackdropPane: View {
             SettingStackedRow(
                 title: "Padding",
                 detail: "A margin around the capture, in pixels. 0 keeps the capture as is.",
-                content: pxSlider(paddingBinding, range: 0...Double(CaptureBackdrop.maxPadding))
+                content: pxSlider(paddingBinding, steps: CaptureBackdrop.paddingSteps)
             )
             SettingStackedRow(
                 title: "Corner radius",
                 detail: "Rounds the capture's corners. 0 keeps them square.",
-                content: pxSlider(cornerRadiusBinding, range: 0...Double(CaptureBackdrop.maxCornerRadius))
+                content: pxSlider(cornerRadiusBinding, steps: CaptureBackdrop.cornerRadiusSteps)
             )
             SettingStackedRow(
                 title: "Inset",
                 detail: "Extra room between the capture and the frame's edge, on all four sides — the inner frame's thickness.",
-                content: pxSlider(insetBinding, range: 0...Double(CaptureBackdrop.maxInset))
+                content: pxSlider(insetBinding, steps: CaptureBackdrop.insetSteps)
             )
             SettingStackedRow(
                 title: "Shadow",
@@ -3463,9 +3463,9 @@ struct BackdropPane: View {
     /// The frame card's px slider, S19-stacked: no fixed 130-pt frame — the
     /// slider fills the card's width and the value label rides the far
     /// right (SettingStackedRow's full-width control band).
-    private func pxSlider(_ binding: Binding<Double>, range: ClosedRange<Double>) -> some View {
+    private func pxSlider(_ binding: Binding<Double>, steps: SliderSteps) -> some View {
         HStack(spacing: 8) {
-            Slider(value: binding, in: range)
+            SteppedSlider(value: binding, steps: steps)
             Text("\(Int(binding.wrappedValue.rounded())) px")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -3476,7 +3476,7 @@ struct BackdropPane: View {
     /// The one Shadow slider's stacked idiom, same rule as `pxSlider`.
     private func strengthSlider(_ binding: Binding<Double>) -> some View {
         HStack(spacing: 8) {
-            Slider(value: binding, in: 0...1)
+            SteppedSlider(value: binding, steps: CaptureBackdrop.shadowStrengthSteps)
             Text("\(Int((binding.wrappedValue * 100).rounded())) %")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
