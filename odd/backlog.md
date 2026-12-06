@@ -109,7 +109,7 @@ between two stops stays until the hand moves it.
   4. A crop-mode toolbar: aspect presets ("Freeform ▾"), W × H fields with a swap, rotate and
      flip, "Snap to edges" (hold ⌘), "Revert to Original". This contradicts S3 of
      `odd/tasks/editor-chrome.md` ("the crop keeps its one mode"), so that spec changes first.
-- **Capture card** (`Sources/Stare/CaptureCard.swift`): after a successful drag-out drop the
+- **Capture card — shipped** (owner, 2026-12-06: "solo si no esta lock"; a locked card stays): after a successful drag-out drop the
   card closes, as CleanShot's does. Today there is no `draggingSession(_:endedAt:operation:)`,
   so the card stays (`:715-720`).
 - **Background tool** (`Sources/StareCore/CaptureBackdropBackground.swift`,
@@ -137,3 +137,9 @@ between two stops stays until the hand moves it.
   in this same working tree, and edits there from here would collide.
 - **Where**: `landing/src/demo/card.ts` and the bar/demo sources beside it.
 - **Reported**: 2026-11-25, by the worker that changed the card.
+
+## The crop cuts a different region than the one marked
+
+- **What the user sees** (owner, 2026-12-06): "revisa que hace bien el crop porque en los ultimos
+  build no recorta bien recorta otra cosa y no lo que esta marcado".
+- **Reported**: 2026-12-06.

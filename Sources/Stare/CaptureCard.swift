@@ -769,6 +769,23 @@ final class CaptureCardView: NSView, NSDraggingSource {
     ) -> NSDragOperation {
         .copy
     }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        endedAt screenPoint: NSPoint,
+        operation: NSDragOperation
+    ) {
+        dragEnded(operation: operation)
+    }
+
+    /// After a drop another app took, the card has done its job and closes,
+    /// as CleanShot's does — unless it is locked ("solo si no esta lock").
+    /// A drag nobody took leaves it where it is.
+    func dragEnded(operation: NSDragOperation) {
+        guard !operation.isEmpty, !isKeptOpen else { return }
+        Diag.log("card closed after a drop")
+        closeTapped()
+    }
 }
 
 /// The dark layer the commands ride on. It answers no click of its own: a

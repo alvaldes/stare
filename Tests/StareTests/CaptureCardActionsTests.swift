@@ -661,4 +661,24 @@ final class CaptureCardActionsTests: XCTestCase {
         XCTAssertEqual(NSCursor.current, NSCursor.arrow, "a move over a control answers the arrow")
         NSCursor.arrow.set()
     }
+
+    // MARK: A drop elsewhere closes the card, unless it is locked
+
+    /// The owner: after a successful drag-out drop the card closes, as
+    /// CleanShot's does — "solo si no esta lock". A cancelled drag and a
+    /// locked card leave it where it is.
+    func testASuccessfulDropClosesTheCardUnlessItIsLocked() {
+        var closes = 0
+        let card = view(onClose: { closes += 1 })
+        card.dragEnded(operation: [])
+        XCTAssertEqual(closes, 0, "a drag nobody took leaves the card open")
+
+        card.isKeptOpen = true
+        card.dragEnded(operation: .copy)
+        XCTAssertEqual(closes, 0, "a locked card stays after the drop")
+
+        card.isKeptOpen = false
+        card.dragEnded(operation: .copy)
+        XCTAssertEqual(closes, 1, "an unlocked card closes once the drop lands")
+    }
 }
