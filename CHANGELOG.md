@@ -6,6 +6,7 @@ user gets.
 
 ## 0.5.0
 
+- Pointer highlight: "Fade when idle" fades again — a still pointer never redrew the highlight, so it stayed at full strength; it now falls to the Fade amount after 1.2 s and comes back the moment the pointer moves
 - Settings and the editor: every slider steps in ticks — a drag snaps to a stop that fits its setting (2 px for padding and inset, 1 px for corners, 5 % for the percentages, 4 pt for the highlight size, 5° for the shadow angle) and a row of small dots under the track shows where the stops are, a dot per stop when they fit and one every few stops when they do not
 - Board: scrolling pans the board — a wheel notch or a two-finger swipe moves the page up and down, a sideways swipe (or ⇧ + a wheel) moves it side to side without a modifier, a flick keeps the page moving, and ⌘ + scroll still zooms; the flick that follows a zoom never pans
 - Board: the dot grid became a choice — the Board card gains a "Dot grid" switch, on by default, and off leaves the page one plain colour

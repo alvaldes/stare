@@ -338,6 +338,11 @@ class OverlayView: NSView {
     private var selectionOrigin: CGPoint?
     private var selectionRect: CGRect?
     private var lastPointerChange = Date()
+    /// The idle fade's clock: the real time, replaced by tests so a still
+    /// pointer's fade can be stepped without waiting.
+    var clock: () -> Date = Date.init
+    /// The idle-fade alpha the highlight was last invalidated at.
+    private var pointerAlphaShown: CGFloat = 1
     /// Pointer mode paints only the highlight: no marks, no frame, no hint.
     var showsOnlyPointer = false {
         didSet { needsDisplay = true }
@@ -1784,11 +1789,17 @@ class OverlayView: NSView {
     private func updatePointer(to point: CGPoint, pulseScale: CGFloat) {
         let previous = pointerLocation
         let previousScale = pointerPulseScale
-        guard previous != point || previousScale != pulseScale else { return }
+        let moved = previous != point
+        // The pulse must not reset the idle fade: only movement does.
+        if moved { lastPointerChange = clock() }
+        // The idle fade is computed when the highlight is drawn, so a still
+        // pointer fades only if this tick asks for the redraw: it does while
+        // the alpha falls and once more when it lands, then stays quiet.
+        let alpha = idleAlpha
+        guard moved || previousScale != pulseScale || alpha != pointerAlphaShown else { return }
+        pointerAlphaShown = alpha
         pointerLocation = point
         pointerPulseScale = pulseScale
-        // The pulse must not reset the idle fade: only movement does.
-        if previous != point { lastPointerChange = Date() }
         // The pulse grows and settles even while the pointer stands still, so
         // both the previous and the current highlight area are invalidated.
         var rect = pointerRect(around: point, scale: pulseScale)
@@ -2088,7 +2099,7 @@ class OverlayView: NSView {
     /// governs whether it fades, the amount governs how far it falls.
     private var idleAlpha: CGFloat {
         guard state.pointerFadeWhenIdle, showsOnlyPointer else { return 1 }
-        return state.pointerStyle.idleFadeAlpha(idleFor: Date().timeIntervalSince(lastPointerChange))
+        return state.pointerStyle.idleFadeAlpha(idleFor: clock().timeIntervalSince(lastPointerChange))
     }
 
     private func drawHint() {
