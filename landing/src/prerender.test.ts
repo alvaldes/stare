@@ -136,4 +136,26 @@ describe('static prerender', () => {
     expect(html).toMatch(/class="hero-scene [^"]*lg:hidden/)
     expect(html).not.toContain('M28 34c62-26 150-22 196 28')
   })
+
+  it('keeps the Homebrew command, with its copy button, hidden in the hero and the download section until the release', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html.match(/data-brew=""/g)).toHaveLength(2)
+    expect(html.match(/data-brew="" hidden=""/g)).toHaveLength(2)
+    expect(html).toContain('brew install --cask alvaldes/tap/stare</code>')
+    expect(html).toContain('data-copy="brew install --cask alvaldes/tap/stare"')
+    expect(html).toContain('aria-label="Copy the Homebrew command"')
+  })
+
+  it('shows the Homebrew command once the release is out', async () => {
+    vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html.match(/data-brew=""/g)).toHaveLength(2)
+    expect(html).not.toMatch(/data-brew="" hidden/)
+  })
 })

@@ -25,7 +25,7 @@ mise run landing:launched   # as it will look once the release is out
 
 The launched preview sets `VITE_PREVIEW_LAUNCHED=1`, which only a dev server
 reads: the page's clock sits just past `site.releaseAt` and the download is a
-stand-in for the newest CHANGELOG version, so there is no countdown, the pill
+stand-in for the first release, 1.0.0, so there is no countdown, the pill
 says "Out now" and the buttons download. A production build ignores it; it
 switches by the real clock and the real GitHub release.
 

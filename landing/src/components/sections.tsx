@@ -1,5 +1,6 @@
 import { releasesUrl, repoUrl, site, turnstileSiteKey } from '../site'
 import { Aurora } from './Backdrop'
+import { BrewInstall } from './BrewInstall'
 import { Countdown, ReleaseDate } from './Countdown'
 import { isReleased } from '../launch'
 import { HeroScene } from './HeroScene'
@@ -105,6 +106,7 @@ export function Hero() {
           Try it in your browser
         </a>
       </div>
+      <BrewInstall />
       <p class="mt-5 text-[14px] text-muted motion-safe:animate-blur-in" style={{ animationDelay: "900ms" }}>
         Requires {site.minimumMacOS} or later.
       </p>
@@ -173,6 +175,7 @@ export function Download() {
             </>
           )}
         </p>
+        <BrewInstall tone="dark" />
 
         {/* What you can count on, said where the install decision happens. */}
         <ul aria-label="What to expect" class="relative mt-12 grid gap-x-8 gap-y-4 border-t border-paper/15 pt-8 text-[15px] text-paper/80 sm:grid-cols-2 lg:grid-cols-4">

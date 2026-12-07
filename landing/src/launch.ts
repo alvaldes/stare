@@ -21,5 +21,5 @@ export function isReleased(at: Date = now()): boolean {
   return timeLeft(releaseAt, at) === null
 }
 
-/** The download the launched preview offers: the newest CHANGELOG version, on the releases page. */
-export const PREVIEW_DOWNLOAD: Download = { href: releasesUrl, version: 'v0.5.0' }
+/** The download the launched preview offers: the first release, 1.0.0, on the releases page. */
+export const PREVIEW_DOWNLOAD: Download = { href: releasesUrl, version: 'v1.0.0' }

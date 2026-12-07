@@ -36,6 +36,7 @@ function showRelease(download: Download): void {
   }
   // A release is out, so there is nothing left to count down to.
   for (const countdown of document.querySelectorAll<HTMLElement>('[data-countdown]')) countdown.hidden = true
+  for (const brew of document.querySelectorAll<HTMLElement>('[data-brew]')) brew.hidden = false
   for (const status of document.querySelectorAll('[data-release-status]')) status.textContent = 'Out now'
   for (const nav of document.querySelectorAll('[data-download-nav]')) nav.textContent = 'Download'
   for (const note of document.querySelectorAll('[data-download-version]')) {
