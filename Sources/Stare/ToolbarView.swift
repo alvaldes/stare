@@ -562,6 +562,16 @@ struct ToolbarView: View {
     /// it. A bar holding every tool looks exactly as it always did.
     var showsOverflow: Bool { !hiddenTools.isEmpty }
 
+    /// toolbar-style-strip L9: the armed tool when it lives behind the `⁞`,
+    /// drawn as a guest cell just before it (with its style and its strip),
+    /// so the `⁞` keeps its dots; nil when the armed tool is on the bar. An
+    /// inline extras row that is open already shows it.
+    var guestTool: Tool? {
+        guard overflowPresentation != .inert,
+              !(overflowPresentation == .inline && isOverflowOpen) else { return nil }
+        return ToolbarOverflowSpec.guestTool(selected: state.tool, hidden: hiddenTools)
+    }
+
     /// The item list the bar draws (T6/S5): the organiser's draft when one
     /// is passed, or the persisted layout's items — the stored order with
     /// separators in place, no gaps, no phantom items, nothing duplicated.
@@ -695,6 +705,7 @@ struct ToolbarView: View {
             }
             // S1: the `⁞` closes the tool run, right where the extras begin.
             if showsOverflow {
+                if let guestTool { toolButton(guestTool) }
                 overflowButton
             }
             // The fixed divider before the inks, unless the layout already
@@ -943,8 +954,9 @@ struct ToolbarView: View {
                 Button {
                     if let pick { pick() } else { state.select(tool) }
                     // toolbar-style-strip L8: a click on a styled tool opens
-                    // its strip; the keyboard arms without it.
-                    state.revealStyleStrip(for: tool)
+                    // its strip, a second click closes it; the keyboard arms
+                    // without it.
+                    state.toggleStyleStrip(for: tool)
                 } label: {
                     // toolbar-style-strip S1: a styled tool's cell shows the
                     // armed style, on every bar.
@@ -1035,12 +1047,9 @@ struct ToolbarView: View {
     /// it — the bar never leaves the user guessing which tool is armed.
     private var overflowButton: some View {
         let hidden = hiddenTools
-        let symbol = ToolbarOverflowSpec.symbolName(selected: state.tool, hidden: hidden)
-        let activeHidden = hidden.contains(state.tool) ? state.tool : nil
-        let marked = overflowPresentation == .inert
-            ? false
-            : activeHidden.map { state.isToolMarked($0) }
-                ?? (overflowPresentation == .inline ? isOverflowOpen : false)
+        // L9: always the dots; an armed tool behind it has its guest cell.
+        let symbol = ToolbarOverflowSpec.glyph
+        let marked = overflowPresentation == .inline && isOverflowOpen
         let help = ToolbarOverflowSpec.help(selected: state.tool, hidden: hidden)
         return Button {
             switch overflowPresentation {
@@ -1051,11 +1060,7 @@ struct ToolbarView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .rotationEffect(.degrees(
-                    symbol == ToolbarOverflowSpec.glyph
-                        ? ToolbarOverflowSpec.rotationDegrees(isVertical: isVertical)
-                        : 0
-                ))
+                .rotationEffect(.degrees(ToolbarOverflowSpec.rotationDegrees(isVertical: isVertical)))
                 .frame(width: 26, height: 26)
                 .foregroundStyle(marked ? Color.white : Color.secondary)
                 .background(
@@ -1067,11 +1072,6 @@ struct ToolbarView: View {
         .buttonStyle(.plain)
         .help(Text(verbatim: help))
         .accessibilityLabel(Text(verbatim: help))
-        // L8: a tool behind the ⁞ opens its strip from there, so the ⁞ is
-        // its cell for the hover.
-        .onHover { hovering in
-            if let activeHidden { state.setStyleAnchorHovered(hovering, for: activeHidden) }
-        }
         .background(
             GeometryReader { geo in
                 Color.clear

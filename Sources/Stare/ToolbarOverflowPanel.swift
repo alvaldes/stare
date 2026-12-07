@@ -104,10 +104,10 @@ struct ToolbarOverflowExtrasView: View {
     private var buttons: some View {
         ForEach(hidden, id: \.self) { tool in
             Button { onPick(tool) } label: {
-                Image(systemName: tool.symbolName)
-                    .font(.system(size: 13, weight: .medium))
+                // toolbar-style-strip: a styled tool shows its armed style
+                // here too, as its cell on the bar would.
+                ToolCellGlyph(glyph: ToolbarView.cellGlyph(for: tool, state: state), marked: state.isToolMarked(tool))
                     .frame(width: 28, height: 26)
-                    .foregroundStyle(state.isToolMarked(tool) ? Color.white : Color.secondary)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(state.isToolMarked(tool) ? Color.accentColor.opacity(0.55) : Color.clear)

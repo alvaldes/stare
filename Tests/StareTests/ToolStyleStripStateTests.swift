@@ -255,6 +255,20 @@ final class ToolStyleStripStateTests: XCTestCase {
 
     // MARK: - S1: the editor's strip floats under the bar
 
+    /// L8: a second click on the tool whose strip is open closes it; a click
+    /// on a tool armed by its key opens it.
+    func testASecondClickOnTheToolClosesItsStrip() {
+        let state = EditorState()
+        state.select(.arrow)
+        state.toggleStyleStrip(for: .arrow)
+        XCTAssertEqual(state.visibleStyleStripTool, .arrow, "first click: open")
+        state.toggleStyleStrip(for: .arrow)
+        XCTAssertNil(state.visibleStyleStripTool, "second click: closed")
+        XCTAssertEqual(state.tool, .arrow, "the tool stays armed")
+        state.toggleStyleStrip(for: .arrow)
+        XCTAssertEqual(state.visibleStyleStripTool, .arrow, "a third click opens it again")
+    }
+
     func testTheEditorStripShowsForAStyledToolUnderTheBar() throws {
         let content = CaptureEditorContent(image: solidImage(), capture: .standard, redactionStyle: .blur)
         content.fixedReduceMotion = .fixed(true)

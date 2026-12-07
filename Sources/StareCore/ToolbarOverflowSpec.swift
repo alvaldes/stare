@@ -15,12 +15,13 @@ public enum ToolbarOverflowSpec {
     }
 
     /// S6: the bar always says which tool is active, even when that tool lives
-    /// behind the `⁞`. The control takes the active tool's own symbol then, and
-    /// the plain dots whenever the active tool is on the bar (where it marks
-    /// itself) or nothing waits behind it.
-    public static func symbolName(selected: Tool?, hidden: [Tool]) -> String {
-        guard let selected, hidden.contains(selected) else { return glyph }
-        return selected.symbolName
+    /// behind the `⁞`. toolbar-style-strip L9: that tool gets a guest cell of
+    /// its own just before the `⁞`, which keeps its dots; nil whenever the
+    /// active tool is on the bar (where it marks itself) or nothing waits
+    /// behind the `⁞`.
+    public static func guestTool(selected: Tool?, hidden: [Tool]) -> Tool? {
+        guard let selected, hidden.contains(selected) else { return nil }
+        return selected
     }
 
     /// What the control's tooltip says: the tool that is active and hiding

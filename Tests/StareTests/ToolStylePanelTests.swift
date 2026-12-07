@@ -122,4 +122,32 @@ final class ToolStylePanelTests: XCTestCase {
         runLoopTurns(turns: 20)
         XCTAssertFalse(strip.isVisible, "off the tool and the strip: gone")
     }
+
+    /// L8 on the overlay and the board: the bar and the strip are non-key
+    /// panels where SwiftUI hover never reports, so the bar reads the pointer
+    /// itself. Over the cell or the strip it stays; anywhere else it goes.
+    func testThePanelReadsThePointerAndClosesTheStripWhenItLeaves() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the probe needs a real display")
+        let state = EditorState()
+        state.styleStripHideDelay = 0.02
+        state.select(.blur)
+        let bar = try makeOnScreenBar(state)
+        defer { bar.orderOut(nil) }
+        let cell = try XCTUnwrap(bar.styleAnchorScreenRect(for: .blur), "the cell reported its frame")
+        bar.pointerLocation = { CGPoint(x: cell.midX, y: cell.midY) }
+        state.revealStyleStrip(for: .blur)
+        runLoopTurns()
+        let strip = try XCTUnwrap(bar.styleStripPanel)
+        XCTAssertTrue(strip.isVisible)
+
+        let stripFrame = strip.frame
+        bar.pointerLocation = { CGPoint(x: stripFrame.midX, y: stripFrame.midY) }
+        runLoopTurns(turns: 15)
+        XCTAssertTrue(strip.isVisible, "from the cell onto the strip: it stays")
+
+        bar.pointerLocation = { CGPoint(x: -10_000, y: -10_000) }
+        runLoopTurns(turns: 25)
+        XCTAssertNil(state.revealedStyleTool)
+        XCTAssertFalse(strip.isVisible, "off the tool and the strip: gone")
+    }
 }

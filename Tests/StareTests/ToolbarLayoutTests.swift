@@ -119,11 +119,12 @@ final class ToolbarLayoutTests: XCTestCase {
         XCTAssertEqual(state.shortcutRouter.resolve(Character("d")), .tool(.spotlight))
         state.select(.spotlight)
         XCTAssertTrue(state.isToolMarked(.spotlight))
-        // …and the collapsed control says which tool that is, instead of dots.
-        XCTAssertEqual(
-            ToolbarOverflowSpec.symbolName(selected: state.tool, hidden: hidden),
-            Tool.spotlight.symbolName
-        )
+        // …and the bar shows it in a guest cell beside the `⁞` (L9).
+        XCTAssertEqual(ToolbarOverflowSpec.guestTool(selected: state.tool, hidden: hidden), .spotlight)
+        let bar = ToolbarView(state: state, onUndo: {}, onRedo: {}, onClear: {}, onDone: {})
+        XCTAssertEqual(bar.guestTool, .spotlight)
+        state.select(.pen)
+        XCTAssertNil(bar.guestTool, "a tool on the bar: the guest cell goes")
     }
 
     // MARK: - Fixed surfaces stay fixed

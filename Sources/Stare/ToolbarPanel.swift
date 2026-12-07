@@ -280,12 +280,8 @@ final class ToolbarPanel: NSPanel {
             state: state, vertical: state.toolbarOrientation == .vertical)
         styleStripPanel = panel
         panel.setVertical(state.toolbarOrientation == .vertical)
-        let anchor: CGPoint?
-        if state.toolbarTools.hiddenTools.contains(tool) {
-            anchor = overflowButtonScreenCentre()
-        } else {
-            anchor = toolCellFrameBox.frames[tool].flatMap { screenCentre(ofWindowTopLeftFrame: $0) }
-        }
+        let anchorRect = styleAnchorScreenRect(for: tool)
+        let anchor = anchorRect.map { CGPoint(x: $0.midX, y: $0.midY) }
         let target = panel.frame(
             beside: frame,
             border: state.toolbarBorder.docked(for: state.toolbarOrientation),
@@ -297,9 +293,11 @@ final class ToolbarPanel: NSPanel {
         if panel.parent != nil { removeChildWindow(panel) }
         panel.present(at: target, barFrame: frame, reduceMotion: Self.reducesMotion)
         addChildWindow(panel, ordered: .above)
+        startStyleHoverTracking()
     }
 
     private func hideStyleStrip(animated: Bool) {
+        stopStyleHoverTracking()
         guard let panel = styleStripPanel else { return }
         if panel.parent != nil { removeChildWindow(panel) }
         panel.dismiss(barFrame: frame, reduceMotion: Self.reducesMotion, animated: animated, then: {})
@@ -310,15 +308,80 @@ final class ToolbarPanel: NSPanel {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    /// A frame in the window's top-left space (SwiftUI's `.global`), as its
-    /// centre in screen coordinates.
-    private func screenCentre(ofWindowTopLeftFrame frame: CGRect) -> CGPoint? {
+    /// A frame in the window's top-left space (SwiftUI's `.global`), in
+    /// screen coordinates.
+    private func screenRect(ofWindowTopLeftFrame frame: CGRect) -> CGRect? {
         guard let hosting = contentView else { return nil }
         let bottomLeft = CGRect(
             x: frame.minX, y: hosting.bounds.height - frame.maxY,
             width: frame.width, height: frame.height)
-        let inScreen = convertToScreen(bottomLeft)
-        return CGPoint(x: inScreen.midX, y: inScreen.midY)
+        return convertToScreen(bottomLeft)
+    }
+
+    /// The cell the strip belongs to, on screen: the tool's own, or its
+    /// guest cell beside the `⁞` when it lives behind it (L9); the `⁞` only
+    /// until that cell has reported its frame.
+    func styleAnchorScreenRect(for tool: Tool) -> CGRect? {
+        if let cell = toolCellFrameBox.frames[tool] { return screenRect(ofWindowTopLeftFrame: cell) }
+        return overflowFrameBox.frame.flatMap { screenRect(ofWindowTopLeftFrame: $0) }
+    }
+
+    // MARK: Hover over the cell and the strip (L8)
+
+    // The bar and the strip are non-key panels over the overlay and the
+    // board, where SwiftUI's `onHover` never reports: so the panel reads
+    // the pointer itself while the strip is open, and tells the state when
+    // it enters or leaves the cell and the strip.
+    private var styleHoverTimer: Timer?
+    private var pointerOnStyleAnchor = false
+    private var pointerOnStyleStrip = false
+    /// How often the pointer is read while the strip is open.
+    static let styleHoverInterval: TimeInterval = 0.05
+
+    private func startStyleHoverTracking() {
+        guard styleHoverTimer == nil, let tool = state.revealedStyleTool else { return }
+        // The first reading is the state's own starting point (a click puts
+        // the pointer on the cell; a pick from the extras panel does not),
+        // so only later changes are reported.
+        (pointerOnStyleAnchor, pointerOnStyleStrip) = pointerPlaces(for: tool)
+        let timer = Timer(timeInterval: Self.styleHoverInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readStyleHover() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        styleHoverTimer = timer
+    }
+
+    private func stopStyleHoverTracking() {
+        styleHoverTimer?.invalidate()
+        styleHoverTimer = nil
+    }
+
+    /// Where the pointer is, in screen coordinates; the tests hand in their own.
+    var pointerLocation: () -> CGPoint = { NSEvent.mouseLocation }
+
+    private func pointerPlaces(for tool: Tool) -> (anchor: Bool, strip: Bool) {
+        let pointer = pointerLocation()
+        let onAnchor = styleAnchorScreenRect(for: tool)?.insetBy(dx: -2, dy: -2).contains(pointer) ?? false
+        let onStrip = styleStripPanel.map { $0.isVisible && $0.frame.insetBy(dx: -2, dy: -2).contains(pointer) }
+            ?? false
+        return (onAnchor, onStrip)
+    }
+
+    /// One reading: reports a change of place to the state.
+    func readStyleHover() {
+        guard let tool = state.revealedStyleTool else {
+            stopStyleHoverTracking()
+            return
+        }
+        let (onAnchor, onStrip) = pointerPlaces(for: tool)
+        if onAnchor != pointerOnStyleAnchor {
+            pointerOnStyleAnchor = onAnchor
+            state.setStyleAnchorHovered(onAnchor, for: tool)
+        }
+        if onStrip != pointerOnStyleStrip {
+            pointerOnStyleStrip = onStrip
+            state.setStyleStripHovered(onStrip)
+        }
     }
 
     override func orderFrontRegardless() {

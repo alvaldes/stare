@@ -13,17 +13,18 @@ final class ToolbarOverflowSpecTests: XCTestCase {
         XCTAssertEqual(ToolbarOverflowSpec.rotationDegrees(isVertical: false), 0)
     }
 
-    func testTheControlTakesTheActiveToolsSymbolWhenThatToolHidesBehindIt() {
+    func testTheActiveToolBehindTheControlGetsAGuestCell() {
         let hidden: [Tool] = [.line, .number, .blur, .spotlight, .laser]
-        // S6: the bar always says which tool is active, even the one you
-        // picked from behind the `⁞`.
-        XCTAssertEqual(ToolbarOverflowSpec.symbolName(selected: .spotlight, hidden: hidden), Tool.spotlight.symbolName)
-        XCTAssertEqual(ToolbarOverflowSpec.symbolName(selected: .blur, hidden: hidden), Tool.blur.symbolName)
-        // A tool that is on the bar marks itself there; the control stays dots.
-        XCTAssertEqual(ToolbarOverflowSpec.symbolName(selected: .pen, hidden: hidden), ToolbarOverflowSpec.glyph)
-        XCTAssertEqual(ToolbarOverflowSpec.symbolName(selected: nil, hidden: hidden), ToolbarOverflowSpec.glyph)
-        // Nothing behind it: dots, never a stale tool.
-        XCTAssertEqual(ToolbarOverflowSpec.symbolName(selected: .spotlight, hidden: []), ToolbarOverflowSpec.glyph)
+        // S6 + L9: the bar always says which tool is active, even the one you
+        // picked from behind the `⁞`: it gets a guest cell, and the `⁞` keeps
+        // its dots.
+        XCTAssertEqual(ToolbarOverflowSpec.guestTool(selected: .spotlight, hidden: hidden), .spotlight)
+        XCTAssertEqual(ToolbarOverflowSpec.guestTool(selected: .blur, hidden: hidden), .blur)
+        // A tool that is on the bar marks itself there: no guest.
+        XCTAssertNil(ToolbarOverflowSpec.guestTool(selected: .pen, hidden: hidden))
+        XCTAssertNil(ToolbarOverflowSpec.guestTool(selected: nil, hidden: hidden))
+        // Nothing behind it: no guest, never a stale tool.
+        XCTAssertNil(ToolbarOverflowSpec.guestTool(selected: .spotlight, hidden: []))
     }
 
     func testTheControlListsWhatWaitsBehindItAndNamesTheActiveHiddenTool() {

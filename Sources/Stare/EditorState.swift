@@ -820,6 +820,16 @@ final class EditorState: ObservableObject {
         if !pointerOnAnchor { scheduleStyleStripClose(after: styleStripRevealGrace) }
     }
 
+    /// A click on a styled tool's cell (L8): opens its strip, or closes it
+    /// when that strip is already open.
+    func toggleStyleStrip(for candidate: Tool) {
+        if visibleStyleStripTool == candidate {
+            closeStyleStrip()
+        } else {
+            revealStyleStrip(for: candidate)
+        }
+    }
+
     /// The pointer entered or left the cell the open strip belongs to.
     func setStyleAnchorHovered(_ hovering: Bool, for candidate: Tool) {
         guard candidate == revealedStyleTool else { return }

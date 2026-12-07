@@ -57,6 +57,7 @@ Assumptions (marked; revisit if the owner disagrees):
 | T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | done | (T2 commit) |
 | T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | done | (T3 commit) |
 | T4 | S1 (L8) | Arrow glyph centred; strip opens on click, animated in and out, closes on hover-out | inline | done | 1e33cf5 |
+| T5 | S1 (L9) | Overlay/board hover-out closes; second click closes; styled glyphs behind ⁞; guest cell keeps ⁞ | inline | done | (T5 commit) |
 
 Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
 `ToolbarView` and the key handlers with T1.
@@ -104,3 +105,17 @@ Routes: inline. No writer trigger: the three units are small enough to write in 
   from the extras panel). Reduce Motion: no slide on the overlay, instant in the editor. The arrow
   glyph lost a stray 5×4 pt offset (centring pinned by a pixel-bbox test). RED (compile) then GREEN;
   strip classes 20/20; headless 1918 passed.
+- **L9** (2026-12-06, owner): "1. listo
+  2. en el editor funciona pero en dibujo y en pizzara no, mira:
+  - la tira no se cierra nunca, y tambien deberia cerrarse si se presiona otra vez sobre el tool.
+  - el tool de blur no cambia de icono
+  - al tener un tool seleccionado en '⁞' mas nunca se muestra el '⁞' asi que para esto hay que buscar una
+  solucion para no perder el '⁞'"
+  Owner chose "Celda invitada" for the ⁞. Causes: SwiftUI `onHover` never reports in the non-key bar
+  and strip panels over the overlay and the board, so `ToolbarPanel` now reads the pointer itself
+  (0.05 s timer while the strip is open; injectable `pointerLocation`). The blur icon only failed
+  behind the ⁞: the ⁞ and the extras panel drew `tool.symbolName`; now the extras panel draws
+  `cellGlyph`, and the armed hidden tool gets a guest cell before the ⁞ (`ToolbarOverflowSpec.guestTool`,
+  replacing `symbolName`), which keeps its dots and anchors the strip. `toggleStyleStrip` closes on a
+  second click. Tests written with the code (no RED observed); headless 1919, strip/overflow/layout
+  classes 48/48.
