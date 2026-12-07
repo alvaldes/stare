@@ -531,7 +531,7 @@ struct DrawingPane: View {
     static let betweenSessionsCardTitle = "Between sessions"
     static let keepMarksRowTitle = "Keep marks and pages"
     /// The row's detail (T7/S11): one line. Pinned by ``CopyPassCaptionTests``.
-    static let keepMarksRowDetail = "Your marks and the board's pages survive until the Mac restarts. Turning it off discards what was stored."
+    static let keepMarksRowDetail = "Your marks survive until the Mac restarts, and the board's pages a restart too. Turning it off discards what was stored."
     static let startingInkCardTitle = "Starting ink"
     static let startingInkRowTitle = "Start drawing with"
     /// The row's detail (T7/S11): one short line naming the exact ink the

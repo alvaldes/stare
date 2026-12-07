@@ -25,6 +25,7 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 - [x] T6 — S6 — inline — RED prerender.test → GREEN; scene checked at turn, pan and rest (reduced motion)
 - [x] T7 — S7 — inline — RED prerender.test → GREEN
 - [x] T8 — S8 — inline — RED prerender.test → GREEN
+- [x] T11 — Settings Between sessions copy — inline — RED CopyPassCaptionTests → GREEN
 - [x] T10 — README: whiteboard and Drawing pane lines out of date — inline — structural readback
 
 ## Log
@@ -38,3 +39,4 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 - L7 (2026-12-06): user: "si, seguí con el whiteboard". T6: board card copy (one board on the opening display, paste/drag, turn and stack, scroll pans, survives quit and restart, verified in 98f069f) and scene (second capture turns by its knob, page pans). Found: README still says the board lasts until a restart / is never written to disk; out of scope here, reported to the user.
 - L8 (2026-12-06): user: "si, seguí con los dos y el README". T7: Steps copy, the sheet covers the display under the pointer or the one picked in Settings (OverlayDisplay.standard = .pointer). T8: FAQ card hover/click, Recognise Text rebindable, editor Save ⌘S rebindable. T10 added for the root README.
 - L9 (2026-12-06): T10 README: whiteboard row (layers, sources, frame/knob, arrange keys, what persists), Drawing pane (one display), storage paragraph (board durable, gated by sessionPersistenceEnabled). Found: SettingsView keepMarksRowDetail still says the board survives "until the Mac restarts" (app copy, out of scope, reported).
+- L10 (2026-12-06): user: "si, arreglá el texto de Settings también". T11: DrawingPane.keepMarksRowDetail says marks stop at a restart and the board pages survive one; turning it off drops sessionStore and boardStore (OverlayController), so "discards what was stored" holds. RED CopyPassCaptionTests → GREEN; headless suite 1259 tests, 0 failures.
