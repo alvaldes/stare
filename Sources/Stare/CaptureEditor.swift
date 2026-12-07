@@ -5676,8 +5676,9 @@ final class CaptureEditorCanvas: NSView {
         // S6: the style keys the router leaves free — the same order the
         // overlay keeps (its keyDown: router first, then `9`/`0`). `9`
         // toggles whether the next shape is filled; `0` cycles the next
-        // arrow's head. Style of the coming mark, never persisted, armed
-        // from anywhere the way the ink digits are.
+        // arrow's head. Style of the coming mark, armed from anywhere the
+        // way the ink digits are; it goes back to the overlay's session
+        // state (A5 revised), never to Settings.
         if character == "9" {
             state.shapesFilled.toggle()
             Diag.log("editor shapes filled \(state.shapesFilled)")
