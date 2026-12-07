@@ -34,17 +34,19 @@ switches by the real clock and the real GitHub release.
 ```
 src/index.tsx          Hono app: one route per page
 src/renderer.tsx       <html> shell, rendered with hono/jsx
+src/seo.ts             JSON-LD, robots.txt and sitemap.xml, all from site.url
 src/pages/home.tsx     the landing, assembled from sections
 src/components/        server components (hono/jsx)
 src/client/            browser code: demo UI (hono/jsx/dom), download links
 src/demo/              drawing model shared with the client, mirrored from StareCore
 scripts/prerender.ts   turns every route into static HTML with hono/ssg
-scripts/og.ts          renders og.png, the 1200x630 link-preview image
+scripts/og.ts          renders og.png (1200x630 link preview) and apple-touch-icon.png
 ```
 
 `pnpm build` runs `vite build` and then `scripts/prerender.ts`. That script
-imports the built Worker and calls `toSSG`, which writes `index.html` next to
-the client assets in `dist/client`. Then `scripts/og.ts` renders `og.png` there
+imports the built Worker and calls `toSSG`, which writes `index.html`, `robots.txt` and `sitemap.xml` next to
+the client assets in `dist/client`. Then `scripts/og.ts` renders `og.png` and
+`apple-touch-icon.png` there
 with satori (layout and text, in the landing's font) and resvg (SVG to PNG);
 both are dev dependencies that only run in the build, never in the Worker.
 
