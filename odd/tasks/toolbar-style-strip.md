@@ -57,7 +57,7 @@ Assumptions (marked; revisit if the owner disagrees):
 | T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | done | (T2 commit) |
 | T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | done | (T3 commit) |
 | T4 | S1 (L8) | Arrow glyph centred; strip opens on click, animated in and out, closes on hover-out | inline | done | 1e33cf5 |
-| T5 | S1 (L9) | Overlay/board hover-out closes; second click closes; styled glyphs behind ⁞; guest cell keeps ⁞ | inline | done | (T5 commit) |
+| T5 | S1 (L9) | Overlay/board hover-out closes; second click closes; styled glyphs behind ⁞; guest cell keeps ⁞ | inline | done | 1b74953 |
 
 Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
 `ToolbarView` and the key handlers with T1.
