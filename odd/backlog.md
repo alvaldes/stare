@@ -156,7 +156,14 @@ between two stops stays until the hand moves it.
      reference.
 - **Reported**: 2026-11-25 (unmeasured); measured and narrowed 2026-12-02.
 
-## The landing demo mirrors the card and the bar
+## The landing demo mirrors the card and the bar — shipped (landing-card-mirror)
+
+- **Shipped 2026-12-07**: by then the card had moved on from the 26 pt strip to the hover
+  card (fixed 190×126, close / Pin to screen / lock / secondary in the corners, the
+  Save-Copy-Show in Finder pill, the hint line, the draining countdown border); the demo
+  draws that now (`landing/src/client/captureCard.tsx`, `landing/src/demo/card.ts`). The
+  bar needed nothing: the inks fold only on a vertical bar (`InkGrid`, 2×4), and the demo's
+  horizontal ink row already matches the app's.
 
 - **What the user sees**: the marketing demo under `landing/` draws its own copy of
   the capture card and the bar. The card grew a 26 pt action strip and the bar's

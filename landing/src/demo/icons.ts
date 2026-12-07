@@ -33,18 +33,39 @@ export const ACTION_SYMBOLS = {
   arrowHead: 'arrowtriangle.right.fill',
 } as const
 
-/** CaptureCardControlButton's symbols: 10 pt bold on its 22 pt circle. */
+/**
+ * The capture card's symbols, rendered like the app draws them: the corner
+ * controls 9 pt bold on their 20 pt circle (CaptureCardControlButton), the
+ * labelled button's 10 pt semibold on a 14 pt canvas (CaptureCardPrimaryButton).
+ */
 export const CARD_SYMBOLS = {
-  pin: 'card.pin',
-  pinned: 'card.pin.fill',
   close: 'card.xmark',
+  pinToScreen: 'card.pin',
+  keepOpen: 'card.lock.open',
+  keptOpen: 'card.lock.fill',
+  copy: 'card.doc.on.doc',
+  showInFinder: 'card.folder',
 } as const
+
+/** The labelled button's leading symbol for each of CaptureCardAction's symbols. */
+export const PILL_SYMBOLS: Record<string, string> = {
+  'square.and.arrow.down': 'pill.square.and.arrow.down',
+  'doc.on.doc': 'pill.doc.on.doc',
+  folder: 'pill.folder',
+}
+
+/** A corner control's symbol for each of CaptureCardAction's symbols. */
+export const CARD_ACTION_SYMBOLS: Record<string, string> = {
+  'doc.on.doc': CARD_SYMBOLS.copy,
+  folder: CARD_SYMBOLS.showInFinder,
+}
 
 /** Every symbol the page uses; each must exist in public/sf. */
 export const ALL_SYMBOLS: readonly string[] = [
   ...Object.values(TOOL_SYMBOLS),
   ...Object.values(ACTION_SYMBOLS),
   ...Object.values(CARD_SYMBOLS),
+  ...Object.values(PILL_SYMBOLS),
 ]
 
 /**
