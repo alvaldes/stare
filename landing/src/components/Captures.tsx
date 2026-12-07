@@ -266,7 +266,7 @@ const cards: { scene: () => Child; keys?: string; title: string; body: Child }[]
   {
     scene: SceneEditor,
     title: 'Finish it in the editor',
-    body: 'Open any capture to crop it to a preset or an exact size, turn or flip it, zoom in on a detail or drop another image on top. Press C to start one. Save writes the edits back to it; Save As keeps a copy.',
+    body: 'Open any capture to crop it to a preset or an exact size, turn or flip it, zoom in on a detail or drop another image on top. Press C to start one. Save (⌘S, yours to change) writes the edits back to it; Save As keeps a copy.',
   },
   {
     scene: SceneBoard,

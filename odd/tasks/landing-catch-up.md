@@ -23,7 +23,9 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 - [x] T5 — S5 — inline — RED styleStrip.test → GREEN; strip and four modes checked in a browser (live boxes and renderCapture)
 - [x] T9 — S9 — inline — RED pixelate.test → GREEN; capture and live box checked in a browser
 - [x] T6 — S6 — inline — RED prerender.test → GREEN; scene checked at turn, pan and rest (reduced motion)
-- [ ] T7..T8 — S7..S8 — pending
+- [x] T7 — S7 — inline — RED prerender.test → GREEN
+- [x] T8 — S8 — inline — RED prerender.test → GREEN
+- [ ] T10 — README: whiteboard and Drawing pane lines out of date — inline
 
 ## Log
 
@@ -34,3 +36,4 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 - L5 (2026-12-06): user: "si, seguí con la barra de estilos". T5: demo/styleStrip.ts ports ToolStyleStrip; the demo strip sits under the bar; a second key press cycles; blur marks keep Pixelate, Blur (secure), Blur (smooth) or Black Out. Note: the ego browser has a keyboard extension that swallows keydown, so keys were verified by unit tests and the capture by calling renderCapture in the page.
 - L6 (2026-12-06): user: "si, seguí con el pixelado". T9: demo/pixelate.ts follows PixelateEffect (12 pt blocks, 8 px floor, lattice from the box corner, whole-cell mean); seeded windows and markSeed removed.
 - L7 (2026-12-06): user: "si, seguí con el whiteboard". T6: board card copy (one board on the opening display, paste/drag, turn and stack, scroll pans, survives quit and restart, verified in 98f069f) and scene (second capture turns by its knob, page pans). Found: README still says the board lasts until a restart / is never written to disk; out of scope here, reported to the user.
+- L8 (2026-12-06): user: "si, seguí con los dos y el README". T7: Steps copy, the sheet covers the display under the pointer or the one picked in Settings (OverlayDisplay.standard = .pointer). T8: FAQ card hover/click, Recognise Text rebindable, editor Save ⌘S rebindable. T10 added for the root README.

@@ -113,7 +113,7 @@ const steps: { scene: () => Child; title: string; body: string }[] = [
   {
     scene: SceneStart,
     title: 'Press ⌥⇧A',
-    body: 'A clear sheet covers your screen, even full-screen apps. The app underneath keeps focus.',
+    body: 'A clear sheet covers the display under your pointer, or the one you pick in Settings, even over full-screen apps. The app underneath keeps focus.',
   },
   {
     scene: SceneMarkUp,

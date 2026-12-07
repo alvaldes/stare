@@ -201,11 +201,11 @@ const faqs = [
   },
   {
     q: 'Where do my captures go?',
-    a: 'Each capture appears as a card in the corner of the screen. Copy it, save it, drag it into another app, or pin it above your windows. Your last 50 captures stay in a history on your Mac (⌥⇧I), or you can save straight to a folder with your own file names. Stare does not upload anything.',
+    a: 'Each capture appears as a card in the corner of the screen: hover it to copy or save it, click it to edit, drag it into another app, or pin it above your windows. Your last 50 captures stay in a history on your Mac (⌥⇧I), or you can save straight to a folder with your own file names. Stare does not upload anything.',
   },
   {
     q: 'Can it copy the text on my screen?',
-    a: 'Yes. Press ⌘⇧0 and drag over any text or QR code, and it lands on your clipboard as plain text. Recognition runs on your Mac, so nothing is uploaded.',
+    a: 'Yes. Press ⌘⇧0, or the shortcut you set in Settings, and drag over any text or QR code, and it lands on your clipboard as plain text. Recognition runs on your Mac, so nothing is uploaded.',
   },
   {
     q: 'Can I try it before installing?',

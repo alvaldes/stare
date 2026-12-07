@@ -73,4 +73,14 @@ describe('static prerender', () => {
     expect(html).toContain('It is still there after a quit or a restart.')
     expect(html).not.toContain('Blank pages over every app')
   })
+  it('says the sheet covers one display, and the FAQ details match the app', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toContain('A clear sheet covers the display under your pointer, or the one you pick in Settings')
+    expect(html).toContain('hover it to copy or save it')
+    expect(html).toContain('Press ⌘⇧0, or the shortcut you set in Settings,')
+    expect(html).toContain('Save (⌘S, yours to change) writes the edits back to it')
+  })
 })
