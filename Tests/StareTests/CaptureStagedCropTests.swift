@@ -117,6 +117,30 @@ final class CaptureStagedCropTests: XCTestCase {
         editor.canvas.keyDown(with: event)
     }
 
+    // MARK: - C arms the crop (toolbar-style-strip S3)
+
+    func testCArmsTheCropAndNArmsTheCounter() throws {
+        let editor = Self.makeEditor(image: try XCTUnwrap(Self.solidImage(width: 100, height: 100)))
+        editor.state.select(.pen)
+        try pressKey(editor, keyCode: 8, characters: "c", ignoring: "c")
+        XCTAssertTrue(editor.state.isCropMarked, "C arms the crop in the editor")
+        try pressKey(editor, keyCode: 45, characters: "n", ignoring: "n")
+        XCTAssertFalse(editor.state.isCropMarked)
+        XCTAssertEqual(editor.state.tool, .number, "N arms the numbered step")
+        XCTAssertTrue(editor.state.isToolMarked(.number))
+    }
+
+    func testAToolReboundToCWinsOverTheCrop() throws {
+        let editor = Self.makeEditor(image: try XCTUnwrap(Self.solidImage(width: 100, height: 100)))
+        var map = ToolShortcutMap.standard
+        XCTAssertNoThrow(try map.assigning("C", to: .arrow).get())
+        editor.state.toolShortcuts = map
+        editor.state.select(.pen)
+        try pressKey(editor, keyCode: 8, characters: "c", ignoring: "c")
+        XCTAssertEqual(editor.state.tool, .arrow)
+        XCTAssertFalse(editor.state.isCropMarked)
+    }
+
     /// Records the key events that pass through it — the responder chain
     /// witness a fall-through is judged by.
     private final class KeySpyView: NSView {

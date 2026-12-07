@@ -31,7 +31,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         case .rectangle: "R"
         case .ellipse: "O"
         case .text: "T"
-        case .number: "C"
+        case .number: "N"
         case .laser: "F"
         case .eraser: "E"
         case .blur: "B"

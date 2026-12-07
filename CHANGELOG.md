@@ -11,6 +11,7 @@ user gets.
 - Editor: under the cropped picture, "Snap to edges" (or hold ⌘) pulls a dragged edge onto the picture's edges and thirds, and "Revert to Original" removes the applied crop in one undoable step
 - Editor: the crop toolbar's Rotate Left turns the picture 90° counter-clockwise and Flip Horizontal mirrors it; marks, added images and the crop go with the picture (text stays readable), each is one undoable step, and "Revert to Original" undoes the crop, the turns and the flips together
 - Editor: Cancel (or `Esc`) in crop mode undoes the turns, flips and Revert to Original made since the crop was opened
+- Keys: the numbered step moved from `C` to `N`, and `C` opens the crop in the capture editor; a key you rebound yourself keeps working
 - Editor: Redo no longer brings back an undone mark after a crop, a turn or an added image
 - Editor: scrolling pans the zoomed picture the same way the board does, and a plain flick coasts
 - Redaction: Pixelate draws blocks of about one text cap height (12 pt), each the mean of its whole cell, whatever the size of the box

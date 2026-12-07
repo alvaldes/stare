@@ -13,7 +13,7 @@ final class ToolAndInkTests: XCTestCase {
             (.line, "L"),
             (.rectangle, "R"),
             (.ellipse, "O"),
-            (.number, "C"),
+            (.number, "N"),
         ]
 
         for (tool, key) in expected {

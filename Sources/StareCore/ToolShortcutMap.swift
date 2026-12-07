@@ -76,6 +76,11 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
         Character(character.uppercased())
     }
 
+    /// Defaults a tool used to ship with: a stored entry equal to one decodes
+    /// as the current default. The numbered step moved from C to N so the
+    /// capture editor's crop could take C (toolbar-style-strip S3).
+    static let supersededDefaults: [Tool: Character] = [.number: "C"]
+
     private enum ToolKey: String, CodingKey {
         case select, pen, highlighter, arrow, line, rectangle, ellipse
         case text, number, laser, eraser, blur, spotlight
@@ -120,6 +125,11 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
     /// another tool's default and not already taken — a conflicting loaded
     /// entry keeps the default instead.
     private init(resolving loaded: [Tool: Character]) {
+        // A saved map stores every tool, so a tool whose default moved still
+        // carries the old one; that entry means "the default", not a choice.
+        let loaded = loaded.filter { tool, character in
+            Self.supersededDefaults[tool] != character
+        }
         var resolved: [Tool: Character] = [:]
         var taken = Set<Character>()
         for tool in Tool.allCases {

@@ -110,7 +110,7 @@ final class ToolShortcutMapTests: XCTestCase {
         XCTAssertEqual(decoded[.pen], "Z")
         XCTAssertEqual(decoded[.laser], "F", "the later duplicate yields to its default")
         XCTAssertEqual(decoded[.blur], "B", "an unsupported character falls back to the default")
-        XCTAssertEqual(decoded[.number], "C", "a corrupt entry falls back to the default")
+        XCTAssertEqual(decoded[.number], "N", "a corrupt entry falls back to the default")
         XCTAssertEqual(decoded[.eraser], "E", "a missing tool falls back to the default")
         XCTAssertEqual(decoded[.select], "V", "a lowercase entry normalises to today's shortcut")
 
@@ -118,6 +118,30 @@ final class ToolShortcutMapTests: XCTestCase {
         let keys = Tool.allCases.map { decoded[$0] }
         XCTAssertEqual(keys.count, Tool.allCases.count)
         XCTAssertEqual(Set(keys).count, Tool.allCases.count)
+    }
+
+    // MARK: The counter moved from C to N (toolbar-style-strip S3)
+
+    func testAStoredNumberOnTheOldDefaultCMovesToN() throws {
+        // Every saved map carries all tools, so an install that never touched
+        // the counter stored "C": it must land on the new default.
+        let json = #"{"number": "C", "pen": "P"}"#
+        let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[.number], "N")
+        XCTAssertNil(decoded.tool(for: "C"), "C is left free for the editor's crop")
+    }
+
+    func testAnotherToolReboundToCKeepsIt() throws {
+        let json = #"{"number": "C", "pen": "C"}"#
+        let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[.pen], "C", "a key someone rebound to C keeps it")
+        XCTAssertEqual(decoded[.number], "N")
+    }
+
+    func testACounterRecordedOnAnotherKeyKeepsIt() throws {
+        let json = #"{"number": "K"}"#
+        let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[.number], "K")
     }
 
     // MARK: Router differential (S7)

@@ -1862,7 +1862,7 @@ internal struct ShortcutsPane: View {
 
     /// The tool grid's two columns: the first seven tools of the grid order,
     /// then the last six — together every tool exactly once, reading
-    /// V P H A L R O | T C E B D F.
+    /// V P H A L R O | T N E B D F.
     static let toolColumns: [[Tool]] = [
         Array(toolGridOrder.prefix(7)),
         Array(toolGridOrder.suffix(6)),

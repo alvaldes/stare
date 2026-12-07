@@ -90,7 +90,7 @@ final class EditorMarksAccessibilityTests: XCTestCase {
 
     /// One numbered badge: the number tool armed by its own key, then a drag.
     private func drawNumber(_ editor: Editor, from start: CGPoint, to end: CGPoint) throws {
-        try pressKey(editor, characters: "c")
+        try pressKey(editor, characters: "n")
         try drag(editor, from: start, to: end)
     }
 

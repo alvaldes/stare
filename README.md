@@ -95,8 +95,9 @@ reopen it any time from Settings → General → **Open the Guide**.
 | `⌘⇧2` | Capture one window: the pointer highlights the window under it and a click captures that one — only what is on screen can be chosen, and clicking where nothing is leaves the picker up. `Esc` cancels |
 | `⌘⇧4` | Drag an area to capture, exactly the gesture `⇧S` gives you inside drawing mode — frozen frame, magnifier, `Esc` to cancel — reached without entering the overlay first |
 | `P` `H` `A` `L` `R` `O` | Pen, highlighter, arrow, line, rectangle, ellipse |
-| `T` `C` `B` `D` `F` `E` | Text, numbered step, blur, spotlight, laser, eraser |
-| `T` `C` `F` `B` `E` | Text, numbered step, laser, blur (hides content — pixelate instead, below), eraser |
+| `T` `N` `B` `D` `F` `E` | Text, numbered step, blur, spotlight, laser, eraser |
+| `T` `N` `F` `B` `E` | Text, numbered step, laser, blur (hides content — pixelate instead, below), eraser |
+| `C` | Crop, in the capture editor |
 | `1`–`8` | Red, orange, yellow, green, blue, purple, white, black |
 | `9` · `0` | Toggle whether the next shape is filled · cycle the next arrow's head (plain open, then filled) |
 | `S` · `⇧S` · `⌥S` | Capture the display · drag to capture an area · capture the front window |

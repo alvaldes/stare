@@ -1,0 +1,70 @@
+# Toolbar style strip, counter key and rebindable editor Save
+
+Objective: choose the blur mode, the arrow head and fill or outline from every bar (canvas "Option B"),
+free C for the editor's crop, and list the editor's Save in Settings with ⌘S as its default.
+Branch `feat/toolbar-style-strip` (off `main`, build 44). Delivery: `ask-on-risk`.
+Runner: `Scripts/tests/serial-test.sh`.
+
+## Specs
+
+The owner's request (L1) and the canvas the owner approved with "B"
+(https://claude.ai/artifact/2qNx9EESDjJVeKDwxcsL5f):
+
+- **S1** "piensa en un mejor disenno para el tool bar especificamente para la seleccion de los tipos de
+  blur desde el tool bar y para arrow head y fill or not fill shapes". Approved design, Option B: "A style
+  strip under the armed tool. Arm a tool that has a style and a slim strip opens under the bar with its
+  choices, one click each. Tools without a style show no strip." The strip:
+  - Blur: Pixelate, Secure, Smooth, Black Out (`RedactionStyle.menuOrder`).
+  - Arrow: Open head, Filled head.
+  - Rectangle and Ellipse: Outline, Filled (shared, as today).
+  - "The same strip on the overlay, the board and the editor; the editor's chevrons go."
+  - The bar's glyph for the tool shows the chosen style.
+  - "With the bar docked on a side, the strip opens beside it instead of under it."
+  - "A mark already drawn keeps its style; the strip sets what the next mark uses."
+  - "Picking a mode here also changes the default in Settings → Drawing, which stays as the second
+    place to set it."
+- **S2** "Key again cycles: B → Pixelate, Secure, Smooth, Black Out; A → open, filled; R or O → outline,
+  filled. 9 keeps toggling fill."
+- **S3** "pensar en cambiarle el key al tool counter para dejar 'c' para el crop del editor." Approved:
+  "N for Numbered step: no tool uses it today. C arms Crop in the capture editor. The overlay and the
+  board have no crop, so C does nothing there. A key someone already rebound to C keeps it; only the
+  default changes."
+- **S4** "agrega a los shortcuts una para salvar los cambios de del editro con cmd+s por defecto, esto
+  guarda los cambios pero no cierra el editor." Approved: Settings → Shortcuts → Editor gets a "Save" row
+  ("Writes to the same file; the editor stays open"), default ⌘S, rebindable; "The File menu shows
+  whatever key is set here." Save As… (⇧⌘S) and Close (⌘W) stay fixed. "A key another shortcut already
+  uses is refused, as the other rows already do."
+
+Assumptions (marked; revisit if the owner disagrees):
+- A1: on the overlay and the board the strip is its own small panel beside the bar, placed by
+  `ToolbarOverflowPlacement` (toward the screen's middle) and centred on the armed tool's cell, so the
+  bar never changes size or moves when the strip appears. In the editor it floats over the canvas just
+  under the bar, so the picture does not jump either.
+- A2: the strip hides while the bar's overflow panel is open, and whenever the bar is hidden.
+- A3: pressing a style tool's key while another tool is armed only arms it; the cycle starts on the
+  second press. Key 0 keeps cycling the arrow head.
+- A4: the editor Save binding is its own preference (not a global `HotkeyAction`, which would register a
+  system-wide hotkey); it needs ⌘ and must not equal Save As (⇧⌘S), Close (⌘W) or a global hotkey.
+
+## Tasks
+
+| ID | Specs | What | Route | Status | Commit |
+|----|-------|------|-------|--------|--------|
+| T1 | S3 | Numbered step default N; C arms Crop in the editor | inline | done | (T1 commit) |
+| T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | pending | |
+| T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | pending | |
+
+Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
+`ToolbarView` and the key handlers with T1.
+
+## Log
+
+- **L1** (2026-12-06, owner): "sí, sacá esa carpeta de gentle-ai y piensa en un mejor disenno para el tool
+  bar especificamente para la seleccion de los tipos de blur desde el tool bar y para arrow head y fill
+  or not fill shapes. Desarrolla esto en un canvas para aprobarlo. Otro detalles es pensar en cambiarle
+  el key al tool counter para dejar 'c' para el crop del editor. agrega a los shortcuts una para salvar
+  los cambios de del editro con cmd+s por defecto, esto guarda los cambios pero no cierra el editor."
+- **L2** (2026-12-06, owner): "B" — approves Option B and N for the counter, as the canvas shows them.
+- **L3** T1: RED 6 failures (C expectations, migration, C arms crop) then GREEN; headless suite 0
+  failures. A saved map stores every tool, so `ToolShortcutMap.supersededDefaults` decodes a stored
+  number "C" as the new default N (otherwise every existing install would keep C).

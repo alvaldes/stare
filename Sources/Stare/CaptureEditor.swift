@@ -1391,7 +1391,7 @@ struct EditorChrome: View {
                 // marked from the same single armed-selection state the tools
                 // mark from — picking it unmarks the active tool and picking
                 // any tool unmarks it.
-                ToolbarAction(symbolName: "crop", help: "Crop", isSelected: state.isCropMarked, handler: onCrop),
+                ToolbarAction(symbolName: "crop", help: "Crop (C)", isSelected: state.isCropMarked, handler: onCrop),
                 // The capture's background (T2/S2): the per-capture backdrop
                 // control, where the image is. It opens the control beside
                 // this pill; Settings keeps only the stored default, so the
@@ -5531,6 +5531,14 @@ final class CaptureEditorCanvas: NSView {
             // above is not ours to narrow here.
             guard !(window?.firstResponder is NSTextView) else { return false }
             state.showsBackgroundPanel.toggle()
+            return true
+        }
+        // toolbar-style-strip S3: `C` arms the crop, resolved only after the
+        // router declined, so a tool someone rebound onto C keeps winning.
+        // The numbered step's default moved to N to leave C free.
+        if character == "C" || character == "c" {
+            guard !(window?.firstResponder is NSTextView) else { return false }
+            beginCrop()
             return true
         }
         // S6: the style keys the router leaves free — the same order the
