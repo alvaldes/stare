@@ -68,6 +68,8 @@ export function Demo() {
         </p>
       </div>
 
+      <CreatorNote />
+
       <div id="demo" tabindex={-1} class="group/demo relative outline-none">
         <div class="relative aspect-[5/3] overflow-hidden rounded-[clamp(10px,1.6vw,18px)] bg-graphite shadow-window ring-1 ring-graphite/10">
           <DemoScreen />
@@ -93,8 +95,6 @@ export function Demo() {
           <p class="mt-4 text-muted">The demo needs JavaScript. Everything else on this page works without it.</p>
         </noscript>
       </div>
-
-      <CreatorNote />
 
       <ul class="mt-6 flex flex-wrap [@media(hover:none)]:hidden gap-x-6 gap-y-3 text-[14px] text-muted" aria-label="Demo shortcuts">
         <li>

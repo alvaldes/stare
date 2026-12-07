@@ -6,8 +6,8 @@
 import { withoutEmoji } from '../demo/text'
 import { PORTFOLIO_HOST, PORTFOLIO_URL } from './DemoScreen'
 
-// No "up there" / "down there": the note sits above the demo on desktop and
-// below it on phones, so a direction would be wrong on one of them.
+// The note always sits above the demo: beside the title from 1024px, and
+// between the intro and the screen below that.
 // The line break is kept on screen (whitespace-pre-line) and typed like any
 // other character; screen readers get the sentence on one line.
 export const CREATOR_MESSAGE = "Hey there 👋🏻\nStare's creator here. Come check out my other projects!"
@@ -15,11 +15,11 @@ export const CREATOR_MESSAGE = "Hey there 👋🏻\nStare's creator here. Come c
 export function CreatorNote() {
   return (
     <>
-      {/* Ring and connector, laid over the whole section from 1280px, where there is room beside the title. */}
+      {/* Ring and connector, laid over the whole section at every width. */}
       <svg
         id="creator-ink"
         aria-hidden="true"
-        class="pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible xl:block"
+        class="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
         fill="none"
         stroke="var(--color-ink-red)"
         stroke-linecap="round"
@@ -35,7 +35,7 @@ export function CreatorNote() {
         target="_blank"
         rel="noopener"
         aria-label={`${withoutEmoji(CREATOR_MESSAGE)} Visit ${PORTFOLIO_HOST}, opens in a new tab`}
-        class="group/note relative z-30 mt-6 flex w-full max-w-[340px] flex-col gap-3 rounded-3xl rounded-bl-md border border-white/80 bg-paper/80 p-4 font-mac shadow-glass backdrop-blur-xl transition-transform hover:-translate-y-0.5 xl:absolute xl:top-4 xl:right-8 xl:mt-0 xl:max-w-[440px]"
+        class="group/note relative z-30 mb-10 ml-auto flex w-full max-w-[340px] flex-col gap-3 rounded-3xl rounded-bl-md border border-white/80 bg-paper/80 p-4 font-mac shadow-glass backdrop-blur-xl transition-transform hover:-translate-y-0.5 lg:absolute lg:top-4 lg:right-8 lg:mb-0 xl:max-w-[440px]"
       >
         <span class="flex items-center gap-3">
           {/* Head-and-shoulders crop of the portfolio's own photo (portfolio/src/assets/images/angel.webp). */}

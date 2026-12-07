@@ -12,6 +12,27 @@ const TYPE_MS = 32
 /** A beat after these, like someone typing a greeting. */
 const PAUSE_AFTER = new Set([',', '.', '👋🏻'])
 
+interface Point {
+  x: number
+  y: number
+}
+
+/**
+ * The stroke from the ring's top-right to the bubble, in section coordinates.
+ * Beside the title (from 1024px) it sweeps up to the bubble's lower-left
+ * corner; above the screen it rises to the bubble's bottom edge, a little to
+ * the right of the ring, kept on the bubble.
+ */
+export function connector(from: Point, note: { left: number; right: number; bottom: number }): string {
+  const f = (n: number) => n.toFixed(1)
+  if (note.left > from.x) {
+    const to = { x: note.left + 4, y: note.bottom - 10 }
+    return `M${f(from.x)} ${f(from.y)}C${f(from.x + 30)} ${f(from.y - 70)} ${f(to.x - 120)} ${f(to.y + 30)} ${f(to.x)} ${f(to.y)}`
+  }
+  const to = { x: Math.min(Math.max(from.x + 40, note.left + 24), note.right - 24), y: note.bottom }
+  return `M${f(from.x)} ${f(from.y)}C${f(from.x + 12)} ${f(from.y - 24)} ${f(to.x - 12)} ${f(to.y + 24)} ${f(to.x)} ${f(to.y)}`
+}
+
 export function playCreatorNote(): void {
   const section = document.getElementById('try')
   const screen = document.getElementById('demo-screen')
@@ -46,17 +67,13 @@ export function playCreatorNote(): void {
     })
     ring.setAttribute('d', `M${points.join('L')}`)
 
-    // From the ring's top-right to the bubble's lower-left corner.
     const b = note.getBoundingClientRect()
     const from = { x: cx + Math.cos(start) * rx, y: cy + Math.sin(start) * ry }
-    const to = { x: b.left - origin.left + 4, y: b.bottom - origin.top - 10 }
     line.setAttribute(
       'd',
-      `M${from.x.toFixed(1)} ${from.y.toFixed(1)}C${(from.x + 30).toFixed(1)} ${(from.y - 70).toFixed(1)} ${(to.x - 120).toFixed(1)} ${(to.y + 30).toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}`,
+      connector(from, { left: b.left - origin.left, right: b.right - origin.left, bottom: b.bottom - origin.top }),
     )
   }
-
-  const visible = () => getComputedStyle(svg).display !== 'none'
 
   const typeMessage = () => {
     if (reduced) return
@@ -88,22 +105,20 @@ export function playCreatorNote(): void {
     text.textContent = ''
     note.animate([{ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, { opacity: 1, transform: 'none' }], {
       duration: 420,
-      delay: visible() ? 1250 : 0,
+      delay: 1250,
       easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
       fill: 'backwards',
     })
-    if (visible()) {
-      const draw = (el: Element, delay: number, duration: number) =>
-        el.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], {
-          duration,
-          delay,
-          easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
-          fill: 'forwards',
-        })
-      draw(ring, 0, 650)
-      draw(line, 600, 700)
-    }
-    setTimeout(typeMessage, visible() ? 1500 : 250)
+    const draw = (el: Element, delay: number, duration: number) =>
+      el.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], {
+        duration,
+        delay,
+        easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+        fill: 'forwards',
+      })
+    draw(ring, 0, 650)
+    draw(line, 600, 700)
+    setTimeout(typeMessage, 1500)
   }
 
   layout()
