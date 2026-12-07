@@ -33,12 +33,18 @@ const ink = (key: string): KeySpec => {
 }
 const plain = (label: string, w = 1): KeySpec => ({ label, w })
 
+const esc: KeySpec = { label: 'esc', w: 1.5, press: 'Escape', flash: 'Esc', kind: 'action', hint: 'Clear' }
+const fill: KeySpec = { label: '9', press: '9', flash: '9', kind: 'action', icon: ACTION_SYMBOLS.fill, hint: 'Fill' }
+const arrowHead: KeySpec = { label: '0', press: '0', flash: '0', kind: 'action', icon: ACTION_SYMBOLS.arrowHead, hint: 'Arrow head' }
+const capture: KeySpec = { label: 'S', press: 's', flash: 'S', kind: 'action', icon: ACTION_SYMBOLS.capture, hint: 'Capture' }
+const undo: KeySpec = { label: 'Z', press: 'z', meta: true, flash: '⌘Z', kind: 'action', icon: ACTION_SYMBOLS.undo, hint: '⌘ Undo' }
+
 const rows: KeySpec[][] = [
   [
-    { label: 'esc', w: 1.5, press: 'Escape', flash: 'Esc', kind: 'action', hint: 'Clear' },
+    esc,
     ...['1', '2', '3', '4', '5', '6', '7', '8'].map(ink),
-    { label: '9', press: '9', flash: '9', kind: 'action', icon: ACTION_SYMBOLS.fill, hint: 'Fill' },
-    { label: '0', press: '0', flash: '0', kind: 'action', icon: ACTION_SYMBOLS.arrowHead, hint: 'Arrow head' },
+    fill,
+    arrowHead,
     plain('-'),
     plain('='),
     plain('delete', 1.5),
@@ -62,7 +68,7 @@ const rows: KeySpec[][] = [
   [
     plain('caps lock', 1.8),
     tool('A'),
-    { label: 'S', press: 's', flash: 'S', kind: 'action', icon: ACTION_SYMBOLS.capture, hint: 'Capture' },
+    capture,
     tool('D'),
     tool('F'),
     plain('G'),
@@ -76,7 +82,7 @@ const rows: KeySpec[][] = [
   ],
   [
     { label: '⇧ shift', w: 2.3, kind: 'modifier', hint: 'Start' },
-    { label: 'Z', press: 'z', meta: true, flash: '⌘Z', kind: 'action', icon: ACTION_SYMBOLS.undo, hint: '⌘ Undo' },
+    undo,
     plain('X'),
     plain('C'),
     plain('V'),
@@ -102,10 +108,27 @@ const rows: KeySpec[][] = [
   ],
 ]
 
+/**
+ * Phones get only Stare's keys, five to a row: the tools in the order the
+ * toolbar shows them, the actions, then the inks. A full keyboard that narrow
+ * would have keys too small to read or tap.
+ */
+const keypad: KeySpec[] = [
+  ...TOOLS.map((t) => tool(t.key)),
+  capture,
+  undo,
+  esc,
+  ...['1', '2', '3', '4', '5', '6', '7', '8'].map(ink),
+  fill,
+  arrowHead,
+]
+
 function Key({ spec }: { spec: KeySpec }) {
   // Space-grey MacBook keys: quiet for most of the board, lit for Stare's.
+  // Sizes are in --u: 1cqw on the keyboard, so it scales as one piece, and a
+  // fixed size on the phone keypad.
   const base =
-    'relative flex h-[4.6cqw] min-w-0 flex-col justify-between rounded-[0.7cqw] px-[0.7cqw] py-[0.55cqw] text-left font-mac text-[1.25cqw] leading-none transition-[transform,box-shadow,background-color] duration-150'
+    'relative flex h-[calc(var(--u)*4.6)] min-w-0 flex-col justify-between rounded-[calc(var(--u)*0.7)] px-[calc(var(--u)*0.7)] py-[calc(var(--u)*0.55)] text-left font-mac text-[calc(var(--u)*1.25)] leading-none transition-[transform,box-shadow,background-color] duration-150'
   const style = { flex: `${spec.w ?? 1} 1 0` }
 
   if (!spec.kind) {
@@ -120,7 +143,7 @@ function Key({ spec }: { spec: KeySpec }) {
     return (
       <span aria-hidden="true" class={`${base} bg-key text-white/75 shadow-key`} style={style}>
         <span>{spec.label}</span>
-        {spec.hint && <span class="text-[0.95cqw] font-semibold text-ink-sky">{spec.hint}</span>}
+        {spec.hint && <span class="text-[calc(var(--u)*0.95)] font-semibold text-ink-sky">{spec.hint}</span>}
       </span>
     )
   }
@@ -140,8 +163,8 @@ function Key({ spec }: { spec: KeySpec }) {
         <span class="font-semibold">{spec.label}</span>
         {spec.color && (
           <span
-            class="size-[1.3cqw] rounded-full ring-1 ring-white/25"
-            style={{ backgroundColor: spec.color, boxShadow: `0 0 0.9cqw ${spec.color}` }}
+            class="size-[calc(var(--u)*1.3)] rounded-full ring-1 ring-white/25"
+            style={{ backgroundColor: spec.color, boxShadow: `0 0 calc(var(--u) * 0.9) ${spec.color}` }}
           />
         )}
       </span>
@@ -150,11 +173,11 @@ function Key({ spec }: { spec: KeySpec }) {
         // margin lets the glyph, not the canvas, line up with the key's edge.
         <span
           aria-hidden="true"
-          class="sf-symbol -m-[0.55cqw] self-end text-ink-sky drop-shadow-[0_0_0.5cqw_rgb(108_180_255/0.6)]"
-          style={symbolStyle(spec.icon, '3cqw')}
+          class="sf-symbol -m-[calc(var(--u)*0.55)] self-end text-ink-sky drop-shadow-[0_0_calc(var(--u)*0.5)_rgb(108_180_255/0.6)]"
+          style={symbolStyle(spec.icon, 'calc(var(--u) * 3)')}
         />
       ) : (
-        <span class="truncate text-[0.95cqw] text-white/55">{spec.hint}</span>
+        <span class="truncate text-[calc(var(--u)*0.95)] text-white/55">{spec.hint}</span>
       )}
     </button>
   )
@@ -225,29 +248,35 @@ export function Shortcuts() {
           </p>
         </div>
 
-        <div data-reveal style={{ '--delay': '120ms' }} class="mt-12 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div data-reveal style={{ '--delay': '120ms' }} class="mt-12 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
           {/* min-w-0: as a grid item this would otherwise grow to the keyboard's
-              720px minimum and drag the panel off-screen on phones. */}
+              width and push the panel off its column. The panel sits beside
+              the keyboard only from 1280px, where the keyboard keeps 800px. */}
           <div class="min-w-0">
             {/* Key sizes are in container units, so the keyboard scales as one
-                piece. Below 720px it keeps that width and scrolls sideways;
-                the vertical padding leaves room for the shadow overflow clips. */}
-            <div class="-mx-4 overflow-x-auto px-4 pt-1 pb-8 md:mx-0 md:overflow-visible md:px-0 md:pb-0">
-              <div class="@container min-w-[720px]">
-                <div class="flex flex-col gap-[0.6cqw] rounded-[1.8cqw] bg-gradient-to-b from-board to-key p-[1.3cqw] shadow-window ring-1 ring-black/40">
-                  {rows.map((row) => (
-                    <div class="flex gap-[0.55cqw]">
-                      {row.map((spec) => (
-                        <Key spec={spec} />
-                      ))}
-                    </div>
-                  ))}
-                </div>
+                piece to its column. */}
+            <div id="keyboard" class="hidden @container [--u:1cqw] md:block">
+              <div class="flex flex-col gap-[0.6cqw] rounded-[1.8cqw] bg-gradient-to-b from-board to-key p-[1.3cqw] shadow-window ring-1 ring-black/40">
+                {rows.map((row) => (
+                  <div class="flex gap-[0.55cqw]">
+                    {row.map((spec) => (
+                      <Key spec={spec} />
+                    ))}
+                  </div>
+                ))}
               </div>
+            </div>
+            <div
+              id="keypad"
+              class="grid grid-cols-5 gap-1.5 rounded-3xl bg-gradient-to-b from-board to-key p-2.5 shadow-window ring-1 ring-black/40 [--u:9.5px] min-[400px]:[--u:11px] sm:max-w-[30rem] sm:[--u:12px] md:hidden"
+            >
+              {keypad.map((spec) => (
+                <Key spec={spec} />
+              ))}
             </div>
             {/* The app's key combinations, which a keyboard of single keys
                 can't show on its own. */}
-            <div class="mt-2 grid gap-8 text-[15px] text-muted sm:grid-cols-2 md:mt-8 md:grid-cols-3">
+            <div class="mt-8 grid gap-8 text-[15px] text-muted sm:grid-cols-2 lg:grid-cols-3">
               {comboGroups.map((group) => (
                 <section aria-labelledby={comboId(group.title)}>
                   <h3 id={comboId(group.title)} class="mb-3 text-[13px] font-semibold tracking-wide text-graphite uppercase">
