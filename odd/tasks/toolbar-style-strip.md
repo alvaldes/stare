@@ -56,7 +56,7 @@ Assumptions (marked; revisit if the owner disagrees):
 | T1 | S3 | Numbered step default N; C arms Crop in the editor | inline | done | (T1 commit) |
 | T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | done | (T2 commit) |
 | T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | done | (T3 commit) |
-| T4 | S1 (L8) | Arrow glyph centred; strip opens on click, animated in and out, closes on hover-out | inline | done | (T4 commit) |
+| T4 | S1 (L8) | Arrow glyph centred; strip opens on click, animated in and out, closes on hover-out | inline | done | 1e33cf5 |
 
 Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
 `ToolbarView` and the key handlers with T1.
