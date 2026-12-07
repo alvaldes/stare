@@ -20,7 +20,8 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 - [x] T2 — S2 — inline — RED areas.test/prerender.test → GREEN
 - [x] T3 — S3 — inline — RED backdrop.test/prerender.test → GREEN; checked in a browser at 1360 and 390 px
 - [x] T4 — S4 — inline — RED prerender.test → GREEN; scene checked in a browser at the start and the rest of its cycle
-- [ ] T5..T9 — S5..S9 — pending
+- [x] T5 — S5 — inline — RED styleStrip.test → GREEN; strip and four modes checked in a browser (live boxes and renderCapture)
+- [ ] T6..T9 — S6..S9 — pending
 
 ## Log
 
@@ -28,3 +29,4 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 - L2 (2026-12-06): audit delivered; recommended starting with the `N` key + redaction copy, then a Backdrop section. User: "si y cuando termines seguimos con el resto"
 - L3 (2026-12-06): T1+T2 in ace23db; T3 adds the interactive backdrop section after Captures (8 rich gradients, own blur, 8 ratios, 3×3 position, padding, shadow). Next: S4–S9.
 - L4 (2026-12-06): user: "si, seguí con el crop del editor". T4 rewrites the editor card scene (crop toolbar, whole picture framed, 16:9 tightens, thirds grid, capsule handles, dim) and its copy.
+- L5 (2026-12-06): user: "si, seguí con la barra de estilos". T5: demo/styleStrip.ts ports ToolStyleStrip; the demo strip sits under the bar; a second key press cycles; blur marks keep Pixelate, Blur (secure), Blur (smooth) or Black Out. Note: the ego browser has a keyboard extension that swallows keydown, so keys were verified by unit tests and the capture by calling renderCapture in the page.

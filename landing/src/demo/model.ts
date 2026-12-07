@@ -83,13 +83,32 @@ export interface Mark {
   filled?: boolean
   /** An arrow drawn with the solid head (the app's `0`). */
   arrowHead?: 'filled'
+  /** A blur mark's redaction mode; absent means Pixelate. */
+  redaction?: RedactionStyle
 }
 
-/** How the next mark is drawn: the app's `9` and `0` toggles. */
+/** StareCore's RedactionStyle, in its menu order. */
+export const REDACTION_STYLES = [
+  { id: 'pixelate', title: 'Pixelate', label: 'Pixelate' },
+  { id: 'secure', title: 'Blur (secure)', label: 'Secure' },
+  { id: 'smooth', title: 'Blur (smooth)', label: 'Smooth' },
+  { id: 'blackOut', title: 'Black Out', label: 'Black Out' },
+] as const
+export type RedactionStyle = (typeof REDACTION_STYLES)[number]['id']
+
+/**
+ * How the next mark is drawn (StareCore's ToolStyles): the fill the shapes
+ * share, the arrow's head and the blur's mode. The style strip, a second press
+ * of the tool's key, and the app's `9` and `0` all set it.
+ */
 export interface MarkStyle {
   filled: boolean
   arrowHead: 'open' | 'filled'
+  redaction: RedactionStyle
 }
+
+/** A fresh install's styles (AppPreferences: Pixelate). */
+export const DEFAULT_STYLE: MarkStyle = { filled: false, arrowHead: 'open', redaction: 'pixelate' }
 
 /** Stroke width in points, as in the app. */
 export function lineWidth(tool: ToolId): number {

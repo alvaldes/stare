@@ -38,13 +38,14 @@ export class DrawingSession {
   }
 
   /** `now` stamps transient marks so they can fade; other marks ignore it. */
-  /** `style` is the app's `9` and `0`: only rectangles, ellipses and arrows keep it. */
+  /** `style`: rectangles and ellipses keep the fill, arrows the head, blurs the mode. */
   begin(point: Point, tool: ToolId, ink: InkId, weight = 1, now = 0, style?: MarkStyle): void {
     const mark: Mark = { tool, ink, points: [point] }
     if (weight !== 1) mark.weight = weight
     if (isTransient(tool)) mark.createdAt = now
     if (style?.filled && (tool === 'rectangle' || tool === 'ellipse')) mark.filled = true
     if (style?.arrowHead === 'filled' && tool === 'arrow') mark.arrowHead = 'filled'
+    if (style && style.redaction !== 'pixelate' && tool === 'blur') mark.redaction = style.redaction
     this.current = mark
   }
 

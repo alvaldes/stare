@@ -20,18 +20,18 @@ describe('fill and arrow head keys, as in the app', () => {
 
   it('fill the next rectangle and ellipse, and keep the style on the mark', () => {
     const session = new DrawingSession()
-    const filled: MarkStyle = { filled: true, arrowHead: 'open' }
+    const filled: MarkStyle = { filled: true, arrowHead: 'open', redaction: 'pixelate' }
     expect(drag(session, 'rectangle', filled).filled).toBe(true)
     expect(drag(session, 'ellipse', filled).filled).toBe(true)
-    expect(drag(session, 'rectangle', { filled: false, arrowHead: 'open' }).filled).toBeUndefined()
+    expect(drag(session, 'rectangle', { filled: false, arrowHead: 'open', redaction: 'pixelate' }).filled).toBeUndefined()
     expect(session.marks[0].filled).toBe(true)
   })
 
   it('give the next arrow a solid head, and leave every other tool alone', () => {
     const session = new DrawingSession()
-    const solid: MarkStyle = { filled: true, arrowHead: 'filled' }
+    const solid: MarkStyle = { filled: true, arrowHead: 'filled', redaction: 'pixelate' }
     expect(drag(session, 'arrow', solid).arrowHead).toBe('filled')
-    expect(drag(session, 'arrow', { filled: false, arrowHead: 'open' }).arrowHead).toBeUndefined()
+    expect(drag(session, 'arrow', { filled: false, arrowHead: 'open', redaction: 'pixelate' }).arrowHead).toBeUndefined()
 
     const line = drag(session, 'line', solid)
     expect(line.filled).toBeUndefined()

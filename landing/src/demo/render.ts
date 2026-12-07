@@ -81,7 +81,7 @@ export function drawMark(
   surface: DrawOptions & { inProgress?: boolean } = {},
 ): void {
   if (mark.tool === 'blur') {
-    if (surface.backdrop) drawPixelate(ctx, mark, surface.backdrop, surface.bounds)
+    if (surface.backdrop) drawRedaction(ctx, mark, surface.backdrop, surface.bounds)
     return
   }
   if (mark.tool === 'spotlight' && !surface.inProgress) {
@@ -217,33 +217,110 @@ function drawSpotlight(ctx: CanvasRenderingContext2D, mark: Mark, bounds = SCREE
   ctx.restore()
 }
 
+/** BlurEffect.defaultRadius, in points: the smooth blur and the secure one's softening. */
+export const REDACTION_BLUR_RADIUS = 15
+
 /**
- * The blur mark: the backdrop under its rectangle, pixelated the way the app
- * redacts (see pixelate.ts). Each block takes the mean of its seeded sample
- * window, read from the backdrop drawn at the canvas's own resolution.
+ * The blur mark, in its redaction mode (MarkRenderer.redactionPatch): Pixelate,
+ * the pixelate softened by a blur (Blur (secure)), a plain blur of the backdrop
+ * (Blur (smooth)), or solid black (Black Out).
  */
-function drawPixelate(ctx: CanvasRenderingContext2D, mark: Mark, backdrop: CanvasImageSource, bounds = SCREEN_BOUNDS): void {
+function drawRedaction(ctx: CanvasRenderingContext2D, mark: Mark, backdrop: CanvasImageSource, bounds = SCREEN_BOUNDS): void {
   const r = normalizedRect(mark.points[0], mark.points[mark.points.length - 1])
   if (r.width <= 0 || r.height <= 0) return
+  const mode = mark.redaction ?? 'pixelate'
+  if (mode === 'blackOut') {
+    ctx.save()
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(r.x, r.y, r.width, r.height)
+    ctx.restore()
+    return
+  }
   const scale = ctx.getTransform().a || 1
+  if (mode === 'smooth') {
+    drawBlurred(ctx, r, scale, (padded, pad) => {
+      const pctx = padded.getContext('2d')!
+      pctx.setTransform(scale, 0, 0, scale, (pad - r.x) * scale, (pad - r.y) * scale)
+      pctx.drawImage(backdrop, 0, 0, bounds.width, bounds.height)
+    })
+    return
+  }
+  const blocks = pixelated(mark, r, scale, backdrop, bounds)
+  if (!blocks) return
+  if (mode === 'pixelate') {
+    ctx.drawImage(blocks, r.x, r.y, r.width, r.height)
+    return
+  }
+  // Secure: the blocks first, so no original detail is left, then the blur over them.
+  drawBlurred(ctx, r, scale, (padded, pad) => {
+    const pctx = padded.getContext('2d')!
+    const p = pad * scale
+    // The blocks stretched under the padding, so the blur's edge pulls their colours, not nothing.
+    pctx.drawImage(blocks, 0, 0, padded.width, padded.height)
+    pctx.drawImage(blocks, p, p, blocks.width, blocks.height)
+  })
+}
 
+/**
+ * Blurs a region drawn by `paint` onto a canvas padded by twice the radius,
+ * then lays the blurred middle back over `r`, so the edge reads beyond it.
+ */
+function drawBlurred(
+  ctx: CanvasRenderingContext2D,
+  r: { x: number; y: number; width: number; height: number },
+  scale: number,
+  paint: (padded: HTMLCanvasElement, pad: number) => void,
+): void {
+  const pad = REDACTION_BLUR_RADIUS * 2
+  const padded = document.createElement('canvas')
+  padded.width = Math.max(1, Math.ceil((r.width + 2 * pad) * scale))
+  padded.height = Math.max(1, Math.ceil((r.height + 2 * pad) * scale))
+  paint(padded, pad)
+  const blurred = document.createElement('canvas')
+  blurred.width = padded.width
+  blurred.height = padded.height
+  const bctx = blurred.getContext('2d')
+  if (!bctx) return
+  bctx.filter = `blur(${REDACTION_BLUR_RADIUS * scale}px)`
+  bctx.drawImage(padded, 0, 0)
+  const p = pad * scale
+  ctx.drawImage(blurred, p, p, r.width * scale, r.height * scale, r.x, r.y, r.width, r.height)
+}
+
+/**
+ * The backdrop under the mark's rectangle, pixelated the way the app redacts
+ * (see pixelate.ts), at the canvas's own resolution. Each block takes the mean
+ * of its seeded sample window.
+ */
+function pixelated(
+  mark: Mark,
+  r: { x: number; y: number; width: number; height: number },
+  scale: number,
+  backdrop: CanvasImageSource,
+  bounds: { width: number; height: number },
+): HTMLCanvasElement | null {
   const source = document.createElement('canvas')
   source.width = Math.max(1, Math.ceil(r.width * scale))
   source.height = Math.max(1, Math.ceil(r.height * scale))
   const sourceCtx = source.getContext('2d', { willReadFrequently: true })
-  if (!sourceCtx) return
+  if (!sourceCtx) return null
   sourceCtx.setTransform(scale, 0, 0, scale, -r.x * scale, -r.y * scale)
   sourceCtx.drawImage(backdrop, 0, 0, bounds.width, bounds.height)
 
-  ctx.save()
+  const blocks = document.createElement('canvas')
+  blocks.width = source.width
+  blocks.height = source.height
+  const blocksCtx = blocks.getContext('2d')
+  if (!blocksCtx) return null
+  blocksCtx.setTransform(scale, 0, 0, scale, -r.x * scale, -r.y * scale)
   for (const cell of pixelateCells(r, markSeed(mark))) {
     const size = Math.max(1, Math.round(cell.sample.size * scale))
     const sx = Math.min(source.width - size, Math.max(0, Math.round((cell.sample.x - r.x) * scale)))
     const sy = Math.min(source.height - size, Math.max(0, Math.round((cell.sample.y - r.y) * scale)))
-    ctx.fillStyle = averageColor(sourceCtx.getImageData(Math.max(0, sx), Math.max(0, sy), size, size).data)
-    ctx.fillRect(cell.x, cell.y, cell.width, cell.height)
+    blocksCtx.fillStyle = averageColor(sourceCtx.getImageData(Math.max(0, sx), Math.max(0, sy), size, size).data)
+    blocksCtx.fillRect(cell.x, cell.y, cell.width, cell.height)
   }
-  ctx.restore()
+  return blocks
 }
 
 /** Freehand strokes pass through the midpoints between samples, as the app does. */

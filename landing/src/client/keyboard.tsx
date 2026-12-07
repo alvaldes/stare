@@ -15,15 +15,15 @@ const FLASH_MS = 160
 const TOOL_NOTES: Record<ToolId, string> = {
   pen: 'Freehand ink, smoothed as you draw. Circle anything.',
   highlighter: 'A translucent stroke. The text underneath stays readable.',
-  arrow: 'Point at the thing. The head scales with the arrow.',
+  arrow: 'Point at the thing. The head scales with the arrow. Press A again for a solid head.',
   line: 'Straight underlines and connectors.',
-  rectangle: 'Frame a region of the screen.',
-  ellipse: 'Ring the detail that matters.',
+  rectangle: 'Frame a region of the screen. Press R again to fill it with its ink.',
+  ellipse: 'Ring the detail that matters. Press O again to fill it with its ink.',
   text: 'Click to type a note right on the screen. Return keeps it, Esc drops it.',
   number: 'Numbered steps. Undo one and the rest renumber.',
   eraser: 'Wipes whole marks as you drag over them. There is no undo for it, like the app.',
   laser: 'Point while you talk. It fades on its own and never shows up in a capture.',
-  blur: 'Drag over anything private. The capture pixelates it, so it stays unreadable.',
+  blur: 'Drag over anything private and the capture hides it: Pixelate, Blur (secure), Blur (smooth) or Black Out. Press B again for the next mode.',
   spotlight: 'Drag around what matters and everything else dims.',
 }
 
