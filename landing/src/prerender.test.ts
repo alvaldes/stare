@@ -64,4 +64,13 @@ describe('static prerender', () => {
     expect(html).toContain('crop it to a preset or an exact size, turn or flip it')
     expect(html).toContain('Press C to start one.')
   })
+  it('describes the whiteboard as the app now has it', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toContain('One board, on the display you open it from.')
+    expect(html).toContain('It is still there after a quit or a restart.')
+    expect(html).not.toContain('Blank pages over every app')
+  })
 })

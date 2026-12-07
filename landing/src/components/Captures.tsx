@@ -176,33 +176,60 @@ function SceneEditor() {
   )
 }
 
-/** ⌥⇧W: a blank page with a dot grid, a sketch drawing itself, a capture pasted. */
+/**
+ * ⌥⇧W: a page with its dot grid. A capture is pasted, a second one lands on
+ * top and turns by its knob, a sketch draws itself, then the page pans the way
+ * a scroll moves it. At rest, the whole composition.
+ */
 function SceneBoard() {
   const dots = []
-  for (let x = 32; x <= 288; x += 16) for (let y = 22; y <= 166; y += 16) dots.push(<circle cx={x} cy={y} r="1" fill="#c9d0dc" />)
+  for (let x = 16; x <= 304; x += 16) for (let y = 6; y <= 182; y += 16) dots.push(<circle cx={x} cy={y} r="1" fill="#c9d0dc" />)
   return (
     <svg viewBox="0 0 320 180" class="step-anim block w-full" aria-hidden="true">
-      <rect x="20" y="10" width="280" height="166" rx="12" fill="#fff" stroke="#d3d9e3" />
-      {dots}
-      <g class="c6-paste">
-        <rect x="44" y="34" width="110" height="72" rx="5" fill="#23262f" />
-        <rect x="50" y="40" width="98" height="60" rx="3" fill="#dbe4f3" />
-        <TextLines x={58} y={50} widths={[52, 74, 60]} color="#fff" />
+      <defs>
+        <clipPath id="board-page">
+          <rect x="20" y="10" width="280" height="166" rx="12" />
+        </clipPath>
+      </defs>
+      <rect x="20" y="10" width="280" height="166" rx="12" fill="#fff" />
+      <g clip-path="url(#board-page)">
+        <g class="c6-pan">
+          {dots}
+          <g class="c6-paste">
+            <rect x="40" y="28" width="110" height="72" rx="5" fill="#23262f" />
+            <rect x="46" y="34" width="98" height="60" rx="3" fill="#dbe4f3" />
+            <TextLines x={54} y={44} widths={[52, 74, 60]} color="#fff" />
+          </g>
+          {/* The second capture lands over the first, then turns by its knob. */}
+          <g class="c6-drop">
+            <g class="c6-turn">
+              <rect x="112" y="86" width="92" height="60" rx="5" fill="#23262f" />
+              <rect x="117" y="91" width="82" height="50" rx="3" fill="#f1c2b0" />
+              <TextLines x={124} y={100} widths={[44, 60, 36]} color="#fff" />
+              <g class="c6-knob" fill="none" stroke={BLUE} stroke-width="1.5">
+                <rect x="108" y="82" width="100" height="68" rx="4" />
+                <path d="M158 82v-12" />
+                <circle cx="158" cy="66" r="4" fill="#fff" />
+              </g>
+            </g>
+          </g>
+          <path
+            class="c6-sketch"
+            pathLength="1"
+            stroke-dasharray="1"
+            d="M206 52c16-20 48-22 64-6 15 15 9 39-9 48-20 10-46 4-55-13M200 56h-28m4-6l-6 6 6 6"
+            fill="none"
+            stroke={PURPLE}
+            stroke-width="3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <text class="c6-note" x="222" y="132" font-size="13" fill={PURPLE} font-family={MAC}>
+            ship this
+          </text>
+        </g>
       </g>
-      <path
-        class="c6-sketch"
-        pathLength="1"
-        stroke-dasharray="1"
-        d="M170 70c18-22 52-24 70-6 16 16 10 42-10 52-22 11-50 4-60-14M154 70h-12m4-6l-6 6 6 6"
-        fill="none"
-        stroke={PURPLE}
-        stroke-width="3"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-      <text class="c6-note" x="190" y="150" font-size="13" fill={PURPLE} font-family={MAC}>
-        ship this
-      </text>
+      <rect x="20" y="10" width="280" height="166" rx="12" fill="none" stroke="#d3d9e3" />
     </svg>
   )
 }
@@ -245,7 +272,7 @@ const cards: { scene: () => Child; keys?: string; title: string; body: Child }[]
     scene: SceneBoard,
     keys: '⌥⇧W',
     title: 'A whiteboard when the screen is not enough',
-    body: 'Blank pages over every app, with a dot grid to sketch on. Paste a capture onto a page and draw around it.',
+    body: 'One board, on the display you open it from. Paste or drag captures onto a page, turn and stack them, and draw around them; scroll pans and ⌘-scroll zooms. It is still there after a quit or a restart.',
   },
 ]
 
