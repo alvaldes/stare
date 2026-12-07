@@ -1,4 +1,5 @@
 import { releaseLabel } from '../countdown'
+import { isReleased } from '../launch'
 import { site } from '../site'
 
 const release = new Date(site.releaseAt)
@@ -26,9 +27,10 @@ const units = [
  * The date, then the time left in a glass tray of raised tiles; each digit
  * rolls in as it changes. The prerender shows dashes, never a count that is
  * already stale; the client fills the digits in. The block goes once the
- * release is out.
+ * release is out, and a page rendered after that leaves it out.
  */
 export function Countdown() {
+  if (isReleased()) return null
   return (
     <div data-countdown class="mt-9 lg:mt-0">
       <p class="text-[15px] font-medium text-graphite">

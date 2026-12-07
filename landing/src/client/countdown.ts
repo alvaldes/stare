@@ -1,7 +1,7 @@
 // Ticks the release countdown, says the date in the visitor's own time zone,
 // and takes the countdown away when the moment comes.
 import { releaseLabel, timeLeft, type TimeLeft } from '../countdown'
-import { site } from '../site'
+import { now, releaseAt } from '../launch'
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
@@ -35,7 +35,7 @@ function showUnit(unit: HTMLElement, value: number): void {
 }
 
 export function startCountdown(onEnd: () => void): void {
-  const release = new Date(site.releaseAt)
+  const release = releaseAt
   const local = releaseLabel(release)
   for (const label of document.querySelectorAll('[data-release-label]')) label.textContent = local
 
@@ -51,7 +51,7 @@ export function startCountdown(onEnd: () => void): void {
   }
 
   const tick = () => {
-    const left = timeLeft(release, new Date())
+    const left = timeLeft(release, now())
     if (left) return show(left)
     clearInterval(timer)
     for (const countdown of countdowns) countdown.hidden = true

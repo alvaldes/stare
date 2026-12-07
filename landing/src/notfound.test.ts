@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import app from './index'
 
 describe('404 page', () => {
@@ -33,8 +33,12 @@ describe('404 page', () => {
 
 describe('hero', () => {
   it('points visitors at the feedback form while it is on the page', async () => {
+    // Before the release, when the pill still says it is in development.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
     const html = await (await app.request('/')).text()
     expect(html).toMatch(/<a href="#feedback"[^>]*>[\s\S]*?In development[\s\S]*?Tell me what you think/)
     expect(html).toContain('id="feedback"')
+    vi.useRealTimers()
   })
 })

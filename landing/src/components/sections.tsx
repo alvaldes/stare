@@ -1,6 +1,7 @@
 import { releasesUrl, repoUrl, site, turnstileSiteKey } from '../site'
 import { Aurora } from './Backdrop'
 import { Countdown, ReleaseDate } from './Countdown'
+import { isReleased } from '../launch'
 import { HeroScene } from './HeroScene'
 import { DownloadButton, Kbd, Logo } from './ui'
 
@@ -66,7 +67,10 @@ export function Hero() {
             <span class="relative inline-flex size-2 rounded-full bg-ink-green" />
           </span>
           {/* Kept on one line: on the narrowest phones only the ask stays. */}
-          <span class="max-[359px]:hidden">In development</span>
+          {/* client/download.ts says "Out now" once the release exists. */}
+          <span data-release-status="" class="max-[359px]:hidden">
+            {isReleased() ? 'Out now' : 'In development'}
+          </span>
           <span aria-hidden="true" class="text-muted max-[359px]:hidden">·</span>
           <span class="text-ink-blue">Tell me what you think</span>
           <span aria-hidden="true" class="text-ink-blue transition-transform group-hover/pill:translate-x-0.5">→</span>
@@ -182,7 +186,11 @@ export function Download() {
         </div>
         {/* When it comes out, until client/download.ts puts the version here. */}
         <p data-download-version class="relative mt-5 text-[14px] text-paper/60">
-          Out <ReleaseDate />
+          {!isReleased() && (
+            <>
+              Out <ReleaseDate />
+            </>
+          )}
         </p>
 
         {/* What you can count on, said where the install decision happens. */}

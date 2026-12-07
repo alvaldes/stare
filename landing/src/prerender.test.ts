@@ -1,5 +1,5 @@
 import { toSSG } from 'hono/ssg'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import app from './index'
 
 /** Minimal in-memory file system with the two calls toSSG makes. */
@@ -17,6 +17,13 @@ function memoryFs() {
 }
 
 describe('static prerender', () => {
+  // A week before the release, so the page counts down whatever today is.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
+  })
+  afterEach(() => vi.useRealTimers())
+
   it('renders the landing into index.html with the demo section', async () => {
     const { files, fs } = memoryFs()
     const result = await toSSG(app, fs, { dir: 'out' })
@@ -95,5 +102,28 @@ describe('static prerender', () => {
     expect(html).toMatch(/data-unit="seconds"[^>]*><span class="countdown-slot">–<\/span><span class="countdown-slot">–<\/span>/)
     // The download section says when, until a release replaces it with the version.
     expect(html).toMatch(/<p data-download-version[^>]*>Out <time datetime="2026-12-15T17:00:00Z"/)
+  })
+
+  it('before the release: a notify button, the countdown and the pill saying it is in development', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toMatch(/data-download-label[^>]*>Get notified</)
+    expect(html).toContain('title="Watch the repository on GitHub (Watch → Custom → Releases) to hear when Stare is out."')
+    expect(html).not.toContain('aria-disabled')
+    expect(html).not.toContain('Stare has not been released yet')
+    expect(html).toMatch(/data-release-status=""[^>]*>In development</)
+  })
+
+  it('after the release: no countdown, no date to wait for, and the pill says it is out', async () => {
+    vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).not.toContain('data-countdown')
+    expect(html).not.toContain('data-release-label')
+    expect(html).toMatch(/data-release-status=""[^>]*>Out now</)
   })
 })
