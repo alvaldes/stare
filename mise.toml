@@ -1,0 +1,12 @@
+# Project tasks: `mise tasks` lists them, `mise run <name>` runs one.
+
+[tasks."landing:dev"]
+description = "Run the landing as it is today, counting down to the release"
+dir = "{{config_root}}/landing"
+run = "pnpm dev"
+
+[tasks."landing:launched"]
+description = "Run the landing as it will look once the release is out (dev only)"
+dir = "{{config_root}}/landing"
+env = { VITE_PREVIEW_LAUNCHED = "1" }
+run = "pnpm dev"
