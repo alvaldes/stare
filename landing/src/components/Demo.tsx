@@ -57,18 +57,27 @@ function LivePage() {
  */
 export function Demo() {
   return (
-    <section id="try" aria-labelledby="try-title" class="relative mx-auto max-w-[1240px] scroll-mt-20 px-4 pt-14 pb-24 md:px-8">
-      <div data-reveal class="mb-8 max-w-[38rem]">
-        <h2 id="try-title" class="text-[clamp(1.75rem,3.2vw,2.5rem)] leading-[1.1] font-bold tracking-[-0.02em]">
+    <section
+      id="try"
+      aria-labelledby="try-title"
+      class="relative mx-auto grid max-w-[1240px] scroll-mt-20 grid-cols-[minmax(0,1fr)_minmax(8.5rem,42%)] items-start gap-x-4 px-4 pt-14 pb-24 sm:block md:px-8"
+    >
+      {/* On phones the section is a two-column grid and the intro dissolves
+          into it (display: contents), so the creator's note sits beside the
+          intro text instead of on a row of its own. */}
+      <div data-reveal class="contents sm:mb-8 sm:block sm:max-w-[38rem]">
+        <h2 id="try-title" class="col-span-2 text-[clamp(1.75rem,3.2vw,2.5rem)] leading-[1.1] font-bold tracking-[-0.02em]">
           Try it on this pretend Mac
         </h2>
-        <p class="mt-3 text-[17px] leading-relaxed text-muted">
+        <p class="mt-3 mb-8 text-[15px] leading-relaxed text-muted sm:mb-0 sm:text-[17px]">
           Draw with your mouse, trackpad or finger. Switch tools from the toolbar or with the same keys as the app, then
           press <Kbd>S</Kbd> to capture the screen with your marks.
         </p>
       </div>
 
-      <div id="demo" tabindex={-1} class="group/demo relative outline-none">
+      <CreatorNote />
+
+      <div id="demo" tabindex={-1} class="group/demo relative col-span-2 outline-none">
         <div class="relative aspect-[5/3] overflow-hidden rounded-[clamp(10px,1.6vw,18px)] bg-graphite shadow-window ring-1 ring-graphite/10">
           <DemoScreen />
           <LivePage />
@@ -94,9 +103,7 @@ export function Demo() {
         </noscript>
       </div>
 
-      <CreatorNote />
-
-      <ul class="mt-6 flex flex-wrap [@media(hover:none)]:hidden gap-x-6 gap-y-3 text-[14px] text-muted" aria-label="Demo shortcuts">
+      <ul class="col-span-2 mt-6 flex flex-wrap [@media(hover:none)]:hidden gap-x-6 gap-y-3 text-[14px] text-muted" aria-label="Demo shortcuts">
         <li>
           {TOOLS.map((t) => (
             <>
