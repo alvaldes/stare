@@ -19,15 +19,20 @@ interface Point {
 
 /**
  * The stroke from the ring's top-right to the bubble, in section coordinates.
- * Beside the title (from 1024px) it sweeps up to the bubble's lower-left
+ * When the bubble is to the right of the ring (beside the title from 1024px,
+ * beside the intro on phones) it sweeps up to the bubble's lower-left
  * corner; above the screen it rises to the bubble's bottom edge, a little to
  * the right of the ring, kept on the bubble.
  */
 export function connector(from: Point, note: { left: number; right: number; bottom: number }): string {
   const f = (n: number) => n.toFixed(1)
   if (note.left > from.x) {
+    // Bends scale with the distance, so the sweep keeps its shape from a
+    // phone, where the bubble is a few dozen pixels off, to a wide desktop.
     const to = { x: note.left + 4, y: note.bottom - 10 }
-    return `M${f(from.x)} ${f(from.y)}C${f(from.x + 30)} ${f(from.y - 70)} ${f(to.x - 120)} ${f(to.y + 30)} ${f(to.x)} ${f(to.y)}`
+    const dx = to.x - from.x
+    const dy = from.y - to.y
+    return `M${f(from.x)} ${f(from.y)}C${f(from.x + dx * 0.2)} ${f(from.y - dy * 0.65)} ${f(to.x - dx * 0.75)} ${f(to.y + dy * 0.3)} ${f(to.x)} ${f(to.y)}`
   }
   const to = { x: Math.min(Math.max(from.x + 40, note.left + 24), note.right - 24), y: note.bottom }
   return `M${f(from.x)} ${f(from.y)}C${f(from.x + 12)} ${f(from.y - 24)} ${f(to.x - 12)} ${f(to.y + 24)} ${f(to.x)} ${f(to.y)}`
