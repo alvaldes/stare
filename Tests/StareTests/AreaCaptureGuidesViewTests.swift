@@ -306,8 +306,10 @@ final class AreaCaptureGuidesViewTests: XCTestCase {
             state.tool = tool
             let view = OverlayView(
                 frame: CGRect(origin: .zero, size: size), state: state, onEscape: {})
+            // The highlighter's nib wears the active ink (d945b34), so its
+            // own cursor is the one for the state's ink, not the default.
             XCTAssertTrue(
-                view.answeredCursor() === OverlayView.cursor(for: tool.cursor),
+                view.answeredCursor() === OverlayView.cursor(for: tool.cursor, ink: state.ink),
                 "\(tool.rawValue), not armed, must answer its own cursor, as before")
             view.beginAreaSelection()
             XCTAssertTrue(
