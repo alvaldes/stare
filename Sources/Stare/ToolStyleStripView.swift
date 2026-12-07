@@ -12,7 +12,9 @@ struct ToolStyleStripView: View {
     /// A vertical bar stacks the choices in a column beside it.
     let vertical: Bool
 
-    /// The armed tool's choices; empty when it has no style.
+    /// The armed tool's choices; empty when it has no style. The strip is
+    /// only on screen while `visibleStyleStripTool` says so; the choices
+    /// stay readable during its exit animation.
     var choices: [ToolStyleChoice] {
         state.styleStripTool.map(ToolStyleStrip.choices(for:)) ?? []
     }
@@ -46,6 +48,8 @@ struct ToolStyleStripView: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
             )
+            // L8: on the strip, it stays open.
+            .onHover { hovering in state.setStyleStripHovered(hovering) }
         }
     }
 
@@ -123,17 +127,90 @@ final class ToolStylePanel: NSPanel {
         hosting.rootView = ToolStyleStripView(state: state, vertical: vertical)
     }
 
-    /// Puts the panel beside the bar, centred on `anchor` (the armed tool's
-    /// cell) along the bar's axis, clamped into the visible frame.
-    func place(beside barFrame: CGRect, border: ToolbarBorder, screen: NSScreen, anchor: CGPoint?) {
+    /// The frame beside the bar, centred on `anchor` (the armed tool's cell)
+    /// along the bar's axis, clamped into the visible frame.
+    func frame(beside barFrame: CGRect, border: ToolbarBorder, screen: NSScreen, anchor: CGPoint?) -> CGRect {
         hosting.layoutSubtreeIfNeeded()
-        let rect = ToolbarOverflowPlacement.panelFrame(
+        return ToolbarOverflowPlacement.panelFrame(
             panelSize: hosting.fittingSize,
             barFrame: barFrame,
             border: border,
             visibleFrame: screen.visibleFrame,
             anchor: anchor
         )
-        setFrame(rect, display: true)
+    }
+
+    // MARK: Entrance and exit (L8)
+
+    static let showDuration: TimeInterval = 0.18
+    static let hideDuration: TimeInterval = 0.14
+    /// How far the strip travels from the bar as it comes in.
+    static let travel: CGFloat = 6
+
+    /// Whether the strip is shown or on its way in; false once it starts
+    /// leaving.
+    private(set) var isPresented = false
+    private var generation = 0
+
+    /// The frame shifted `travel` points toward the bar: where the strip
+    /// comes from and goes back to.
+    static func tuckedFrame(_ frame: CGRect, toward barFrame: CGRect, reduceMotion: Bool) -> CGRect {
+        guard !reduceMotion else { return frame }
+        let dx = barFrame.midX - frame.midX
+        let dy = barFrame.midY - frame.midY
+        if abs(dx) > abs(dy) {
+            return frame.offsetBy(dx: dx > 0 ? travel : -travel, dy: 0)
+        }
+        return frame.offsetBy(dx: 0, dy: dy > 0 ? travel : -travel)
+    }
+
+    /// Shows the strip at `target`: sliding out from the bar and fading in
+    /// when it was not on screen, simply moving there when it already was.
+    func present(at target: CGRect, barFrame: CGRect, reduceMotion: Bool) {
+        generation += 1
+        if isPresented, isVisible {
+            setFrame(target, display: true)
+            return
+        }
+        isPresented = true
+        if !isVisible {
+            setFrame(Self.tuckedFrame(target, toward: barFrame, reduceMotion: reduceMotion), display: false)
+            alphaValue = 0
+        }
+        orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.showDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(target, display: true)
+            animator().alphaValue = 1
+        }
+    }
+
+    /// Takes the strip away: fading and tucking back toward the bar, then
+    /// off screen. `then` runs once it is gone (not when a show interrupts).
+    func dismiss(barFrame: CGRect, reduceMotion: Bool, animated: Bool, then: @escaping () -> Void) {
+        guard isPresented || isVisible else { return }
+        isPresented = false
+        generation += 1
+        let mine = generation
+        guard animated, isVisible else {
+            alphaValue = 0
+            orderOut(nil)
+            then()
+            return
+        }
+        let tucked = Self.tuckedFrame(frame, toward: barFrame, reduceMotion: reduceMotion)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.hideDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            animator().setFrame(tucked, display: true)
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == mine else { return }
+                self.orderOut(nil)
+                then()
+            }
+        })
     }
 }

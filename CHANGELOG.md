@@ -11,7 +11,7 @@ user gets.
 - Editor: under the cropped picture, "Snap to edges" (or hold ⌘) pulls a dragged edge onto the picture's edges and thirds, and "Revert to Original" removes the applied crop in one undoable step
 - Editor: the crop toolbar's Rotate Left turns the picture 90° counter-clockwise and Flip Horizontal mirrors it; marks, added images and the crop go with the picture (text stays readable), each is one undoable step, and "Revert to Original" undoes the crop, the turns and the flips together
 - Editor: Cancel (or `Esc`) in crop mode undoes the turns, flips and Revert to Original made since the crop was opened
-- Toolbar: arm Blur, Arrow, Rectangle or Ellipse and a style strip opens beside the bar with its choices, one click each (the blur's four modes, the arrow head, outline or filled), on the overlay, the board and the editor; the editor's small chevrons are gone, and the tool's button shows the armed style
+- Toolbar: click Blur, Arrow, Rectangle or Ellipse and a style strip slides out beside the bar with its choices, one click each (the blur's four modes, the arrow head, outline or filled), on the overlay, the board and the editor; the editor's small chevrons are gone, and the tool's button shows the armed style; it slides back when the pointer leaves the tool and the strip
 - Keys: pressing an armed tool's key again cycles its style (B through the four blur modes, A the head, R or O the fill)
 - Keys: the numbered step moved from `C` to `N`, and `C` opens the crop in the capture editor; a key you rebound yourself keeps working
 - Settings → Shortcuts: the editor's Save (writes to the same file, the editor stays open) has its own row, `⌘S` by default and yours to change; the File menu follows it

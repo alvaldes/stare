@@ -56,6 +56,7 @@ Assumptions (marked; revisit if the owner disagrees):
 | T1 | S3 | Numbered step default N; C arms Crop in the editor | inline | done | (T1 commit) |
 | T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | done | (T2 commit) |
 | T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | done | (T3 commit) |
+| T4 | S1 (L8) | Arrow glyph centred; strip opens on click, animated in and out, closes on hover-out | inline | done | (T4 commit) |
 
 Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
 `ToolbarView` and the key handlers with T1.
@@ -94,3 +95,12 @@ Routes: inline. No writer trigger: the three units are small enough to write in 
   Save tooltip said ⌘S after a rebind; it now reads the File menu's Save item
   (`AppDelegate.editorSaveTitle`). Advisory kept: a global hotkey recorded later on the Save combination
   is not refused (a global ⌘S/⌘W collided the same way at the baseline). Headless 1911 passed.
+- **L8** (2026-12-06, owner): "- el icono del tool arrow no esta centrado ni en el bar ni en la tira.
+  - la tira esta siempre visible y eso no debe ser, solo es vidible si se hace click sobre el tool y con
+  una animacion de entrada y otra de salida cuando se oculte al quitar el hover sobre el tool o la tira"
+  S1 changes: the strip opens only on a click on the tool's cell (or on picking it behind the `⁞`),
+  never on arming by key; it slides out of the bar fading in (0.18 s) and slides back fading out
+  (0.14 s) 0.35 s after the pointer has left both the cell and the strip (1.5 s grace when it opened
+  from the extras panel). Reduce Motion: no slide on the overlay, instant in the editor. The arrow
+  glyph lost a stray 5×4 pt offset (centring pinned by a pixel-bbox test). RED (compile) then GREEN;
+  strip classes 20/20; headless 1918 passed.

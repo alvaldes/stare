@@ -4038,6 +4038,9 @@ final class OverlayController {
             onPick: { [weak self] tool in
                 self?.state.select(tool)
                 self?.hideOverflowPanel()
+                // toolbar-style-strip L8: picking a styled tool here opens
+                // its strip at the ⁞, waiting for the pointer to arrive.
+                self?.state.revealStyleStrip(for: tool, pointerOnAnchor: false)
             }
         )
         panel.place(

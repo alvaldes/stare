@@ -565,6 +565,12 @@ final class CaptureEditorContent: NSView {
     /// Re-lays the content out when the crop arms or disarms: the footer
     /// comes and goes, and the bar's height may change with the crop toolbar.
     private var cropModeCancellable: AnyCancellable?
+    /// toolbar-style-strip L8: a click opens the strip, the pointer leaving
+    /// closes it; each change asks for a layout pass.
+    private var styleStripCancellable: AnyCancellable?
+    /// Whether the strip is shown or on its way in (false while it leaves).
+    private var isStyleStripPresented = false
+    private var styleStripGeneration = 0
     /// The editor's own state — one instance, seeded here, shared by the
     /// canvas, the chrome and every handler. Created `.detached` from the
     /// app's model (T1/S1's read-only contract stands even though the
@@ -961,6 +967,8 @@ final class CaptureEditorContent: NSView {
         // for reads the landed value.
         cropModeCancellable = state.$captureSelection
             .sink { [weak self] _ in self?.needsLayout = true }
+        styleStripCancellable = state.$revealedStyleTool
+            .sink { [weak self] _ in self?.needsLayout = true }
         // T3/S1: the fingerprint machinery rides the state attach inside
         // the canvas (the baseline is stamped there, the sinks publish from
         // there), so this fastens the ONE observer to the content — the
@@ -1350,22 +1358,70 @@ final class CaptureEditorContent: NSView {
         layoutStyleStrip()
     }
 
-    /// toolbar-style-strip S1: the strip under the bar, centred on the armed
+    /// toolbar-style-strip S1: the strip under the bar, centred on the clicked
     /// tool's cell and kept inside the window; hidden for a tool without a
-    /// style and while the crop is armed.
+    /// style and while the crop is armed. L8: it shows only after a click on
+    /// the tool, slides down out of the bar as it fades in, and goes back up
+    /// as it fades out. Reduce Motion makes both instant.
     private func layoutStyleStrip() {
-        guard let tool = state.styleStripTool else {
-            styleStrip.isHidden = true
+        let instant = reduceMotion.isOn
+        guard let tool = state.visibleStyleStripTool, !state.isCropMarked else {
+            dismissStyleStrip(instant: instant)
             return
         }
-        styleStrip.isHidden = false
         let size = styleStrip.fittingSize
         let gap: CGFloat = 6
         let centre = toolCellFrames[tool]?.midX ?? bounds.midX
         let maxX = max(bounds.width - size.width - gap, gap)
         let x = min(max(centre - size.width / 2, gap), maxX)
-        styleStrip.frame = CGRect(
+        let target = CGRect(
             x: x, y: chrome.frame.minY - gap - size.height, width: size.width, height: size.height)
+        if isStyleStripPresented, !styleStrip.isHidden {
+            styleStrip.frame = target
+            return
+        }
+        isStyleStripPresented = true
+        styleStripGeneration += 1
+        styleStrip.isHidden = false
+        guard !instant else {
+            styleStrip.frame = target
+            styleStrip.alphaValue = 1
+            return
+        }
+        styleStrip.frame = target.offsetBy(dx: 0, dy: ToolStylePanel.travel)
+        styleStrip.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = ToolStylePanel.showDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            styleStrip.animator().frame = target
+            styleStrip.animator().alphaValue = 1
+        }
+    }
+
+    /// Takes the strip away: back up into the bar and faded, then hidden.
+    private func dismissStyleStrip(instant: Bool) {
+        guard isStyleStripPresented || !styleStrip.isHidden else { return }
+        isStyleStripPresented = false
+        styleStripGeneration += 1
+        guard !instant, !styleStrip.isHidden else {
+            styleStrip.isHidden = true
+            styleStrip.alphaValue = 1
+            return
+        }
+        let mine = styleStripGeneration
+        let tucked = styleStrip.frame.offsetBy(dx: 0, dy: ToolStylePanel.travel)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = ToolStylePanel.hideDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            styleStrip.animator().frame = tucked
+            styleStrip.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.styleStripGeneration == mine else { return }
+                self.styleStrip.isHidden = true
+                self.styleStrip.alphaValue = 1
+            }
+        })
     }
 }
 

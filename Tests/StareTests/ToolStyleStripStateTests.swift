@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import CoreGraphics
+import SwiftUI
 
 @testable import Stare
 import StareCore
@@ -133,6 +134,101 @@ final class ToolStyleStripStateTests: XCTestCase {
         XCTAssertTrue(strip.choices.isEmpty)
     }
 
+    // MARK: - L8: the strip opens on a click and leaves on hover-out
+
+    private func runLoop(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    func testArmingAToolDoesNotOpenTheStripAClickDoes() {
+        let state = EditorState()
+        state.select(.rectangle)
+        XCTAssertNil(state.visibleStyleStripTool, "armed, not clicked: no strip")
+        state.revealStyleStrip(for: .rectangle)
+        XCTAssertEqual(state.visibleStyleStripTool, .rectangle)
+    }
+
+    func testTheKeyboardNeverOpensTheStrip() throws {
+        let editor = makeEditor()
+        editor.canvas.keyDown(with: try key(editor.window, "r"))
+        editor.canvas.keyDown(with: try key(editor.window, "r"))
+        XCTAssertEqual(editor.state.tool, .rectangle)
+        XCTAssertNil(editor.state.visibleStyleStripTool)
+    }
+
+    func testLeavingTheToolAndTheStripClosesItAfterAShortGrace() {
+        let state = EditorState()
+        state.styleStripHideDelay = 0.05
+        state.select(.blur)
+        state.revealStyleStrip(for: .blur)
+        state.setStyleAnchorHovered(false, for: .blur)
+        XCTAssertEqual(state.visibleStyleStripTool, .blur, "the grace lets the pointer reach the strip")
+        runLoop(0.15)
+        XCTAssertNil(state.visibleStyleStripTool, "off the tool and off the strip: it closes")
+    }
+
+    func testMovingFromTheToolOntoTheStripKeepsItOpen() {
+        let state = EditorState()
+        state.styleStripHideDelay = 0.05
+        state.select(.arrow)
+        state.revealStyleStrip(for: .arrow)
+        state.setStyleAnchorHovered(false, for: .arrow)
+        state.setStyleStripHovered(true)
+        runLoop(0.15)
+        XCTAssertEqual(state.visibleStyleStripTool, .arrow, "on the strip: it stays")
+        state.setStyleStripHovered(false)
+        runLoop(0.15)
+        XCTAssertNil(state.visibleStyleStripTool)
+    }
+
+    func testArmingAnotherToolDropsTheOpenStrip() {
+        let state = EditorState()
+        state.select(.rectangle)
+        state.revealStyleStrip(for: .rectangle)
+        state.select(.pen)
+        XCTAssertNil(state.visibleStyleStripTool)
+        state.select(.rectangle)
+        XCTAssertNil(state.visibleStyleStripTool, "coming back by key or code does not reopen it")
+    }
+
+    func testAToolWithoutAStyleNeverOpensTheStrip() {
+        let state = EditorState()
+        state.select(.pen)
+        state.revealStyleStrip(for: .pen)
+        XCTAssertNil(state.visibleStyleStripTool)
+    }
+
+    // MARK: - L8: the arrow glyph sits in the middle of its cell
+
+    func testTheArrowGlyphIsCentredInItsCell() throws {
+        for filledHead in [false, true] {
+            let renderer = ImageRenderer(
+                content: ToolCellGlyph(glyph: .arrow(filledHead: filledHead), marked: true)
+                    .frame(width: 28, height: 26)
+                    .background(Color.black))
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.cgImage)
+            let width = image.width, height = image.height
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let pixels = try XCTUnwrap(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
+            var minX = width, maxX = 0, minY = height, maxY = 0
+            for y in 0..<height {
+                for x in 0..<width where pixels[(y * width + x) * 4] > 128 {
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+            XCTAssertLessThan(minX, maxX, "the arrow drew something")
+            let centreX = CGFloat(minX + maxX) / 2 / 2
+            let centreY = CGFloat(minY + maxY) / 2 / 2
+            XCTAssertEqual(centreX, 14, accuracy: 1, "horizontally centred (filled head: \(filledHead))")
+            XCTAssertEqual(centreY, 13, accuracy: 1, "vertically centred (filled head: \(filledHead))")
+        }
+    }
+
     // MARK: - S1: the bar's glyph shows the chosen style, on every bar
 
     func testTheGlyphShowsTheChosenStyle() {
@@ -161,6 +257,7 @@ final class ToolStyleStripStateTests: XCTestCase {
 
     func testTheEditorStripShowsForAStyledToolUnderTheBar() throws {
         let content = CaptureEditorContent(image: solidImage(), capture: .standard, redactionStyle: .blur)
+        content.fixedReduceMotion = .fixed(true)
         content.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
         content.state.select(.pen)
         content.layoutSubtreeIfNeeded()
@@ -168,6 +265,9 @@ final class ToolStyleStripStateTests: XCTestCase {
         XCTAssertTrue(content.styleStrip.isHidden, "Pen: no strip")
 
         content.state.select(.blur)
+        content.layout()
+        XCTAssertTrue(content.styleStrip.isHidden, "armed by code, not clicked: no strip")
+        content.state.revealStyleStrip(for: .blur)
         content.layout()
         XCTAssertFalse(content.styleStrip.isHidden)
         let strip = content.styleStrip.frame

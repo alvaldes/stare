@@ -70,6 +70,9 @@ final class EditorState: ObservableObject {
             // becomes the armed item again, so the crop's marking falls off at
             // the same moment the tool's comes on — one state, one marked item.
             if captureSelection != .tool(tool) { captureSelection = .tool(tool) }
+            // toolbar-style-strip L8: an open strip belongs to the tool that
+            // was clicked; arming another one closes it.
+            if let revealed = revealedStyleTool, revealed != tool { closeStyleStrip() }
         }
     }
     /// The one armed item the palette marks (S6): `selectCrop` arms the crop
@@ -774,6 +777,85 @@ final class EditorState: ObservableObject {
         guard case .tool(let armed) = captureSelection,
               !ToolStyleStrip.choices(for: armed).isEmpty else { return nil }
         return armed
+    }
+
+    // MARK: Opening and closing the strip (L8)
+
+    /// The tool whose strip a click opened; nil while it is closed. The
+    /// strip shows only for a click on the tool (the keyboard arms without
+    /// it) and closes a moment after the pointer has left both the tool and
+    /// the strip.
+    @Published private(set) var revealedStyleTool: Tool?
+
+    /// How long the strip waits after the pointer leaves the tool and the
+    /// strip, so the pointer can travel from one to the other.
+    var styleStripHideDelay: TimeInterval = 0.35
+    /// The longer wait for a tool picked from the ⁞ panel: the pointer is
+    /// not on the bar then, so the strip waits for it to arrive.
+    var styleStripRevealGrace: TimeInterval = 1.5
+
+    private var styleAnchorHovered = false
+    private var styleStripHovered = false
+    private var styleStripHideWork: DispatchWorkItem?
+
+    /// The tool the strip shows right now: opened by a click, still armed,
+    /// and a tool that has a style.
+    var visibleStyleStripTool: Tool? {
+        guard let revealed = revealedStyleTool, revealed == styleStripTool else { return nil }
+        return revealed
+    }
+
+    /// A click on a tool's cell opens its strip (the pointer is on the cell).
+    /// `pointerOnAnchor` false — a pick from the ⁞ panel — waits the longer
+    /// grace for the pointer to reach the strip.
+    func revealStyleStrip(for candidate: Tool, pointerOnAnchor: Bool = true) {
+        guard !ToolStyleStrip.choices(for: candidate).isEmpty else {
+            closeStyleStrip()
+            return
+        }
+        styleStripHideWork?.cancel()
+        styleAnchorHovered = pointerOnAnchor
+        styleStripHovered = false
+        if revealedStyleTool != candidate { revealedStyleTool = candidate }
+        if !pointerOnAnchor { scheduleStyleStripClose(after: styleStripRevealGrace) }
+    }
+
+    /// The pointer entered or left the cell the open strip belongs to.
+    func setStyleAnchorHovered(_ hovering: Bool, for candidate: Tool) {
+        guard candidate == revealedStyleTool else { return }
+        styleAnchorHovered = hovering
+        reconsiderStyleStrip()
+    }
+
+    /// The pointer entered or left the strip itself.
+    func setStyleStripHovered(_ hovering: Bool) {
+        guard revealedStyleTool != nil else { return }
+        styleStripHovered = hovering
+        reconsiderStyleStrip()
+    }
+
+    private func reconsiderStyleStrip() {
+        if styleAnchorHovered || styleStripHovered {
+            styleStripHideWork?.cancel()
+        } else {
+            scheduleStyleStripClose(after: styleStripHideDelay)
+        }
+    }
+
+    private func scheduleStyleStripClose(after delay: TimeInterval) {
+        styleStripHideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.closeStyleStrip() }
+        styleStripHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Closes the strip now.
+    func closeStyleStrip() {
+        styleStripHideWork?.cancel()
+        styleStripHideWork = nil
+        styleAnchorHovered = false
+        styleStripHovered = false
+        if revealedStyleTool != nil { revealedStyleTool = nil }
     }
 
     /// A strip button: arms the choice and the tool it belongs to.

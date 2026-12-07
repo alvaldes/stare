@@ -238,11 +238,12 @@ final class ToolbarPanel: NSPanel {
         // toolbar-style-strip S1: the strip follows the armed tool, its
         // styles and the bar's axis. @Published fires before the value
         // lands, so the update reads it on the next turn.
-        Publishers.Merge4(
+        Publishers.Merge5(
             state.$captureSelection.map { _ in () },
             state.$toolbarOrientation.map { _ in () },
             state.$toolbarBorder.map { _ in () },
-            state.$toolbarTools.map { _ in () }
+            state.$toolbarTools.map { _ in () },
+            state.$revealedStyleTool.map { _ in () }
         )
         .dropFirst()
         .sink { [weak self] in DispatchQueue.main.async { self?.updateStyleStrip() } }
@@ -265,13 +266,14 @@ final class ToolbarPanel: NSPanel {
         didSet { if oldValue != isStyleStripSuppressed { updateStyleStrip() } }
     }
 
-    /// Shows the strip beside the bar for a styled armed tool, centred on
-    /// that tool's cell (or on the `⁞` when the tool lives behind it), and
-    /// hides it otherwise — also while the bar itself is off screen.
+    /// Shows the strip beside the bar while a click has it open
+    /// (`visibleStyleStripTool`, L8), centred on that tool's cell (or on the
+    /// `⁞` when the tool lives behind it), and hides it otherwise — also
+    /// while the bar itself is off screen. It comes in and leaves animated.
     func updateStyleStrip() {
-        guard isVisible, !isStyleStripSuppressed, let tool = state.styleStripTool,
+        guard isVisible, !isStyleStripSuppressed, let tool = state.visibleStyleStripTool,
               let screen = screen ?? NSScreen.main else {
-            hideStyleStrip()
+            hideStyleStrip(animated: isVisible)
             return
         }
         let panel = styleStripPanel ?? ToolStylePanel(
@@ -284,20 +286,28 @@ final class ToolbarPanel: NSPanel {
         } else {
             anchor = toolCellFrameBox.frames[tool].flatMap { screenCentre(ofWindowTopLeftFrame: $0) }
         }
-        panel.place(
+        let target = panel.frame(
             beside: frame,
             border: state.toolbarBorder.docked(for: state.toolbarOrientation),
             screen: screen,
             anchor: anchor ?? CGPoint(x: frame.midX, y: frame.midY)
         )
-        if panel.parent == nil { addChildWindow(panel, ordered: .above) }
-        panel.orderFrontRegardless()
+        // Shown first, then made a child, so the entrance slide is the
+        // panel's own and the child link only carries later bar drags.
+        if panel.parent != nil { removeChildWindow(panel) }
+        panel.present(at: target, barFrame: frame, reduceMotion: Self.reducesMotion)
+        addChildWindow(panel, ordered: .above)
     }
 
-    private func hideStyleStrip() {
+    private func hideStyleStrip(animated: Bool) {
         guard let panel = styleStripPanel else { return }
         if panel.parent != nil { removeChildWindow(panel) }
-        panel.orderOut(nil)
+        panel.dismiss(barFrame: frame, reduceMotion: Self.reducesMotion, animated: animated, then: {})
+    }
+
+    /// The Reduce Motion setting: the strip still fades, but does not slide.
+    private static var reducesMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     /// A frame in the window's top-left space (SwiftUI's `.global`), as its
@@ -322,7 +332,7 @@ final class ToolbarPanel: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
-        hideStyleStrip()
+        hideStyleStrip(animated: false)
         super.orderOut(sender)
     }
 

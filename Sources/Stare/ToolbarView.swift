@@ -940,7 +940,12 @@ struct ToolbarView: View {
                 SpotlightToolButton(state: state, marked: marked, pick: pick)
                     .frame(width: 28, height: 26)
             } else {
-                Button { if let pick { pick() } else { state.select(tool) } } label: {
+                Button {
+                    if let pick { pick() } else { state.select(tool) }
+                    // toolbar-style-strip L8: a click on a styled tool opens
+                    // its strip; the keyboard arms without it.
+                    state.revealStyleStrip(for: tool)
+                } label: {
                     // toolbar-style-strip S1: a styled tool's cell shows the
                     // armed style, on every bar.
                     ToolCellGlyph(glyph: Self.cellGlyph(for: tool, state: state), marked: marked)
@@ -962,6 +967,8 @@ struct ToolbarView: View {
         .modifier(CellFrameReporter(
             active: onToolCellFrame != nil,
             onFrame: onToolCellFrame.map { report in { frame in report(tool, frame) } }))
+        // L8: the pointer leaving the clicked cell (and the strip) closes it.
+        .onHover { hovering in state.setStyleAnchorHovered(hovering, for: tool) }
     }
 
     /// S1: the hint a tool cell carries — the user's key.
@@ -1060,6 +1067,11 @@ struct ToolbarView: View {
         .buttonStyle(.plain)
         .help(Text(verbatim: help))
         .accessibilityLabel(Text(verbatim: help))
+        // L8: a tool behind the ⁞ opens its strip from there, so the ⁞ is
+        // its cell for the hover.
+        .onHover { hovering in
+            if let activeHidden { state.setStyleAnchorHovered(hovering, for: activeHidden) }
+        }
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -1548,7 +1560,6 @@ struct ToolbarArrowGlyph: View {
             }
         }
         .frame(width: 18, height: 18)
-        .offset(x: 5, y: 4)
     }
 }
 

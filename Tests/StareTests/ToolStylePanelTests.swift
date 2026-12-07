@@ -56,8 +56,12 @@ final class ToolStylePanelTests: XCTestCase {
 
         state.select(.rectangle)
         runLoopTurns()
+        XCTAssertNotEqual(bar.styleStripPanel?.isVisible, true, "armed, not clicked: no strip")
+        state.revealStyleStrip(for: .rectangle)
+        runLoopTurns()
         let strip = try XCTUnwrap(bar.styleStripPanel)
-        XCTAssertTrue(strip.isVisible, "Rectangle armed: the strip shows")
+        XCTAssertTrue(strip.isVisible, "Rectangle clicked: the strip shows")
+        XCTAssertEqual(strip.alphaValue, 1, accuracy: 0.01, "the entrance animation has finished")
         XCTAssertTrue(strip.parent === bar, "a child of the bar, so a dragged bar takes it along")
         XCTAssertFalse(strip.frame.intersects(bar.frame), "beside the bar, never over it")
         XCTAssertEqual(strip.strip.choices.map(\.title), ["Outline", "Filled"])
@@ -65,7 +69,7 @@ final class ToolStylePanelTests: XCTestCase {
 
         state.select(.pen)
         runLoopTurns()
-        XCTAssertFalse(strip.isVisible, "Pen armed again: the strip goes")
+        XCTAssertFalse(strip.isVisible, "Pen armed again: the strip goes, after its exit")
     }
 
     func testTheBarDoesNotMoveOrGrowWhenTheStripComes() throws {
@@ -76,6 +80,7 @@ final class ToolStylePanelTests: XCTestCase {
         defer { bar.orderOut(nil) }
         let before = bar.frame
         state.select(.arrow)
+        state.revealStyleStrip(for: .arrow)
         runLoopTurns()
         XCTAssertEqual(bar.styleStripPanel?.isVisible, true)
         XCTAssertEqual(bar.frame, before)
@@ -86,15 +91,35 @@ final class ToolStylePanelTests: XCTestCase {
         let state = EditorState()
         state.select(.blur)
         let bar = try makeOnScreenBar(state)
+        state.revealStyleStrip(for: .blur)
+        runLoopTurns()
         let strip = try XCTUnwrap(bar.styleStripPanel)
         XCTAssertTrue(strip.isVisible)
 
         bar.isStyleStripSuppressed = true
+        runLoopTurns()
         XCTAssertFalse(strip.isVisible, "the extras panel is open: the strip steps aside")
         bar.isStyleStripSuppressed = false
+        runLoopTurns()
         XCTAssertTrue(strip.isVisible)
 
         bar.orderOut(nil)
         XCTAssertFalse(strip.isVisible, "the bar is gone: so is the strip")
+    }
+
+    func testHoverOutClosesTheStripWithItsExit() throws {
+        try XCTSkipIf(NSScreen.screens.isEmpty, "the probe needs a real display")
+        let state = EditorState()
+        state.styleStripHideDelay = 0.02
+        state.select(.ellipse)
+        let bar = try makeOnScreenBar(state)
+        defer { bar.orderOut(nil) }
+        state.revealStyleStrip(for: .ellipse)
+        runLoopTurns()
+        let strip = try XCTUnwrap(bar.styleStripPanel)
+        XCTAssertTrue(strip.isVisible)
+        state.setStyleAnchorHovered(false, for: .ellipse)
+        runLoopTurns(turns: 20)
+        XCTAssertFalse(strip.isVisible, "off the tool and the strip: gone")
     }
 }
