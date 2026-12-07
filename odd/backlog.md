@@ -44,8 +44,18 @@ between two stops stays until the hand moves it.
   deleted), and the GitHub releases and tags on `origin`. Deleting remote tags and releases
   cannot be undone: list them, confirm with the owner, then delete before cutting 1.0.0.
 
-## SEO review before the release — before 15 December 2026
+## SEO review before the release — shipped, except the domain decision
 
+- **Shipped 2026-12-07** (`feat/landing-seo`): canonical link on the home page only (the 404
+  keeps `noindex` and names none); `og:site_name`, `twitter:title` and
+  `twitter:description`; JSON-LD `SoftwareApplication` (macOS 26, `DesignApplication`, price
+  0, download = latest release); `robots.txt` and a one-URL `sitemap.xml`, prerendered from
+  `src/seo.ts`; `apple-touch-icon.png` rendered at build from the favicon, squared off so iOS
+  rounds it. Headings run h1 → h2 → h3 in order; the two images with `alt=""` sit next to
+  their own text. Core Web Vitals, built page on localhost: desktop LCP 0.75 s, CLS 0.003;
+  throttled mobile LCP 1.2 s, CLS 0. Nothing to fix there.
+- **Still open**: whether a custom domain comes before the release. Every absolute URL
+  (canonical, og, JSON-LD, sitemap) comes from `site.url`, so the switch is one line.
 - **What the user sees**: someone searching for a macOS screen-annotation app should find the
   landing, and a shared link should preview well everywhere.
 - **Why**: owner's request (2026-12-07). The landing has a title, a description and an
