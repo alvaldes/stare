@@ -25,6 +25,8 @@ export async function enableDownloads(): Promise<void> {
     const label = button.querySelector('[data-download-label]')
     if (label) label.textContent = 'Download for Mac'
   }
+  // A release is out, so there is nothing left to count down to.
+  for (const countdown of document.querySelectorAll<HTMLElement>('[data-countdown]')) countdown.hidden = true
   for (const nav of document.querySelectorAll('[data-download-nav]')) nav.textContent = 'Download'
   for (const note of document.querySelectorAll('[data-download-version]')) {
     note.textContent = `Version ${download.version.replace(/^v/, '')}`

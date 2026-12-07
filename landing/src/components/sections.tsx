@@ -1,5 +1,6 @@
 import { releasesUrl, repoUrl, site, turnstileSiteKey } from '../site'
 import { Aurora } from './Backdrop'
+import { Countdown, ReleaseDate } from './Countdown'
 import { HeroScene } from './HeroScene'
 import { DownloadButton, Kbd, Logo } from './ui'
 
@@ -94,6 +95,9 @@ export function Hero() {
           Try it in your browser
         </a>
       </div>
+      <div class="motion-safe:animate-blur-in" style={{ animationDelay: '850ms' }}>
+        <Countdown />
+      </div>
       <p class="mt-5 text-[14px] text-muted motion-safe:animate-blur-in" style={{ animationDelay: "900ms" }}>
         Requires {site.minimumMacOS} or later.
       </p>
@@ -168,7 +172,10 @@ export function Download() {
             View the source
           </a>
         </div>
-        <p data-download-version class="relative mt-5 text-[14px] text-paper/60" />
+        {/* When it comes out, until client/download.ts puts the version here. */}
+        <p data-download-version class="relative mt-5 text-[14px] text-paper/60">
+          Out <ReleaseDate />
+        </p>
 
         {/* What you can count on, said where the install decision happens. */}
         <ul aria-label="What to expect" class="relative mt-12 grid gap-x-8 gap-y-4 border-t border-paper/15 pt-8 text-[15px] text-paper/80 sm:grid-cols-2 lg:grid-cols-4">

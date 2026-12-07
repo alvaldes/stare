@@ -6,6 +6,8 @@ export const site = {
   /** GitHub repository that hosts the source and the release downloads. */
   repo: 'alvaldes/stare',
   minimumMacOS: 'macOS 26',
+  /** When the first release goes out: Tuesday 15 December 2026, 9:00 PST. */
+  releaseAt: '2026-12-15T17:00:00Z',
   /** Production address of the landing; link previews need absolute URLs. */
   url: 'https://stare.alvaldes.workers.dev',
   /** Cloudflare Web Analytics site token; empty leaves the beacon out. */

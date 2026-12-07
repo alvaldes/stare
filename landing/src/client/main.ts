@@ -6,6 +6,7 @@ import { mountBackdrop } from './backdrop'
 import { mountDemo } from './demo'
 import { mountKeyboardPanel } from './keyboard'
 import { mountPointer } from './pointer'
+import { startCountdown } from './countdown'
 import { enableDownloads } from './download'
 import { mountFeedback } from './feedback'
 import { lightUpShortcuts, revealOnScroll, trackSpotlights } from './effects'
@@ -34,6 +35,9 @@ revealOnScroll()
 trackSpotlights()
 lightUpShortcuts()
 void enableDownloads()
+// At the release moment, look for the download again: the page may have
+// loaded before the release was published.
+startCountdown(() => void enableDownloads())
 
 const feedbackForm = document.querySelector<HTMLFormElement>('form[data-feedback]')
 if (feedbackForm) mountFeedback(feedbackForm)

@@ -83,4 +83,17 @@ describe('static prerender', () => {
     expect(html).toContain('Press ⌘⇧0, or the shortcut you set in Settings,')
     expect(html).toContain('Save (⌘S, yours to change) writes the edits back to it')
   })
+
+  it('counts down to the release, dated in Pacific time until the browser localizes it', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toContain('data-countdown')
+    expect(html).toContain('<time datetime="2026-12-15T17:00:00Z" data-release-label="">Tuesday, December 15 at 9:00 AM PST</time>')
+    // The ticking digits stay hidden until the client fills them in.
+    expect(html).toMatch(/<span[^>]*data-countdown-clock[^>]*hidden/)
+    // The download section says when, until a release replaces it with the version.
+    expect(html).toMatch(/<p data-download-version[^>]*>Out <time datetime="2026-12-15T17:00:00Z"/)
+  })
 })
