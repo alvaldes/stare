@@ -19,11 +19,11 @@ struct StatusBarMenuItem: Equatable {
         case draw
         case pointerHighlight
         case whiteboard
+        case captureHistory
         case captureDisplay
         case captureApp
         case captureArea
         case recogniseText
-        case clearDrawing
         case settings
         case quit
     }
@@ -50,7 +50,9 @@ struct StatusBarMenuItem: Equatable {
 /// - **Only what has no other surface.** The drawing pin answers to its
 ///   shortcut and the toolbar's pin button, the pinned image to the capture
 ///   card's own pin button, and the board's page actions have their own keys
-///   and toolbar, so none of them takes a row here.
+///   and toolbar, so none of them takes a row here. Clearing the drawing
+///   has its own key and the toolbar's button, so it left the menu too
+///   (owner: "quiero quitar el clear drowing del menu bar").
 ///
 /// The setup guide has no row either: it opens itself on the first launch and
 /// Settings reopens it, so a permanent entry only cluttered the menu.
@@ -62,6 +64,10 @@ enum StatusBarMenuSpec {
             .item(item(.draw, "Draw Over Screen", from: hotkeys(.drawOverlay))),
             .item(item(.pointerHighlight, "Pointer Highlight", from: hotkeys(.pointerHighlight))),
             .item(item(.whiteboard, "Whiteboard", from: hotkeys(.whiteboard))),
+            // A destination like the board: the capture history, with its
+            // own live binding (owner: "falta por poner el del historial con
+            // su keybind").
+            .item(item(.captureHistory, "Capture History", from: hotkeys(.captureHistory))),
             .separator,
             // The four actions that work from anywhere on whatever is on
             // screen, with no mode to enter first: the three captures and
@@ -72,10 +78,6 @@ enum StatusBarMenuSpec {
             .item(item(.captureApp, "Capture App", from: hotkeys(.captureApp))),
             .item(item(.captureArea, "Capture Area", from: hotkeys(.captureArea))),
             .item(item(.recogniseText, "Recognise Text", from: hotkeys(.recognizeText))),
-            .separator,
-            // Alone in its own section: it clears what is drawn — it is not
-            // one more action on the screen, and it is not a destination.
-            .item(item(.clearDrawing, "Clear Drawing")),
             .separator,
             .item(item(.settings, "Settings…", key: ",", modifiers: .command)),
             .separator,

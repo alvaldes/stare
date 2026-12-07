@@ -251,7 +251,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusBar = StatusBarController(
             onDraw: { [weak self] in self?.overlay.toggle() },
-            onClear: { [weak self] in self?.overlay.clearAll() },
             onPointerToggle: { [weak self] in self?.overlay.togglePointer() },
             onBoardToggle: { [weak self] in self?.overlay.toggleBoard() },
             onOpenSettings: { [weak self] in self?.openSettings() },
@@ -261,6 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onCaptureFullDisplay: { [weak self] in self?.overlay.captureFullDisplayFromShortcut() },
             onCaptureApp: { [weak self] in self?.overlay.captureAppFromShortcut() },
             onCaptureArea: { [weak self] in self?.overlay.beginAreaCaptureFromShortcut() },
+            // The same route the ⌥⇧I hotkey runs (`hotkeyHandlers`).
+            onCaptureHistory: { [weak self] in self?.overlay.toggleCaptureHistory() },
             // The menu draws each shortcut as a key equivalent, so it reads the
             // binding that is live instead of a string.
             hotkeyBinding: { [weak self] action in

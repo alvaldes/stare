@@ -105,20 +105,29 @@ final class StatusBarMenuSpecTests: XCTestCase {
         XCTAssertEqual(Set(commands).count, commands.count, "a command is listed twice: \(commands)")
     }
 
-    /// `Clear Drawing` is drawn in a section of its own: it clears what is
-    /// drawn, it is not a capture, and it is not a destination.
-    func testClearDrawingHasItsOwnSection() throws {
-        let rows = Self.rows()
-        let clear = try XCTUnwrap(
-            rows.firstIndex { row in
-                guard case .item(let item) = row else { return false }
-                return item.command == .clearDrawing
-            }
-        )
-        guard case .separator = rows[clear - 1], case .separator = rows[clear + 1] else {
-            XCTFail("Clear Drawing is not alone in its section: \(rows[max(clear - 1, 0)...min(clear + 1, rows.count - 1)])")
-            return
+    /// Owner: "quiero quitar el clear drowing del menu bar".
+    func testClearDrawingLeftTheMenu() {
+        XCTAssertFalse(items(Self.rows()).map(\.title).contains("Clear Drawing"))
+    }
+
+    /// Owner: "falta por poner el del historial con su keybind" — the capture
+    /// history is a destination like the board, so it sits in their section,
+    /// and its row draws the live binding.
+    func testTheCaptureHistoryRowSitsWithTheDestinationsAndShowsItsBinding() throws {
+        let history = try item(.captureHistory)
+        XCTAssertEqual(history.title, "Capture History")
+        XCTAssertEqual(history.keyEquivalent, "i")
+        XCTAssertEqual(history.modifiers, [.option, .shift])
+        XCTAssertEqual(
+            try section(containing: .captureHistory, in: Self.rows()).map(\.command),
+            [.draw, .pointerHighlight, .whiteboard, .captureHistory])
+
+        let rebound = Self.rows { action in
+            action == .captureHistory ? HotkeyBinding(key: .h, modifiers: [.control, .command]) : action.defaultBinding
         }
+        let live = try item(.captureHistory, in: rebound)
+        XCTAssertEqual(live.keyEquivalent, "h")
+        XCTAssertEqual(live.modifiers, [.control, .command])
     }
 
     /// The three captures that need no mode sit with `Recognise Text`, in one
@@ -206,11 +215,8 @@ final class StatusBarMenuSpecTests: XCTestCase {
         XCTAssertEqual(try item(.captureArea).modifiers, [.command, .shift])
     }
 
-    /// The row that never had a shortcut keeps it that way, and the two that
-    /// always had one keep theirs.
+    /// The two rows that always had a fixed shortcut keep theirs.
     func testRowsWithoutShortcutsStayWithoutShortcuts() throws {
-        XCTAssertTrue(try item(.clearDrawing).keyEquivalent.isEmpty)
-
         let settings = try item(.settings)
         XCTAssertEqual(settings.title, "Settings…")
         XCTAssertEqual(settings.keyEquivalent, ",")

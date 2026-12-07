@@ -7,7 +7,7 @@ import StareCore
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let onDraw: () -> Void
-    private let onClear: () -> Void
+    private let onCaptureHistory: () -> Void
     private let onPointerToggle: () -> Void
     private let onBoardToggle: () -> Void
     private let onOpenSettings: () -> Void
@@ -34,7 +34,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     init(
         onDraw: @escaping () -> Void,
-        onClear: @escaping () -> Void,
         onPointerToggle: @escaping () -> Void,
         onBoardToggle: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
@@ -42,10 +41,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         onCaptureFullDisplay: @escaping () -> Void = {},
         onCaptureApp: @escaping () -> Void = {},
         onCaptureArea: @escaping () -> Void = {},
+        onCaptureHistory: @escaping () -> Void = {},
         hotkeyBinding: @escaping (HotkeyAction) -> HotkeyBinding = { $0.defaultBinding }
     ) {
         self.onDraw = onDraw
-        self.onClear = onClear
         self.onPointerToggle = onPointerToggle
         self.onBoardToggle = onBoardToggle
         self.onOpenSettings = onOpenSettings
@@ -53,6 +52,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.onCaptureFullDisplay = onCaptureFullDisplay
         self.onCaptureApp = onCaptureApp
         self.onCaptureArea = onCaptureArea
+        self.onCaptureHistory = onCaptureHistory
         self.hotkeyBinding = hotkeyBinding
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
@@ -145,7 +145,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         case .captureApp: #selector(StatusBarController.captureApp)
         case .captureArea: #selector(StatusBarController.captureArea)
         case .recogniseText: #selector(StatusBarController.recogniseText)
-        case .clearDrawing: #selector(StatusBarController.clear)
+        case .captureHistory: #selector(StatusBarController.toggleCaptureHistory)
         case .settings: #selector(StatusBarController.openSettings)
         case .quit: #selector(StatusBarController.quit)
         }
@@ -285,7 +285,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }()
 
     @objc private func draw() { onDraw() }
-    @objc private func clear() { onClear() }
+    @objc private func toggleCaptureHistory() { onCaptureHistory() }
     @objc private func togglePointer() { onPointerToggle() }
     @objc private func captureFullDisplay() { onCaptureFullDisplay() }
     @objc private func captureApp() { onCaptureApp() }
