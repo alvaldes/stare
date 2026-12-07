@@ -52,7 +52,7 @@ const headline = ['Draw', 'on', 'your', 'screen,', 'then', 'paste', 'it', 'anywh
 
 export function Hero() {
   return (
-    <section class={`${container} relative flex items-center gap-10 pt-14 pb-12 md:pt-20 md:pb-24`}>
+    <section class={`${container} relative flex items-center gap-10 pt-14 pb-12 md:pt-20 md:pb-24 lg:pt-10`}>
       <div class="min-w-0 flex-1">
       {/* The page's one ask while Stare is unreleased: send the visitor to the
           feedback form. Only while the form is on the page (see Feedback.tsx). */}
@@ -108,7 +108,7 @@ export function Hero() {
 
       <div class="hidden shrink-0 flex-col lg:flex">
         <HeroScene />
-        <div class="mt-14 self-center motion-safe:animate-blur-in" style={{ animationDelay: '1000ms' }}>
+        <div class="mt-12 self-center motion-safe:animate-blur-in" style={{ animationDelay: '1000ms' }}>
           <Countdown />
         </div>
       </div>
