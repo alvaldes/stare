@@ -56,4 +56,12 @@ describe('static prerender', () => {
     expect(html).toContain('id="backdrop-controls"')
     expect(html).toContain('A copy to the clipboard stays the plain capture.')
   })
+  it("describes the editor's crop as the app now has it", async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toContain('crop it to a preset or an exact size, turn or flip it')
+    expect(html).toContain('Press C to start one.')
+  })
 })

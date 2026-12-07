@@ -832,39 +832,58 @@
     }
   }
 
+  /* The crop opens on the whole picture, then the 16:9 preset tightens it. */
   .c5-crop {
     transform-box: view-box;
-    transform-origin: 160px 96px;
     animation: c5-crop 6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
   }
-  .c5-img {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: c5-img 6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  .c5-dim {
+    animation: c5-dim 6s ease-out infinite;
+  }
+  .c5-free {
+    opacity: 0;
+    animation: c5-free 6s steps(1, end) infinite;
+  }
+  .c5-wide {
+    animation: c5-wide 6s steps(1, end) infinite;
   }
   @keyframes c5-crop {
     0%,
-    10% {
-      transform: scale(1.12, 1.28);
+    24% {
+      transform: scale(1.364, 1.232);
     }
-    40%,
+    46%,
     100% {
       transform: none;
     }
   }
-  @keyframes c5-img {
+  @keyframes c5-dim {
     0%,
-    50% {
+    44% {
       opacity: 0;
-      transform: translate(30px, -24px) scale(0.8);
     }
-    62%,
-    92% {
+    56%,
+    94% {
       opacity: 1;
-      transform: none;
     }
     100% {
       opacity: 0;
+    }
+  }
+  @keyframes c5-free {
+    0% {
+      opacity: 1;
+    }
+    22% {
+      opacity: 0;
+    }
+  }
+  @keyframes c5-wide {
+    0% {
+      opacity: 0;
+    }
+    22% {
+      opacity: 1;
     }
   }
 
