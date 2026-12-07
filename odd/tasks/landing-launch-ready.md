@@ -14,7 +14,7 @@ Branch: docs/landing-catch-up (worktree landing-catch-up). Delivery: ask-on-risk
 ## Tasks
 - [x] T1 S1 S2 S3 — release state of button, pill, countdown; SSR and client — inline — RED 4 failing, GREEN 173/173
 - [x] T2 S4 — compact hero scene below lg, drop the tablet arrow — inline — RED/GREEN 174/174, checked at 340/375/768/1024
-- [ ] T3 S5 — og release line — inline
+- [x] T3 S5 — og release line — inline — RED/GREEN, sample rendered and checked
 - [ ] T4 S6 — mise tasks + dev-only launched preview — inline
 
 ## Log

@@ -10,6 +10,17 @@ import satori from 'satori'
 
 export const OG_SIZE = { width: 1200, height: 630 } as const
 
+/** site.releaseAt; this script runs under plain node and cannot import src/ (og.test.ts keeps them equal). */
+export const RELEASE_AT = '2026-12-15T17:00:00Z'
+
+/** "Out December 15" until the moment, "Out now" from then; the date in Pacific time. */
+export function ogReleaseLine(at: Date = new Date()): string {
+  const release = new Date(RELEASE_AT)
+  if (at.getTime() >= release.getTime()) return 'Out now'
+  const day = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'America/Los_Angeles' })
+  return `Out ${day.format(release)}`
+}
+
 const root = fileURLToPath(new URL('..', import.meta.url))
 const fontDir = path.join(root, 'node_modules/@fontsource/schibsted-grotesk/files')
 
@@ -96,6 +107,29 @@ export async function renderOgImage(): Promise<Uint8Array> {
         'div',
         { style: { marginTop: '28px', fontSize: '28px', fontWeight: 500, color: MUTED } },
         'Open-source menu bar app for macOS',
+      ),
+      // The hero pill's look: a glass capsule with the green dot.
+      h(
+        'div',
+        {
+          style: {
+            marginTop: '34px',
+            display: 'flex',
+            alignItems: 'center',
+            alignSelf: 'flex-start',
+            gap: '14px',
+            padding: '12px 26px 12px 22px',
+            borderRadius: '999px',
+            backgroundColor: 'rgba(255,255,255,.72)',
+            border: '1.5px solid rgba(255,255,255,.9)',
+            boxShadow: '0 10px 30px -12px rgba(28,32,48,.25)',
+            fontSize: '28px',
+            fontWeight: 800,
+            letterSpacing: '-0.4px',
+          },
+        },
+        h('div', { style: { width: '14px', height: '14px', borderRadius: '999px', backgroundColor: '#34c759' } }),
+        ogReleaseLine(),
       ),
     ),
     h('img', { src: svgDataUri(WINDOW_SVG), width: 440, height: 290, style: { flexShrink: 0, marginRight: '56px' } }),
