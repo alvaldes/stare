@@ -59,14 +59,15 @@ export function Hero() {
       {turnstileSiteKey && (
         <a
           href="#feedback"
-          class="group/pill mb-7 inline-flex items-center gap-2.5 rounded-full border border-white/80 bg-paper/60 py-1.5 pr-4 pl-3 text-[14px] font-medium text-graphite shadow-glass backdrop-blur-sm transition-colors hover:bg-paper motion-safe:animate-blur-in"
+          class="group/pill mb-7 inline-flex items-center gap-2 rounded-full border border-white/80 bg-paper/60 py-1.5 pr-3.5 pl-2.5 text-[13px] font-medium whitespace-nowrap text-graphite shadow-glass backdrop-blur-sm transition-colors hover:bg-paper motion-safe:animate-blur-in sm:gap-2.5 sm:pr-4 sm:pl-3 sm:text-[14px]"
         >
           <span aria-hidden="true" class="relative flex size-2">
             <span class="absolute inline-flex size-full rounded-full bg-ink-green opacity-60 motion-safe:animate-ping" />
             <span class="relative inline-flex size-2 rounded-full bg-ink-green" />
           </span>
-          In development
-          <span aria-hidden="true" class="text-muted">·</span>
+          {/* Kept on one line: on the narrowest phones only the ask stays. */}
+          <span class="max-[359px]:hidden">In development</span>
+          <span aria-hidden="true" class="text-muted max-[359px]:hidden">·</span>
           <span class="text-ink-blue">Tell me what you think</span>
           <span aria-hidden="true" class="text-ink-blue transition-transform group-hover/pill:translate-x-0.5">→</span>
         </a>
@@ -89,7 +90,9 @@ export function Hero() {
         Stare is an open-source menu bar app for macOS. Press <Kbd>⌥⇧A</Kbd> to draw over any app, press <Kbd>S</Kbd>{' '}
         to capture the screen with your marks, and paste the image into a chat, an issue or a doc.
       </p>
-      <div class="motion-safe:animate-blur-in" style={{ animationDelay: '720ms' }}>
+      {/* Below the desktop layout the countdown sits in the text; on desktop
+          it moves under the scene so both columns carry the same weight. */}
+      <div class="motion-safe:animate-blur-in lg:hidden" style={{ animationDelay: '720ms' }}>
         <Countdown />
       </div>
       <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 motion-safe:animate-blur-in" style={{ animationDelay: '820ms' }}>
@@ -103,7 +106,12 @@ export function Hero() {
       </p>
       </div>
 
-      <HeroScene />
+      <div class="hidden shrink-0 flex-col lg:flex">
+        <HeroScene />
+        <div class="mt-14 self-center motion-safe:animate-blur-in" style={{ animationDelay: '1000ms' }}>
+          <Countdown />
+        </div>
+      </div>
 
       {/* Between tablet and desktop there is no room for the scene: an ink
           arrow draws itself toward the demo instead. */}

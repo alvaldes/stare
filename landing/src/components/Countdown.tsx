@@ -30,7 +30,7 @@ const units = [
  */
 export function Countdown() {
   return (
-    <div data-countdown class="mt-9">
+    <div data-countdown class="mt-9 lg:mt-0">
       <p class="text-[15px] font-medium text-graphite">
         <span class="text-muted">Out</span> <ReleaseDate />
       </p>
@@ -41,10 +41,10 @@ export function Countdown() {
         class="mt-3.5 inline-flex gap-1.5 rounded-[26px] border border-white/80 bg-paper/45 p-1.5 shadow-glass backdrop-blur-xl backdrop-saturate-150 sm:gap-2 sm:p-2"
       >
         {units.map(([unit, label]) => (
-          <div class="countdown-tile relative flex w-[clamp(4.25rem,17vw,6.75rem)] flex-col items-center rounded-[20px] pt-3.5 pb-2.5 sm:pt-4 sm:pb-3">
+          <div class="countdown-tile relative flex w-[clamp(4.25rem,17vw,6.75rem)] flex-col lg:w-[6rem] xl:w-[6.5rem] items-center rounded-[20px] pt-3.5 pb-2.5 sm:pt-4 sm:pb-3">
             <span
               data-unit={unit}
-              class="flex text-[clamp(2.25rem,7.5vw,3.75rem)] leading-none font-extrabold tracking-[-0.045em] text-graphite tabular-nums"
+              class="flex text-[clamp(2.25rem,7.5vw,3.75rem)] leading-none lg:text-[3.25rem] xl:text-[3.5rem] font-extrabold tracking-[-0.045em] text-graphite tabular-nums"
             >
               <span class="countdown-slot">–</span>
               <span class="countdown-slot">–</span>

@@ -41,7 +41,10 @@ function Thumbnail({ class: className }: { class: string }) {
 
 export function HeroScene() {
   return (
-    <div aria-hidden="true" class="hero-scene relative hidden h-[440px] w-[480px] shrink-0 lg:block">
+    // Drawn at 480 × 440 and scaled up on wide screens, so it carries as much
+    // weight as the text column beside it.
+    <div aria-hidden="true" class="hero-scene relative h-[440px] w-[480px] shrink-0 xl:h-[484px] xl:w-[528px]">
+      <div class="absolute top-0 left-0 h-[440px] w-[480px] origin-top-left xl:scale-[1.1]">
       {/* The window being marked up */}
       <div class="absolute top-2.5 left-5 rounded-[14px] shadow-window">
         <svg width="380" height="230" viewBox="0 0 380 230" class="block overflow-visible">
@@ -93,6 +96,7 @@ export function HeroScene() {
         </div>
         <p class="mt-2 text-[13px] leading-snug text-graphite">The button label gets cut off here</p>
         <Thumbnail class="scene-paste mt-2 block aspect-[400/250] w-full rounded-lg" />
+      </div>
       </div>
     </div>
   )
