@@ -30,7 +30,9 @@ public enum MarkRenderer {
     /// The dim weight the spotlight settles at far from the region (S15
     /// slice B): one decision, shared by the overlay preview and the
     /// compositor, so the capture shows exactly what the live layer showed.
-    private static let spotlightDimAlpha: CGFloat = 0.55
+    /// CleanShot's `spotlight.png` measures a light wash of 56/255 ≈ 0.22
+    /// (redaction-spotlight-parity S4).
+    private static let spotlightDimAlpha: CGFloat = 0.22
     /// The spotlight's feather: the distance past the lit boundary at which
     /// the dim reaches its deepest weight, as a fraction of the region's
     /// radii. A constant in the region's own metric, so its real width grows
@@ -53,23 +55,45 @@ public enum MarkRenderer {
     /// self test already share, and neither path can drift into a second
     /// decision a mark that previews pixelated is saved pixelated (L9).
     ///
-    /// `scale` is the effect scale (`BlurEffect.defaultRadius * scale` for the
-    /// blur; the pixelate derives its block from the rect itself, so it needs
-    /// no scale). The pixelate's grid offsets use the caller's `seed` — the
-    /// mark's own, never the public `PixelateEffect.defaultSeed`
-    /// (`R1-pixelate-predictable-offsets`).
+    /// `scale` is the picture's pixels per view point: the blur's radius
+    /// (`BlurEffect.defaultRadius * scale`) and the pixelate's block
+    /// (`PixelateEffect.blockSize(scale:)`) both follow it. `blockScale`,
+    /// when given, is the picture's own pixels per point for the block alone:
+    /// the editor's view scale moves with its zoom, and a block must not.
     public static func redactionPatch(
         _ image: CGImage,
         pixelRect: CGRect,
         style: RedactionStyle,
-        seed: UInt64,
-        scale: CGFloat
+        scale: CGFloat,
+        blockScale: CGFloat? = nil
     ) -> CGImage? {
+        let block = PixelateEffect.blockSize(scale: blockScale ?? scale)
         switch style {
         case .blur:
             return BlurEffect.crop(image, pixelRect: pixelRect, radius: BlurEffect.defaultRadius * scale)
         case .randomizedPixelate:
-            return PixelateEffect.crop(image, pixelRect: pixelRect, seed: seed)
+            return PixelateEffect.crop(image, pixelRect: pixelRect, blockSize: block)
+        case .secureBlur:
+            // The pixelate first, so no original detail is left under the
+            // soft look; then the smooth blur over its blocks (A2).
+            guard let blocks = PixelateEffect.crop(image, pixelRect: pixelRect, blockSize: block)
+            else { return nil }
+            return BlurEffect.crop(
+                blocks, pixelRect: CGRect(x: 0, y: 0, width: blocks.width, height: blocks.height),
+                radius: BlurEffect.defaultRadius * scale)
+        case .blackOut:
+            let rect = pixelRect.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            guard !rect.isNull, rect.width >= 1, rect.height >= 1 else { return nil }
+            let width = Int(ceil(rect.maxX)) - Int(floor(rect.minX))
+            let height = Int(ceil(rect.maxY)) - Int(floor(rect.minY))
+            guard let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            return context.makeImage()
         }
     }
 

@@ -213,6 +213,7 @@ final class RedactionParityTests: XCTestCase {
             points: [imageRect.origin, CGPoint(x: imageRect.maxX, y: imageRect.maxY)]
         )
         mark.redactionStyle = .randomizedPixelate
+        var backing: CGFloat = 2
 
         func seededComposed(zoomed: Bool) throws -> CGImage {
             let canvas = CaptureEditorCanvas(image: image)
@@ -225,6 +226,7 @@ final class RedactionParityTests: XCTestCase {
             window.contentView = canvas
             window.orderFrontRegardless()
             defer { window.orderOut(nil) }
+            backing = window.backingScaleFactor
 
             var space = fitted
             if zoomed {
@@ -264,7 +266,9 @@ final class RedactionParityTests: XCTestCase {
             height: imageRect.height
         )
         let primitive = try XCTUnwrap(
-            PixelateEffect.crop(image, pixelRect: pixelRect, seed: mark.redactionSeed),
+            PixelateEffect.crop(
+                image, pixelRect: pixelRect,
+                blockSize: PixelateEffect.blockSize(scale: backing)),
             "the pixelate primitive must produce the patch")
         let composedReader = Reader(fitComposed)
         let primitiveReader = Reader(primitive)

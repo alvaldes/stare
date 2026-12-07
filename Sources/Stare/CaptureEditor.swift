@@ -3951,8 +3951,8 @@ final class CaptureEditorCanvas: NSView {
             source,
             pixelRect: pixelRect,
             style: stroke.redactionStyle,
-            seed: stroke.redactionSeed,
-            scale: space.pixelsPerPoint * groundScale
+            scale: space.pixelsPerPoint * groundScale,
+            blockScale: pictureBlockScale * groundScale
         ) else { return }
         context.saveGState()
         context.clip(to: rect)
@@ -5739,6 +5739,14 @@ final class CaptureEditorCanvas: NSView {
     /// applied region cut from the ORIGINAL with the marks converted into
     /// that space (S7) — a crop after a crop composes from the original
     /// pixels, so repeated crops never lose pixels.
+    /// The picture's own pixels per point for a pixelate's block: a capture
+    /// holds the display's backing pixels per point, so the block follows the
+    /// picture — never the editor's zoom or window size — and the canvas and
+    /// the save cut the same lattice.
+    private var pictureBlockScale: CGFloat {
+        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
     func composedImage() -> CGImage? {
         let space = displaySpace(armed: false)
         // The canvas layers flatten FIRST (S19 slice 2): `flattened()` returns
@@ -5787,7 +5795,8 @@ final class CaptureEditorCanvas: NSView {
         )
         let marks = session.strokes.map { target.convert($0, from: spaces[$0.id] ?? space) }
         guard
-            let marked = MarkCompositor.composite(marks: marks, over: base, scale: target.pixelsPerPoint)
+            let marked = MarkCompositor.composite(
+                marks: marks, over: base, scale: target.pixelsPerPoint, blockScale: pictureBlockScale)
         else { return nil }
         // The capture's background (T2/S2), composed at exactly this ONE
         // point: copy, the save panel and the history delivery all take their

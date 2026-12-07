@@ -112,24 +112,6 @@ final class RedactionDispatchTests: XCTestCase {
         )
     }
 
-    // MARK: - The seed is the mark's own, never a public constant (R1)
-
-    /// The seed comes from the mark's identity, minted at creation: two marks
-    /// over the same content never share a grid, and one mark keeps its grid
-    /// across renders.
-    func testTheSeedIsStableAndDerivedFromTheMarkIdentity() {
-        let mark = mark(kind: .randomizedPixelate)
-        XCTAssertNotEqual(mark.redactionSeed, PixelateEffect.defaultSeed)
-
-        var moved = mark
-        moved.points = [CGPoint(x: 3, y: 4), CGPoint(x: 50, y: 60)]
-        XCTAssertEqual(moved.redactionSeed, mark.redactionSeed)
-    }
-
-    func testDifferentMarksCarryDifferentSeeds() {
-        XCTAssertNotEqual(mark(kind: .randomizedPixelate).redactionSeed, mark(kind: .randomizedPixelate).redactionSeed)
-    }
-
     // MARK: - The compositor hides what is under a pixelate mark (S13/L9)
 
     /// The redaction claim of L9: inside the rectangle no glyph colour
@@ -159,36 +141,20 @@ final class RedactionDispatchTests: XCTestCase {
     }
 
     /// Every pixelate block is constant colour: nothing at block scale
-    /// survives, and a block's interior never carries structure.
+    /// survives, and a block's interior never carries structure. At scale 1
+    /// the block is 12 px (S1), tiling the 60×60 mark from its corner.
     func testEveryPixelateBlockIsConstantInsideThePatch() {
-        // A pinned identity pins the pixelate's sampling: the seed rides the
-        // mark's UUID, so a fresh one per run made the claim below depend on the
-        // luck of the block. Same mark, same seed, same bytes — every run.
-        let pinned = UUID(uuidString: "5F0C4B1E-1C7A-4A64-9E2B-6D3A8C0B7F11")!
-        let composed = compose(mark(kind: .randomizedPixelate, seedless: pinned), over: stripedBase())
-
-        // The mark rect is 60×60, so `PixelateEffect.blockSize` derives 30 —
-        // four cells over the patch. Every sample inside a cell must read
-        // identically.
-        let cellMid = [
-            CGPoint(x: 35, y: 35), CGPoint(x: 65, y: 35),
-            CGPoint(x: 35, y: 65), CGPoint(x: 65, y: 65),
-            CGPoint(x: 22, y: 22), CGPoint(x: 78, y: 78),
-        ]
-        for mid in cellMid {
-            let cell = (Int((mid.x - 20) / 30), Int((mid.y - 20) / 30))
-            for probe in cellMid where (Int((probe.x - 20) / 30), Int((probe.y - 20) / 30)) == cell {
-                let a = pixel(composed, x: Int(mid.x), y: Int(mid.y))
-                let b = pixel(composed, x: Int(probe.x), y: Int(probe.y))
-                XCTAssertEqual(a.r, b.r, "block \(cell) must be constant colour")
+        let composed = compose(mark(kind: .randomizedPixelate), over: stripedBase())
+        for row in 0..<5 {
+            for column in 0..<5 {
+                let x = 20 + column * 12, y = 20 + row * 12
+                let a = pixel(composed, x: x + 1, y: y + 1)
+                let b = pixel(composed, x: x + 10, y: y + 10)
+                XCTAssertEqual(a.r, b.r, "block (\(column), \(row)) must be constant colour")
                 XCTAssertEqual(a.g, b.g)
                 XCTAssertEqual(a.b, b.b)
             }
         }
-        // Nothing here claims the patch is never pure white: the base is mostly
-        // white, so a block that samples its ground is correct pixelation and
-        // asserting otherwise made the test depend on the seed. That a pixelate
-        // mark is not its blur twin is pinned separately below.
     }
 
     /// The one dispatch means the mark's style is what renders: the same
@@ -205,27 +171,50 @@ final class RedactionDispatchTests: XCTestCase {
         XCTAssertEqual(bytes(compose(mark, over: stripedBase())), bytes(compose(mark, over: stripedBase())))
     }
 
-    /// Different marks over the same content sample different grids — a
-    /// single public seed would let an attacker align them at once.
-    func testDifferentMarkIDsSampleDifferentGrids() {
-        // Two pinned identities instead of two fresh ones: the base is mostly
-        // white, so a random pair collapses to the same render often enough to
-        // flake. These two are known to land on different grids, which is what
-        // the mark's own seed is supposed to buy.
-        let first = UUID(uuidString: "5F0C4B1E-1C7A-4A64-9E2B-6D3A8C0B7F11")!
-        let second = UUID(uuidString: "A1B2C3D4-1111-4222-8333-944455556666")!
-        let a = bytes(compose(mark(kind: .randomizedPixelate, seedless: first), over: stripedBase()))
-        let b = bytes(compose(mark(kind: .randomizedPixelate, seedless: second), over: stripedBase()))
-        XCTAssertNotEqual(a, b)
+    // MARK: - CleanShot's four modes (redaction-spotlight-parity S3)
+
+    /// The menu offers CleanShot's four, in its order, with its names.
+    func testTheModesAreCleanShotsFourInItsOrder() {
+        XCTAssertEqual(RedactionStyle.menuOrder, [.randomizedPixelate, .secureBlur, .blur, .blackOut])
+        XCTAssertEqual(
+            RedactionStyle.menuOrder.map(\.title),
+            ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black Out"])
+        XCTAssertEqual(Set(RedactionStyle.allCases), Set(RedactionStyle.menuOrder))
     }
 
-    /// Legacy marks must not depend on the seed discipline: two blur marks
-    /// with different identities over the same content render identically,
-    /// exactly as every blur mark did before this field existed.
-    func testABlurMarkIgnoresTheSeed() {
-        let a = bytes(compose(mark(kind: .blur), over: stripedBase()))
-        let b = bytes(compose(mark(kind: .blur), over: stripedBase()))
-        XCTAssertEqual(a, b)
+    /// Black Out paints the mark's rectangle solid black, and nothing else.
+    func testABlackOutMarkPaintsItsRectangleSolidBlack() {
+        let composed = compose(mark(kind: .blackOut), over: stripedBase())
+        for (x, y) in [(20, 20), (40, 50), (79, 79), (31, 40)] {
+            let sample = pixel(composed, x: x, y: y)
+            XCTAssertEqual([sample.r, sample.g, sample.b], [0, 0, 0], "(\(x), \(y)) inside is black")
+        }
+        let outside = pixel(composed, x: 10, y: 10)
+        XCTAssertEqual([outside.r, outside.g, outside.b], [255, 255, 255])
+    }
+
+    /// Blur (secure) blurs the pixelate: no glyph colour survives, and the
+    /// look is neither the plain pixelate nor the smooth blur.
+    func testASecureBlurMarkHidesTheStrokesAndIsItsOwnLook() {
+        let secure = compose(mark(kind: .secureBlur), over: stripedBase())
+        var darkestInside: UInt8 = 255
+        for y in 24..<76 {
+            for x in 24..<76 {
+                let sample = pixel(secure, x: x, y: y)
+                darkestInside = min(darkestInside, min(sample.r, min(sample.g, sample.b)))
+            }
+        }
+        XCTAssertGreaterThanOrEqual(Int(darkestInside), 120, "no stroke survives the secure blur")
+        XCTAssertNotEqual(bytes(secure), bytes(compose(mark(kind: .randomizedPixelate), over: stripedBase())))
+        XCTAssertNotEqual(bytes(secure), bytes(compose(mark(kind: .blur), over: stripedBase())))
+    }
+
+    /// The new modes survive the drawing's stored form.
+    func testTheNewModesRoundTripThroughTheStoredMark() {
+        for style in [RedactionStyle.secureBlur, .blackOut] {
+            let restored = Stroke(persisted: mark(kind: style).persisted)
+            XCTAssertEqual(restored?.redactionStyle, style)
+        }
     }
 
     /// Board zoom and pan move the mark's rectangle into view space before

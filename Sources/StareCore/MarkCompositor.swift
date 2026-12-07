@@ -20,10 +20,15 @@ public enum MarkCompositor {
     /// `diffusesContent` (S1) marks the board's capture: its blur marks diff
     /// the board's own content. False leaves the drawing overlay's behaviour
     /// untouched: blur crops the base — the real screen pixels.
+    ///
+    /// `blockScale` is the picture's own pixels per point for a pixelate's
+    /// block, when it is not `scale`: the editor composes at its fit's scale,
+    /// which the window's size moves, and a block must not move with it.
     public static func composite(
         marks: [Stroke],
         over base: CGImage,
         scale: CGFloat = 1,
+        blockScale: CGFloat? = nil,
         diffusesContent: Bool = false,
         offset: CGSize = .zero,
         zoom: CGFloat = 1
@@ -71,7 +76,7 @@ public enum MarkCompositor {
         }
 
         for mark in placed where !mark.tool.isTransient {
-            draw(mark, in: context, base: base, scale: scale, diffusesContent: diffusesContent)
+            draw(mark, in: context, base: base, scale: scale, blockScale: blockScale, diffusesContent: diffusesContent)
         }
 
         context.restoreGState()
@@ -83,6 +88,7 @@ public enum MarkCompositor {
         in context: CGContext,
         base: CGImage,
         scale: CGFloat,
+        blockScale: CGFloat?,
         diffusesContent: Bool
     ) {
         switch stroke.tool {
@@ -93,7 +99,9 @@ public enum MarkCompositor {
             return
         case .blur:
             drawWithRotation(stroke, in: context) { context in
-                drawBlur(stroke, in: context, base: base, scale: scale, diffusesContent: diffusesContent)
+                drawBlur(
+                    stroke, in: context, base: base, scale: scale, blockScale: blockScale,
+                    diffusesContent: diffusesContent)
             }
             return
         case .spotlight:
@@ -156,6 +164,7 @@ public enum MarkCompositor {
         in context: CGContext,
         base: CGImage,
         scale: CGFloat,
+        blockScale: CGFloat?,
         diffusesContent: Bool
     ) {
         guard let first = stroke.points.first, let last = stroke.points.last else { return }
@@ -199,8 +208,8 @@ public enum MarkCompositor {
             source,
             pixelRect: pixelRect,
             style: stroke.redactionStyle,
-            seed: stroke.redactionSeed,
-            scale: sourceScale
+            scale: sourceScale,
+            blockScale: blockScale
         ) else { return }
 
         context.saveGState()

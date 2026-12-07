@@ -148,19 +148,27 @@ final class PixelateEffectTests: XCTestCase {
 
     // MARK: - Block size: derived from the mark, floored, not shrinkable
 
-    func testBlockSizeIsDerivedFromTheMarkWithAFloor() {
-        // Half the mark's smaller side, when that is above the floor.
-        XCTAssertEqual(
-            PixelateEffect.blockSize(for: CGRect(x: 0, y: 0, width: 240, height: 48)),
-            24,
-            accuracy: 0
-        )
-        // Below the floor the floor wins, so a small mark still bites.
-        XCTAssertEqual(
-            PixelateEffect.blockSize(for: CGRect(x: 0, y: 0, width: 10, height: 6)),
-            PixelateEffect.minimumBlockSize,
-            accuracy: 0
-        )
+    /// S1: the block does not depend on the box — 12 view points at the
+    /// picture's scale (24 px at 2×, CleanShot's measured block), floored.
+    func testTheBlockIsTwelvePointsAtThePicturesScaleWhateverTheBox() {
+        XCTAssertEqual(PixelateEffect.blockSize(scale: 2), 24, accuracy: 0)
+        XCTAssertEqual(PixelateEffect.blockSize(scale: 1), 12, accuracy: 0)
+        XCTAssertEqual(PixelateEffect.blockSize(scale: 0.5), PixelateEffect.minimumBlockSize, accuracy: 0)
+
+        // CleanShot's 528×72 px box at 2× is a 22×3 lattice, not 2 rows.
+        let image = stripeImage(width: 528, height: 72)
+        let pixelated = PixelateEffect.crop(
+            image, pixelRect: CGRect(x: 0, y: 0, width: 528, height: 72),
+            blockSize: PixelateEffect.blockSize(scale: 2))!
+        let output = rgbaBytes(pixelated)
+        // Each block's bottom-right pixel equals its top-left: rows of 24.
+        for row in 0..<3 {
+            for column in 0..<22 {
+                let topLeft = output[((row * 24) * 528 + column * 24) * 4]
+                let bottomRight = output[((row * 24 + 23) * 528 + column * 24 + 23) * 4]
+                XCTAssertEqual(topLeft, bottomRight, "block (\(column), \(row)) spans 24 px")
+            }
+        }
     }
 
     func testRequestedBlockBelowTheFloorIsClamped() {
@@ -266,36 +274,37 @@ final class PixelateEffectTests: XCTestCase {
         )
     }
 
-    // MARK: - Randomized, deterministic
+    // MARK: - The whole cell's mean, deterministic (S2)
 
-    func testSamplingOffsetsMoveInsideTheCellInsteadOfPublishingACellMean() {
+    /// S2: a block is the mean of its whole cell — black and white stripes of
+    /// 8 px under a 16 px block give one even grey, CleanShot's soft tones.
+    func testEachBlockIsTheMeanOfItsWholeCell() {
         let image = stripeImage()
         let pixelated = PixelateEffect.crop(image, pixelRect: CGRect(x: 0, y: 0, width: 128, height: 64), blockSize: 16)!
         let output = rgbaBytes(pixelated)
-
-        // The naive regular grid publishes the whole-cell mean (~128 grey) for
-        // every block. With the sample window moved inside each cell, the
-        // moved window lands mostly on one stripe for enough blocks that some
-        // block colour drifts far from the mean.
-        let extremes = stride(from: 0, to: output.count, by: 4).map { output[$0] }
-        XCTAssertTrue(
-            extremes.contains(where: { $0 <= 95 || $0 >= 159 }),
-            "every block published the cell mean (\(Set(extremes))); the sample offsets must move"
-        )
+        let reds = Set(stride(from: 0, to: output.count, by: 4).map { output[$0] })
+        XCTAssertEqual(reds.count, 1, "every block is the same half-black, half-white cell: \(reds)")
+        XCTAssertEqual(Int(reds.first ?? 0), 128, accuracy: 1)
     }
 
-    func testSameSeedIsByteIdenticalAndDifferentSeedsDiffer() {
+    /// The lattice starts at the box's own top-left corner, as in
+    /// `redact.png`: a box that starts mid-stripe still blocks from its edge.
+    func testTheLatticeStartsAtTheBoxsEdge() {
+        let image = stripeImage()
+        // From x = 8 a 16 px block holds one white then one black stripe.
+        let pixelated = PixelateEffect.crop(image, pixelRect: CGRect(x: 8, y: 0, width: 32, height: 32), blockSize: 16)!
+        XCTAssertEqual(pixelated.width, 32)
+        let output = rgbaBytes(pixelated)
+        XCTAssertEqual(Int(output[0]), 128, accuracy: 1)
+        XCTAssertEqual(output[0], output[(15 * 32 + 15) * 4], "the first block spans x 8..<24 of the picture")
+    }
+
+    func testTheSameInputIsByteIdentical() {
         let image = stripeImage()
         let rect = CGRect(x: 0, y: 0, width: 128, height: 64)
-
-        // An explicit block keeps the sample window (half of it) off the
-        // stripe period, so a moved window really changes each block's mean.
-        let first = PixelateEffect.crop(image, pixelRect: rect, blockSize: 16, seed: 7)!
-        let second = PixelateEffect.crop(image, pixelRect: rect, blockSize: 16, seed: 7)!
-        XCTAssertEqual(rgbaBytes(first), rgbaBytes(second), "the same seed must reproduce the same output")
-
-        let other = PixelateEffect.crop(image, pixelRect: rect, blockSize: 16, seed: 8)!
-        XCTAssertNotEqual(rgbaBytes(first), rgbaBytes(other), "a different seed must produce a different output")
+        let first = PixelateEffect.crop(image, pixelRect: rect, blockSize: 16)!
+        let second = PixelateEffect.crop(image, pixelRect: rect, blockSize: 16)!
+        XCTAssertEqual(rgbaBytes(first), rgbaBytes(second))
     }
 
     // MARK: - The pressure point: strokes thinner than a block are lost
@@ -308,10 +317,9 @@ final class PixelateEffectTests: XCTestCase {
         let strokePixels = stride(from: 0, to: input.count, by: 4).map { input[$0] }.filter { $0 < 60 }
         XCTAssertGreaterThan(strokePixels.count, 200, "the fixture must contain stroke pixels to lose")
 
-        // The derived block for this mark is well above the stroke width, so
-        // no sample window can sit fully inside a stroke: every output pixel
-        // is far lighter than the strokes.
-        let pixelated = PixelateEffect.crop(image, pixelRect: rect)!
+        // The block at 2× is well above the stroke width, so no cell is
+        // mostly stroke: every output pixel is far lighter than the strokes.
+        let pixelated = PixelateEffect.crop(image, pixelRect: rect, blockSize: PixelateEffect.blockSize(scale: 2))!
         XCTAssertNotNil(pixelated)
         let output = rgbaBytes(pixelated)
         let outputMin = stride(from: 0, to: output.count, by: 4).map { output[$0] }.min() ?? 255

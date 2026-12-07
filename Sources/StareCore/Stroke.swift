@@ -20,18 +20,33 @@ public enum ArrowHeadStyle: String, CaseIterable, Sendable {
     }
 }
 
-/// How a blur mark redacts what is under it (S13). The blur audit
-/// (odd/tasks/capture-extras.md L4) measured the gaussian blur safe at the
-/// shipped parameters, so `.blur` stays the default it always was, and the
-/// randomized pixelate is the plain second option beside it: same tool, same
-/// geometry, no new mark kind.
+/// How a blur mark redacts what is under it (S13), as CleanShot's menu offers
+/// it (redaction-spotlight-parity S3). Same tool, same geometry, no new mark
+/// kind; the raw values are stored, so the two shipped ones keep theirs.
 public enum RedactionStyle: String, CaseIterable, Sendable, Codable {
-    /// The gaussian diffusion the mark always painted; today's behaviour.
+    /// "Blur (smooth)": the gaussian diffusion the mark always painted.
     case blur
-    /// Pixelation with per-block randomized sampling (`PixelateEffect`), whose
-    /// block derives from the mark's rectangle — never a user knob — and whose
-    /// grid offsets move per `Stroke.redactionSeed`.
+    /// "Pixelate": blocks of `PixelateEffect.blockPoints`, each its whole
+    /// cell's mean.
     case randomizedPixelate
+    /// "Blur (secure)": the pixelate blurred over, so the soft look keeps no
+    /// original detail (A2).
+    case secureBlur
+    /// "Black Out": the mark's area solid black.
+    case blackOut
+
+    /// The menu's order: CleanShot's.
+    public static let menuOrder: [RedactionStyle] = [.randomizedPixelate, .secureBlur, .blur, .blackOut]
+
+    /// The name the menu shows.
+    public var title: String {
+        switch self {
+        case .randomizedPixelate: "Pixelate"
+        case .secureBlur: "Blur (secure)"
+        case .blur: "Blur (smooth)"
+        case .blackOut: "Black Out"
+        }
+    }
 }
 
 /// S2/S3 with S4's revision: the shape the spotlight draws. One tool — the
@@ -154,35 +169,6 @@ public struct Stroke: Identifiable, Equatable, Sendable {
     /// The mark's own badge diameter, falling back to the default.
     public var badgeDiameter: CGFloat {
         badgeSize ?? PathBuilder.badgeDiameter
-    }
-
-    /// The seed the randomized pixelate draws its per-block sampling offsets
-    /// from: mixed from the mark's own identity. The identifier is minted the
-    /// moment the mark is created — the honest answer for a redaction
-    /// primitive, because the branch review's `R1-pixelate-predictable-offsets`
-    /// flagged a public constant seed as the grid definition an attacker reads
-    /// out of the shipped source. Deriving from the identifier also keeps the
-    /// same mark on the same grid everywhere: the live preview, the saved
-    /// capture, the editor's zoom and a restored drawing all name the same
-    /// mark id, so all four agree byte for byte, and two marks over the same
-    /// content never align.
-    public var redactionSeed: UInt64 {
-        // 128 identity bytes → one stable word; explicit byte assembly keeps
-        // it independent of endianness or tuple memory alignment.
-        let identity = Array(withUnsafeBytes(of: id.uuid) { Array($0) })
-        func word(_ start: Int) -> UInt64 {
-            var value: UInt64 = 0
-            for index in 0..<8 {
-                value |= UInt64(identity[start + index]) << UInt64(8 * index)
-            }
-            return value
-        }
-        var state = word(0) ^ word(8) &* 0x9E37_79B9_7F4A_7C15
-        // One SplitMix64 step, so even a low-entropy identity still spreads.
-        state = state &+ 0x9E37_79B9_7F4A_7C15
-        state = (state ^ state >> 30) &* 0xBF58_476D_1CE4_E5B9
-        state = (state ^ state >> 27) &* 0x94D0_49BB_1331_11EB
-        return state ^ state >> 31
     }
 
     /// Ratio of the mark's own badge diameter to the default one, so a resized

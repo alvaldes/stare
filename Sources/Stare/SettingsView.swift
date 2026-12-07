@@ -566,8 +566,9 @@ struct DrawingPane: View {
     static let drawOnMainChoiceLabel = "Main display"
     static let drawOnFocusChoiceLabel = "Focused app"
     static let drawOnPointerChoiceLabel = "Display under the pointer"
-    /// The redaction row's alternatives, both reachable (S12).
-    static let redactionChoices: [RedactionStyle] = [.blur, .randomizedPixelate]
+    /// The redaction row's alternatives, CleanShot's four in its order
+    /// (redaction-spotlight-parity S3).
+    static let redactionChoices: [RedactionStyle] = RedactionStyle.menuOrder
     /// The laser row's picker offers exactly the lifetime cases.
     static let lifetimeOptions = LaserLifetime.allCases
 
@@ -720,8 +721,9 @@ struct DrawingPane: View {
                 title: Self.redactionRowTitle,
                 detail: Self.redactionRowDetail,
                 content: Picker("", selection: $model.redactionStyle) {
-                    Text("Blur").tag(RedactionStyle.blur)
-                    Text("Pixelate").tag(RedactionStyle.randomizedPixelate)
+                    ForEach(Self.redactionChoices, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
                 }
                 .labelsHidden()
                 .pickerCompactWidth()

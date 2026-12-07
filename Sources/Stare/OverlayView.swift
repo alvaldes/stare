@@ -2501,7 +2501,6 @@ class OverlayView: NSView {
                 image,
                 pixelRect: pixelRect,
                 style: stroke.redactionStyle,
-                seed: stroke.redactionSeed,
                 scale: scale
             ) {
                 // The crop may cover less than the full rect when the mark

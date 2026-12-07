@@ -237,11 +237,11 @@ final class CompositeParityProbeTests: XCTestCase {
 
         XCTAssertEqual(channel(at: centre), 1, accuracy: 0.02,
                        "the region interior must stay bare")
-        XCTAssertEqual(channel(at: floorPoint), 1 - 0.55, accuracy: 0.03,
+        XCTAssertEqual(channel(at: floorPoint), 1 - 0.22, accuracy: 0.03,
                        "a full feather out, the compositor carries the dim at its floor weight")
         XCTAssertLessThan(channel(at: midPoint), 1 - 0.02,
                           "between the light and the floor the compositor must carry some dim")
-        XCTAssertGreaterThan(channel(at: midPoint), (1 - 0.55) + 0.02,
+        XCTAssertGreaterThan(channel(at: midPoint), (1 - 0.22) + 0.02,
                              "between the light and the floor the dim must not overshoot its floor")
     }
 
@@ -255,7 +255,7 @@ final class CompositeParityProbeTests: XCTestCase {
         // Far bottom-left corner of the big base, well outside the region.
         let x = 3, y = height - 1 - 3
         let index = (y * width + x) * 4
-        XCTAssertEqual(CGFloat(image[index]) / 255, 1 - 0.55, accuracy: 0.03,
+        XCTAssertEqual(CGFloat(image[index]) / 255, 1 - 0.22, accuracy: 0.03,
                        "the dim must reach the whole capture, not just the mark's neighbourhood")
     }
 

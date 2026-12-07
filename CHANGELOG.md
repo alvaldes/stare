@@ -13,6 +13,9 @@ user gets.
 - Editor: Cancel (or `Esc`) in crop mode undoes the turns, flips and Revert to Original made since the crop was opened
 - Editor: Redo no longer brings back an undone mark after a crop, a turn or an added image
 - Editor: scrolling pans the zoomed picture the same way the board does, and a plain flick coasts
+- Redaction: Pixelate draws blocks of about one text cap height (12 pt), each the mean of its whole cell, whatever the size of the box
+- Redaction: two new modes beside Pixelate and the blur, as Settings → Drawing offers them: Blur (secure), the pixelate blurred over, and Black Out; the existing blur is now named Blur (smooth)
+- Spotlight: the dim outside the lit region is a light wash (0.22) instead of a heavy shade (0.55)
 - Backdrop: the frame keeps a ratio — Auto follows the capture's own shape (held between 1:3 and 3:1) or pick 1:1, 4:3, 3:2, 16:10, 16:9, 3:4 or 9:16, and a 3×3 grid places the capture; raising the padding or the inset never changes the frame's shape
 - Settings: the Backdrop preview holds still in its ratio, with the ratio, the alignment and the presets beside it — save the current look, rename or remove one right there
 - Pointer highlight: "Fade when idle" fades again — a still pointer never redrew the highlight, so it stayed at full strength; it now falls to the Fade amount after 1.2 s and comes back the moment the pointer moves

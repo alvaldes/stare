@@ -90,8 +90,9 @@ final class SpotlightShapeTests: XCTestCase {
         )
     }
 
-    /// Black at the shipped dim weight over white — 1 − 0.55.
-    private var dimmedWhite: CGFloat { 0.45 }
+    /// Black at the shipped dim weight over white — 1 − 0.22 (CleanShot's
+    /// measured wash, redaction-spotlight-parity S4).
+    private var dimmedWhite: CGFloat { 0.78 }
 
     private func assertClear(
         _ pixel: (red: CGFloat, green: CGFloat, blue: CGFloat),
@@ -109,7 +110,7 @@ final class SpotlightShapeTests: XCTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) {
         for channel in [pixel.red, pixel.green, pixel.blue] {
-            XCTAssertEqual(channel, dimmedWhite, accuracy: 0.03, "the shipped dim weighs 0.45 here",
+            XCTAssertEqual(channel, dimmedWhite, accuracy: 0.03, "the shipped dim weighs 0.78 here",
                            file: file, line: line)
         }
     }
@@ -121,7 +122,7 @@ final class SpotlightShapeTests: XCTestCase {
         _ pixel: (red: CGFloat, green: CGFloat, blue: CGFloat),
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        XCTAssertLessThan(pixel.red, 0.97, "some dim must have begun", file: file, line: line)
+        XCTAssertLessThan(pixel.red, 0.99, "some dim must have begun", file: file, line: line)
         XCTAssertGreaterThan(pixel.red, 0.6, "the weight must not be the deepest one yet", file: file, line: line)
         XCTAssertEqual(pixel.red, pixel.green, accuracy: 0.02, "colourless dim", file: file, line: line)
         XCTAssertEqual(pixel.red, pixel.blue, accuracy: 0.02, "colourless dim", file: file, line: line)

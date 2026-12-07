@@ -198,7 +198,7 @@ final class MarkRendererTests: XCTestCase {
 
     /// The dim weight the spotlight reaches far from the region (S15 slice
     /// B): one decision shared by the overlay preview and the compositor.
-    private var spotlightDimAlpha: CGFloat { 0.55 }
+    private var spotlightDimAlpha: CGFloat { 0.22 }
 
     /// The feather: the distance from the region's boundary at which the dim
     /// reaches its deepest weight, expressed as a fraction of the region's
