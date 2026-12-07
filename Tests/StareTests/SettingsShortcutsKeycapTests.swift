@@ -76,8 +76,8 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
         )
         XCTAssertEqual(
             ShortcutsPane.toolColumns.flatMap { $0 }.map { String($0.shortcut) },
-            ["V", "P", "H", "A", "L", "R", "O", "T", "C", "E", "B", "D", "F"],
-            "S9: the shipped defaults read V P H A L R O T C E B D F"
+            ["V", "P", "H", "A", "L", "R", "O", "T", "N", "E", "B", "D", "F"],
+            "S9: the shipped defaults read V P H A L R O T N E B D F"
         )
     }
 

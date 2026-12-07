@@ -87,6 +87,26 @@ final class ToolKeyRecording: ObservableObject {
     @Published var notice: String?
 }
 
+/// The editor Save row's recording (toolbar-style-strip S4): whether its
+/// keycap is capturing, and the last refusal.
+@MainActor
+final class EditorSaveRecording: ObservableObject {
+    @Published var isRecording = false
+    @Published var notice: String?
+
+    /// The line a refused capture shows: what holds the key, and that Save
+    /// kept the one it had.
+    static func notice(for error: EditorSaveShortcutError?, binding: HotkeyBinding?, kept: HotkeyBinding) -> String {
+        let keptText = "Save kept \(kept.displayTitle)."
+        guard let binding else { return "That key can't be Save's shortcut; \(keptText)" }
+        switch error {
+        case .needsCommand, nil: return "Save needs ⌘; \(keptText)"
+        case .takenByMenu(let title): return "\(binding.displayTitle) is \(title)'s key; \(keptText)"
+        case .takenByHotkey(let action): return "\(binding.displayTitle) is \(action.title)'s shortcut; \(keptText)"
+        }
+    }
+}
+
 /// The recorder-enabled chip row the feature panes share under their headers
 /// (S5/S10): the live keycaps of the pane's shortcuts, each one a recorder
 /// over the SAME stored binding the Shortcuts pane's row edits, with the

@@ -557,10 +557,10 @@ final class AppPreferencesTests: XCTestCase {
 
         let dom = try! JSONSerialization.jsonObject(with: blob.data(using: .utf8)!) as! [String: Any]
         XCTAssertEqual(
-            dom.count, 13,
-            "the blob carries exactly the thirteen fields, nothing else — the 13th is the card placement (S1-S5)"
+            dom.count, 14,
+            "the blob carries exactly the fourteen fields, nothing else — the 14th is the editor's Save key"
         )
-        for key in ["pointer", "general", "toolShortcuts", "hotkeys", "tool", "ink", "capture", "whiteboard", "updates", "hasCompletedOnboarding", "redactionStyle", "history", "card"] {
+        for key in ["pointer", "general", "toolShortcuts", "hotkeys", "tool", "ink", "capture", "whiteboard", "updates", "hasCompletedOnboarding", "redactionStyle", "history", "card", "editorSave"] {
             XCTAssertTrue(dom.keys.contains(key), "\(key) still rides in the versioned blob")
         }
     }

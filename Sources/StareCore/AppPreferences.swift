@@ -24,6 +24,10 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     /// The four global hotkeys (⌥⇧A/M/P/W) as data.
     public var hotkeys: HotkeyBindings
 
+    /// The capture editor's Save key (toolbar-style-strip S4): ⌘S by default.
+    /// A menu key equivalent, not a global hotkey.
+    public var editorSave: HotkeyBinding = EditorSaveShortcut.standard
+
     /// The tool drawing starts with (T8/S6): what the palette arms on open.
     public var tool: Tool
 
@@ -137,6 +141,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case pointer, general, toolShortcuts, hotkeys, tool, ink, capture, whiteboard, updates, hasCompletedOnboarding, redactionStyle, history, card
+        case editorSave
     }
 
     /// Lenient decoding: a missing or undecodable field falls back to its
@@ -175,6 +180,10 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         // Card placement (S1-S5): appended last, decoded leniently through
         // the preference's own per-field fallbacks.
         self.card = (try? container.decode(CardPreference.self, forKey: .card)) ?? .standard
+        // The editor's Save key: appended last; a missing entry, or one
+        // without ⌘ (which the recorder never stores), loads ⌘S.
+        self.editorSave = (try? container.decode(HotkeyBinding.self, forKey: .editorSave))
+            .flatMap { $0.modifiers.contains(.command) ? $0 : nil } ?? EditorSaveShortcut.standard
     }
 
     /// Encodes the preferences as JSON under the versioned key. `tool` and
@@ -196,6 +205,7 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         try container.encode(redactionStyle.rawValue, forKey: .redactionStyle)
         try container.encode(history, forKey: .history)
         try container.encode(card, forKey: .card)
+        try container.encode(editorSave, forKey: .editorSave)
     }
 
     /// Encodes the preferences as JSON under the versioned key. Legacy keys

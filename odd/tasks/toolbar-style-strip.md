@@ -51,7 +51,7 @@ Assumptions (marked; revisit if the owner disagrees):
 | ID | Specs | What | Route | Status | Commit |
 |----|-------|------|-------|--------|--------|
 | T1 | S3 | Numbered step default N; C arms Crop in the editor | inline | done | (T1 commit) |
-| T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | pending | |
+| T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | done | (T2 commit) |
 | T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | pending | |
 
 Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
@@ -68,3 +68,10 @@ Routes: inline. No writer trigger: the three units are small enough to write in 
 - **L3** T1: RED 6 failures (C expectations, migration, C arms crop) then GREEN; headless suite 0
   failures. A saved map stores every tool, so `ToolShortcutMap.supersededDefaults` decodes a stored
   number "C" as the new default N (otherwise every existing install would keep C).
+- **L4** T1 follow-up (3b76737): the tool map gained a defaults version (the `HotkeyBindings`
+  discipline), so the C → N migration runs once and a later deliberate C for the counter sticks.
+- **L5** T2: RED (compile) then GREEN. `AppPreferences.editorSave` (14th blob field), validated by
+  `EditorSaveShortcut.validate` (needs ⌘; refuses the fixed menu keys and global hotkeys); the pane's
+  "In the editor" card records it; `AppDelegate.applyEditorSave` moves the File menu item live.
+  Found while here: `SettingsShortcutsKeycapTests` still expected C (missed by T1's run, whose output
+  I tailed too short); fixed.

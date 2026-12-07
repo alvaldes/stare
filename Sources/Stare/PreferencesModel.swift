@@ -96,6 +96,11 @@ final class PreferencesModel: ObservableObject {
     @Published var hotkeys: HotkeyBindings {
         didSet { persist() }
     }
+    /// Mirror of the capture editor's Save key (toolbar-style-strip S4): the
+    /// Shortcuts pane edits it and the File menu's Save item follows it.
+    @Published var editorSave: HotkeyBinding {
+        didSet { persist() }
+    }
     /// Mirror of the capture settings (T11/S6; v3 delivery shape S4/IA):
     /// format and the copy/save/folder delivery decision; the overlay's
     /// capture tail reads them at capture time.
@@ -172,6 +177,7 @@ final class PreferencesModel: ObservableObject {
         self.ink = loaded.ink
         self.toolShortcuts = loaded.toolShortcuts
         self.hotkeys = loaded.hotkeys
+        self.editorSave = loaded.editorSave
         self.capture = loaded.capture
         self.whiteboard = loaded.whiteboard
         self.updateSchedule = loaded.updates.schedule
@@ -202,6 +208,7 @@ final class PreferencesModel: ObservableObject {
         preferences.ink = ink
         preferences.toolShortcuts = toolShortcuts
         preferences.hotkeys = hotkeys
+        preferences.editorSave = editorSave
         preferences.capture = capture
         preferences.whiteboard = whiteboard
         preferences.updates = UpdateSchedulePreference(schedule: updateSchedule, lastCheck: updateLastCheck)

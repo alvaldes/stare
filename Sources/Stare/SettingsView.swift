@@ -1822,17 +1822,21 @@ internal struct ShortcutsPane: View {
     @StateObject var recorder: ShortcutRecording
     /// The tool-key recording the While drawing grid drives.
     @StateObject var toolRecording: ToolKeyRecording
+    /// The editor Save row's recording (toolbar-style-strip S4).
+    @StateObject var saveRecording: EditorSaveRecording
 
     init(
         model: PreferencesModel,
         cardsWidth: CGFloat,
         recorder recorderOverride: ShortcutRecording? = nil,
-        toolRecording toolRecordingOverride: ToolKeyRecording? = nil
+        toolRecording toolRecordingOverride: ToolKeyRecording? = nil,
+        saveRecording saveRecordingOverride: EditorSaveRecording? = nil
     ) {
         self.model = model
         self.cardsWidth = cardsWidth
         _recorder = StateObject(wrappedValue: recorderOverride ?? ShortcutRecording(model: model))
         _toolRecording = StateObject(wrappedValue: toolRecordingOverride ?? ToolKeyRecording())
+        _saveRecording = StateObject(wrappedValue: saveRecordingOverride ?? EditorSaveRecording())
     }
 
     // MARK: The pane's copy, pinned by SettingsShortcutsKeycapTests
@@ -1870,6 +1874,14 @@ internal struct ShortcutsPane: View {
 
     static let restoreDefaultsButtonTitle = "Restore defaults"
 
+    static let editorCardTitle = "In the editor"
+    static let editorSaveDetail = "Writes to the same file; the editor stays open."
+    /// The editor's fixed keys, listed under Save for reference.
+    static let editorFixedRows: [(title: String, detail: String, key: String)] = [
+        ("Save As…", "Asks for a new file.", "⇧⌘S"),
+        ("Close", "Asks to save when there are changes.", "⌘W"),
+    ]
+
     /// The caption the In any app card carries.
     static let inAnyAppCaption = "These shortcuts work in any app, without extra permissions."
 
@@ -1882,6 +1894,7 @@ internal struct ShortcutsPane: View {
             VStack(spacing: SettingsMetrics.cardSpacing) {
                 inAnyAppCard
                 whileDrawingCard
+                editorCard
                 HStack {
                     Spacer()
                     Button(Self.restoreDefaultsButtonTitle) { restoreDefaults() }
@@ -1891,7 +1904,7 @@ internal struct ShortcutsPane: View {
 
             KeyCaptureField(
                 includesModifiers: true,
-                active: recorder.recording != nil || recordingTool != nil,
+                active: recorder.recording != nil || recordingTool != nil || isRecordingSave,
                 onCapture: { record($0) },
                 onCancel: { cancelRecording() }
             )
@@ -1989,11 +2002,58 @@ internal struct ShortcutsPane: View {
         }
     }
 
-    /// Whether any capture is mid-flight in this pane — a global row's, or a
-    /// tool key's. One at a time, so the other keycaps go inert (the rule
-    /// the old disabled Record buttons kept).
+    /// The In the editor card (toolbar-style-strip S4): Save's key, which
+    /// records like the other rows, then Save As and Close, which are fixed.
+    private var editorCard: some View {
+        SettingsCard(title: Self.editorCardTitle, symbol: "photo") {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingRow(
+                    title: "Save",
+                    detail: Self.editorSaveDetail,
+                    content: SettingsKeycap(
+                        title: editorSaveTitle,
+                        recording: isRecordingSave,
+                        inactive: isRecording && !isRecordingSave,
+                        start: { startSaveRecording() }
+                    )
+                )
+                ForEach(Self.editorFixedRows, id: \.title) { row in
+                    SettingRow(
+                        title: row.title,
+                        detail: row.detail,
+                        content: Text(verbatim: row.key)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                    )
+                }
+                if let saveNotice {
+                    RefusalNote(text: saveNotice)
+                }
+            }
+            .settingsSingleColumn()
+        }
+    }
+
+    /// The Save row's keycap title: the live binding.
+    var editorSaveTitle: String { model.editorSave.displayTitle }
+    var isRecordingSave: Bool { saveRecording.isRecording }
+    var saveNotice: String? { saveRecording.notice }
+
+    /// Starts the Save row's recording, ending any other recording first.
+    func startSaveRecording() {
+        guard !saveRecording.isRecording else { return }
+        recorder.cancel()
+        toolRecording.tool = nil
+        saveRecording.notice = nil
+        saveRecording.isRecording = true
+    }
+
+    /// Whether any capture is mid-flight in this pane — a global row's, a
+    /// tool key's or Save's. One at a time, so the other keycaps go inert
+    /// (the rule the old disabled Record buttons kept).
     private var isRecording: Bool {
-        recorder.recording != nil || toolRecording.tool != nil
+        recorder.recording != nil || toolRecording.tool != nil || saveRecording.isRecording
     }
 
     /// The tool key the While drawing grid is capturing, if any.
@@ -2037,6 +2097,7 @@ internal struct ShortcutsPane: View {
     func startRecording(_ action: HotkeyAction) {
         guard recorder.recording != action else { return }
         toolRecording.tool = nil
+        saveRecording.isRecording = false
         toolRecording.notice = nil
         recorder.start(action)
     }
@@ -2045,6 +2106,7 @@ internal struct ShortcutsPane: View {
     func startToolRecording(_ tool: Tool) {
         guard toolRecording.tool != tool else { return }
         recorder.cancel()
+        saveRecording.isRecording = false
         toolRecording.notice = nil
         toolRecording.tool = tool
     }
@@ -2054,6 +2116,7 @@ internal struct ShortcutsPane: View {
     func cancelRecording() {
         recorder.cancel()
         toolRecording.tool = nil
+        saveRecording.isRecording = false
     }
 
     /// Restore Defaults: both maps back to the shipped values and any
@@ -2064,6 +2127,8 @@ internal struct ShortcutsPane: View {
         toolRecording.notice = nil
         model.hotkeys = .standard
         model.toolShortcuts = .standard
+        saveRecording.notice = nil
+        model.editorSave = EditorSaveShortcut.standard
     }
 
     /// One captured keystroke, routed to whichever recording the pane holds:
@@ -2074,6 +2139,22 @@ internal struct ShortcutsPane: View {
     func record(_ binding: HotkeyBinding?) {
         if recorder.recording != nil {
             recorder.captured(binding)
+            return
+        }
+        if saveRecording.isRecording {
+            saveRecording.isRecording = false
+            let kept = model.editorSave
+            guard let binding else {
+                saveRecording.notice = EditorSaveRecording.notice(for: nil, binding: nil, kept: kept)
+                return
+            }
+            switch EditorSaveShortcut.validate(binding, hotkeys: model.hotkeys) {
+            case .success(let accepted):
+                model.editorSave = accepted
+                saveRecording.notice = nil
+            case .failure(let error):
+                saveRecording.notice = EditorSaveRecording.notice(for: error, binding: binding, kept: kept)
+            }
             return
         }
         guard let tool = toolRecording.tool else { return }

@@ -235,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// whenever the bindings change in Settings.
     private let hotkeyManager = GlobalHotkeyManager()
     private var hotkeysCancellable: AnyCancellable?
+    private var editorSaveCancellable: AnyCancellable?
     /// The bindings currently registered, so a changed action can be applied
     /// alone and a refused one can be reverted to what was live.
     private var appliedHotkeys: HotkeyBindings = .standard
@@ -321,7 +322,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editorPinTarget = pinTarget
         NSApp.mainMenu = Self.makeMainMenu(
             openSettings: target, closeEditor: editorTarget, saveEditor: saveTarget,
-            saveAs: saveAsTarget, pinToScreen: pinTarget)
+            saveAs: saveAsTarget, pinToScreen: pinTarget, editorSave: preferences.editorSave)
+        // toolbar-style-strip S4: a new Save key in Settings moves the menu
+        // item's key at once.
+        editorSaveCancellable = preferences.$editorSave.dropFirst().sink { binding in
+            MainActor.assumeIsolated {
+                guard let menu = NSApp.mainMenu else { return }
+                Self.applyEditorSave(binding, to: menu)
+            }
+        }
 
         // Round four S10: the ONE Dock census — this delegate owns both of
         // the app's user-facing window kinds (the editor through the
@@ -502,7 +511,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         closeEditor: EditorCloseShortcutTarget? = nil,
         saveEditor: EditorSaveShortcutTarget? = nil,
         saveAs: EditorSaveAsShortcutTarget? = nil,
-        pinToScreen: EditorPinShortcutTarget? = nil
+        pinToScreen: EditorPinShortcutTarget? = nil,
+        editorSave: HotkeyBinding = EditorSaveShortcut.standard
     ) -> NSMenu {
         let appMenu = NSMenu(title: "Stare")
         appMenu.addItem(
@@ -536,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(makeFileMenuItem(
                 closeEditor: closeEditor, saveEditor: saveEditor,
                 saveAs: saveAs, pinToScreen: pinToScreen))
+            applyEditorSave(editorSave, to: menu)
         }
         // S3: the Edit menu sits after the app menu, in the place macOS puts
         // it. Its items carry no target on purpose: each one belongs to the
@@ -599,6 +610,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSMenuItem()
         item.submenu = fileMenu
         return item
+    }
+
+    /// toolbar-style-strip S4: puts the editor's Save key (a Settings choice)
+    /// on the File menu's Save item; the other items keep theirs.
+    @MainActor
+    static func applyEditorSave(_ binding: HotkeyBinding, to menu: NSMenu) {
+        let save = menu.items.compactMap(\.submenu).flatMap(\.items).first {
+            $0.action == #selector(EditorSaveShortcutTarget.saveEditorWindow(_:))
+        }
+        save?.keyEquivalent = String(binding.key.character).lowercased()
+        save?.keyEquivalentModifierMask = binding.modifiers.menuFlags
     }
 
     /// S3 (E3): the Edit menu. Four items and nothing else: Undo ⌘Z, Redo
