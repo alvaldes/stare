@@ -79,7 +79,8 @@ function syncBlurs(layer: HTMLElement, session: DrawingSession, scale: number): 
   boxes.forEach((r, i) => {
     const box = layer.children[i] as HTMLElement
     const mode = marks[i].redaction ?? 'pixelate'
-    const block = pixelateBlockSize(r.width, r.height) * scale
+    // The block the capture uses, in CSS pixels at this size of the screen.
+    const block = pixelateBlockSize(scale)
     const radius = REDACTION_BLUR_RADIUS * scale
     const filter = mode === 'blackOut' ? 'none' : `blur(${mode === 'pixelate' ? block / 2 : radius}px)`
     const checker = `repeating-conic-gradient(rgb(255 255 255 / 0.12) 0 25%, rgb(0 0 0 / 0.06) 0 50%) 0 0 / ${block * 2}px ${block * 2}px`

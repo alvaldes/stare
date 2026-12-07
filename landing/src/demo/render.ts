@@ -15,7 +15,7 @@ import {
   SPOTLIGHT_DIM_ALPHA,
   TEXT_SIZE,
 } from './model'
-import { averageColor, markSeed, pixelateCells } from './pixelate'
+import { cellMean, pixelateBlockSize, pixelateCells } from './pixelate'
 import type { DrawingSession } from './session'
 
 /** The system font stack, standing in for the app's NSFont.systemFont. */
@@ -245,7 +245,7 @@ function drawRedaction(ctx: CanvasRenderingContext2D, mark: Mark, backdrop: Canv
     })
     return
   }
-  const blocks = pixelated(mark, r, scale, backdrop, bounds)
+  const blocks = pixelated(r, scale, backdrop, bounds)
   if (!blocks) return
   if (mode === 'pixelate') {
     ctx.drawImage(blocks, r.x, r.y, r.width, r.height)
@@ -289,11 +289,10 @@ function drawBlurred(
 
 /**
  * The backdrop under the mark's rectangle, pixelated the way the app redacts
- * (see pixelate.ts), at the canvas's own resolution. Each block takes the mean
- * of its seeded sample window.
+ * (see pixelate.ts), at the canvas's own resolution: blocks of 12 pt from the
+ * rectangle's top-left corner, each the mean of its whole cell.
  */
 function pixelated(
-  mark: Mark,
   r: { x: number; y: number; width: number; height: number },
   scale: number,
   backdrop: CanvasImageSource,
@@ -312,12 +311,11 @@ function pixelated(
   blocks.height = source.height
   const blocksCtx = blocks.getContext('2d')
   if (!blocksCtx) return null
-  blocksCtx.setTransform(scale, 0, 0, scale, -r.x * scale, -r.y * scale)
-  for (const cell of pixelateCells(r, markSeed(mark))) {
-    const size = Math.max(1, Math.round(cell.sample.size * scale))
-    const sx = Math.min(source.width - size, Math.max(0, Math.round((cell.sample.x - r.x) * scale)))
-    const sy = Math.min(source.height - size, Math.max(0, Math.round((cell.sample.y - r.y) * scale)))
-    blocksCtx.fillStyle = averageColor(sourceCtx.getImageData(Math.max(0, sx), Math.max(0, sy), size, size).data)
+  // The lattice in the canvas's own pixels, so every block is whole pixels.
+  const pixels = sourceCtx.getImageData(0, 0, source.width, source.height).data
+  const area = { x: 0, y: 0, width: source.width, height: source.height }
+  for (const cell of pixelateCells(area, pixelateBlockSize(scale))) {
+    blocksCtx.fillStyle = cellMean(pixels, source.width, cell)
     blocksCtx.fillRect(cell.x, cell.y, cell.width, cell.height)
   }
   return blocks
