@@ -131,6 +131,14 @@ final class ToolShortcutMapTests: XCTestCase {
         XCTAssertNil(decoded.tool(for: "C"), "C is left free for the editor's crop")
     }
 
+    func testACounterDeliberatelyRecordedOnCAfterTheMoveKeepsIt() throws {
+        var map = ToolShortcutMap.standard
+        XCTAssertNoThrow(try map.assigning("C", to: .number).get())
+        let data = try JSONEncoder().encode(map)
+        let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: data)
+        XCTAssertEqual(decoded[.number], "C", "a choice saved by this build is never migrated again")
+    }
+
     func testAnotherToolReboundToCKeepsIt() throws {
         let json = #"{"number": "C", "pen": "C"}"#
         let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))

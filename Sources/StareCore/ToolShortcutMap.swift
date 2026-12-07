@@ -14,6 +14,10 @@ public enum ToolShortcutAssignmentError: Error, Equatable, Sendable {
 /// after decoding as well as after assignment.
 public struct ToolShortcutMap: Codable, Equatable, Sendable {
     private var map: [Tool: Character]
+    /// The shipped-defaults version this map was reconciled with, persisted
+    /// so a migration runs once: a later deliberate rebind to a replaced
+    /// default is never stomped (the `HotkeyBindings` discipline).
+    private var defaultsVersion = ToolShortcutMap.currentDefaultsVersion
 
     public init() {
         self = .standard
@@ -22,6 +26,10 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
     private init(map: [Tool: Character]) {
         self.map = map
     }
+
+    /// Bump it and record the replaced key in `supersededDefaults` whenever a
+    /// tool's shipped default changes. Version 2: the numbered step C → N.
+    static let currentDefaultsVersion = 2
 
     /// One key per tool, derived from today's `Tool.shortcut` values, so the
     /// defaults reproduce the shipped shortcuts exactly.
@@ -76,14 +84,19 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
         Character(character.uppercased())
     }
 
-    /// Defaults a tool used to ship with: a stored entry equal to one decodes
-    /// as the current default. The numbered step moved from C to N so the
-    /// capture editor's crop could take C (toolbar-style-strip S3).
+    /// Defaults a tool used to ship with: an entry equal to one in a map saved
+    /// before `currentDefaultsVersion` decodes as the current default. The
+    /// numbered step moved from C to N so the capture editor's crop could
+    /// take C (toolbar-style-strip S3).
     static let supersededDefaults: [Tool: Character] = [.number: "C"]
 
     private enum ToolKey: String, CodingKey {
         case select, pen, highlighter, arrow, line, rectangle, ellipse
         case text, number, laser, eraser, blur, spotlight
+    }
+
+    private enum VersionKey: String, CodingKey {
+        case defaultsVersion
     }
 
     /// Encodes each tool's shortcut as a single-character string; decoding is
@@ -94,6 +107,8 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
             guard let key = ToolKey(rawValue: tool.rawValue) else { continue }
             try container.encode(String(subscripted(tool)), forKey: key)
         }
+        var version = encoder.container(keyedBy: VersionKey.self)
+        try version.encode(defaultsVersion, forKey: .defaultsVersion)
     }
 
     private func subscripted(_ tool: Tool) -> Character {
@@ -117,6 +132,13 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
             else { continue }
             loaded[tool] = Self.normalized(character)
         }
+        let stored = (try? decoder.container(keyedBy: VersionKey.self))
+            .flatMap { try? $0.decode(Int.self, forKey: .defaultsVersion) } ?? 1
+        if stored < Self.currentDefaultsVersion {
+            // A saved map stores every tool, so a tool whose default moved
+            // still carries the old one; that entry means "the default".
+            loaded = loaded.filter { Self.supersededDefaults[$0.key] != $0.value }
+        }
         self = ToolShortcutMap(resolving: loaded)
     }
 
@@ -125,11 +147,6 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
     /// another tool's default and not already taken — a conflicting loaded
     /// entry keeps the default instead.
     private init(resolving loaded: [Tool: Character]) {
-        // A saved map stores every tool, so a tool whose default moved still
-        // carries the old one; that entry means "the default", not a choice.
-        let loaded = loaded.filter { tool, character in
-            Self.supersededDefaults[tool] != character
-        }
         var resolved: [Tool: Character] = [:]
         var taken = Set<Character>()
         for tool in Tool.allCases {
