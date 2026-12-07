@@ -1,4 +1,5 @@
-// Renders the og:image (dist/client/og.png) for link previews at build time.
+// Renders the og:image (dist/client/og.png) for link previews, and the
+// apple-touch-icon (dist/client/apple-touch-icon.png), at build time.
 // satori lays out the card and turns the text into paths with the landing's
 // font; resvg rasterizes that SVG. Both run only in this build step, never in
 // the Worker, so the image is one more free static asset.
@@ -145,8 +146,33 @@ export async function renderOgImage(): Promise<Uint8Array> {
   return new Resvg(svg, { fitTo: { mode: 'width', value: OG_SIZE.width } }).render().asPng()
 }
 
+/** Side of the apple-touch-icon, the size iOS asks for on current iPhones. */
+export const TOUCH_ICON_SIZE = 180
+
+/**
+ * The favicon squared off for the apple-touch-icon: iOS masks the icon with
+ * its own rounded corners and fills any transparency with black, so the tile
+ * fills the whole canvas and loses its rounded rim.
+ */
+export async function touchIconSvg(): Promise<string> {
+  const favicon = await fs.readFile(path.join(root, 'public/favicon.svg'), 'utf8')
+  return favicon
+    .replace(/<rect x="\.5"[^>]*\/>\n?\s*/, '')
+    .replace(/ rx="15"/g, '')
+}
+
+export async function renderTouchIcon(): Promise<Uint8Array> {
+  return new Resvg(await touchIconSvg(), { fitTo: { mode: 'width', value: TOUCH_ICON_SIZE }, font: { loadSystemFonts: false } }).render().asPng()
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const out = path.join(root, 'dist/client/og.png')
-  await fs.writeFile(out, await renderOgImage())
-  console.log(`rendered ${path.relative(process.cwd(), out)}`)
+  const images: [string, Uint8Array][] = [
+    ['og.png', await renderOgImage()],
+    ['apple-touch-icon.png', await renderTouchIcon()],
+  ]
+  for (const [name, png] of images) {
+    const out = path.join(root, 'dist/client', name)
+    await fs.writeFile(out, png)
+    console.log(`rendered ${path.relative(process.cwd(), out)}`)
+  }
 }
