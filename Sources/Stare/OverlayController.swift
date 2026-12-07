@@ -4047,6 +4047,9 @@ final class OverlayController {
             anchor: toolbar.overflowButtonScreenCentre()
         )
         overflowPanel = panel
+        // toolbar-style-strip A2: the style strip opens on the same side, so
+        // it steps aside while the extras are open.
+        toolbar.isStyleStripSuppressed = true
         panel.orderFrontRegardless()
         installOverflowDismissMonitor()
     }
@@ -4055,6 +4058,7 @@ final class OverlayController {
         removeOverflowDismissMonitor()
         overflowPanel?.orderOut(nil)
         overflowPanel = nil
+        toolbar?.isStyleStripSuppressed = false
     }
 
     /// Whether an event that arrived at `point` (in `window`'s own coordinates,

@@ -556,6 +556,12 @@ final class CaptureEditorContent: NSView {
     /// The crop footer (crop-redesign S4): "Snap to edges" and "Revert to
     /// Original", laid out under the canvas only while the crop is armed.
     let cropFooter: NSHostingView<EditorCropFooter>
+    /// toolbar-style-strip S1: the armed tool's style choices, floating over
+    /// the canvas just under the bar, so the picture never moves for it.
+    let styleStrip: NSHostingView<ToolStyleStripView>
+    /// Where each tool cell sits, in this view's coordinates: the strip
+    /// centres on the armed one.
+    private var toolCellFrames: [Tool: CGRect] = [:]
     /// Re-lays the content out when the crop arms or disarms: the footer
     /// comes and goes, and the bar's height may change with the crop toolbar.
     private var cropModeCancellable: AnyCancellable?
@@ -848,6 +854,19 @@ final class CaptureEditorContent: NSView {
             height: frame.height)
         backgroundAnchorRect = chrome.convert(windowBase, from: nil)
     }
+    /// toolbar-style-strip S1: a tool cell's frame report, in the window's
+    /// top-left space, kept in this view's coordinates for the strip.
+    private func noteToolCellFrame(_ tool: Tool, _ frame: CGRect) {
+        guard let window, window.frame.height > 0 else { return }
+        let windowBase = CGRect(
+            x: frame.minX, y: window.frame.height - frame.maxY,
+            width: frame.width, height: frame.height)
+        let local = convert(windowBase, from: nil)
+        guard toolCellFrames[tool] != local else { return }
+        toolCellFrames[tool] = local
+        if tool == state.styleStripTool { needsLayout = true }
+    }
+
     /// The edge the chrome docks at inside this window (S4): ALWAYS the top.
     /// The orientation snapshot is withdrawn and the editor reads nothing
     /// stored — the palette is one horizontal row at the top of the editor
@@ -926,7 +945,10 @@ final class CaptureEditorContent: NSView {
             )
         )
         cropFooter = NSHostingView(rootView: EditorCropFooter(state: state, onRevert: {}))
+        styleStrip = NSHostingView(rootView: ToolStyleStripView(state: state, vertical: false))
         super.init(frame: .zero)
+        styleStrip.sizingOptions = [.intrinsicContentSize]
+        styleStrip.isHidden = true
         chrome.sizingOptions = [.intrinsicContentSize]
         cropFooter.sizingOptions = [.intrinsicContentSize]
         cropFooter.isHidden = true
@@ -951,6 +973,7 @@ final class CaptureEditorContent: NSView {
         state.redactionStyle = redactionStyle
         rebuildChrome()
         addSubview(canvas)
+        addSubview(styleStrip)
         addSubview(chrome)
         addSubview(cropFooter)
     }
@@ -993,6 +1016,7 @@ final class CaptureEditorContent: NSView {
             },
             // E11/S5: the bar's one cell report lands on the presenter.
             onBackgroundFrame: { [weak self] frame in self?.noteBackgroundAnchor(frame) },
+            onToolCellFrame: { [weak self] tool, frame in self?.noteToolCellFrame(tool, frame) },
             // crop-redesign S3/S4: the crop toolbar runs the canvas commands
             // Return, Escape and the drags share.
             onCropCancel: { [weak self] in self?.canvas.cancelCrop() },
@@ -1319,6 +1343,25 @@ final class CaptureEditorContent: NSView {
         cropFooter.frame = CGRect(x: 0, y: 0, width: bounds.width, height: footerHeight)
         canvas.frame = CGRect(
             x: 0, y: footerHeight, width: bounds.width, height: bounds.height - height - footerHeight)
+        layoutStyleStrip()
+    }
+
+    /// toolbar-style-strip S1: the strip under the bar, centred on the armed
+    /// tool's cell and kept inside the window; hidden for a tool without a
+    /// style and while the crop is armed.
+    private func layoutStyleStrip() {
+        guard let tool = state.styleStripTool else {
+            styleStrip.isHidden = true
+            return
+        }
+        styleStrip.isHidden = false
+        let size = styleStrip.fittingSize
+        let gap: CGFloat = 6
+        let centre = toolCellFrames[tool]?.midX ?? bounds.midX
+        let maxX = max(bounds.width - size.width - gap, gap)
+        let x = min(max(centre - size.width / 2, gap), maxX)
+        styleStrip.frame = CGRect(
+            x: x, y: chrome.frame.minY - gap - size.height, width: size.width, height: size.height)
     }
 }
 
@@ -1354,6 +1397,9 @@ struct EditorChrome: View {
     /// for. The editor wires the presenter; a render check (nil) leaves the
     /// hook inert and its chrome unchanged.
     var onBackgroundFrame: ((CGRect) -> Void)? = nil
+    /// toolbar-style-strip S1: the tool cells' frame hook, so the editor's
+    /// strip centres on the armed tool. Nil for render checks.
+    var onToolCellFrame: ((Tool, CGRect) -> Void)? = nil
     /// crop-redesign S3/S4: the crop toolbar's routes — Cancel (and the crop
     /// toggle), Crop, the W and H fields, the ⇄ swap and the aspect menu.
     /// Defaults keep the render-check callers' shape; the editor wires the
@@ -1444,12 +1490,8 @@ struct EditorChrome: View {
             // live session are not offered here (advisory B). The select tool
             // belongs (S4) — it mints no mark over a still image.
             toolGroups: Tool.captureEditorGroups,
-            // S9/S6: the capture editor opts into the shape tools' style menus
-            // (Rectangle/Ellipse fill, Arrow head) — the ONE surface that does;
-            // the drawing overlay's and the whiteboard's bars keep the shipped
-            // chevron-free cells by the default.
-            shapeStyleMenus: true,
-            onBackgroundFrame: onBackgroundFrame
+            onBackgroundFrame: onBackgroundFrame,
+            onToolCellFrame: onToolCellFrame
         )
     }
 
@@ -5504,7 +5546,9 @@ final class CaptureEditorCanvas: NSView {
         // style digits (`9`/`0`) only run when the router declined the key.
         switch state.shortcutRouter.resolve(character, allowedTools: Tool.captureEditorTools) {
         case .tool(let tool):
-            state.tool = tool
+            // toolbar-style-strip S2: pressed again, a styled tool cycles
+            // its style instead.
+            state.pressToolKey(tool)
             reassertCursor()
             return true
         case .ink(let ink):

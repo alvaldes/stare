@@ -19,10 +19,10 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
             EditorAccessibility.toolLabel(.arrow), "Arrow",
             "S1: the tool's label is its name, readably — not the SF Symbol's")
         XCTAssertEqual(
-            EditorAccessibility.toolHint(for: .arrow, shortcuts: .standard), "Key A.",
+            EditorAccessibility.toolHint(for: .pen, shortcuts: .standard), "Key P.",
             "S1: the key lives in the hint")
         XCTAssertEqual(
-            EditorAccessibility.toolHint(for: .arrow, shortcuts: Self.rebound("w", to: .arrow)),
+            EditorAccessibility.toolHint(for: .pen, shortcuts: Self.rebound("w", to: .pen)),
             "Key W.",
             "S1: the hint names the USER's key (editor-redesign S5), not the shipped one")
     }
@@ -42,22 +42,15 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
         }
     }
 
-    func testAToolWithAStyleMenuSaysTheChevronOpensIt() {
+    func testAStyledToolSaysItsKeyChangesTheStyle() {
         XCTAssertEqual(
-            EditorAccessibility.toolHint(for: .rectangle, shortcuts: .standard, hasStyleMenu: true),
-            "Key R. Has a style menu: Open head.",
-            "S1: a tool with a style menu appends where the menu opens")
+            EditorAccessibility.toolHint(for: .rectangle, shortcuts: .standard),
+            "Key R. Press it again to change the style.",
+            "toolbar-style-strip S2: a styled tool's key cycles its style")
         XCTAssertEqual(
-            EditorAccessibility.toolHint(for: .rectangle, shortcuts: .standard, hasStyleMenu: false),
-            "Key R.",
-            "S1: without a style menu the hint is only the key")
-        // The chevron draws INSIDE the tool's own 28×26 cell, so that cell's
-        // hint is the only home the clause has — the verifier's probe measured
-        // it missing from the shipped tree.
-        XCTAssertTrue(
-            EditorAccessibility.styleHint(for: .rectangle, shortcuts: .standard)
-                .contains("Has a style menu: Open head."),
-            "S1: the style cell's hint carries the clause, since the cell is the tool's own")
+            EditorAccessibility.toolHint(for: .pen, shortcuts: .standard),
+            "Key P.",
+            "S1: without a style the hint is only the key")
     }
 
     // MARK: S1: the colours
@@ -100,9 +93,6 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
     // MARK: S1: the controls E1–E8 brought
 
     func testTheStyleChevronAndTheZoomControlAreNamedNotDrawnInSilence() {
-        XCTAssertEqual(
-            EditorAccessibility.styleLabel(for: .rectangle), "Rectangle style",
-            "S1: the style chevron reads \"Rectangle style\"")
         XCTAssertEqual(EditorAccessibility.zoomOutLabel, "Zoom out", "S1: \"Zoom out\"")
         XCTAssertEqual(EditorAccessibility.zoomInLabel, "Zoom in", "S1: \"Zoom in\"")
         XCTAssertEqual(

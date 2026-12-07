@@ -151,6 +151,8 @@ final class ToolbarPanel: NSPanel {
         self.state = state
         overflowFrameBox = OverflowFrameBox()
         let frameBox = overflowFrameBox
+        toolCellFrameBox = ToolCellFrameBox()
+        let cellBox = toolCellFrameBox
         let hosting = ToolbarHostingView(
             rootView: ToolbarView(
                 state: state,
@@ -162,7 +164,8 @@ final class ToolbarPanel: NSPanel {
                 onNextPage: onNextPage,
                 onDeletePage: onDeletePage,
                 onOverflowToggle: onOverflowToggle,
-                onOverflowFrame: { frame in frameBox.frame = frame }
+                onOverflowFrame: { frame in frameBox.frame = frame },
+                onToolCellFrame: { tool, frame in cellBox.frames[tool] = frame }
             )
         )
         hosting.sizingOptions = [.intrinsicContentSize]
@@ -232,6 +235,95 @@ final class ToolbarPanel: NSPanel {
             .dropFirst()
             .sink { _ in Self.requestPositionReset() }
             .store(in: &settingCancellables)
+        // toolbar-style-strip S1: the strip follows the armed tool, its
+        // styles and the bar's axis. @Published fires before the value
+        // lands, so the update reads it on the next turn.
+        Publishers.Merge4(
+            state.$captureSelection.map { _ in () },
+            state.$toolbarOrientation.map { _ in () },
+            state.$toolbarBorder.map { _ in () },
+            state.$toolbarTools.map { _ in () }
+        )
+        .dropFirst()
+        .sink { [weak self] in DispatchQueue.main.async { self?.updateStyleStrip() } }
+        .store(in: &settingCancellables)
+    }
+
+    // MARK: - The style strip (toolbar-style-strip S1)
+
+    /// Where each tool cell sits, as SwiftUI reports it (window top-left).
+    final class ToolCellFrameBox {
+        var frames: [Tool: CGRect] = [:]
+    }
+
+    private let toolCellFrameBox: ToolCellFrameBox
+    private(set) var styleStripPanel: ToolStylePanel?
+
+    /// True while the bar's overflow panel is open: the two would open on
+    /// the same side, so the strip steps aside until it closes (A2).
+    var isStyleStripSuppressed = false {
+        didSet { if oldValue != isStyleStripSuppressed { updateStyleStrip() } }
+    }
+
+    /// Shows the strip beside the bar for a styled armed tool, centred on
+    /// that tool's cell (or on the `⁞` when the tool lives behind it), and
+    /// hides it otherwise — also while the bar itself is off screen.
+    func updateStyleStrip() {
+        guard isVisible, !isStyleStripSuppressed, let tool = state.styleStripTool,
+              let screen = screen ?? NSScreen.main else {
+            hideStyleStrip()
+            return
+        }
+        let panel = styleStripPanel ?? ToolStylePanel(
+            state: state, vertical: state.toolbarOrientation == .vertical)
+        styleStripPanel = panel
+        panel.setVertical(state.toolbarOrientation == .vertical)
+        let anchor: CGPoint?
+        if state.toolbarTools.hiddenTools.contains(tool) {
+            anchor = overflowButtonScreenCentre()
+        } else {
+            anchor = toolCellFrameBox.frames[tool].flatMap { screenCentre(ofWindowTopLeftFrame: $0) }
+        }
+        panel.place(
+            beside: frame,
+            border: state.toolbarBorder.docked(for: state.toolbarOrientation),
+            screen: screen,
+            anchor: anchor ?? CGPoint(x: frame.midX, y: frame.midY)
+        )
+        if panel.parent == nil { addChildWindow(panel, ordered: .above) }
+        panel.orderFrontRegardless()
+    }
+
+    private func hideStyleStrip() {
+        guard let panel = styleStripPanel else { return }
+        if panel.parent != nil { removeChildWindow(panel) }
+        panel.orderOut(nil)
+    }
+
+    /// A frame in the window's top-left space (SwiftUI's `.global`), as its
+    /// centre in screen coordinates.
+    private func screenCentre(ofWindowTopLeftFrame frame: CGRect) -> CGPoint? {
+        guard let hosting = contentView else { return nil }
+        let bottomLeft = CGRect(
+            x: frame.minX, y: hosting.bounds.height - frame.maxY,
+            width: frame.width, height: frame.height)
+        let inScreen = convertToScreen(bottomLeft)
+        return CGPoint(x: inScreen.midX, y: inScreen.midY)
+    }
+
+    override func orderFrontRegardless() {
+        super.orderFrontRegardless()
+        DispatchQueue.main.async { [weak self] in self?.updateStyleStrip() }
+    }
+
+    override func orderFront(_ sender: Any?) {
+        super.orderFront(sender)
+        DispatchQueue.main.async { [weak self] in self?.updateStyleStrip() }
+    }
+
+    override func orderOut(_ sender: Any?) {
+        hideStyleStrip()
+        super.orderOut(sender)
     }
 
     private var settingCancellables: Set<AnyCancellable> = []
@@ -315,6 +407,7 @@ final class ToolbarPanel: NSPanel {
             visibleFrame: screen.visibleFrame
         )
         setFrame(rect, display: true)
+        updateStyleStrip()
     }
 
     /// Re-anchors a visible palette at the fresh-install spot immediately, so the
@@ -348,6 +441,7 @@ final class ToolbarPanel: NSPanel {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        styleStripPanel?.orderOut(nil)
     }
 
     /// Places the palette on `display` — the ONE display the mode's canvas

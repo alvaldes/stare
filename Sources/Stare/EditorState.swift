@@ -93,8 +93,8 @@ final class EditorState: ObservableObject {
     /// session (`9` toggles the fill, `0` cycles the head).
     /// Deliberately NOT wired into the preferences mirror plumbing: nothing
     /// persists them, nothing in Settings references them. The capture editor
-    /// now adopts the same armed state (S6): its bar opts into the style
-    /// menus (`ToolbarView.shapeStyleMenus`), its canvas routes `9`/`0`
+    /// now adopts the same armed state (S6): every bar's style strip
+    /// (toolbar-style-strip S1) sets them, its canvas routes `9`/`0`
     /// exactly as the overlay does, and its `session.begin` call stamps the
     /// armed fill and head into the minted mark. A detached state (the
     /// capture editor, the selftest harness) keeps the outline/open default
@@ -752,6 +752,45 @@ final class EditorState: ObservableObject {
     /// state — the `didSet` above does the realignment.
     func select(_ candidate: Tool) {
         tool = candidate
+    }
+
+    // MARK: - The style strip (toolbar-style-strip S1/S2)
+
+    /// The three armed styles as one value: the blur's mode, the arrow's
+    /// head and the shapes' shared fill. Setting it writes only what changed,
+    /// so the redaction's preference mirror is not touched by a head pick.
+    var toolStyles: ToolStyles {
+        get { ToolStyles(redaction: redactionStyle, head: arrowHeadStyle, filled: shapesFilled) }
+        set {
+            if newValue.redaction != redactionStyle { redactionStyle = newValue.redaction }
+            if newValue.head != arrowHeadStyle { arrowHeadStyle = newValue.head }
+            if newValue.filled != shapesFilled { shapesFilled = newValue.filled }
+        }
+    }
+
+    /// The tool the strip shows choices for: the armed tool when it has a
+    /// style, nil otherwise (and while the editor's crop is armed).
+    var styleStripTool: Tool? {
+        guard case .tool(let armed) = captureSelection,
+              !ToolStyleStrip.choices(for: armed).isEmpty else { return nil }
+        return armed
+    }
+
+    /// A strip button: arms the choice and the tool it belongs to.
+    func chooseStyle(_ choice: ToolStyleChoice, for candidate: Tool) {
+        toolStyles = ToolStyleStrip.applying(choice, to: toolStyles)
+        select(candidate)
+    }
+
+    /// A tool's key (S2): the first press arms the tool; pressing it again
+    /// while it is armed cycles its style. A tool without a style just stays
+    /// armed.
+    func pressToolKey(_ candidate: Tool) {
+        if isToolMarked(candidate), !ToolStyleStrip.choices(for: candidate).isEmpty {
+            toolStyles = ToolStyleStrip.cycled(candidate, in: toolStyles)
+        } else {
+            tool = candidate
+        }
     }
 
     /// Picking the crop arms it as the palette's single selection (S6): the

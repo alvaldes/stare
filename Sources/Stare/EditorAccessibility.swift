@@ -18,29 +18,15 @@ enum EditorAccessibility {
     /// S1: the tool's own readable name, not its SF Symbol.
     static func toolLabel(_ tool: Tool) -> String { tool.displayName }
 
-    /// S1: "Key A." — the USER's key (editor-redesign S5), plus where the
-    /// style menu opens when this bar draws the tool's chevron.
-    static func toolHint(
-        for tool: Tool,
-        shortcuts: ToolShortcutMap,
-        hasStyleMenu: Bool = false
-    ) -> String {
+    /// S1: "Key A." — the USER's key (editor-redesign S5); a tool with a
+    /// style adds that its key, pressed again, changes the style
+    /// (toolbar-style-strip S2).
+    static func toolHint(for tool: Tool, shortcuts: ToolShortcutMap) -> String {
         let key = "Key \(shortcuts[tool])."
-        return hasStyleMenu ? "\(key) \(styleMenuHint)" : key
+        return ToolStyleStrip.choices(for: tool).isEmpty ? key : "\(key) \(styleCycleHint)"
     }
 
-    static let styleMenuHint = "Has a style menu: Open head."
-
-    /// S1: the style chevron reads "<tool> style".
-    static func styleLabel(for tool: Tool) -> String { "\(tool.displayName) style" }
-
-    /// S1: the style chevron IS the tool's own cell (it draws inside the 28×26
-    /// footprint), so it carries both halves of the spec: the cell's name says
-    /// what the cell is, and the hint says the key AND where the menu opens —
-    /// the place the chevron lives is exactly the place that clause must speak.
-    static func styleHint(for tool: Tool, shortcuts: ToolShortcutMap) -> String {
-        "\(toolHint(for: tool, shortcuts: shortcuts, hasStyleMenu: true)) Chevron or right-click shows the styles."
-    }
+    static let styleCycleHint = "Press it again to change the style."
 
     /// S1: the spotlight's own cell keeps its shape clause in the hint.
     static func spotlightHint(for tool: Tool, shortcuts: ToolShortcutMap, shape: String) -> String {

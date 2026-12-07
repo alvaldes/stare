@@ -1962,7 +1962,9 @@ class OverlayView: NSView {
             // shortcut edited in Settings routes here too.
             switch state.shortcutRouter.resolve(character) {
             case .tool(let tool):
-                state.tool = tool
+                // toolbar-style-strip S2: pressed again, a styled tool
+                // cycles its style instead.
+                state.pressToolKey(tool)
                 // The pointer may be resting: the new tool's cursor (T2/S2)
                 // must show now, not only after the next mouse move.
                 reassertCursor()

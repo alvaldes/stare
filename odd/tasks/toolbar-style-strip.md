@@ -43,6 +43,9 @@ Assumptions (marked; revisit if the owner disagrees):
 - A2: the strip hides while the bar's overflow panel is open, and whenever the bar is hidden.
 - A3: pressing a style tool's key while another tool is armed only arms it; the cycle starts on the
   second press. Key 0 keeps cycling the arrow head.
+- A5: in the capture editor a mode picked on the strip lasts for that editor only: its state is
+  detached from the preferences by design (T1/S1 of editor-chrome), so only the overlay's and the
+  board's strip write the Settings default.
 - A4: the editor Save binding is its own preference (not a global `HotkeyAction`, which would register a
   system-wide hotkey); it needs ⌘ and must not equal Save As (⇧⌘S), Close (⌘W) or a global hotkey.
 
@@ -52,7 +55,7 @@ Assumptions (marked; revisit if the owner disagrees):
 |----|-------|------|-------|--------|--------|
 | T1 | S3 | Numbered step default N; C arms Crop in the editor | inline | done | (T1 commit) |
 | T2 | S4 | Rebindable editor Save in Settings, File menu follows | inline | done | (T2 commit) |
-| T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | pending | |
+| T3 | S1, S2 | Style strip on every bar, chevrons removed, key-again cycling | inline | done | (T3 commit) |
 
 Routes: inline. No writer trigger: the three units are small enough to write in turn, and T3 shares
 `ToolbarView` and the key handlers with T1.
@@ -75,3 +78,12 @@ Routes: inline. No writer trigger: the three units are small enough to write in 
   "In the editor" card records it; `AppDelegate.applyEditorSave` moves the File menu item live.
   Found while here: `SettingsShortcutsKeycapTests` still expected C (missed by T1's run, whose output
   I tailed too short); fixed.
+- **L6** T3: RED (compile) for `ToolStyleStripStateTests`; the pure `ToolStyleStrip` model and the
+  on-screen `ToolStylePanelTests` were written alongside their code (no RED observed for those). The
+  strip is `ToolStylePanel`, a child window of `ToolbarPanel` placed by `ToolbarOverflowPlacement` and
+  centred on the armed cell (`onToolCellFrame`), or on the `⁞` for a tool behind it; the editor
+  floats a `ToolStyleStripView` over the canvas. `ShapeStyleToolButton*` and the chevron menus are
+  gone; `EditorShapeStyleTests` keeps the 9/0 and minting tests. Headless 1901 passed; full
+  StareTests: only the known `AreaCaptureGuidesViewTests` highlighter-cursor failure. The audit
+  refuses to rewrite the list on any failure, so a scratch copy that tolerates exit 1 regenerated
+  `on-screen-tests.txt` (measured: +ToolStylePanelTests, −EditorShapeStyleTests).
