@@ -551,9 +551,15 @@ final class OverlayController {
                 // S5: the editor resolves its tool keys against the map the
                 // user edited in Settings — the overlay state's own live
                 // mirror, threaded at the handoff. The map is all that
-                // crosses: the state stays detached from the model, so no
-                // editor pick ever persists.
-                toolShortcuts: toolShortcuts
+                // crosses: the state stays detached from the model.
+                toolShortcuts: toolShortcuts,
+                // toolbar-style-strip A5 (revised): the editor starts from
+                // the overlay's armed styles, and its style picks come back
+                // to them — the blur mode reaching Settings through the
+                // overlay's own mirror, the same as the overlay's strip.
+                // Tool and ink picks still never leave the editor.
+                toolStyles: editorState.toolStyles,
+                persistToolStyles: { [weak editorState] styles in editorState?.toolStyles = styles }
             )
         }
         wireEditor()

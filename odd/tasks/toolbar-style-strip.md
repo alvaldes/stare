@@ -43,9 +43,10 @@ Assumptions (marked; revisit if the owner disagrees):
 - A2: the strip hides while the bar's overflow panel is open, and whenever the bar is hidden.
 - A3: pressing a style tool's key while another tool is armed only arms it; the cycle starts on the
   second press. Key 0 keeps cycling the arrow head.
-- A5: in the capture editor a mode picked on the strip lasts for that editor only: its state is
-  detached from the preferences by design (T1/S1 of editor-chrome), so only the overlay's and the
-  board's strip write the Settings default.
+- A5 (revised by L10): the capture editor starts from the overlay's armed styles, and a style picked in
+  the editor (strip or key again) comes back to the overlay's state, whose mirror writes the blur mode
+  to Settings; the arrow head and the fill stay session state, as on the overlay. Tool and ink picks
+  still never leave the editor.
 - A4: the editor Save binding is its own preference (not a global `HotkeyAction`, which would register a
   system-wide hotkey); it needs ⌘ and must not equal Save As (⇧⌘S), Close (⌘W) or a global hotkey.
 

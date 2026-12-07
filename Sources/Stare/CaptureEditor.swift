@@ -176,7 +176,9 @@ final class CaptureEditorController {
         saveTarget: CaptureEditorSaveTarget = .capture,
         persistPresets: (([CaptureBackdropPreset]) -> Void)? = nil,
         toolShortcuts: ToolShortcutMap = .standard,
-        pinToScreen: ((CGImage) -> Void)? = nil
+        pinToScreen: ((CGImage) -> Void)? = nil,
+        toolStyles: ToolStyles? = nil,
+        persistToolStyles: ((ToolStyles) -> Void)? = nil
     ) {
         let window = CaptureEditorWindow(
             image: image,
@@ -190,6 +192,8 @@ final class CaptureEditorController {
             rewriteHistoryEntry: rewriteHistoryEntry,
             persistPresets: persistPresets,
             toolShortcuts: toolShortcuts,
+            toolStyles: toolStyles,
+            persistToolStyles: persistToolStyles,
         ) { [weak self] closing in
             self?.editorWindowDidClose(closing)
         }
@@ -243,6 +247,13 @@ final class CaptureEditorWindow: NSWindow {
         // preferences model itself. Detached callers keep the shipped
         // `.standard` map, exactly the T8/S6 contract.
         toolShortcuts: ToolShortcutMap = .standard,
+        // toolbar-style-strip A5 (revised): the styles the overlay has armed,
+        // and the ONE route an editor style pick (strip or key-again) takes
+        // back to them — the blur mode then lands in Settings, as the
+        // overlay's own strip does. Detached callers keep the shipped styles
+        // and persist nothing.
+        toolStyles: ToolStyles? = nil,
+        persistToolStyles: ((ToolStyles) -> Void)? = nil,
         onClose: @escaping (CaptureEditorWindow) -> Void
     ) {
         let content = CaptureEditorContent(
@@ -253,6 +264,8 @@ final class CaptureEditorWindow: NSWindow {
             toolShortcuts: toolShortcuts)
         content.onDeliver = onDeliver
         content.onPin = pinToScreen
+        if let toolStyles { content.state.toolStyles = toolStyles }
+        content.persistToolStyles = persistToolStyles
         super.init(
             contentRect: CGRect(origin: .zero, size: content.preferredSize),
             styleMask: [.titled, .closable, .resizable],
@@ -568,6 +581,11 @@ final class CaptureEditorContent: NSView {
     /// toolbar-style-strip L8: a click opens the strip, the pointer leaving
     /// closes it; each change asks for a layout pass.
     private var styleStripCancellable: AnyCancellable?
+    /// A5 (revised): where a style pick goes beyond this editor — the
+    /// overlay's state, which writes the blur mode to Settings. Nil keeps
+    /// picks in this editor only.
+    var persistToolStyles: ((ToolStyles) -> Void)?
+    private var toolStylesCancellable: AnyCancellable?
     /// Whether the strip is shown or on its way in (false while it leaves).
     private var isStyleStripPresented = false
     private var styleStripGeneration = 0
@@ -969,6 +987,16 @@ final class CaptureEditorContent: NSView {
             .sink { [weak self] _ in self?.needsLayout = true }
         styleStripCancellable = state.$revealedStyleTool
             .sink { [weak self] _ in self?.needsLayout = true }
+        // Every later change of the three armed styles — a strip pick or a
+        // key pressed again — goes out as one value (the publishers hand in
+        // the new values, so nothing reads a half-set state).
+        toolStylesCancellable = Publishers.CombineLatest3(
+            state.$redactionStyle, state.$arrowHeadStyle, state.$shapesFilled
+        )
+        .map { ToolStyles(redaction: $0, head: $1, filled: $2) }
+        .removeDuplicates()
+        .dropFirst()
+        .sink { [weak self] styles in self?.persistToolStyles?(styles) }
         // T3/S1: the fingerprint machinery rides the state attach inside
         // the canvas (the baseline is stamped there, the sinks publish from
         // there), so this fastens the ONE observer to the content — the

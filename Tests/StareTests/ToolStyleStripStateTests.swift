@@ -255,6 +255,44 @@ final class ToolStyleStripStateTests: XCTestCase {
 
     // MARK: - S1: the editor's strip floats under the bar
 
+    private final class InMemoryStore: PreferenceStore {
+        private var storage: [String: Any] = [:]
+        func object(forKey key: String) -> Any? { storage[key] }
+        func set(_ value: Any?, forKey key: String) { storage[key] = value }
+    }
+
+    /// A5 revised (owner, after build 48): the editor starts from the
+    /// overlay's armed styles, and a style picked in the editor — on its strip
+    /// or by pressing the key again — comes back to the overlay, whose mirror
+    /// writes the blur mode to Settings. A tool pick still stays in the editor.
+    func testAnEditorStylePickReachesTheOverlayAndSettings() throws {
+        let model = PreferencesModel(store: InMemoryStore())
+        let overlay = EditorState(preferences: model)
+        overlay.arrowHeadStyle = .filled
+        overlay.select(.pen)
+        let window = CaptureEditorWindow(
+            image: solidImage(), capture: .standard, redactionStyle: overlay.redactionStyle,
+            toolStyles: overlay.toolStyles,
+            persistToolStyles: { [weak overlay] styles in overlay?.toolStyles = styles },
+            onClose: { _ in })
+        defer { window.close() }
+        let editor = try XCTUnwrap(window.contentView as? CaptureEditorContent).state
+        XCTAssertEqual(editor.arrowHeadStyle, .filled, "the editor starts from the overlay's styles")
+
+        editor.chooseStyle(.redaction(.secureBlur), for: .blur)
+        XCTAssertEqual(overlay.redactionStyle, .secureBlur)
+        XCTAssertEqual(model.redactionStyle, .secureBlur, "the blur mode lands in Settings")
+
+        editor.pressToolKey(.arrow)
+        editor.pressToolKey(.arrow)
+        XCTAssertEqual(editor.arrowHeadStyle, .open)
+        XCTAssertEqual(overlay.arrowHeadStyle, .open, "the key cycle comes back too")
+
+        editor.chooseStyle(.fill(true), for: .rectangle)
+        XCTAssertTrue(overlay.shapesFilled)
+        XCTAssertEqual(overlay.tool, .pen, "a tool pick stays in the editor")
+    }
+
     /// L8: a second click on the tool whose strip is open closes it; a click
     /// on a tool armed by its key opens it.
     func testASecondClickOnTheToolClosesItsStrip() {
