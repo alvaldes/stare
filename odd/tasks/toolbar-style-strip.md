@@ -120,3 +120,11 @@ Routes: inline. No writer trigger: the three units are small enough to write in 
   replacing `symbolName`), which keeps its dots and anchors the strip. `toggleStyleStrip` closes on a
   second click. Tests written with the code (no RED observed); headless 1919, strip/overflow/layout
   classes 48/48.
+- **L10** (2026-12-06, owner): "haz el 2,3 y 4 sucesivamente" — the follow-ups listed after the merge.
+  (2) 253d6e4: a global shortcut recorded on the editor Save's combination is refused ("⌘S is already
+  used by the editor's Save."), RED then GREEN. (3) 48d50a4: A5 revised — the editor starts from the
+  overlay's styles and its style picks come back to them, the blur mode reaching Settings (test written
+  with the code). (4) the pre-existing `AreaCaptureGuidesViewTests` failure was a stale test: the
+  highlighter nib wears the active ink since d945b34 and the state starts on red, while the test
+  compared the yellow nib; the test now asks for the state's ink. `screen-audit.sh` runs clean again
+  (exit 0, list unchanged), so the tolerant copy is no longer needed. Headless 1921 passed.
