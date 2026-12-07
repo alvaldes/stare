@@ -85,7 +85,7 @@ between two stops stays until the hand moves it.
   (not the running app); dim strengths on CleanShot's side are estimates.
 - **Decided (2026-12-02)**: the owner picked these items to implement, not now. Every other
   difference found was deliberately left as Stare has it. Each group is its own feature.
-- **Pixelate** (`Sources/StareCore/PixelateEffect.swift`, `MarkRenderer.swift`, `Stroke.swift`):
+- **Pixelate — shipped (redaction-spotlight-parity, build 43)** (`Sources/StareCore/PixelateEffect.swift`, `MarkRenderer.swift`, `Stroke.swift`):
   1. Block size: today `blockSize(for:)` is half the box's shorter side, floored at 8 px
      (`PixelateEffect.swift:41-44`), so any box has at most 2 rows and a big box becomes a 2×2
      mosaic. CleanShot's block does not depend on the box: about one text cap height, ~3 rows
@@ -96,9 +96,9 @@ between two stops stays until the hand moves it.
   3. Modes: CleanShot's menu offers Pixelate, Blur (secure), Blur (smooth) and Black Out;
      Stare has `.blur` and `.randomizedPixelate` (`Stroke.swift:28-34`). Add Black Out and
      the secure/smooth blur split.
-- **Spotlight** (`Sources/StareCore/MarkRenderer.swift:33`): the dim is black at 0.55;
+- **Spotlight — shipped (redaction-spotlight-parity, build 43; dim 0.22)** (`Sources/StareCore/MarkRenderer.swift:33`): the dim is black at 0.55;
   CleanShot's `spotlight.png` is a light wash, about 0.2 (estimated).
-- **Crop** (`Sources/Stare/CaptureEditor.swift`, `EditorState.swift`):
+- **Crop — shipped (crop-redesign, builds 41-42)** (`Sources/Stare/CaptureEditor.swift`, `EditorState.swift`):
   1. Start with the whole image selected, the frame on the image bounds. Today nothing is
      drawn until a marquee is dragged (`drawCropOverlay` returns early, `:2696`).
   2. White frame with a thin continuous border, capsule edge handles and an always-visible

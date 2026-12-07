@@ -68,3 +68,4 @@ Route evidence: one file family (StareCore redaction + the Settings row), no par
   verifier's asserting probes are committed as `RedactionStrengthTests` (6). `--headless` green (627 + 1239).
   Advisories kept: Blur (secure)'s blur radius follows the editor's fit scale, as Blur (smooth)'s always
   did; a 1× capture on a mixed setup gets the coarser 24 px block.
+- **L4** (2026-12-06) Owner: "instalado y probado" (build 43).
