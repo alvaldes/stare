@@ -108,6 +108,7 @@ export function Hero() {
       <p class="mt-5 text-[14px] text-muted motion-safe:animate-blur-in" style={{ animationDelay: "900ms" }}>
         Requires {site.minimumMacOS} or later.
       </p>
+      <HeroScene size="compact" />
       </div>
 
       <div class="hidden shrink-0 flex-col lg:flex">
@@ -117,26 +118,6 @@ export function Hero() {
         </div>
       </div>
 
-      {/* Between tablet and desktop there is no room for the scene: an ink
-          arrow draws itself toward the demo instead. */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 300 260"
-        class="pointer-events-none absolute right-[6%] bottom-[-5.5rem] hidden w-[min(26vw,300px)] md:block lg:hidden"
-        fill="none"
-        stroke="var(--color-ink-red)"
-        stroke-width="4"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path
-          d="M28 34c62-26 150-22 196 28 34 37 30 97 4 160"
-          pathLength="1"
-          stroke-dasharray="1"
-          class="motion-safe:animate-draw-in"
-        />
-        <path d="M206 204l22 22 18-28" class="origin-[228px_224px] motion-safe:animate-pop-in" />
-      </svg>
     </section>
   )
 }

@@ -126,4 +126,14 @@ describe('static prerender', () => {
     expect(html).not.toContain('data-release-label')
     expect(html).toMatch(/data-release-status=""[^>]*>Out now</)
   })
+
+  it('gives phones and tablets a smaller copy of the hero scene in place of the arrow', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html.match(/class="hero-scene /g)).toHaveLength(2)
+    expect(html).toMatch(/class="hero-scene [^"]*lg:hidden/)
+    expect(html).not.toContain('M28 34c62-26 150-22 196 28')
+  })
 })
