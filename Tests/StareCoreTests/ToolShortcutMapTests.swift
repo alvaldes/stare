@@ -139,6 +139,23 @@ final class ToolShortcutMapTests: XCTestCase {
         XCTAssertEqual(decoded[.number], "C", "a choice saved by this build is never migrated again")
     }
 
+    func testAToolTheUserHadMovedOntoNKeepsItAndTheCounterStaysOnC() throws {
+        // Saved by the build before the move: N was free, the pen took it.
+        let json = #"{"number": "C", "pen": "N", "highlighter": "H"}"#
+        let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[.pen], "N", "a key the user chose is never taken back")
+        XCTAssertEqual(decoded[.number], "C", "N is taken, so the counter keeps its old key")
+    }
+
+    func testAToolOnNBesideACounterOnAnotherKeyKeepsN() throws {
+        let json = #"{"number": "K", "highlighter": "N"}"#
+        let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded[.highlighter], "N")
+        XCTAssertEqual(decoded[.number], "K")
+        let keys = Tool.allCases.map { decoded[$0] }
+        XCTAssertEqual(Set(keys).count, Tool.allCases.count, "still one key per tool")
+    }
+
     func testAnotherToolReboundToCKeepsIt() throws {
         let json = #"{"number": "C", "pen": "C"}"#
         let decoded = try JSONDecoder().decode(ToolShortcutMap.self, from: Data(json.utf8))

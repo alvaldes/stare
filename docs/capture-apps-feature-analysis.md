@@ -95,7 +95,7 @@ check.
 | Highlighter with smart text-size detection | yes | yes | fixed-width highlighter | **Skip.** Needs text-line detection against live pixels; the payoff does not justify it. |
 | Text with predefined styles | 7 presets | styles | free text | **Adopt, cheap:** remember the last text style (size, ink) as the default for the next text mark. |
 | Spotlight as a mark | yes | yes | pointer highlight has a Spotlight *shape* but it is not a persistent mark | **Adapt:** reuse `PointerHighlightRenderer`'s spotlight as a persistent annotation. Small, and it makes Stare's own vocabulary consistent. |
-| Numbered step counter | yes | yes (step counter) | yes (`C`) | parity |
+| Numbered step counter | yes | yes (step counter) | yes (`N`) | parity |
 | Colour picker from the screen + saved palette | yes | yes (TAB, text colour, average colour) | fixed eight inks | **Adapt, small:** let one ink slot be replaced by a colour sampled off the captured frame during a capture. Goes against the fixed-palette simplicity, so it is optional and off by default. |
 
 ### 3.3 Output and save

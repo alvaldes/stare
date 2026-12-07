@@ -725,8 +725,12 @@ final class CaptureEditorContent: NSView {
     /// name the folder save and the Save As panel render. The tooltip's
     /// name and the sheet's name can never disagree.
     var saveTooltip: String {
-        "Save (⌘S) · overwrites \(closePromptFileName())"
+        "Save (\(saveKeyTitle())) · overwrites \(closePromptFileName())"
     }
+
+    /// The key the tooltip names (toolbar-style-strip S4): the one the File
+    /// menu's Save item carries, which follows Settings.
+    var saveKeyTitle: () -> String = { AppDelegate.editorSaveTitle(in: NSApp?.mainMenu) }
 
     /// The fingerprint publish (T3/S1): the canvas announces "the document
     /// moved", and this ONE method decides whether that means anything to

@@ -81,4 +81,24 @@ final class EditorSaveShortcutSettingsTests: XCTestCase {
         let saveAsItem = try XCTUnwrap(menu.items.compactMap(\.submenu).flatMap(\.items).first { $0.title == "Save As…" })
         XCTAssertEqual(saveAsItem.keyEquivalent, "s", "Save As stays where it is")
     }
+
+    func testTheEditorsSaveTooltipNamesTheKeyTheMenuCarries() throws {
+        _ = NSApplication.shared
+        let settings = SettingsShortcutMenuTarget {}
+        let save = EditorSaveShortcutTarget(keyEditorWindow: { nil })
+        let menu = AppDelegate.makeMainMenu(openSettings: settings, saveEditor: save)
+        XCTAssertEqual(AppDelegate.editorSaveTitle(in: menu), "⌘S")
+        AppDelegate.applyEditorSave(HotkeyBinding(key: .e, modifiers: [.command, .option]), to: menu)
+        XCTAssertEqual(AppDelegate.editorSaveTitle(in: menu), "⌥⌘E")
+        XCTAssertEqual(AppDelegate.editorSaveTitle(in: nil), "⌘S", "no menu: the shipped key")
+
+        let content = CaptureEditorContent(
+            image: try XCTUnwrap(CGContext(
+                data: nil, width: 10, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()),
+            capture: .standard, redactionStyle: .blur)
+        content.saveKeyTitle = { AppDelegate.editorSaveTitle(in: menu) }
+        XCTAssertTrue(content.saveTooltip.hasPrefix("Save (⌥⌘E) · overwrites "), content.saveTooltip)
+    }
 }

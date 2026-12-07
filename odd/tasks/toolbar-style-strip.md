@@ -87,3 +87,10 @@ Routes: inline. No writer trigger: the three units are small enough to write in 
   StareTests: only the known `AreaCaptureGuidesViewTests` highlighter-cursor failure. The audit
   refuses to rewrite the list on any failure, so a scratch copy that tolerates exit 1 regenerated
   `on-screen-tests.txt` (measured: +ToolStylePanelTests, −EditorShapeStyleTests).
+- **L7** Independent verifier (item 1): S1, S2 pass; two blockers, fixed in one batch (RED then
+  GREEN): B1, a tool a user had moved onto N (free before) lost it, because `init(resolving:)`
+  reserved every default first; now loaded keys win, a tool without one takes its default, else its
+  old default (the counter stays on C when N is taken), else the first free key. B2, the editor's
+  Save tooltip said ⌘S after a rebind; it now reads the File menu's Save item
+  (`AppDelegate.editorSaveTitle`). Advisory kept: a global hotkey recorded later on the Save combination
+  is not refused (a global ⌘S/⌘W collided the same way at the baseline). Headless 1911 passed.

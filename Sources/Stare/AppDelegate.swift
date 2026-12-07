@@ -623,6 +623,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         save?.keyEquivalentModifierMask = binding.modifiers.menuFlags
     }
 
+    /// The key the File menu's Save item answers to, as a keycap reads it
+    /// (⌃⌥⇧⌘ then the key) — what the editor's Save tooltip names. Without
+    /// a menu (a detached test), the shipped ⌘S.
+    @MainActor
+    static func editorSaveTitle(in menu: NSMenu?) -> String {
+        let save = menu?.items.compactMap(\.submenu).flatMap(\.items).first {
+            $0.action == #selector(EditorSaveShortcutTarget.saveEditorWindow(_:))
+        }
+        guard let save, !save.keyEquivalent.isEmpty else { return EditorSaveShortcut.standard.displayTitle }
+        let flags = save.keyEquivalentModifierMask
+        var text = ""
+        if flags.contains(.control) { text += "⌃" }
+        if flags.contains(.option) { text += "⌥" }
+        if flags.contains(.shift) { text += "⇧" }
+        if flags.contains(.command) { text += "⌘" }
+        return text + save.keyEquivalent.uppercased()
+    }
+
     /// S3 (E3): the Edit menu. Four items and nothing else: Undo ⌘Z, Redo
     /// ⇧⌘Z, Copy ⌘C and Paste ⌘V. `autoenablesItems` stays the AppKit default,
     /// so each item is enabled only where the responder chain can actually

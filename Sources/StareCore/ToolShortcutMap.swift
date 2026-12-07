@@ -117,8 +117,8 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
 
     /// Lenient decoding: a missing or corrupt entry, or one carrying an
     /// unsupported character, falls back to the tool's `Tool.shortcut`; a
-    /// duplicate entry whose character is already taken yields to the tool
-    /// holding it and falls back to its own default. The result is always a
+    /// duplicate entry yields to the tool before it and falls back to its
+    /// own default (see `init(resolving:)`). The result is always a
     /// complete, conflict-free bijection.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: ToolKey.self)
@@ -142,21 +142,23 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
         self = ToolShortcutMap(resolving: loaded)
     }
 
-    /// Restores the bijection from leniently loaded entries: defaults first
-    /// (they are pairwise distinct), then each loaded character that is not
-    /// another tool's default and not already taken — a conflicting loaded
-    /// entry keeps the default instead.
+    /// Restores the bijection from leniently loaded entries. A key a tool
+    /// loaded is the user's choice and wins (the first tool in order keeps a
+    /// duplicate). A tool without one takes its default when free — a
+    /// default may have moved onto a key someone chose while it was free —
+    /// otherwise its old default, otherwise the first free letter or digit.
     private init(resolving loaded: [Tool: Character]) {
         var resolved: [Tool: Character] = [:]
         var taken = Set<Character>()
         for tool in Tool.allCases {
-            resolved[tool] = tool.shortcut
-            taken.insert(tool.shortcut)
+            guard let character = loaded[tool], !taken.contains(character) else { continue }
+            resolved[tool] = character
+            taken.insert(character)
         }
-        for tool in Tool.allCases {
-            guard let character = loaded[tool], character != tool.shortcut, !taken.contains(character) else {
-                continue
-            }
+        let spare = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        for tool in Tool.allCases where resolved[tool] == nil {
+            let candidates = [tool.shortcut] + (Self.supersededDefaults[tool].map { [$0] } ?? []) + spare
+            guard let character = candidates.first(where: { !taken.contains($0) }) else { continue }
             resolved[tool] = character
             taken.insert(character)
         }
