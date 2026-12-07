@@ -30,7 +30,7 @@ export const TOOLS: readonly ToolInfo[] = [
   { id: 'rectangle', name: 'Rectangle', key: 'R' },
   { id: 'ellipse', name: 'Ellipse', key: 'O' },
   { id: 'text', name: 'Text', key: 'T' },
-  { id: 'number', name: 'Numbered step', key: 'C' },
+  { id: 'number', name: 'Numbered step', key: 'N' },
   { id: 'laser', name: 'Laser pointer', key: 'F' },
   { id: 'eraser', name: 'Eraser', key: 'E' },
   { id: 'blur', name: 'Blur', key: 'B' },
@@ -124,7 +124,7 @@ export function isArea(tool: ToolId): boolean {
 }
 
 /** StareCore's MarkRenderer spotlight dim, flat around the lit shape. */
-export const SPOTLIGHT_DIM_ALPHA = 0.55
+export const SPOTLIGHT_DIM_ALPHA = 0.22
 /** StareCore's SpotlightShape.roundedRectRadius, in points. */
 export const SPOTLIGHT_CORNER_RADIUS = 16
 

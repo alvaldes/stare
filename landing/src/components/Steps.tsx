@@ -118,7 +118,7 @@ const steps: { scene: () => Child; title: string; body: string }[] = [
   {
     scene: SceneMarkUp,
     title: 'Mark it up',
-    body: 'Arrows, highlights, boxes, numbered steps, pixelation and a spotlight, in eight inks. Every tool is one key, and any mark can be moved or stretched later.',
+    body: 'Arrows, highlights, boxes, numbered steps, a spotlight, and redaction that can pixelate, blur (smooth or secure) or black out, in eight inks. Every tool is one key, and any mark can be moved or stretched later.',
   },
   {
     scene: SceneCapture,

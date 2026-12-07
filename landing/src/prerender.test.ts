@@ -40,4 +40,11 @@ describe('static prerender', () => {
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image"/>')
     expect(html).toContain('<meta name="twitter:image" content="https://stare.alvaldes.workers.dev/og.png"/>')
   })
+  it("names the app's four redaction modes, not only pixelation", async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toContain('pixelate, blur (smooth or secure) or black out')
+  })
 })

@@ -1,0 +1,27 @@
+# Landing catch-up with the app (since 2aa19a6, 2026-11-28)
+
+Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch: `docs/landing-catch-up` (worktree `../stare-worktrees/landing-catch-up`, from local `main` 32daed1). Delivery: ask-on-risk. Runner: `pnpm test` + `pnpm typecheck` in `landing/`.
+
+## Specs
+
+- S1 — Numbered step key: the demo and the keyboard picture use `N` for the numbered step (app commit 5df348c: "the numbered step moved from `C` to `N`, and `C` opens the crop in the capture editor"). `C` does nothing in the demo.
+- S2 — Redaction copy and spotlight: the landing names the four redaction modes the app has (Pixelate, Blur (smooth), Blur (secure), Black Out) instead of only "pixelation"; the demo's spotlight dim matches the app's lighter wash (0.22, `MarkRenderer.spotlightDimAlpha`).
+- S3 — Backdrop section: a new landing section that shows the capture backdrop (gradients, shadow, ratio, alignment, presets), animated, with a reduced-motion fallback.
+- S4 — (later) Editor crop: crop toolbar, presets, rotate/flip, Snap to edges, Revert to Original.
+- S5 — (later) Style strip and key-repeat style cycling.
+- S6 — (later) Whiteboard: one board on one display, survives a restart, scroll pans, paste/drop captures, dot grid optional.
+- S7 — (later) Drawing overlay covers one display you pick.
+- S8 — (later) FAQ details: Recognise Text rebindable, ⌘S Save, card shows the picture until hover.
+- S9 — (later) Demo pixelate follows the app's new algorithm (cells of about 12 pt, each the mean of its cell).
+
+## Tasks
+
+- [x] T1 — S1 — inline — RED session.test/textTool.test → GREEN
+- [x] T2 — S2 — inline — RED areas.test/prerender.test → GREEN
+- [ ] T3 — S3 — inline
+- [ ] T4..T9 — S4..S9 — pending, next session
+
+## Log
+
+- L1 (2026-12-06): "en un worktree nuevo trabaja en revisar que tiene la landing y lo que hay actualizar desde que la actualizamos"
+- L2 (2026-12-06): audit delivered; recommended starting with the `N` key + redaction copy, then a Backdrop section. User: "si y cuando termines seguimos con el resto"
