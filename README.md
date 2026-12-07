@@ -94,9 +94,8 @@ reopen it any time from Settings → General → **Open the Guide**.
 | `⌘⇧1` | Capture a whole display without entering any mode: one display and it captures it straight away, several and every display is marked with a blue border, hovering one says “Click to capture” and a click captures that display. `Esc` cancels, and nothing from Stare is ever in the picture |
 | `⌘⇧2` | Capture one window: the pointer highlights the window under it and a click captures that one — only what is on screen can be chosen, and clicking where nothing is leaves the picker up. `Esc` cancels |
 | `⌘⇧4` | Drag an area to capture, exactly the gesture `⇧S` gives you inside drawing mode — frozen frame, magnifier, `Esc` to cancel — reached without entering the overlay first |
-| `P` `H` `A` `L` `R` `O` | Pen, highlighter, arrow, line, rectangle, ellipse |
+| `V` `P` `H` `A` `L` `R` `O` | Select, pen, highlighter, arrow, line, rectangle, ellipse |
 | `T` `N` `B` `D` `F` `E` | Text, numbered step, blur, spotlight, laser, eraser |
-| `T` `N` `F` `B` `E` | Text, numbered step, laser, blur (hides content — pixelate instead, below), eraser |
 | `C` | Crop, in the capture editor |
 | `1`–`8` | Red, orange, yellow, green, blue, purple, white, black |
 | `9` · `0` | Toggle whether the next shape is filled · cycle the next arrow's head (plain open, then filled) |
@@ -105,34 +104,30 @@ reopen it any time from Settings → General → **Open the Guide**.
 | `⌘Z` · `⇧⌘Z` | Undo · redo |
 | `Esc` | Clear and leave |
 
-The bar's **more button** — three dots — holds the tools that are not the main
-ones: line, numbered step, blur, spotlight and laser ship behind it, so the bar
-stays short, most of all when it stands vertical, and every one of them is still
-one click away and keeps its own key wherever it lives. Click it and a small
-panel opens beside the bar, toward the middle of the screen rather than off the
-edge it is docked to; picking a tool closes it again, and the button then shows
-that tool's icon, so the bar always says which tool is armed. Settings → Toolbar
-decides what sits on the bar and what hides behind the button.
+The bar's **more button** (three dots) keeps it short: line, numbered step,
+blur, spotlight and laser live behind it, one click away, and keep their keys.
+Settings → Toolbar decides what sits on the bar and what hides behind the
+button.
 
 <details>
 <summary>More shortcuts</summary>
 
 | Where | Keys |
 | --- | --- |
-| Drawing | Hold `⇧` for a straight line with the pen or highlighter, or a square or circle with the rectangle or ellipse · with the pointer tool, drag a box to select everything under it and hold `⇧` to add to the selection · hold `⇧` while dragging a capture area (`⇧S`) to force a square · the `⇧S` area drag runs on a frozen frame that exists before you press it — the screen as it was when you entered drawing mode, refreshed in the background after each capture — so what you see while choosing is the frame that gets captured no matter how short the drag is, a magnifier follows the pointer over the frozen frame so the exact pixel edge is visible (without Screen Recording the drag runs live and the magnifier stays away) — and `Esc` cancels the drag and brings the live screen back |
-| Drawing | The `⇧S` area capture remembers the last rectangle for the session: press `⇧S` again and the old area is already framed — `Return` captures it as is, dragging chooses a new one — and leaving the overlay forgets it |
+| Drawing | Hold `⇧` for a straight line with the pen or highlighter, or a square or circle with the rectangle or ellipse · with the select tool, drag a box to select everything under it, `⇧` adds to the selection |
+| Area capture | `⇧S` runs on a frozen frame of the screen, so what you frame is exactly what is captured · a magnifier shows the pixel edge (it needs Screen Recording) · hold `⇧` for a square · `⇧S` again reframes the last area, `Return` captures it as is · `Esc` cancels |
 | Drawing | `Esc` clears the marks, and `⌘Z` brings back everything it cleared |
-| Drawing | Click Blur, Arrow, Rectangle or Ellipse and a small style strip slides out beside the bar (under it in the capture editor) with that tool's choices, one click each: the blur's four modes, the arrow's open or filled head, and outline or filled for the shapes; the tool's button shows the armed style. A mark already drawn keeps its style; the strip sets what the next one uses. A blur mode picked on any strip, the editor's included, also becomes the default in Settings → Drawing. It closes when the pointer leaves the tool and the strip, or with a second click on the tool, and arming a tool by its key does not open it. A tool picked from behind the more button gets a cell of its own beside it while it is armed, so the more button keeps its dots. The strip steps aside while the more button's panel is open |
-| Drawing | `9` toggles whether the next rectangle or ellipse is drawn filled or as an outline, and `0` cycles the next arrow's head between the plain open head and a solid one — the style is a property of the mark, so each shape keeps whatever it was drawn with through undo, redo and the capture. The next text mark also starts with the style the last one was typed at (its size and ink) for the session, and leaving the overlay forgets it |
-| Drawing | `V` selects what you painted: drag the body to move it, a corner to **deform** it — each axis follows the pointer on its own, so you can squeeze it narrow, stretch it wide or pull it out of shape — and hold `⇧` while dragging a corner for the shape it had, the one uniform resize that keeps its proportions. The knob above the mark rotates it. A text mark's font follows its box width, so its height follows that width too: its text stretches and squeezes sideways instead of turning tall and thin |
-| Drawing | `D` arms the spotlight: drag a region and everything outside it dims — the region's ellipse stays clear and the dim fades away from it in one soft gradient, wider on a large region and tighter on a small one, settling at its deepest shade far from the light. While you are still dragging, the mark previews as a plain ellipse outline — the ellipse tool's own look, no dim on screen — and the dim paints the moment the mark is committed, so a capture always carries it. The spotlight is a mark like any other: undo, redo, the eraser, the pointer tool's move and the capture editor all treat it as one, it works on the whiteboard too, and it has no ink of its own — the number keys keep choosing inks while it is selected |
+| Drawing | Click Blur, Arrow, Rectangle or Ellipse and a style strip slides out beside the bar with that tool's choices: the four blur modes, an open or filled arrow head, an outline or filled shape. It sets the next mark's style, and a blur mode picked there also becomes the default in Settings → Drawing. Moving the pointer away or a second click closes it |
+| Drawing | `9` toggles filled or outline for the next rectangle or ellipse, `0` cycles the next arrow's head · each mark keeps the style it was drawn with · a new text mark starts at the last one's size and ink until you leave the overlay |
+| Drawing | `V` selects a mark: drag its body to move it, a corner to stretch it freely (hold `⇧` to keep its proportions), and the knob above it to rotate it |
+| Drawing | `D` arms the spotlight: drag an ellipse and everything outside it dims in a soft gradient. It is a mark like any other (undo, eraser, move, editor, whiteboard) and has no ink of its own |
 | Whiteboard | `⌘←` `⌘→` change page (going past the last one adds a page) · `⌘B` flips the page between white and black · hold space and drag to pan (the pointer becomes a grabbing hand) · pinch, `⌘` + scroll or `⌘+`/`⌘−` zooms, `⌘0` resets pan and zoom |
 | Whiteboard | `S` captures the marks over the page colour, no Screen Recording needed · `Esc` closes the board and keeps the pages for the session |
-| Capture card | At rest the card is just the picture; hover brings up its commands · its border is the timer: it drains over 5 s, freezes while the pointer is over the card and carries on from there when you leave (never with less than 1.5 s) · the labelled button is the step the capture has not taken yet — Save after a clipboard capture, Copy after a folder capture — and the corner beside it is Copy again or Show in Finder · 🔒 keeps the card open until you close it, out of the stack's limit, with its border full · 📌 pins the capture to the screen as a borderless always-on-top window beside the card and takes the card away (a locked card stays): drag it anywhere, scroll to resize, ⌥-scroll to change its opacity, ✕ closes it · ✕ closes the card (the capture stays on the clipboard, on disk and in the history) · click the picture to edit · drag it into another app · the pinned images stay on screen no matter what you open or close in Stare, and they never leave your machine |
-| Recognise text | Drag the area and the text it holds — and a QR code, if that is what you framed — goes straight to the clipboard: recognition runs on-device with Vision, nothing is uploaded, and everything proceeds without opening a drawing session; the pointer is the crosshair for the whole gesture (it comes back whatever way the gesture ends) and a magnifier follows the drag, showing the display as the gesture opened so the exact pixel edge is visible the way the ⇧S area drag's magnifier does; a missing Screen Recording grant, a selection with nothing in it, or a failed read each say so on screen instead of ever touching your clipboard |
-| Whiteboard | A capture picked in the history (`⌥⇧I`) pastes onto the current page — one image per page, a new paste replaces it — and it pans and zooms with the page, shows in captures and under blur marks, and lives for the session (never written to disk) · hold `⌥` and drag to move it or a corner to resize it, `⌫` removes it after an `⌥`-click selects it |
+| Capture card | Hover shows the commands · the border is a 5 s timer that pauses under the pointer · the labelled button does what the capture has not done yet (Save after a copy, Copy after a save) · 🔒 keeps the card open · 📌 floats the capture on screen: drag it, scroll to resize, ⌥-scroll for opacity, ✕ to close · click the picture to edit, or drag it into another app |
+| Recognise text | `⌘⇧0`, then drag: the text or QR code in the area goes to the clipboard. Recognition runs on-device with Vision and nothing is uploaded. If there is nothing to read, or Screen Recording is missing, Stare says so and leaves the clipboard alone |
+| Whiteboard | A capture picked in the history (`⌥⇧I`) pastes onto the current page, one per page, for the session only · `⌥`-drag moves or resizes it, `⌫` removes it after an `⌥`-click |
 | Capture history | Arrows move between captures · `↵` picks one (copies it to the clipboard) · `Esc` closes · Clear empties it |
-| Editor | Same tools and inks · `⌘Z` undo · `⇧⌘Z` redo · zoom and pan to annotate a fine detail: `⌘+`/`⌘−` zoom, `⌘0` resets to the fit, `⌘` + scroll or pinch zooms about the pointer, plain scroll or space-drag pans (the pointer becomes a hand) · tool keys never change · `Esc` cancels a crop, then closes · an applied crop stays editable: drag its edges to adjust it, and `⌘Z` returns the previous crop · drop or paste an image onto the window to stack it over the capture: hold `⌥` and drag to move it or a corner to resize it, `⌥`-click selects it, `⌫` removes it, `[` and `]` restack it, and what the canvas shows is exactly what saves — every step is one `⌘Z` (or `⇧⌘Z`) away |
+| Editor | Same tools and inks, plus `C` to crop · `⌘S` save, `⇧⌘S` save as, `⌘W` close · `⌘+`/`⌘−`, pinch or `⌘`-scroll zoom, `⌘0` fits, scroll or space-drag pans · `Esc` cancels a crop, then closes · an applied crop stays editable · drop or paste an image to stack it: `⌥`-drag moves or resizes it, `⌫` removes it, `[` `]` restack it · every step undoes with `⌘Z` |
 
 All of these — the eight global shortcuts and each tool's key — can be
 rebound in Settings. The card's 📌 button is what floats a capture and keeps
@@ -195,9 +190,10 @@ in it.
 <summary>Where do my captures go?</summary>
 
 Each capture appears as a small card in the corner of the screen. Click it to
-open the editor, drag it into another app, or pin it: a pinned card stays
-exactly where you left it while later captures stack next to it, and the close
-button dismisses it. Stare does not upload anything.
+open the editor or drag it into another app. 🔒 keeps the card open while
+later captures stack next to it, and 📌 floats the capture on the screen as an
+always-on-top image. Every capture also stays in the history (`⌥⇧I`). Stare
+does not upload anything.
 
 </details>
 
@@ -205,7 +201,7 @@ button dismisses it. Stare does not upload anything.
 
 ```sh
 swift build
-swift test
+Scripts/tests/serial-test.sh --headless   # the tests that keep the screen clear
 Scripts/bundle.sh release install   # builds Stare.app and copies it to /Applications
 ```
 
