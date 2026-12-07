@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { OG_SIZE, renderOgImage } from './og'
+import { site } from '../src/site'
+import { OG_SIZE, RELEASE_AT, ogReleaseLine, renderOgImage } from './og'
 
 describe('og:image', () => {
   it('renders a 1200x630 PNG for link previews', async () => {
@@ -11,5 +12,12 @@ describe('og:image', () => {
     expect(view.getUint32(16)).toBe(OG_SIZE.width)
     expect(view.getUint32(20)).toBe(OG_SIZE.height)
     expect(OG_SIZE).toEqual({ width: 1200, height: 630 })
+  })
+
+  it('says when Stare comes out, and that it is out once it is', () => {
+    // og.ts runs under plain node and cannot import src/, so it keeps its own copy.
+    expect(RELEASE_AT).toBe(site.releaseAt)
+    expect(ogReleaseLine(new Date('2026-12-07T12:00:00Z'))).toBe('Out December 15')
+    expect(ogReleaseLine(new Date('2026-12-15T17:00:00Z'))).toBe('Out now')
   })
 })

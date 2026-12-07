@@ -1,12 +1,12 @@
 // StareCore's PixelateEffect, in screen points: how the blur mark redacts what
-// is under it. Blocks are half the mark's smaller side, and each block takes
-// its colour from a window of half a block that moves inside its cell by a
-// seeded pseudo-random amount, so the colours are not cell means on a
-// guessable grid.
-import type { Point } from './model'
+// is under it. The look is CleanShot's, measured: blocks of 12 pt (about one
+// text cap height) whatever the size of the box, never below 8 px, tiling the
+// box from its own top-left corner, each block the mean of its whole cell.
 
-/** StareCore's 8 px floor, on a 2x display. */
-export const MINIMUM_BLOCK = 4
+/** PixelateEffect.blockPoints: the block's side in points. */
+export const PIXELATE_BLOCK_POINTS = 12
+/** PixelateEffect.minimumBlockSize: the smallest block, in pixels. */
+export const MINIMUM_BLOCK_PIXELS = 8
 
 export interface Rect {
   x: number
@@ -15,68 +15,45 @@ export interface Rect {
   height: number
 }
 
-export interface PixelCell extends Rect {
-  /** The square the block's colour is averaged from. */
-  sample: { x: number; y: number; size: number }
+/** The block in pixels for a surface of `scale` pixels per point (PixelateEffect.blockSize). */
+export function pixelateBlockSize(scale: number): number {
+  if (!Number.isFinite(scale) || scale <= 0) return Math.max(PIXELATE_BLOCK_POINTS, MINIMUM_BLOCK_PIXELS)
+  return Math.max(Math.ceil(PIXELATE_BLOCK_POINTS * scale), MINIMUM_BLOCK_PIXELS)
 }
 
-/** Half the mark's smaller side, floored at MINIMUM_BLOCK. */
-export function pixelateBlockSize(width: number, height: number): number {
-  const content = Math.min(Math.abs(width), Math.abs(height))
-  if (!Number.isFinite(content) || content < 1) return MINIMUM_BLOCK
-  return Math.max(Math.ceil(content / 2), MINIMUM_BLOCK)
-}
-
-/** A small, fast PRNG step (mulberry32): the same seed gives the same run. */
-function random(state: { s: number }): number {
-  state.s = (state.s + 0x6d2b79f5) | 0
-  let t = state.s
-  t = Math.imul(t ^ (t >>> 15), t | 1)
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
-
-/** The blocks that tile `rect`, each with its seeded sample window. */
-export function pixelateCells(rect: Rect, seed: number): PixelCell[] {
-  const block = pixelateBlockSize(rect.width, rect.height)
-  const cells: PixelCell[] = []
-  for (let row = 0, y = 0; y < rect.height; row++, y += block) {
-    const height = Math.min(block, rect.height - y)
-    for (let column = 0, x = 0; x < rect.width; column++, x += block) {
-      const width = Math.min(block, rect.width - x)
-      const size = Math.max(1, Math.min(width, height) / 2)
-      const state = { s: (seed ^ Math.imul(column + 1, 0x9e3779b1) ^ Math.imul(row + 1, 0x85ebca6b)) | 0 }
-      cells.push({
-        x: rect.x + x,
-        y: rect.y + y,
-        width,
-        height,
-        sample: {
-          x: rect.x + x + random(state) * Math.max(0, width - size),
-          y: rect.y + y + random(state) * Math.max(0, height - size),
-          size,
-        },
-      })
+/** The cells of side `block` that tile `rect` from its top-left corner; the last row and column are clipped. */
+export function pixelateCells(rect: Rect, block: number): Rect[] {
+  const step = Math.max(block, 1)
+  const cells: Rect[] = []
+  for (let y = 0; y < rect.height; y += step) {
+    for (let x = 0; x < rect.width; x += step) {
+      cells.push({ x: rect.x + x, y: rect.y + y, width: Math.min(step, rect.width - x), height: Math.min(step, rect.height - y) })
     }
   }
   return cells
 }
 
-/** A stable seed for a mark, so redraws keep its blocks where they were. */
-export function markSeed(mark: { points: readonly Point[] }): number {
-  let hash = 0x235a7b10
-  for (const { x, y } of mark.points) {
-    hash = Math.imul(hash ^ Math.round(x * 100), 0x01000193)
-    hash = Math.imul(hash ^ Math.round(y * 100), 0x01000193)
+/** The mean colour of a cell of an RGBA buffer `width` pixels wide, as a CSS colour. */
+export function cellMean(data: Uint8ClampedArray, width: number, cell: Rect): string {
+  const sum = [0, 0, 0, 0]
+  for (let y = cell.y; y < cell.y + cell.height; y++) {
+    for (let x = cell.x; x < cell.x + cell.width; x++) {
+      const i = (y * width + x) * 4
+      for (let c = 0; c < 4; c++) sum[c] += data[i + c]
+    }
   }
-  return hash | 0
+  return toColor(sum, cell.width * cell.height)
 }
 
 /** The mean colour of RGBA bytes, as a CSS colour. */
 export function averageColor(data: Uint8ClampedArray): string {
   const sum = [0, 0, 0, 0]
   for (let i = 0; i < data.length; i += 4) for (let c = 0; c < 4; c++) sum[c] += data[i + c]
-  const n = Math.max(1, data.length / 4)
+  return toColor(sum, data.length / 4)
+}
+
+function toColor(sum: number[], count: number): string {
+  const n = Math.max(1, count)
   const [r, g, b, a] = sum.map((v) => Math.round(v / n))
   return `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 100) / 100})`
 }

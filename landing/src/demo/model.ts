@@ -30,7 +30,7 @@ export const TOOLS: readonly ToolInfo[] = [
   { id: 'rectangle', name: 'Rectangle', key: 'R' },
   { id: 'ellipse', name: 'Ellipse', key: 'O' },
   { id: 'text', name: 'Text', key: 'T' },
-  { id: 'number', name: 'Numbered step', key: 'C' },
+  { id: 'number', name: 'Numbered step', key: 'N' },
   { id: 'laser', name: 'Laser pointer', key: 'F' },
   { id: 'eraser', name: 'Eraser', key: 'E' },
   { id: 'blur', name: 'Blur', key: 'B' },
@@ -83,13 +83,32 @@ export interface Mark {
   filled?: boolean
   /** An arrow drawn with the solid head (the app's `0`). */
   arrowHead?: 'filled'
+  /** A blur mark's redaction mode; absent means Pixelate. */
+  redaction?: RedactionStyle
 }
 
-/** How the next mark is drawn: the app's `9` and `0` toggles. */
+/** StareCore's RedactionStyle, in its menu order. */
+export const REDACTION_STYLES = [
+  { id: 'pixelate', title: 'Pixelate', label: 'Pixelate' },
+  { id: 'secure', title: 'Blur (secure)', label: 'Secure' },
+  { id: 'smooth', title: 'Blur (smooth)', label: 'Smooth' },
+  { id: 'blackOut', title: 'Black Out', label: 'Black Out' },
+] as const
+export type RedactionStyle = (typeof REDACTION_STYLES)[number]['id']
+
+/**
+ * How the next mark is drawn (StareCore's ToolStyles): the fill the shapes
+ * share, the arrow's head and the blur's mode. The style strip, a second press
+ * of the tool's key, and the app's `9` and `0` all set it.
+ */
 export interface MarkStyle {
   filled: boolean
   arrowHead: 'open' | 'filled'
+  redaction: RedactionStyle
 }
+
+/** A fresh install's styles (AppPreferences: Pixelate). */
+export const DEFAULT_STYLE: MarkStyle = { filled: false, arrowHead: 'open', redaction: 'pixelate' }
 
 /** Stroke width in points, as in the app. */
 export function lineWidth(tool: ToolId): number {
@@ -124,7 +143,7 @@ export function isArea(tool: ToolId): boolean {
 }
 
 /** StareCore's MarkRenderer spotlight dim, flat around the lit shape. */
-export const SPOTLIGHT_DIM_ALPHA = 0.55
+export const SPOTLIGHT_DIM_ALPHA = 0.22
 /** StareCore's SpotlightShape.roundedRectRadius, in points. */
 export const SPOTLIGHT_CORNER_RADIUS = 16
 

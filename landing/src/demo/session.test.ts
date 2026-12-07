@@ -13,14 +13,16 @@ const key = (k: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; shif
 })
 
 describe('keyboard shortcuts match the app', () => {
-  it('selects tools with P H A L R O C', () => {
+  it('selects tools with P H A L R O N', () => {
     expect(resolveKey(key('p'))).toEqual({ type: 'tool', tool: 'pen' })
     expect(resolveKey(key('h'))).toEqual({ type: 'tool', tool: 'highlighter' })
     expect(resolveKey(key('a'))).toEqual({ type: 'tool', tool: 'arrow' })
     expect(resolveKey(key('l'))).toEqual({ type: 'tool', tool: 'line' })
     expect(resolveKey(key('r'))).toEqual({ type: 'tool', tool: 'rectangle' })
     expect(resolveKey(key('o'))).toEqual({ type: 'tool', tool: 'ellipse' })
-    expect(resolveKey(key('c'))).toEqual({ type: 'tool', tool: 'number' })
+    expect(resolveKey(key('n'))).toEqual({ type: 'tool', tool: 'number' })
+    // The app moved the numbered step from C to N; C now opens the editor's crop.
+    expect(resolveKey(key('c'))).toBeNull()
   })
 
   it('selects the eight inks with 1 through 8', () => {

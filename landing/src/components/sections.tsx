@@ -1,5 +1,8 @@
 import { releasesUrl, repoUrl, site, turnstileSiteKey } from '../site'
 import { Aurora } from './Backdrop'
+import { BrewInstall } from './BrewInstall'
+import { Countdown, ReleaseDate } from './Countdown'
+import { isReleased } from '../launch'
 import { HeroScene } from './HeroScene'
 import { DownloadButton, Kbd, Logo } from './ui'
 
@@ -51,21 +54,25 @@ const headline = ['Draw', 'on', 'your', 'screen,', 'then', 'paste', 'it', 'anywh
 
 export function Hero() {
   return (
-    <section class={`${container} relative flex items-center gap-10 pt-14 pb-12 md:pt-20 md:pb-24`}>
+    <section class={`${container} relative flex items-center gap-10 pt-14 pb-12 md:pt-20 md:pb-24 lg:pt-10`}>
       <div class="min-w-0 flex-1">
       {/* The page's one ask while Stare is unreleased: send the visitor to the
           feedback form. Only while the form is on the page (see Feedback.tsx). */}
       {turnstileSiteKey && (
         <a
           href="#feedback"
-          class="group/pill mb-7 inline-flex items-center gap-2.5 rounded-full border border-white/80 bg-paper/60 py-1.5 pr-4 pl-3 text-[14px] font-medium text-graphite shadow-glass backdrop-blur-sm transition-colors hover:bg-paper motion-safe:animate-blur-in"
+          class="group/pill mb-7 inline-flex items-center gap-2 rounded-full border border-white/80 bg-paper/60 py-1.5 pr-3.5 pl-2.5 text-[13px] font-medium whitespace-nowrap text-graphite shadow-glass backdrop-blur-sm transition-colors hover:bg-paper motion-safe:animate-blur-in sm:gap-2.5 sm:pr-4 sm:pl-3 sm:text-[14px]"
         >
           <span aria-hidden="true" class="relative flex size-2">
             <span class="absolute inline-flex size-full rounded-full bg-ink-green opacity-60 motion-safe:animate-ping" />
             <span class="relative inline-flex size-2 rounded-full bg-ink-green" />
           </span>
-          In development
-          <span aria-hidden="true" class="text-muted">·</span>
+          {/* Kept on one line: on the narrowest phones only the ask stays. */}
+          {/* client/download.ts says "Out now" once the release exists. */}
+          <span data-release-status="" class="max-[359px]:hidden">
+            {isReleased() ? 'Out now' : 'In development'}
+          </span>
+          <span aria-hidden="true" class="text-muted max-[359px]:hidden">·</span>
           <span class="text-ink-blue">Tell me what you think</span>
           <span aria-hidden="true" class="text-ink-blue transition-transform group-hover/pill:translate-x-0.5">→</span>
         </a>
@@ -88,39 +95,31 @@ export function Hero() {
         Stare is an open-source menu bar app for macOS. Press <Kbd>⌥⇧A</Kbd> to draw over any app, press <Kbd>S</Kbd>{' '}
         to capture the screen with your marks, and paste the image into a chat, an issue or a doc.
       </p>
-      <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 motion-safe:animate-blur-in" style={{ animationDelay: '780ms' }}>
+      {/* Below the desktop layout the countdown sits in the text; on desktop
+          it moves under the scene so both columns carry the same weight. */}
+      <div class="motion-safe:animate-blur-in lg:hidden" style={{ animationDelay: '720ms' }}>
+        <Countdown />
+      </div>
+      <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 motion-safe:animate-blur-in" style={{ animationDelay: '820ms' }}>
         <DownloadButton />
         <a href="#try" class="text-[15px] font-semibold underline decoration-rule decoration-2 underline-offset-[6px] hover:decoration-graphite">
           Try it in your browser
         </a>
       </div>
+      <BrewInstall />
       <p class="mt-5 text-[14px] text-muted motion-safe:animate-blur-in" style={{ animationDelay: "900ms" }}>
         Requires {site.minimumMacOS} or later.
       </p>
+      <HeroScene size="compact" />
       </div>
 
-      <HeroScene />
+      <div class="hidden shrink-0 flex-col lg:flex">
+        <HeroScene />
+        <div class="mt-12 self-center motion-safe:animate-blur-in" style={{ animationDelay: '1000ms' }}>
+          <Countdown />
+        </div>
+      </div>
 
-      {/* Between tablet and desktop there is no room for the scene: an ink
-          arrow draws itself toward the demo instead. */}
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 300 260"
-        class="pointer-events-none absolute right-[6%] bottom-[-5.5rem] hidden w-[min(26vw,300px)] md:block lg:hidden"
-        fill="none"
-        stroke="var(--color-ink-red)"
-        stroke-width="4"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path
-          d="M28 34c62-26 150-22 196 28 34 37 30 97 4 160"
-          pathLength="1"
-          stroke-dasharray="1"
-          class="motion-safe:animate-draw-in"
-        />
-        <path d="M206 204l22 22 18-28" class="origin-[228px_224px] motion-safe:animate-pop-in" />
-      </svg>
     </section>
   )
 }
@@ -168,7 +167,15 @@ export function Download() {
             View the source
           </a>
         </div>
-        <p data-download-version class="relative mt-5 text-[14px] text-paper/60" />
+        {/* When it comes out, until client/download.ts puts the version here. */}
+        <p data-download-version class="relative mt-5 text-[14px] text-paper/60">
+          {!isReleased() && (
+            <>
+              Out <ReleaseDate />
+            </>
+          )}
+        </p>
+        <BrewInstall tone="dark" />
 
         {/* What you can count on, said where the install decision happens. */}
         <ul aria-label="What to expect" class="relative mt-12 grid gap-x-8 gap-y-4 border-t border-paper/15 pt-8 text-[15px] text-paper/80 sm:grid-cols-2 lg:grid-cols-4">
@@ -201,11 +208,11 @@ const faqs = [
   },
   {
     q: 'Where do my captures go?',
-    a: 'Each capture appears as a card in the corner of the screen. Copy it, save it, drag it into another app, or pin it above your windows. Your last 50 captures stay in a history on your Mac (⌥⇧I), or you can save straight to a folder with your own file names. Stare does not upload anything.',
+    a: 'Each capture appears as a card in the corner of the screen: hover it to copy or save it, click it to edit, drag it into another app, or pin it above your windows. Your last 50 captures stay in a history on your Mac (⌥⇧I), or you can save straight to a folder with your own file names. Stare does not upload anything.',
   },
   {
     q: 'Can it copy the text on my screen?',
-    a: 'Yes. Press ⌘⇧0 and drag over any text or QR code, and it lands on your clipboard as plain text. Recognition runs on your Mac, so nothing is uploaded.',
+    a: 'Yes. Press ⌘⇧0, or the shortcut you set in Settings, and drag over any text or QR code, and it lands on your clipboard as plain text. Recognition runs on your Mac, so nothing is uploaded.',
   },
   {
     q: 'Can I try it before installing?',

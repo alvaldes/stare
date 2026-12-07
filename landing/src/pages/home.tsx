@@ -1,4 +1,5 @@
 import { HeroBackdrop } from '../components/Backdrop'
+import { BackdropSection } from '../components/CaptureBackdrop'
 import { Captures } from '../components/Captures'
 import { Demo } from '../components/Demo'
 import { Feedback } from '../components/Feedback'
@@ -19,6 +20,7 @@ export function Home() {
         <Steps />
         <Shortcuts />
         <Captures />
+        <BackdropSection />
         <PointerSection />
         <Download />
         <Faq />

@@ -65,8 +65,8 @@ final class CopyPassCaptionTests: XCTestCase {
         )
         XCTAssertEqual(
             DrawingPane.keepMarksRowDetail,
-            "Your marks and the board's pages survive until the Mac restarts. Turning it off discards what was stored.",
-            "one line, naming what survives"
+            "Your marks survive until the Mac restarts, and the board's pages a restart too. Turning it off discards what was stored.",
+            "one line, naming what survives: since the board outlived a reboot (98f069f) only the marks stop at a restart"
         )
         XCTAssertEqual(
             CapturePane.templateRuleCaption,

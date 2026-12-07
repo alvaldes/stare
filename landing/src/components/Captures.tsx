@@ -110,54 +110,126 @@ function SceneText() {
   )
 }
 
-/** The editor: a staged crop tightening, then an image dropped on top. */
+/**
+ * The editor's crop: it opens with the whole picture framed, then the 16:9
+ * preset tightens the white frame (capsule handles, thirds grid) and the rest
+ * dims. The crop toolbar runs along the top. At rest, the 16:9 crop.
+ */
 function SceneEditor() {
+  const frame = { x: 72, y: 56, w: 176, h: 99 }
+  const cx = frame.x + frame.w / 2
+  const cy = frame.y + frame.h / 2
+  const chip = (x: number, w: number, label: string, cls?: string) => (
+    <g class={cls}>
+      <rect x={x} y="18" width={w} height="16" rx="8" fill={cls ? BLUE : '#3a3d45'} />
+      <text x={x + w / 2} y="29" text-anchor="middle" font-size="8.5" font-weight="600" fill="#fff" font-family={MAC}>
+        {label}
+      </text>
+    </g>
+  )
   return (
     <svg viewBox="0 0 320 180" class="step-anim block w-full" aria-hidden="true">
-      <rect x="20" y="10" width="280" height="162" rx="12" fill="#23262f" />
-      <rect x="40" y="26" width="240" height="132" rx="4" fill="#fff" />
-      <TextLines x={56} y={44} widths={[110, 170, 140, 160, 90]} gap={16} />
-      <ellipse cx="120" cy="92" rx="40" ry="16" fill="none" stroke={RED} stroke-width="2.5" />
-      <g class="c5-crop" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round">
-        <path d="M58 52v-12h12M262 52v-12h-12M58 140v12h12M262 140v12h-12" stroke="#1c2030" stroke-width="6" stroke-opacity=".25" />
-        <path d="M58 52v-12h12M262 52v-12h-12M58 140v12h12M262 140v12h-12" stroke={BLUE} />
+      <rect x="20" y="8" width="280" height="166" rx="12" fill="#23262f" />
+      {/* The crop toolbar: presets, Rotate Left, Flip Horizontal, Crop. */}
+      {chip(30, 46, 'Freeform')}
+      {chip(30, 46, 'Freeform', 'c5-free')}
+      {chip(80, 30, '16:9')}
+      {chip(80, 30, '16:9', 'c5-wide')}
+      {chip(114, 26, '4:3')}
+      <g fill="none" stroke="#c9d0dc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M152 30a5 5 0 1 0 1.5-6.5M152 21v3.6h3.6" />
+        <path d="M176 20v13M171 23l-4 7h4zM181 23l4 7h-4z" />
       </g>
-      <g class="c5-img">
-        <rect x="190" y="96" width="70" height="46" rx="4" fill="#b3aee8" stroke="#fff" stroke-width="2" />
-        <circle cx="206" cy="110" r="5" fill="#fff" opacity=".8" />
-        <path d="M194 138l18-16 12 10 10-8 22 14z" fill="#fff" opacity=".7" />
+      <rect x="252" y="18" width="38" height="16" rx="8" fill="#fff" />
+      <text x="271" y="29" text-anchor="middle" font-size="8.5" font-weight="700" fill="#1c2030" font-family={MAC}>
+        Crop
+      </text>
+
+      <rect x="40" y="44" width="240" height="122" rx="3" fill="#fff" />
+      <TextLines x={56} y={62} widths={[110, 170, 140, 160, 90]} gap={16} />
+      <ellipse cx="128" cy="108" rx="40" ry="15" fill="none" stroke={RED} stroke-width="2.5" />
+
+      {/* What the crop leaves out dims once the frame settles. */}
+      <path
+        class="c5-dim"
+        fill-rule="evenodd"
+        fill="#1c2030"
+        fill-opacity=".45"
+        d={`M40 44h240v122H40z M${frame.x} ${frame.y}v${frame.h}h${frame.w}v${-frame.h}z`}
+      />
+      <g class="c5-crop" style={{ 'transform-origin': `${cx}px ${cy}px` }}>
+        <rect x={frame.x} y={frame.y} width={frame.w} height={frame.h} fill="none" stroke="#fff" stroke-width="1.5" />
+        <path
+          d={`M${frame.x + frame.w / 3} ${frame.y}v${frame.h}M${frame.x + (2 * frame.w) / 3} ${frame.y}v${frame.h}M${frame.x} ${frame.y + frame.h / 3}h${frame.w}M${frame.x} ${frame.y + (2 * frame.h) / 3}h${frame.w}`}
+          stroke="#fff"
+          stroke-opacity=".55"
+          stroke-width=".8"
+        />
+        <g fill="#fff" stroke="#1c2030" stroke-opacity=".25" stroke-width=".8">
+          <rect x={cx - 10} y={frame.y - 2.5} width="20" height="5" rx="2.5" />
+          <rect x={cx - 10} y={frame.y + frame.h - 2.5} width="20" height="5" rx="2.5" />
+          <rect x={frame.x - 2.5} y={cy - 10} width="5" height="20" rx="2.5" />
+          <rect x={frame.x + frame.w - 2.5} y={cy - 10} width="5" height="20" rx="2.5" />
+        </g>
       </g>
     </svg>
   )
 }
 
-/** ⌥⇧W: a blank page with a dot grid, a sketch drawing itself, a capture pasted. */
+/**
+ * ⌥⇧W: a page with its dot grid. A capture is pasted, a second one lands on
+ * top and turns by its knob, a sketch draws itself, then the page pans the way
+ * a scroll moves it. At rest, the whole composition.
+ */
 function SceneBoard() {
   const dots = []
-  for (let x = 32; x <= 288; x += 16) for (let y = 22; y <= 166; y += 16) dots.push(<circle cx={x} cy={y} r="1" fill="#c9d0dc" />)
+  for (let x = 16; x <= 304; x += 16) for (let y = 6; y <= 182; y += 16) dots.push(<circle cx={x} cy={y} r="1" fill="#c9d0dc" />)
   return (
     <svg viewBox="0 0 320 180" class="step-anim block w-full" aria-hidden="true">
-      <rect x="20" y="10" width="280" height="166" rx="12" fill="#fff" stroke="#d3d9e3" />
-      {dots}
-      <g class="c6-paste">
-        <rect x="44" y="34" width="110" height="72" rx="5" fill="#23262f" />
-        <rect x="50" y="40" width="98" height="60" rx="3" fill="#dbe4f3" />
-        <TextLines x={58} y={50} widths={[52, 74, 60]} color="#fff" />
+      <defs>
+        <clipPath id="board-page">
+          <rect x="20" y="10" width="280" height="166" rx="12" />
+        </clipPath>
+      </defs>
+      <rect x="20" y="10" width="280" height="166" rx="12" fill="#fff" />
+      <g clip-path="url(#board-page)">
+        <g class="c6-pan">
+          {dots}
+          <g class="c6-paste">
+            <rect x="40" y="28" width="110" height="72" rx="5" fill="#23262f" />
+            <rect x="46" y="34" width="98" height="60" rx="3" fill="#dbe4f3" />
+            <TextLines x={54} y={44} widths={[52, 74, 60]} color="#fff" />
+          </g>
+          {/* The second capture lands over the first, then turns by its knob. */}
+          <g class="c6-drop">
+            <g class="c6-turn">
+              <rect x="112" y="86" width="92" height="60" rx="5" fill="#23262f" />
+              <rect x="117" y="91" width="82" height="50" rx="3" fill="#f1c2b0" />
+              <TextLines x={124} y={100} widths={[44, 60, 36]} color="#fff" />
+              <g class="c6-knob" fill="none" stroke={BLUE} stroke-width="1.5">
+                <rect x="108" y="82" width="100" height="68" rx="4" />
+                <path d="M158 82v-12" />
+                <circle cx="158" cy="66" r="4" fill="#fff" />
+              </g>
+            </g>
+          </g>
+          <path
+            class="c6-sketch"
+            pathLength="1"
+            stroke-dasharray="1"
+            d="M206 52c16-20 48-22 64-6 15 15 9 39-9 48-20 10-46 4-55-13M200 56h-28m4-6l-6 6 6 6"
+            fill="none"
+            stroke={PURPLE}
+            stroke-width="3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <text class="c6-note" x="222" y="132" font-size="13" fill={PURPLE} font-family={MAC}>
+            ship this
+          </text>
+        </g>
       </g>
-      <path
-        class="c6-sketch"
-        pathLength="1"
-        stroke-dasharray="1"
-        d="M170 70c18-22 52-24 70-6 16 16 10 42-10 52-22 11-50 4-60-14M154 70h-12m4-6l-6 6 6 6"
-        fill="none"
-        stroke={PURPLE}
-        stroke-width="3"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-      <text class="c6-note" x="190" y="150" font-size="13" fill={PURPLE} font-family={MAC}>
-        ship this
-      </text>
+      <rect x="20" y="10" width="280" height="166" rx="12" fill="none" stroke="#d3d9e3" />
     </svg>
   )
 }
@@ -194,13 +266,13 @@ const cards: { scene: () => Child; keys?: string; title: string; body: Child }[]
   {
     scene: SceneEditor,
     title: 'Finish it in the editor',
-    body: 'Open any capture to crop it, zoom in on a detail or drop another image on top. Save writes the edits back to it; Save As keeps a copy.',
+    body: 'Open any capture to crop it to a preset or an exact size, turn or flip it, zoom in on a detail or drop another image on top. Press C to start one. Save (⌘S, yours to change) writes the edits back to it; Save As keeps a copy.',
   },
   {
     scene: SceneBoard,
     keys: '⌥⇧W',
     title: 'A whiteboard when the screen is not enough',
-    body: 'Blank pages over every app, with a dot grid to sketch on. Paste a capture onto a page and draw around it.',
+    body: 'One board, on the display you open it from. Paste or drag captures onto a page, turn and stack them, and draw around them; scroll pans and ⌘-scroll zooms. It is still there after a quit or a restart.',
   },
 ]
 

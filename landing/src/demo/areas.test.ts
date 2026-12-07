@@ -66,8 +66,8 @@ describe('the spotlight, a rounded rectangle as MarkRenderer.drawFlatSpotlight p
     expect(spotlightCornerRadius({ x: 0, y: 0, width: 200, height: 20 })).toBe(10)
   })
 
-  it('dims with one flat weight and no feather', () => {
-    expect(SPOTLIGHT_DIM_ALPHA).toBe(0.55)
+  it("dims with the app's light wash, one flat weight and no feather", () => {
+    expect(SPOTLIGHT_DIM_ALPHA).toBe(0.22)
   })
 
   it('dims nothing when the region covers the whole canvas', () => {

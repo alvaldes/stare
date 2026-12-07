@@ -29,6 +29,34 @@ sparse dots over coarse steps with a dot per stop). `SteppedSlider` is the one
 view all sixteen sliders draw; it snaps in its binding, so a stored value
 between two stops stays until the hand moves it.
 
+## The first release is 1.0.0, on a clean slate of tags — before 15 December 2026
+
+- **What the user sees**: the first public release (Tuesday 15 December 2026, 9:00 PST,
+  `site.releaseAt`) should read as Stare 1.0.0, with no earlier versions on GitHub's
+  releases page or in the tag list.
+- **Why**: the owner's call (2026-12-07): the earlier tags (`v0.3.0`, `v0.4.0` and whatever
+  else is on `origin`; local-only `archive/` and `backup/` refs too) were milestones of
+  development, not releases anyone should install. The landing's launched preview already
+  stands in a 1.0.0 download (`PREVIEW_DOWNLOAD` in `landing/src/launch.ts`).
+- **Where**: the version in the app (Info.plist / build settings and `CHANGELOG.md`'s top
+  heading), `Scripts/release.sh` (cuts the tag, the DMG and the cask), the Homebrew cask in
+  `alvaldes/homebrew-tap` (`Casks/stare.rb`: its version must not point at a release that is
+  deleted), and the GitHub releases and tags on `origin`. Deleting remote tags and releases
+  cannot be undone: list them, confirm with the owner, then delete before cutting 1.0.0.
+
+## SEO review before the release — before 15 December 2026
+
+- **What the user sees**: someone searching for a macOS screen-annotation app should find the
+  landing, and a shared link should preview well everywhere.
+- **Why**: owner's request (2026-12-07). The landing has a title, a description and an
+  og:image (with the release date since `c3df739`), but nobody has reviewed the rest.
+- **Where**: `landing/src/renderer.tsx` (head tags), `landing/src/site.ts` (`url`, the
+  `workers.dev` address: decide whether a custom domain comes first, since canonical URLs
+  and backlinks follow it), `landing/public/` (robots.txt, sitemap.xml, favicons and
+  apple-touch-icon), structured data (JSON-LD `SoftwareApplication`: name, OS, price 0,
+  download URL), heading order and alt text, Core Web Vitals (fonts, the hero scene,
+  layout shift when the countdown hides), and the 404 page staying `noindex`.
+
 ## The editor's background panel no longer fits where it opens — shipped (background-tool S6, two columns)
 
 - **What the user sees** (owner, build 31): the background panel's content no longer fits in the

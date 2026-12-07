@@ -832,61 +832,98 @@
     }
   }
 
+  /* The crop opens on the whole picture, then the 16:9 preset tightens it. */
   .c5-crop {
     transform-box: view-box;
-    transform-origin: 160px 96px;
     animation: c5-crop 6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
   }
-  .c5-img {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: c5-img 6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  .c5-dim {
+    animation: c5-dim 6s ease-out infinite;
+  }
+  .c5-free {
+    opacity: 0;
+    animation: c5-free 6s steps(1, end) infinite;
+  }
+  .c5-wide {
+    animation: c5-wide 6s steps(1, end) infinite;
   }
   @keyframes c5-crop {
     0%,
-    10% {
-      transform: scale(1.12, 1.28);
+    24% {
+      transform: scale(1.364, 1.232);
     }
-    40%,
+    46%,
     100% {
       transform: none;
     }
   }
-  @keyframes c5-img {
+  @keyframes c5-dim {
     0%,
-    50% {
+    44% {
       opacity: 0;
-      transform: translate(30px, -24px) scale(0.8);
     }
-    62%,
-    92% {
+    56%,
+    94% {
       opacity: 1;
-      transform: none;
     }
     100% {
       opacity: 0;
+    }
+  }
+  @keyframes c5-free {
+    0% {
+      opacity: 1;
+    }
+    22% {
+      opacity: 0;
+    }
+  }
+  @keyframes c5-wide {
+    0% {
+      opacity: 0;
+    }
+    22% {
+      opacity: 1;
     }
   }
 
   .c6-paste {
     transform-box: fill-box;
     transform-origin: center;
-    animation: c6-paste 6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+    animation: c6-paste 7s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  }
+  .c6-drop {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: c6-drop 7s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  }
+  .c6-turn {
+    transform-box: view-box;
+    transform-origin: 158px 116px;
+    transform: rotate(-8deg);
+    animation: c6-turn 7s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  .c6-knob {
+    opacity: 0;
+    animation: c6-knob 7s ease-out infinite;
   }
   .c6-sketch {
-    animation: c6-sketch 6s ease-in-out infinite;
+    animation: c6-sketch 7s ease-in-out infinite;
   }
   .c6-note {
-    animation: c6-note 6s ease-out infinite;
+    animation: c6-note 7s ease-out infinite;
+  }
+  .c6-pan {
+    animation: c6-pan 7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   }
   @keyframes c6-paste {
     0%,
-    6% {
+    4% {
       opacity: 0;
       transform: scale(0.85);
     }
-    16%,
-    92% {
+    12%,
+    94% {
       opacity: 1;
       transform: none;
     }
@@ -894,13 +931,52 @@
       opacity: 0;
     }
   }
+  @keyframes c6-drop {
+    0%,
+    16% {
+      opacity: 0;
+      transform: translate(24px, 18px) scale(0.9);
+    }
+    24%,
+    94% {
+      opacity: 1;
+      transform: none;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes c6-turn {
+    0%,
+    28% {
+      transform: none;
+    }
+    42%,
+    100% {
+      transform: rotate(-8deg);
+    }
+  }
+  @keyframes c6-knob {
+    0%,
+    24% {
+      opacity: 0;
+    }
+    28%,
+    46% {
+      opacity: 1;
+    }
+    52%,
+    100% {
+      opacity: 0;
+    }
+  }
   @keyframes c6-sketch {
     0%,
-    22% {
+    46% {
       stroke-dashoffset: 1;
     }
-    56%,
-    92% {
+    66%,
+    94% {
       stroke-dashoffset: 0;
       opacity: 1;
     }
@@ -911,15 +987,28 @@
   }
   @keyframes c6-note {
     0%,
-    58% {
+    66% {
       opacity: 0;
     }
-    66%,
-    92% {
+    72%,
+    94% {
       opacity: 1;
     }
     100% {
       opacity: 0;
+    }
+  }
+  @keyframes c6-pan {
+    0%,
+    74% {
+      transform: none;
+    }
+    86%,
+    94% {
+      transform: translate(-12px, -8px);
+    }
+    100% {
+      transform: none;
     }
   }
 
@@ -984,6 +1073,66 @@
     border-bottom-width: 1px;
     background-color: var(--color-graphite);
     color: var(--color-paper);
+  }
+}
+
+/* Release countdown: raised tiles in a glass tray, the digits rolling up
+   through a blur as they change (client/countdown.ts swaps the glyphs). */
+.countdown-tile {
+  background: linear-gradient(to bottom, #ffffff, #f4f6fa);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255),
+    inset 0 -1px 0 rgb(28 32 48 / 0.06),
+    0 1px 2px rgb(28 32 48 / 0.08),
+    0 10px 22px -12px rgb(28 32 48 / 0.35);
+}
+
+/* A hairline of light along the top edge, brightest in the middle. */
+.countdown-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0 22% auto;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(to right, transparent, rgb(28 32 48 / 0.16), transparent);
+}
+
+.countdown-slot {
+  position: relative;
+  display: inline-grid;
+  width: 0.62em;
+  overflow: hidden;
+  justify-items: center;
+  /* Room for the blur so it is not clipped flat at the edges. */
+  padding-block: 0.08em;
+  margin-block: -0.08em;
+}
+
+.countdown-slot > span {
+  grid-area: 1 / 1;
+}
+
+.countdown-glyph-in {
+  animation: countdown-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.countdown-glyph-out {
+  animation: countdown-out 420ms cubic-bezier(0.55, 0, 0.75, 0) both;
+}
+
+@keyframes countdown-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(0.55em) scale(0.92);
+  }
+}
+
+@keyframes countdown-out {
+  to {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(-0.55em) scale(0.92);
   }
 }
 

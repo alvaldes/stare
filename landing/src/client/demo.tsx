@@ -9,6 +9,7 @@ import { ACTION_SYMBOLS, CARD_SYMBOLS, symbolStyle, TOOL_SYMBOLS } from '../demo
 import { type DemoAction, resolveKey } from '../demo/keymap'
 import { normalizedRect } from '../demo/geometry'
 import {
+  DEFAULT_STYLE,
   ERASER_RADIUS,
   INKS,
   type InkId,
@@ -22,8 +23,9 @@ import {
   type ToolId,
 } from '../demo/model'
 import { pixelateBlockSize } from '../demo/pixelate'
-import { drawableMarks, drawSession, TEXT_FONT_FAMILY, textFont } from '../demo/render'
+import { drawableMarks, drawSession, REDACTION_BLUR_RADIUS, TEXT_FONT_FAMILY, textFont } from '../demo/render'
 import { DrawingSession } from '../demo/session'
+import { applyChoice, chosenChoice, pressTool, styleChoices } from '../demo/styleStrip'
 import { BAR_LAYOUT, HIDDEN_TOOLS, moreButton } from '../demo/toolbar'
 import { INK_EVENT } from './events'
 
@@ -61,20 +63,27 @@ export function mountDemo(wrapper: HTMLElement): void {
 
 /**
  * Lays one box over each blur mark. The live page's pixels can't be read, so
- * the box stands in for the app's pixelation: a backdrop blur as wide as a
- * block, under a faint checker of the block size the capture will use. The
- * capture itself pixelates the same rectangles for real (demo/pixelate.ts).
+ * the box stands in for the mark's redaction mode: for Pixelate a backdrop
+ * blur as wide as a block under a faint checker of the block size, for Blur
+ * (secure) the same checker under the app's blur radius, for Blur (smooth)
+ * that blur alone, and for Black Out solid black. The capture redacts the same
+ * rectangles for real (demo/render.ts).
  */
 function syncBlurs(layer: HTMLElement, session: DrawingSession, scale: number): void {
-  const boxes = drawableMarks(session)
+  const marks = drawableMarks(session)
     .filter((d) => d.mark.tool === 'blur')
-    .map(({ mark }) => normalizedRect(mark.points[0], mark.points[mark.points.length - 1]))
+    .map(({ mark }) => mark)
+  const boxes = marks.map((mark) => normalizedRect(mark.points[0], mark.points[mark.points.length - 1]))
   while (layer.children.length > boxes.length) layer.lastElementChild!.remove()
   while (layer.children.length < boxes.length) layer.append(document.createElement('div'))
   boxes.forEach((r, i) => {
     const box = layer.children[i] as HTMLElement
-    const block = pixelateBlockSize(r.width, r.height) * scale
-    const filter = `blur(${block / 2}px)`
+    const mode = marks[i].redaction ?? 'pixelate'
+    // The block the capture uses, in CSS pixels at this size of the screen.
+    const block = pixelateBlockSize(scale)
+    const radius = REDACTION_BLUR_RADIUS * scale
+    const filter = mode === 'blackOut' ? 'none' : `blur(${mode === 'pixelate' ? block / 2 : radius}px)`
+    const checker = `repeating-conic-gradient(rgb(255 255 255 / 0.12) 0 25%, rgb(0 0 0 / 0.06) 0 50%) 0 0 / ${block * 2}px ${block * 2}px`
     Object.assign(box.style, {
       position: 'absolute',
       left: `${(r.x / SCREEN_WIDTH) * 100}%`,
@@ -83,7 +92,7 @@ function syncBlurs(layer: HTMLElement, session: DrawingSession, scale: number): 
       height: `${(r.height / SCREEN_HEIGHT) * 100}%`,
       backdropFilter: filter,
       webkitBackdropFilter: filter,
-      background: `repeating-conic-gradient(rgb(255 255 255 / 0.12) 0 25%, rgb(0 0 0 / 0.06) 0 50%) 0 0 / ${block * 2}px ${block * 2}px`,
+      background: mode === 'blackOut' ? '#000000' : mode === 'smooth' ? 'transparent' : checker,
     })
   })
 }
@@ -106,8 +115,8 @@ function Demo({ elements }: { elements: DemoElements }) {
   // The ⁞ panel of hidden tools, open or not.
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef<HTMLDivElement>(null)
-  // The app's 9 and 0: how the next shape and arrow are drawn.
-  const [style, setStyle] = useState<MarkStyle>({ filled: false, arrowHead: 'open' })
+  // How the next shape, arrow and blur are drawn: the strip, a second key press, 9 and 0.
+  const [style, setStyle] = useState<MarkStyle>(DEFAULT_STYLE)
   const toolRef = useRef<ToolId>('pen')
   const inkRef = useRef<InkId>('red')
   const styleRef = useRef<MarkStyle>(style)
@@ -171,8 +180,12 @@ function Demo({ elements }: { elements: DemoElements }) {
     switch (action.type) {
       case 'start':
         return
-      case 'tool':
-        return setTool(action.tool)
+      case 'tool': {
+        // A second press of the armed tool's key cycles its style, as in the app.
+        const next = pressTool(toolRef.current!, action.tool, styleRef.current!)
+        setTool(next.tool)
+        return setStyle(next.style)
+      }
       case 'ink':
         return setInk(action.ink)
       case 'undo':
@@ -436,7 +449,7 @@ function Demo({ elements }: { elements: DemoElements }) {
         aria-label="Stare drawing tools"
         hidden={!drawing}
         style={{ marginLeft: `${offset.x}px`, marginTop: `${offset.y}px` }}
-        class="pointer-events-auto mx-auto mt-4 flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-[14px] border border-white/12 bg-chrome/82 px-3 py-2 font-mac shadow-toolbar backdrop-blur-xl md:absolute md:top-[16%] md:left-1/2 md:mt-0 md:w-max md:-translate-x-1/2 md:flex-nowrap"
+        class="pointer-events-auto relative mx-auto mt-4 flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-[14px] border border-white/12 bg-chrome/82 px-3 py-2 font-mac shadow-toolbar backdrop-blur-xl md:absolute md:top-[16%] md:left-1/2 md:mt-0 md:w-max md:-translate-x-1/2 md:flex-nowrap"
       >
         {BAR_LAYOUT.map((item) => {
           if (item === '|') return <Divider />
@@ -475,6 +488,32 @@ function Demo({ elements }: { elements: DemoElements }) {
             </div>
           )}
         </div>
+        {styleChoices(tool).length > 0 && (
+          // The style strip: the armed tool's choices, one click each, under the bar.
+          <div
+            key={tool}
+            role="group"
+            aria-label={`${TOOLS.find((t) => t.id === tool)!.name} style`}
+            class="absolute top-full left-1/2 mt-2.5 flex -translate-x-1/2 gap-1 rounded-[12px] border border-white/12 bg-chrome/90 p-1 shadow-toolbar backdrop-blur-xl motion-safe:animate-card-in"
+          >
+            {styleChoices(tool).map((choice) => {
+              const armed = chosenChoice(tool, style) === choice
+              return (
+                <button
+                  type="button"
+                  title={choice.help}
+                  aria-pressed={String(armed)}
+                  onClick={() => setStyle((s) => applyChoice(choice, s))}
+                  class={`rounded-[8px] px-2.5 py-1 text-[12px] whitespace-nowrap transition-colors ${
+                    armed ? 'bg-white/22 text-white' : 'text-white/70 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {choice.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
         <Divider />
         {INKS.map((i) => (
           <button

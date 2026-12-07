@@ -113,12 +113,12 @@ const steps: { scene: () => Child; title: string; body: string }[] = [
   {
     scene: SceneStart,
     title: 'Press ⌥⇧A',
-    body: 'A clear sheet covers your screen, even full-screen apps. The app underneath keeps focus.',
+    body: 'A clear sheet covers the display under your pointer, or the one you pick in Settings, even over full-screen apps. The app underneath keeps focus.',
   },
   {
     scene: SceneMarkUp,
     title: 'Mark it up',
-    body: 'Arrows, highlights, boxes, numbered steps, pixelation and a spotlight, in eight inks. Every tool is one key, and any mark can be moved or stretched later.',
+    body: 'Arrows, highlights, boxes, numbered steps, a spotlight, and redaction that can pixelate, blur (smooth or secure) or black out, in eight inks. Every tool is one key, and any mark can be moved or stretched later.',
   },
   {
     scene: SceneCapture,

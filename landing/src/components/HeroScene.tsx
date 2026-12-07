@@ -39,9 +39,27 @@ function Thumbnail({ class: className }: { class: string }) {
   )
 }
 
-export function HeroScene() {
+/**
+ * Drawn at 480 × 440 and scaled as a whole. Beside the text on desktop it
+ * grows on wide screens so it carries as much weight as the text column;
+ * the compact copy closes the hero on phones and tablets.
+ */
+const SIZES = {
+  desktop: {
+    box: 'h-[440px] w-[480px] shrink-0 xl:h-[484px] xl:w-[528px]',
+    scale: 'xl:scale-[1.1]',
+  },
+  compact: {
+    // The chat bubble hangs ~35 px below the box; the margin keeps it clear.
+    box: 'mx-auto mt-12 mb-8 h-[264px] w-[288px] min-[375px]:h-[308px] min-[375px]:w-[336px] sm:h-[396px] sm:w-[432px] lg:hidden',
+    scale: 'scale-[0.6] min-[375px]:scale-[0.7] sm:scale-[0.9]',
+  },
+} as const
+
+export function HeroScene({ size = 'desktop' }: { size?: keyof typeof SIZES }) {
   return (
-    <div aria-hidden="true" class="hero-scene relative hidden h-[440px] w-[480px] shrink-0 lg:block">
+    <div aria-hidden="true" class={`hero-scene relative ${SIZES[size].box}`}>
+      <div class={`absolute top-0 left-0 h-[440px] w-[480px] origin-top-left ${SIZES[size].scale}`}>
       {/* The window being marked up */}
       <div class="absolute top-2.5 left-5 rounded-[14px] shadow-window">
         <svg width="380" height="230" viewBox="0 0 380 230" class="block overflow-visible">
@@ -93,6 +111,7 @@ export function HeroScene() {
         </div>
         <p class="mt-2 text-[13px] leading-snug text-graphite">The button label gets cut off here</p>
         <Thumbnail class="scene-paste mt-2 block aspect-[400/250] w-full rounded-lg" />
+      </div>
       </div>
     </div>
   )
