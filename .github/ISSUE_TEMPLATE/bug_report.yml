@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in Stare does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Press ⌥⇧A
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: stare-version
+    attributes:
+      label: Stare version
+      description: Shown in the header of Stare's Settings window.
+      placeholder: 0.5.0 (49)
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      placeholder: macOS 26.1
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Stare
+      options:
+        - Homebrew
+        - DMG from GitHub Releases
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: displays
+    attributes:
+      label: Displays and setup
+      description: Number of displays, their scaling, and anything else that may matter (full-screen apps, Stage Manager, spaces).
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recordings
+      description: Drag them in here if they help.

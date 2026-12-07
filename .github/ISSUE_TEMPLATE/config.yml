@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Website and in-browser demo
+    url: https://stare.alvaldes.workers.dev
+    about: See what Stare does before filing a request.
