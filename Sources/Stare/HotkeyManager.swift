@@ -144,6 +144,13 @@ final class ShortcutRecording: ObservableObject {
             notice = "Add a modifier — a shortcut needs at least one modifier key."
             return
         }
+        // The editor's Save (toolbar-style-strip S4) is a menu key, not a
+        // global hotkey, but a global one on the same combination would take
+        // every press away from it: refused, as Save refuses a global's key.
+        guard binding != model.editorSave else {
+            notice = "\(binding.displayTitle) is already used by the editor's Save."
+            return
+        }
         var bindings = model.hotkeys
         switch bindings.assigning(binding, to: action) {
         case .success:

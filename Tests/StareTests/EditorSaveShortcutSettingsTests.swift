@@ -28,6 +28,33 @@ final class EditorSaveShortcutSettingsTests: XCTestCase {
         XCTAssertEqual(ShortcutsPane.editorSaveDetail, "Writes to the same file; the editor stays open.")
     }
 
+    /// The other direction (follow-up to L7's advisory): a global shortcut
+    /// recorded on the combination the editor's Save holds is refused, and
+    /// the action keeps its key; any other combination still goes through.
+    func testAGlobalShortcutOnTheSaveKeyIsRefusedWithWords() {
+        let model = PreferencesModel(store: InMemoryPreferenceStore())
+        let recorder = ShortcutRecording(model: model)
+        let before = model.hotkeys[.captureArea]
+
+        recorder.start(.captureArea)
+        recorder.captured(EditorSaveShortcut.standard)
+        XCTAssertEqual(model.hotkeys[.captureArea], before, "the action keeps its key")
+        XCTAssertEqual(recorder.notice, "⌘S is already used by the editor's Save.")
+
+        // A rebound Save frees ⌘S and holds its new combination instead.
+        let moved = HotkeyBinding(key: .s, modifiers: [.command, .option])
+        model.editorSave = moved
+        recorder.start(.captureArea)
+        recorder.captured(moved)
+        XCTAssertEqual(model.hotkeys[.captureArea], before)
+        XCTAssertEqual(recorder.notice, "⌥⌘S is already used by the editor's Save.")
+
+        recorder.start(.captureArea)
+        recorder.captured(EditorSaveShortcut.standard)
+        XCTAssertEqual(model.hotkeys[.captureArea], EditorSaveShortcut.standard, "⌘S is free again")
+        XCTAssertNil(recorder.notice)
+    }
+
     func testRecordingANewKeyStoresAndPersistsIt() {
         let (pane, model, store) = makePane()
         pane.startSaveRecording()
