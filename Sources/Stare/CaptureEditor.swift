@@ -5739,12 +5739,12 @@ final class CaptureEditorCanvas: NSView {
     /// applied region cut from the ORIGINAL with the marks converted into
     /// that space (S7) — a crop after a crop composes from the original
     /// pixels, so repeated crops never lose pixels.
-    /// The picture's own pixels per point for a pixelate's block: a capture
-    /// holds the display's backing pixels per point, so the block follows the
-    /// picture — never the editor's zoom or window size — and the canvas and
-    /// the save cut the same lattice.
+    /// The picture's own pixels per point for a pixelate's block
+    /// (`PixelateEffect.pictureScale`): the block follows the picture — never
+    /// the editor's zoom, its window size or the screen it sits on — and the
+    /// canvas and the save cut the same lattice.
     private var pictureBlockScale: CGFloat {
-        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        PixelateEffect.pictureScale(displayScales: NSScreen.screens.map(\.backingScaleFactor))
     }
 
     func composedImage() -> CGImage? {

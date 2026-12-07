@@ -171,6 +171,17 @@ final class PixelateEffectTests: XCTestCase {
         }
     }
 
+    /// Verifier finding: the editor does not know the capture's own scale,
+    /// and the window's screen halved the block for a Retina capture edited
+    /// on a 1× display. The editor takes the densest connected display's
+    /// scale instead — never weaker than the spec, and the same on any screen.
+    func testThePictureScaleIsTheDensestDisplaysWhicheverScreenTheWindowIsOn() {
+        XCTAssertEqual(PixelateEffect.pictureScale(displayScales: [1, 2]), 2)
+        XCTAssertEqual(PixelateEffect.pictureScale(displayScales: [2, 1]), 2)
+        XCTAssertEqual(PixelateEffect.pictureScale(displayScales: [1]), 1)
+        XCTAssertEqual(PixelateEffect.pictureScale(displayScales: []), 2, "no display known: Retina")
+    }
+
     func testRequestedBlockBelowTheFloorIsClamped() {
         let image = stripeImage()
         let rect = CGRect(x: 0, y: 0, width: 64, height: 64)

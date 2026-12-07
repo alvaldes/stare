@@ -58,3 +58,13 @@ Route evidence: one file family (StareCore redaction + the Settings row), no par
   Tradeoff for the owner: the whole-cell mean on a box-aligned grid is the plain pixelate the earlier
   review hardened against (`R1-pixelate-predictable-offsets`); at 12 pt blocks no glyph fits in a block,
   but for numbers or short secrets Blur (secure) or Black Out are the safe choices.
+- **L3** (2026-12-06) Owner skipped the native review for 3000244 ("Skip this time"). Independent verify
+  (baseline 44a73f0): S1-S4 pass; `.blur` byte-identical to the baseline everywhere; each Pixelate and
+  Blur (secure) block proven to be exactly its cell's mean (in-cell shuffle leaves the bytes unchanged);
+  Black Out opaque. One gap fixed: the editor took the window's screen scale, so a Retina capture edited on
+  a 1× display got half the block. RED: `PixelateEffectTests` failed to compile (no `pictureScale`).
+  GREEN: `PixelateEffect.pictureScale(displayScales:)`, the densest connected display (2× when none), so
+  the block never shrinks below the spec and the save no longer depends on the window's screen. The
+  verifier's asserting probes are committed as `RedactionStrengthTests` (6). `--headless` green (627 + 1239).
+  Advisories kept: Blur (secure)'s blur radius follows the editor's fit scale, as Blur (smooth)'s always
+  did; a 1× capture on a mixed setup gets the coarser 24 px block.

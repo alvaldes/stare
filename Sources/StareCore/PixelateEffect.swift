@@ -36,6 +36,15 @@ public enum PixelateEffect {
         return max(ceil(blockPoints * scale), minimumBlockSize)
     }
 
+    /// The pixels per point a picture is taken to hold when nothing records
+    /// its own: the densest connected display's (a capture comes from one of
+    /// them), or 2× when none is known. Never the editor window's own screen:
+    /// a Retina capture edited on a 1× display would get half the block, and
+    /// the save would change with the screen the window sits on.
+    public static func pictureScale(displayScales: [CGFloat]) -> CGFloat {
+        displayScales.filter { $0.isFinite && $0 > 0 }.max() ?? 2
+    }
+
     /// Pixelation of `pixelRect` inside `image`, returned as an image of that
     /// same size, oriented like `image`, ready to be drawn where the rect maps
     /// in view space.
