@@ -2,6 +2,7 @@
 import { runClock } from '../demo/clock'
 import { fitLivePage } from './browser'
 import { playCreatorNote } from './creatorNote'
+import { mountBackdrop } from './backdrop'
 import { mountDemo } from './demo'
 import { mountKeyboardPanel } from './keyboard'
 import { mountPointer } from './pointer'
@@ -23,6 +24,9 @@ playCreatorNote()
 
 const pointerControls = document.getElementById('pointer-controls')
 if (pointerControls) mountPointer(pointerControls)
+
+const backdropControls = document.getElementById('backdrop-controls')
+if (backdropControls) mountBackdrop(backdropControls)
 
 const livePage = document.getElementById('demo-page')
 if (livePage instanceof HTMLIFrameElement) fitLivePage(livePage)

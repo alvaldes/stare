@@ -18,10 +18,11 @@ Objective: bring the landing in line with app build 48 (CHANGELOG 0.5.0). Branch
 
 - [x] T1 — S1 — inline — RED session.test/textTool.test → GREEN
 - [x] T2 — S2 — inline — RED areas.test/prerender.test → GREEN
-- [ ] T3 — S3 — inline
+- [x] T3 — S3 — inline — RED backdrop.test/prerender.test → GREEN; checked in a browser at 1360 and 390 px
 - [ ] T4..T9 — S4..S9 — pending, next session
 
 ## Log
 
 - L1 (2026-12-06): "en un worktree nuevo trabaja en revisar que tiene la landing y lo que hay actualizar desde que la actualizamos"
 - L2 (2026-12-06): audit delivered; recommended starting with the `N` key + redaction copy, then a Backdrop section. User: "si y cuando termines seguimos con el resto"
+- L3 (2026-12-06): T1+T2 in ace23db; T3 adds the interactive backdrop section after Captures (8 rich gradients, own blur, 8 ratios, 3×3 position, padding, shadow). Next: S4–S9.

@@ -47,4 +47,13 @@ describe('static prerender', () => {
 
     expect(html).toContain('pixelate, blur (smooth or secure) or black out')
   })
+  it('renders the backdrop section, with its mount point for the live preview', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toContain('id="backdrop"')
+    expect(html).toContain('id="backdrop-controls"')
+    expect(html).toContain('A copy to the clipboard stays the plain capture.')
+  })
 })
