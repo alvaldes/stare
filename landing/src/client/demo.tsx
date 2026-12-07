@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'hono/jsx'
 import { createPortal, render } from 'hono/jsx/dom'
 import { copyImage, renderCapture } from '../demo/capture'
-import { autoDismissDelay, CONTROL_SIDE, cardSize, evictOverflow, PLATE_INSET, STACK_MARGIN, stackBottoms } from '../demo/card'
-import { ACTION_SYMBOLS, CARD_SYMBOLS, symbolStyle, TOOL_SYMBOLS } from '../demo/icons'
+import { CARD_SIZE, type CardAction, evictOverflow, STACK_MARGIN, stackBottoms } from '../demo/card'
+import { ACTION_SYMBOLS, symbolStyle, TOOL_SYMBOLS } from '../demo/icons'
 import { type DemoAction, resolveKey } from '../demo/keymap'
 import { normalizedRect } from '../demo/geometry'
 import {
@@ -27,19 +27,19 @@ import { drawableMarks, drawSession, REDACTION_BLUR_RADIUS, TEXT_FONT_FAMILY, te
 import { DrawingSession } from '../demo/session'
 import { applyChoice, chosenChoice, pressTool, styleChoices } from '../demo/styleStrip'
 import { BAR_LAYOUT, HIDDEN_TOOLS, moreButton } from '../demo/toolbar'
+import { type Capture, CaptureCard, FloatingCapture } from './captureCard'
 import { INK_EVENT } from './events'
 
-interface Capture {
+/** A capture pinned to the screen: its own copy of the picture, beside where its card was. */
+interface Floating {
   id: number
   url: string
-  pinned: boolean
+  aspect: number
+  start: { right: number; bottom: number }
 }
 
-/** The demo screen's capture, sized like the app's card for a 1200×720 display. */
-const CARD = cardSize(SCREEN_WIDTH, SCREEN_HEIGHT)
-
-/** Screen points as CSS: the cards layer is a container 1200 points wide. */
-const pt = (points: number) => `calc(${points} * var(--pt))`
+/** How wide a pinned capture floats, in screen points. */
+const FLOATING_WIDTH = 300
 
 interface DemoElements {
   wrapper: HTMLElement
@@ -103,6 +103,7 @@ function Demo({ elements }: { elements: DemoElements }) {
   const [tool, setTool] = useState<ToolId>('pen')
   const [ink, setInk] = useState<InkId>('red')
   const [captures, setCaptures] = useState<Capture[]>([])
+  const [floating, setFloating] = useState<Floating[]>([])
   const [captureError, setCaptureError] = useState(false)
   const [copied, setCopied] = useState(0)
   // Drawing mode: Done (✕) leaves it, keeping the marks; ⌥⇧A comes back.
@@ -143,6 +144,9 @@ function Demo({ elements }: { elements: DemoElements }) {
     wrapper.toggleAttribute('data-drawn', !session.isEmpty)
   }, [])
 
+  const markDelivery = (id: number, done: Partial<Capture['delivery']>) =>
+    setCaptures((list) => list.map((c) => (c.id === id ? { ...c, delivery: { ...c.delivery, ...done } } : c)))
+
   const capture = useCallback(async () => {
     // Flash first, like a shutter: encoding the PNG can take a moment and the
     // visitor should see that S did something right away.
@@ -153,19 +157,33 @@ function Demo({ elements }: { elements: DemoElements }) {
     const pending = renderCapture(screen, session, { width: SCREEN_WIDTH, height: SCREEN_HEIGHT }, scale)
     // Like the app, the capture goes straight to the clipboard. Started here,
     // inside the key press or click, so the browser still counts the gesture.
-    copyImage(pending).then(
-      () => setCopied((n) => n + 1),
-      () => {},
+    const id = Date.now()
+    const copying = copyImage(pending).then(
+      () => true,
+      () => false,
     )
     try {
       const blob = await pending
       setCaptureError(false)
-      const added: Capture = { id: Date.now(), url: URL.createObjectURL(blob), pinned: false }
+      const added: Capture = {
+        id,
+        url: URL.createObjectURL(blob),
+        blob,
+        width: SCREEN_WIDTH,
+        height: SCREEN_HEIGHT,
+        locked: false,
+        delivery: { copied: false, saved: false },
+      }
       setCaptures((list) => {
         const kept = evictOverflow([...list, added])
         for (const gone of list) if (!kept.includes(gone)) URL.revokeObjectURL(gone.url)
         return kept
       })
+      // The card offers Copy again once the clipboard has it, so mark it after the card exists.
+      if (await copying) {
+        setCopied((n) => n + 1)
+        markDelivery(id, { copied: true })
+      }
     } catch {
       setCaptureError(true)
     }
@@ -398,8 +416,52 @@ function Demo({ elements }: { elements: DemoElements }) {
     })
   }, [])
 
-  const togglePin = useCallback((id: number) => {
-    setCaptures((list) => list.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c)))
+  const setLocked = useCallback((id: number, locked: boolean) => {
+    setCaptures((list) => list.map((c) => (c.id === id ? { ...c, locked } : c)))
+  }, [])
+
+  // The card's commands, with the browser standing in for the Mac: Save
+  // downloads the PNG, Copy writes it to the clipboard, Show in Finder opens it.
+  const runAction = useCallback((capture: Capture, action: CardAction) => {
+    if (action === 'save') {
+      const link = document.createElement('a')
+      link.href = capture.url
+      link.download = 'Stare capture.png'
+      link.click()
+      markDelivery(capture.id, { saved: true })
+    } else if (action === 'showInFinder') {
+      window.open(capture.url, '_blank', 'noopener')
+    } else {
+      copyImage(capture.blob).then(
+        () => {
+          setCopied((n) => n + 1)
+          markDelivery(capture.id, { copied: true })
+        },
+        () => {},
+      )
+    }
+  }, [])
+
+  // Pin to screen: the picture floats beside the card, and the card goes unless it is locked.
+  const pinToScreen = useCallback((capture: Capture, bottom: number) => {
+    setFloating((list) => [
+      ...list,
+      {
+        id: capture.id + list.length,
+        url: URL.createObjectURL(capture.blob),
+        aspect: capture.width / capture.height,
+        start: { right: STACK_MARGIN + CARD_SIZE.width + 12, bottom },
+      },
+    ])
+    if (!capture.locked) dismiss(capture.id)
+  }, [])
+
+  const unpin = useCallback((id: number) => {
+    setFloating((list) => {
+      const gone = list.find((f) => f.id === id)
+      if (gone) URL.revokeObjectURL(gone.url)
+      return list.filter((f) => f.id !== id)
+    })
   }, [])
 
   // Leaving drawing mode hides the marks and stops the canvas taking input;
@@ -575,9 +637,22 @@ function Demo({ elements }: { elements: DemoElements }) {
 
       {createPortal(
         <div class="absolute inset-0 [--pt:max(calc(100cqw/1200),0.6px)]">
-          {stackBottoms(captures.map(() => CARD.height)).map((bottom, i) => {
+          {floating.map((f) => (
+            <FloatingCapture key={f.id} url={f.url} start={f.start} width={FLOATING_WIDTH} aspect={f.aspect} onClose={() => unpin(f.id)} />
+          ))}
+          {stackBottoms(captures.map(() => CARD_SIZE.height)).map((bottom, i) => {
             const c = captures[i]
-            return <CaptureCard key={c.id} capture={c} bottom={bottom} onDismiss={() => dismiss(c.id)} onPin={() => togglePin(c.id)} />
+            return (
+              <CaptureCard
+                key={c.id}
+                capture={c}
+                bottom={bottom}
+                onDismiss={() => dismiss(c.id)}
+                onLock={(locked) => setLocked(c.id, locked)}
+                onPinToScreen={() => pinToScreen(c, bottom)}
+                onAction={(action) => runAction(c, action)}
+              />
+            )
           })}
           {!drawing && (
             <button
@@ -629,75 +704,4 @@ function ToolbarButton(props: {
 /** An SF Symbol of the app, filled with the current text colour. */
 function SfSymbol({ name, size = 26 }: { name: string; size?: number }) {
   return <span aria-hidden="true" class="sf-symbol" style={symbolStyle(name, size)} />
-}
-
-/**
- * CaptureCardView: the capture on a dark rounded plate, with the round pin and
- * close buttons in its top-right corner. Clicking opens it (the app opens its
- * editor; here, the full image), dragging takes the image anywhere. It leaves
- * after 5 s, 3 s once hovered, and stays while hovered or pinned.
- */
-function CaptureCard(props: { capture: Capture; bottom: number; onDismiss: () => void; onPin: () => void }) {
-  const { capture } = props
-  const [hovered, setHovered] = useState(false)
-  const [hasBeenHovered, setHasBeenHovered] = useState(false)
-
-  useEffect(() => {
-    const delay = autoDismissDelay({ pinned: capture.pinned, hovered, hasBeenHovered })
-    if (delay === null) return
-    const timer = setTimeout(props.onDismiss, delay)
-    return () => clearTimeout(timer)
-  }, [hovered, hasBeenHovered, capture.pinned])
-
-  const enter = () => {
-    setHovered(true)
-    setHasBeenHovered(true)
-  }
-  const control = (symbol: string, label: string, onClick: () => void, right: number) => (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      class="absolute grid place-items-center rounded-full bg-black/55 text-white"
-      style={{ top: pt(PLATE_INSET), right: pt(right), width: pt(CONTROL_SIDE), height: pt(CONTROL_SIDE) }}
-    >
-      <span aria-hidden="true" class="sf-symbol" style={symbolStyle(symbol, pt(CONTROL_SIDE))} />
-    </button>
-  )
-
-  return (
-    <div
-      onMouseEnter={enter}
-      onMouseLeave={() => setHovered(false)}
-      onFocusIn={enter}
-      onFocusOut={() => setHovered(false)}
-      class="pointer-events-auto absolute cursor-default shadow-card"
-      style={{
-        right: pt(STACK_MARGIN),
-        bottom: pt(props.bottom),
-        width: pt(CARD.width),
-        height: pt(CARD.height),
-        borderRadius: pt(10),
-        backgroundColor: 'rgb(20 20 20 / 0.92)',
-        // A pinned card says so on the plate itself: a 2 pt blue line just inside its edge.
-        outline: capture.pinned ? '2px solid rgb(92 168 255 / 0.95)' : 'none',
-        outlineOffset: '-3px',
-      }}
-    >
-      <a
-        href={capture.url}
-        target="_blank"
-        rel="noopener"
-        aria-label="Open the capture"
-        title="Click to open · drag it anywhere"
-        class="absolute block overflow-hidden"
-        style={{ inset: pt(PLATE_INSET), borderRadius: pt(5) }}
-      >
-        <img src={capture.url} alt="Your capture with marks" class="block size-full" draggable />
-      </a>
-      {control(capture.pinned ? CARD_SYMBOLS.pinned : CARD_SYMBOLS.pin, capture.pinned ? 'Unpin the card' : 'Pin the card open', props.onPin, PLATE_INSET + CONTROL_SIDE + 4)}
-      {control(CARD_SYMBOLS.close, 'Close the card', props.onDismiss, PLATE_INSET)}
-    </div>
-  )
 }
