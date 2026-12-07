@@ -89,14 +89,14 @@ export function Hero() {
         Stare is an open-source menu bar app for macOS. Press <Kbd>⌥⇧A</Kbd> to draw over any app, press <Kbd>S</Kbd>{' '}
         to capture the screen with your marks, and paste the image into a chat, an issue or a doc.
       </p>
-      <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 motion-safe:animate-blur-in" style={{ animationDelay: '780ms' }}>
+      <div class="motion-safe:animate-blur-in" style={{ animationDelay: '720ms' }}>
+        <Countdown />
+      </div>
+      <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 motion-safe:animate-blur-in" style={{ animationDelay: '820ms' }}>
         <DownloadButton />
         <a href="#try" class="text-[15px] font-semibold underline decoration-rule decoration-2 underline-offset-[6px] hover:decoration-graphite">
           Try it in your browser
         </a>
-      </div>
-      <div class="motion-safe:animate-blur-in" style={{ animationDelay: '850ms' }}>
-        <Countdown />
       </div>
       <p class="mt-5 text-[14px] text-muted motion-safe:animate-blur-in" style={{ animationDelay: "900ms" }}>
         Requires {site.minimumMacOS} or later.

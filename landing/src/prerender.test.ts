@@ -91,8 +91,8 @@ describe('static prerender', () => {
 
     expect(html).toContain('data-countdown')
     expect(html).toContain('<time datetime="2026-12-15T17:00:00Z" data-release-label="">Tuesday, December 15 at 9:00 AM PST</time>')
-    // The ticking digits stay hidden until the client fills them in.
-    expect(html).toMatch(/<span[^>]*data-countdown-clock[^>]*hidden/)
+    // Dashes until the client fills in the digits, never a stale count.
+    expect(html).toMatch(/data-unit="seconds"[^>]*><span class="countdown-slot">–<\/span><span class="countdown-slot">–<\/span>/)
     // The download section says when, until a release replaces it with the version.
     expect(html).toMatch(/<p data-download-version[^>]*>Out <time datetime="2026-12-15T17:00:00Z"/)
   })
