@@ -50,7 +50,7 @@ export function Nav() {
   )
 }
 
-const headline = ['Draw', 'on', 'your', 'screen,', 'then', 'paste', 'it', 'anywehre.']
+const headline = ['Draw', 'on', 'your', 'screen,', 'then', 'paste', 'it', 'anywhere.']
 
 export function Hero() {
   return (
@@ -102,7 +102,7 @@ export function Hero() {
       </div>
       <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4 motion-safe:animate-blur-in" style={{ animationDelay: '820ms' }}>
         <DownloadButton />
-        <a href="#try" class="relative top-10 left-24 text-[15px] font-semibold underline decoration-rule decoration-2 underline-offset-[6px] hover:decoration-graphite">
+        <a href="#try" class="text-[15px] font-semibold underline decoration-rule decoration-2 underline-offset-[6px] hover:decoration-graphite">
           Try it in your browser
         </a>
       </div>
