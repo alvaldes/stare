@@ -6,3 +6,6 @@ build/
 *.xcworkspace
 dist/
 .atl/
+
+# Launch marketing kit, local only
+docs/release/
