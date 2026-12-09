@@ -102,14 +102,14 @@ extension Stroke {
 /// type: the overlay owns one per display, and tests drive it directly.
 public struct DrawingSession: Equatable, Sendable {
     /// The remembered default of the next text mark (S15): a font size in
-    /// points and an ink.
+    /// points. Only the size is remembered: the ink comes from the palette, which
+    /// already persists the last one picked, so the colour the user just
+    /// chose always wins.
     public struct TextMarkStyle: Equatable, Sendable {
         public var fontSize: CGFloat
-        public var ink: Ink
 
-        public init(fontSize: CGFloat, ink: Ink) {
+        public init(fontSize: CGFloat) {
             self.fontSize = fontSize
-            self.ink = ink
         }
     }
     /// Committed marks, in draw order.
@@ -271,6 +271,14 @@ public struct DrawingSession: Equatable, Sendable {
         guard var current = active, current.tool == .text else { return }
         current.text = text
         current.textSize = size
+        active = current
+    }
+
+    /// Recolors the text mark being typed, so an ink picked while the editor
+    /// is open applies to it. Any other open mark keeps its ink.
+    public mutating func setActiveTextInk(_ ink: Ink) {
+        guard var current = active, current.tool == .text else { return }
+        current.ink = ink
         active = current
     }
 

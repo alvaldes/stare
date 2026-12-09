@@ -613,8 +613,12 @@ final class OverlayController {
 
         // The armed frame and the numbered badges follow the current ink, so a
         // change has to repaint even when nothing else moved.
-        for publisher in [state.$ink.map { _ in () }.eraseToAnyPublisher(),
-                          state.$showArmedFrame.map { _ in () }.eraseToAnyPublisher(),
+        // An ink change recolors a text being typed instead of confirming it,
+        // on the drawing displays and the board alike.
+        state.$ink.map { _ in () }.eraseToAnyPublisher()
+            .sink { [weak self] in self?.repaintCanvases(keepingText: true) }
+            .store(in: &cancellables)
+        for publisher in [state.$showArmedFrame.map { _ in () }.eraseToAnyPublisher(),
                           state.$laserLifetime.map { _ in () }.eraseToAnyPublisher(),
                           state.$pointerSize.map { _ in () }.eraseToAnyPublisher(),
                           state.$pointerShape.map { _ in () }.eraseToAnyPublisher(),
@@ -809,9 +813,16 @@ final class OverlayController {
         isBoardActive ? boardCanvasUnderPointer() : canvasUnderPointer()
     }
 
-    private func repaintCanvases() {
+    private func repaintCanvases(keepingText: Bool = false) {
+        if keepingText {
+            for canvas in boardCanvases.values { canvas.view.applyInkToPendingText() }
+        }
         for canvas in canvases.values {
-            canvas.view.finishPendingTextEditing()
+            if keepingText {
+                canvas.view.applyInkToPendingText()
+            } else {
+                canvas.view.finishPendingTextEditing()
+            }
             canvas.view.syncPreferences()
             canvas.view.syncPointerFromScreen()
             canvas.view.needsDisplay = true
