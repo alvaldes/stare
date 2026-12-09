@@ -1284,27 +1284,44 @@ final class DrawingSessionTests: XCTestCase {
         var session = DrawingSession()
         XCTAssertNil(session.lastTextStyle, "a fresh session starts with no memory")
 
-        session.rememberTextStyle(.init(fontSize: 26, ink: .purple))
-        XCTAssertEqual(session.lastTextStyle, .init(fontSize: 26, ink: .purple))
+        session.rememberTextStyle(.init(fontSize: 26))
+        XCTAssertEqual(session.lastTextStyle, .init(fontSize: 26))
 
-        session.rememberTextStyle(.init(fontSize: 14, ink: .green))
-        XCTAssertEqual(session.lastTextStyle, .init(fontSize: 14, ink: .green),
+        session.rememberTextStyle(.init(fontSize: 14))
+        XCTAssertEqual(session.lastTextStyle, .init(fontSize: 14),
                        "the newest committed text decides")
+    }
+
+    /// The open text follows an ink change until it commits.
+    func testSetActiveTextInkRecolorsOnlyAnOpenText() {
+        var session = DrawingSession()
+        session.setActiveTextInk(.blue)
+        XCTAssertNil(session.active, "no open text, nothing to recolor")
+
+        session.begin(at: .zero, tool: .text, ink: .red)
+        session.setActiveTextInk(.blue)
+        session.setActiveText("a", size: nil)
+        session.commit()
+        XCTAssertEqual(session.strokes.last?.ink, .blue)
+
+        session.begin(at: .zero, tool: .pen, ink: .red)
+        session.setActiveTextInk(.green)
+        XCTAssertEqual(session.active?.ink, .red, "only a text mark follows")
     }
 
     func testRememberedTextStyleRefusesAnUnusableSize() {
         var session = DrawingSession()
-        session.rememberTextStyle(.init(fontSize: 26, ink: .purple))
-        session.rememberTextStyle(.init(fontSize: 0, ink: .green))
-        session.rememberTextStyle(.init(fontSize: -3, ink: .green))
-        XCTAssertEqual(session.lastTextStyle, .init(fontSize: 26, ink: .purple),
+        session.rememberTextStyle(.init(fontSize: 26))
+        session.rememberTextStyle(.init(fontSize: 0))
+        session.rememberTextStyle(.init(fontSize: -3))
+        XCTAssertEqual(session.lastTextStyle, .init(fontSize: 26),
                        "garbage styles never displace a good memory")
     }
 
     /// The style memory is session-scoped: a cleared session forgets it.
     func testClearingTheSessionForgetsTheRememberedTextStyle() {
         var session = DrawingSession()
-        session.rememberTextStyle(.init(fontSize: 26, ink: .purple))
+        session.rememberTextStyle(.init(fontSize: 26))
         session.clear()
         XCTAssertNil(session.lastTextStyle, "a cleared session starts text over")
     }
@@ -1313,7 +1330,7 @@ final class DrawingSessionTests: XCTestCase {
     /// belongs to the live session and restarts with it.
     func testRestoredSessionForgetsTheRememberedTextStyle() {
         var live = DrawingSession()
-        live.rememberTextStyle(.init(fontSize: 26, ink: .purple))
+        live.rememberTextStyle(.init(fontSize: 26))
         live.begin(at: .zero, tool: .text, ink: .purple)
         live.setActiveText("a", size: nil)
         live.commit()

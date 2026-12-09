@@ -1653,12 +1653,12 @@ class OverlayView: NSView {
 
     private func beginTextEditing(at pagePoint: CGPoint, viewPoint: CGPoint) {
         finishTextEditing(commit: true)
-        // S15 slice A: the next text starts with the style of the last
-        // committed one — the remembered size and ink — instead of resetting
-        // to the palette ink and the shipped 20-pt field. With no memory
-        // (or the capture editor's own surfaces) today's behavior stands.
+        // S15 slice A: the next text starts at the size of the last committed
+        // one instead of the shipped 20-pt field. The ink is always the
+        // palette's: it already persists the last pick, and a remembered copy
+        // would outvote the colour the user just chose.
         let remembered = session.lastTextStyle
-        let ink = remembered?.ink ?? state.ink
+        let ink = state.ink
         session.begin(at: pagePoint, tool: .text, ink: ink)
 
         let field = NSTextField(frame: CGRect(x: viewPoint.x, y: viewPoint.y, width: 320, height: 30))
@@ -1676,6 +1676,14 @@ class OverlayView: NSView {
         window?.makeFirstResponder(field)
         textField = field
         Diag.log("text editing started")
+    }
+
+    /// Gives the text being typed the palette's current ink, field and mark
+    /// alike, and keeps it open. Called when the ink changes mid-edit.
+    func applyInkToPendingText() {
+        guard let field = textField, session.active?.tool == .text else { return }
+        session.setActiveTextInk(state.ink)
+        field.textColor = NSColor(cgColor: state.ink.cgColor()) ?? .white
     }
 
     /// Confirms whatever is open in the text editor. Called when the tool
@@ -1716,10 +1724,10 @@ class OverlayView: NSView {
             if let committed = session.strokes.last {
                 committedBounds[committed.id] = committed.bounds
                 onCommit?(committed)
-                // S15 slice A: the style of the text that just committed
+                // S15 slice A: the size of the text that just committed
                 // becomes the next text's remembered default.
                 if let fontSize = fieldFont?.pointSize {
-                    session.rememberTextStyle(.init(fontSize: fontSize, ink: committed.ink))
+                    session.rememberTextStyle(.init(fontSize: fontSize))
                 }
             }
         } else {

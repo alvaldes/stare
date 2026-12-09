@@ -92,7 +92,8 @@ public enum SpotlightShape: String, CaseIterable, Sendable, Codable {
 public struct Stroke: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let tool: Tool
-    public let ink: Ink
+    /// Settable inside StareCore only: the session recolors a text being typed.
+    public internal(set) var ink: Ink
     public var points: [CGPoint]
     /// 1-based counter for `.number` marks, `nil` for every other tool.
     public var stepNumber: Int?
