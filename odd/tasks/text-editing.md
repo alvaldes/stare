@@ -30,9 +30,9 @@ the editor grows with what is typed, multi-line with Shift+Enter. Branch
 
 | ID | Specs | Route | Status | Commit |
 |----|-------|-------|--------|--------|
-| T1 | S3 | inline | open | |
-| T2 | S4 | inline | open | |
-| T3 | S1, S2, S5 | inline | open | |
+| T1 | S3 | inline | done | bdcb18a |
+| T2 | S4 | inline | done | bdcb18a |
+| T3 | S1, S2, S5 | inline | done | bdcb18a |
 
 ## Log
 
@@ -47,3 +47,10 @@ the editor grows with what is typed, multi-line with Shift+Enter. Branch
   `CTLine` at baseline `origin.y + fontSize`, so it needs per-line drawing for S4; edits go through
   `session.replace` + `onTransform` (one global history entry); no code reads `clickCount` yet.
   Route: inline, no writer reason (one area, dependent tasks).
+- **L3** (2026-12-11) RED observed in `OverlayTextEditingTests` (new text 11.5 pt below and 2 pt
+  right of the click, box fixed at 320 pt, Shift+Return confirmed, a click on a text made a second
+  one) and `MarkCompositorTests.testMultiLineTextDrawsLineByLine`; GREEN after `bdcb18a`. Full suite
+  `Scripts/tests/serial-test.sh`: StareTests 1362, StareCoreTests 1261, 0 failures. Single-line marks
+  keep their exact compositor geometry (same baseline, widest line = the line). RDD assess on
+  `d560025..bdcb18a`: medium, `review_due` false (`under_budget`). Not checked in the running app:
+  the editor's live resize in a key window.
