@@ -222,30 +222,40 @@ public enum MarkCompositor {
     private static func drawText(_ stroke: Stroke, in context: CGContext) {
         guard let text = stroke.text, !text.isEmpty, let origin = stroke.points.first else { return }
         let fontSize = textFontSize(for: stroke)
-        let line = makeLine(text, font: font(ofSize: fontSize), ink: stroke.ink)
+        let font = font(ofSize: fontSize)
+        // Each line under the previous one, one line height apart (S4 of
+        // odd/tasks/text-editing.md): a newline is never just another glyph.
+        let lineHeight = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
 
         context.saveGState()
         // The context is flipped for overlay space, so glyphs need unmirroring.
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.textPosition = CGPoint(x: origin.x, y: origin.y + fontSize)
-        CTLineDraw(line, context)
+        for (index, lineText) in lines(of: text).enumerated() where !lineText.isEmpty {
+            context.textPosition = CGPoint(x: origin.x, y: origin.y + fontSize + CGFloat(index) * lineHeight)
+            CTLineDraw(makeLine(lineText, font: font, ink: stroke.ink), context)
+        }
         context.restoreGState()
+    }
+
+    /// A text mark's lines, in order.
+    private static func lines(of text: String) -> [String] {
+        text.components(separatedBy: "\n")
     }
 
     /// The stroke's own `textSize` sets the font size: the app stores the box
     /// the text was measured in, and a scaled mark carries the scaled box, so
     /// the size that renders the text at that box's width scales with it.
     /// Unscaled marks measure back out to `OverlayStyle.textSize`, so their
-    /// rendering is unchanged.
+    /// rendering is unchanged. The box's width is the widest line's.
     private static func textFontSize(for stroke: Stroke) -> CGFloat {
         let base = OverlayStyle.textSize
         guard let text = stroke.text, !text.isEmpty,
               let size = stroke.textSize, size.width > 0
         else { return base }
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        let reference = makeLine(text, font: font(ofSize: base), ink: stroke.ink)
-        let width = CGFloat(CTLineGetTypographicBounds(reference, &ascent, &descent, nil))
+        let width = lines(of: text).map { line -> CGFloat in
+            let reference = makeLine(line, font: font(ofSize: base), ink: stroke.ink)
+            return CGFloat(CTLineGetTypographicBounds(reference, nil, nil, nil))
+        }.max() ?? 0
         guard width > 0.001 else { return base }
         return base * size.width / width
     }
