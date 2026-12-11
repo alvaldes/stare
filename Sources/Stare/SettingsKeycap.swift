@@ -33,42 +33,61 @@ struct SettingsKeycap: View {
 
     var body: some View {
         Button(action: start) {
-            HStack(spacing: 5) {
-                Text(verbatim: recording ? Self.recordingTitle : title)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    // The key face on its rim: the rim is the same shape
-                    // offset a step down, so the cap reads as pressable
-                    // without a soft shadow anywhere.
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color(nsColor: .separatorColor).opacity(0.55))
-                                .offset(y: 1.5)
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color(nsColor: .controlBackgroundColor))
-                        }
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(
-                                recording ? Color(nsColor: .controlAccentColor) : Color(nsColor: .separatorColor),
-                                lineWidth: recording ? 2 : 1
-                            )
-                    )
-                if recording {
-                    Text(Self.recordingHint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
+            if recording {
+                // The caption sits beside the cap where the row has room and
+                // drops under it where it does not, always on one line, so a
+                // narrow column never squeezes either of them.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) { face; hint }
+                    VStack(alignment: .trailing, spacing: 3) { face; hint }
                 }
+            } else {
+                face
             }
         }
         .buttonStyle(.plain)
         .disabled(inactive)
         .help(Text(verbatim: inactive ? title : "Click, then press the new combination — esc cancels"))
         .accessibilityLabel(Text(verbatim: recording ? "\(title) recording" : "Shortcut \(title), click to record"))
+    }
+
+    /// The key face on its rim, carrying the binding or the recording word.
+    private var face: some View {
+        Text(verbatim: recording ? Self.recordingTitle : title)
+            .font(.system(size: 12, weight: .medium).monospacedDigit())
+            // The face never gives up width: squeezed in a narrow column it
+            // wrapped one letter per line into a tall box.
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            // The rim is the same shape offset a step down, so the cap reads
+            // as pressable without a soft shadow anywhere.
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .separatorColor).opacity(0.55))
+                        .offset(y: 1.5)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        recording ? Color(nsColor: .controlAccentColor) : Color(nsColor: .separatorColor),
+                        lineWidth: recording ? 2 : 1
+                    )
+            )
+    }
+
+    /// What to type and how to stop, shown while this cap records.
+    private var hint: some View {
+        Text(Self.recordingHint)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 

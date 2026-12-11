@@ -329,6 +329,14 @@ class OverlayView: NSView {
     private static let eraserRadius: CGFloat = 8
 
     private var textField: NSTextField?
+    /// The committed text mark the open editor is changing (S1/S2 of
+    /// odd/tasks/text-editing.md), nil while a new text is typed. It is not
+    /// drawn while its editor is open: the editor shows it.
+    private var editingText: Stroke?
+    /// Where the open editor's first line starts, in view space: its first
+    /// glyph's left edge and its line box's top. The editor is kept on it as
+    /// it grows, so the text never moves while it is typed.
+    private var textAnchor: CGPoint = .zero
     private var laserTimer: Timer?
     private var pointerLocation: CGPoint?
     /// Current scale of the click pulse, shared by every display and pushed
@@ -883,6 +891,11 @@ class OverlayView: NSView {
             return
         case .select:
             finishPendingTextEditing()
+            // S1: a double-click on a text opens it for editing.
+            if event.clickCount >= 2, let text = textMark(at: point, reach: selectionReach) {
+                beginEditing(text)
+                return
+            }
             beginSelection(
                 at: point,
                 viewPoint: viewPoint,
@@ -1653,30 +1666,129 @@ class OverlayView: NSView {
 
     private func beginTextEditing(at pagePoint: CGPoint, viewPoint: CGPoint) {
         finishTextEditing(commit: true)
+        // S2: a click on a text edits it instead of stacking a new one on it.
+        if let existing = textMark(at: pagePoint, reach: 0) {
+            beginEditing(existing)
+            return
+        }
         // S15 slice A: the next text starts at the size of the last committed
         // one instead of the shipped 20-pt field. The ink is always the
         // palette's: it already persists the last pick, and a remembered copy
         // would outvote the colour the user just chose.
         let remembered = session.lastTextStyle
         let ink = state.ink
-        session.begin(at: pagePoint, tool: .text, ink: ink)
+        // The field shows what the mark will measure at, so remembering a
+        // size never misleads the user about the text they are typing.
+        let font = remembered.map { Self.font(ofSize: $0.fontSize) } ?? Self.textFont
+        // S3: the text tool's cursor is the I-beam, whose hotspot is its
+        // vertical centre, so the first line is centred on the click and
+        // starts at its x. The mark is anchored where the text really starts.
+        let anchor = CGPoint(x: viewPoint.x, y: viewPoint.y - Self.lineHeight(of: font) / 2)
+        session.begin(at: self.pagePoint(anchor), tool: .text, ink: ink)
+        openTextEditor(text: "", font: font, ink: ink, anchor: anchor)
+        Diag.log("text editing started")
+    }
 
-        let field = NSTextField(frame: CGRect(x: viewPoint.x, y: viewPoint.y, width: 320, height: 30))
+    /// S1/S2: opens a committed text mark in the editor, at its place, size
+    /// and ink, with the caret after its last character. The mark itself is
+    /// hidden until the editor closes.
+    private func beginEditing(_ stroke: Stroke) {
+        finishTextEditing(commit: true)
+        guard stroke.tool == .text, let text = stroke.text, let origin = stroke.points.first else { return }
+        clearSelection()
+        editingText = stroke
+        // The mark's font is page space; the editor is a view-space control.
+        let font = Self.font(ofSize: Self.textFont(for: stroke).pointSize * zoom)
+        openTextEditor(text: text, font: font, ink: stroke.ink, anchor: viewPoint(fromPage: origin))
+        needsDisplay = true
+        Diag.log("text editing reopened chars=\(text.count)")
+    }
+
+    /// The topmost text mark under `point` (page space), if any.
+    private func textMark(at point: CGPoint, reach: CGFloat) -> Stroke? {
+        session.strokes.last { $0.tool == .text && $0.isSelectedByCursor(at: point, radius: reach) }
+    }
+
+    private func openTextEditor(text: String, font: NSFont, ink: Ink, anchor: CGPoint) {
+        let field = NSTextField(frame: CGRect(origin: anchor, size: CGSize(width: 40, height: 30)))
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        // The field shows what the mark will measure at, so remembering a
-        // size never misleads the user about the text they are typing.
-        field.font = remembered.map { Self.font(ofSize: $0.fontSize) } ?? Self.textFont
+        field.font = font
         field.textColor = NSColor(cgColor: ink.cgColor()) ?? .white
+        field.stringValue = text
         field.delegate = self
+        // S4: several lines, never scrolled: the box grows with the text.
+        field.usesSingleLineMode = false
         field.cell?.wraps = false
-        field.cell?.isScrollable = true
+        field.cell?.isScrollable = false
+        field.cell?.lineBreakMode = .byClipping
         addSubview(field)
-        window?.makeFirstResponder(field)
         textField = field
-        Diag.log("text editing started")
+        textAnchor = anchor
+        window?.makeFirstResponder(field)
+        if let editor = field.currentEditor() {
+            editor.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        }
+        fitTextField()
     }
+
+    /// S4: sizes the open editor to what is typed, on every keystroke, and
+    /// keeps its first line on the anchor so the text never moves.
+    private func fitTextField() {
+        guard let field = textField else { return }
+        let font = field.font ?? Self.textFont
+        let typed = field.currentEditor()?.string ?? field.stringValue
+        let measured = Self.measuredSize(of: typed.isEmpty ? " " : typed, font: font)
+        let inset = field.cell?.drawingRect(forBounds: field.bounds).origin ?? .zero
+        // Room for the caret after the last character, and the cell's own
+        // padding on both sides.
+        field.setFrameSize(CGSize(
+            width: ceil(measured.width) + 2 * inset.x + Self.caretRoom,
+            height: ceil(measured.height) + 2 * max(inset.y, 0) + 2
+        ))
+        field.layoutSubtreeIfNeeded()
+        let start = textStart(in: field)
+        field.setFrameOrigin(CGPoint(
+            x: field.frame.origin.x + textAnchor.x - start.x,
+            y: field.frame.origin.y + textAnchor.y - start.y
+        ))
+    }
+
+    /// Where the field's text really starts, in view space: the field
+    /// editor's first glyph while it edits, the cell's text area otherwise.
+    private func textStart(in field: NSTextField) -> CGPoint {
+        if let editor = field.currentEditor() as? NSTextView, let container = editor.textContainer {
+            let origin = convert(editor.textContainerOrigin, from: editor)
+            return CGPoint(x: origin.x + container.lineFragmentPadding, y: origin.y)
+        }
+        let area = field.cell?.drawingRect(forBounds: field.bounds) ?? field.bounds
+        return convert(CGPoint(x: area.minX + 2, y: area.minY), from: field)
+    }
+
+    /// Spare width after the last character, so the caret is never clipped.
+    private static let caretRoom: CGFloat = 6
+
+    /// The height of one line of `font`, the step between a text's lines.
+    static func lineHeight(of font: NSFont) -> CGFloat {
+        NSLayoutManager().defaultLineHeight(for: font)
+    }
+
+    /// The box `text` takes in `font`: its widest line by all its lines. A
+    /// trailing newline counts as the empty line the caret sits on.
+    static func measuredSize(of text: String, font: NSFont) -> CGSize {
+        let measuring = text.hasSuffix("\n") ? text + " " : text
+        return (measuring as NSString).size(withAttributes: [.font: font])
+    }
+
+    /// S4: Shift+Return breaks the line instead of confirming.
+    func breakTextLine(in textView: NSTextView) {
+        textView.insertNewlineIgnoringFieldEditor(nil)
+        fitTextField()
+    }
+
+    /// The id of the committed text the open editor is changing, if any.
+    var editingTextID: UUID? { editingText?.id }
 
     /// Gives the text being typed the palette's current ink, field and mark
     /// alike, and keeps it open. Called when the ink changes mid-edit.
@@ -1707,13 +1819,21 @@ class OverlayView: NSView {
         textField = nil
         field.removeFromSuperview()
 
+        if let original = editingText {
+            editingText = nil
+            finishEditing(original, commit: commit, typed: typed, font: fieldFont)
+            window?.makeFirstResponder(self)
+            needsDisplay = true
+            return
+        }
+
         guard session.active?.tool == .text else {
             needsDisplay = true
             return
         }
 
         if commit, !typed.isEmpty {
-            let size = (typed as NSString).size(withAttributes: [.font: fieldFont ?? Self.textFont])
+            let size = Self.measuredSize(of: typed, font: fieldFont ?? Self.textFont)
             // The field is a view-space editor: its measured size is screen
             // points, while the text mark stores page-space points.
             session.setActiveText(
@@ -1738,6 +1858,31 @@ class OverlayView: NSView {
         needsDisplay = true
         noteSessionChanged()
         Diag.log("text editing finished commit=\(commit) strokes=\(session.strokes.count)")
+    }
+
+    /// S5: closes the edit of a committed text as one history step. An
+    /// unchanged or cancelled edit records nothing; an emptied text goes away
+    /// the way ⌫ removes a mark, so the history can bring it back.
+    private func finishEditing(_ original: Stroke, commit: Bool, typed: String, font: NSFont?) {
+        guard commit, typed != original.text else { return }
+        if typed.isEmpty {
+            guard session.remove(id: original.id) else { return }
+            committedBounds.removeValue(forKey: original.id)
+            onDelete?(original.id)
+            noteSessionChanged()
+            Diag.log("text edit emptied, mark removed")
+            return
+        }
+        var edited = original
+        edited.text = typed
+        let size = Self.measuredSize(of: typed, font: font ?? Self.textFont)
+        // The editor measures in view space; the mark stores page space.
+        edited.textSize = CGSize(width: size.width / zoom, height: size.height / zoom)
+        guard session.replace(edited) else { return }
+        committedBounds[edited.id] = edited.displayBounds
+        onTransform?(edited)
+        noteSessionChanged()
+        Diag.log("text edited chars=\(typed.count)")
     }
 
     // MARK: - Laser
@@ -2245,6 +2390,8 @@ class OverlayView: NSView {
         // The live preview of a transform takes over: the mark is drawn
         // transformed on top instead of both versions at once.
         if let preview = selectionPreview, stroke.id == preview.id { return false }
+        // The text being edited shows in its editor, never twice.
+        if stroke.id == editingText?.id { return false }
         if !groupPreviews.isEmpty, groupPreviews.contains(where: { $0.id == stroke.id }) { return false }
         let box = committedBounds[stroke.id] ?? {
             let computed = stroke.displayBounds
@@ -2578,19 +2725,47 @@ class OverlayView: NSView {
 }
 
 extension OverlayView: NSTextFieldDelegate {
-    /// Return confirms the text mark, Escape cancels it without leaving drawing
-    /// mode.
+    /// What a command typed in the text editor does (S4): Return confirms,
+    /// Shift+Return (or Option+Return) starts a new line, Escape cancels
+    /// without leaving drawing mode.
+    enum TextCommand: Equatable {
+        case commit, lineBreak, cancel, passThrough
+    }
+
+    static func textCommand(for selector: Selector, modifiers: NSEvent.ModifierFlags) -> TextCommand {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            return modifiers.contains(.shift) ? .lineBreak : .commit
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+             #selector(NSResponder.insertLineBreak(_:)):
+            return .lineBreak
+        case #selector(NSResponder.cancelOperation(_:)):
+            return .cancel
+        default:
+            return .passThrough
+        }
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         Diag.log("text command \(selector) chars=\(textView.string.count)")
-        if selector == #selector(NSResponder.insertNewline(_:)) {
+        switch Self.textCommand(for: selector, modifiers: NSApp.currentEvent?.modifierFlags ?? []) {
+        case .commit:
             finishTextEditing(commit: true, text: textView.string)
             return true
-        }
-        if selector == #selector(NSResponder.cancelOperation(_:)) {
+        case .lineBreak:
+            breakTextLine(in: textView)
+            return true
+        case .cancel:
             finishTextEditing(commit: false)
             return true
+        case .passThrough:
+            return false
         }
-        return false
+    }
+
+    /// S4: the box follows every keystroke, growing and shrinking.
+    func controlTextDidChange(_ notification: Notification) {
+        fitTextField()
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {

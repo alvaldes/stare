@@ -138,6 +138,37 @@ final class MarkCompositorTests: XCTestCase {
         XCTAssertGreaterThan(painted, 0, "glyphs have to be visible where the text mark sits")
     }
 
+    /// S4 (odd/tasks/text-editing.md): a multi-line text draws each line under
+    /// the previous one, sized from its widest line, instead of one run where
+    /// the newline is just another glyph.
+    func testMultiLineTextDrawsLineByLine() {
+        let font = CTFontCreateUIFontForLanguage(.system, 20, nil)!
+        func lineWidth(_ text: String) -> CGFloat {
+            let attributed = CFAttributedStringCreate(
+                nil, text as CFString, [kCTFontAttributeName: font] as CFDictionary)!
+            return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attributed), nil, nil, nil))
+        }
+        let lineHeight = ceil(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
+        let firstWidth = lineWidth("AB")
+        let mark = Stroke(
+            tool: .text,
+            ink: .red,
+            points: [CGPoint(x: 5, y: 5)],
+            text: "AB\nCD",
+            textSize: CGSize(width: max(firstWidth, lineWidth("CD")), height: 2 * lineHeight)
+        )
+
+        let result = MarkCompositor.composite(marks: [mark], over: whiteBase())!
+        let secondLineY = Int(5 + lineHeight * 1.5)
+        let secondLinePaint = (5..<45).filter { !isWhitesh(pixel(result, x: $0, y: secondLineY)) }
+        XCTAssertFalse(secondLinePaint.isEmpty, "the second line paints under the first")
+
+        let firstLineY = Int(5 + lineHeight * 0.5)
+        let pastFirstLine = Int(5 + firstWidth + 6)..<95
+        let spill = pastFirstLine.filter { !isWhitesh(pixel(result, x: $0, y: firstLineY)) }
+        XCTAssertTrue(spill.isEmpty, "nothing of the second line runs on after the first (paint at \(spill.prefix(3)))")
+    }
+
     // T5/S3: a blur mark shows the pixels underneath blurred, and only inside
     // its rectangle.
     func testBlurMarkBlursPixelsInsideItsRectangleOnly() {
