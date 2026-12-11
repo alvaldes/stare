@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 
 @testable import Stare
@@ -304,5 +306,34 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
             ShortcutsPane(model: model, cardsWidth: 600).bindingTitle(for: .pin),
             "the Shortcuts row shows exactly what the chip stored"
         )
+    }
+
+    // MARK: A recording cap keeps its row's height
+
+    /// The height a While drawing row takes in a column `width` wide.
+    private func rowHeight(recording: Bool, width: CGFloat) -> CGFloat {
+        let row = SettingRow(
+            title: "Cursor",
+            content: SettingsKeycap(title: "V", recording: recording, start: {})
+        )
+        let host = NSHostingController(rootView: row)
+        return host.sizeThatFits(in: CGSize(width: width, height: 10_000)).height
+    }
+
+    /// Recording in a narrow While drawing column used to squeeze the
+    /// "Recording…" face to a sliver that wrapped one letter per line, a tall
+    /// empty box that pushed the whole column down. Where the row has room the
+    /// caption stays beside the cap and the row keeps its height; where it
+    /// does not, the caption drops under the cap and adds one caption line.
+    func testARecordingKeycapNeverWrapsIntoATallBox() {
+        let wide = CGFloat(600)
+        XCTAssertEqual(rowHeight(recording: true, width: wide), rowHeight(recording: false, width: wide),
+                       accuracy: 1, "with room, the caption sits beside the cap")
+        for width in [CGFloat(330), 280, 240] {
+            let idle = rowHeight(recording: false, width: width)
+            let recording = rowHeight(recording: true, width: width)
+            XCTAssertLessThanOrEqual(recording, idle + 20,
+                                     "a recording row at \(width) pt grows by one caption line at most (idle \(idle), recording \(recording))")
+        }
     }
 }
