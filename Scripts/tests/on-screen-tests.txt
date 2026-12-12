@@ -59,6 +59,7 @@ EditorWindowFloorTests
 FullDisplayCaptureSeamTests
 HotkeyHandlerMapTests
 LiveBlurInterestTests
+OnboardingInitialFocusTests
 OverlayNumberTests
 PermissionHonestyProbes
 PinnedImageWindowTests

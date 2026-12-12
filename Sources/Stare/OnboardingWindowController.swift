@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import StareCore
 
@@ -20,6 +21,12 @@ import StareCore
 @MainActor
 final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private let model: OnboardingModel
+    /// Which step the guide shows: the welcome on a first run, then the
+    /// permission. Read by the self test.
+    let flow = OnboardingFlow()
+    /// The binding the welcome shows for drawing over the screen, read when
+    /// the welcome renders.
+    private let drawHotkey: () -> HotkeyBinding
     /// The guide's window, once shown; read by the self test.
     private(set) var window: NSWindow?
     private var refreshTimer: Timer?
@@ -40,10 +47,12 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     init(
         permission: ScreenRecordingPermission,
+        drawHotkey: @escaping () -> HotkeyBinding = { HotkeyAction.drawOverlay.defaultBinding },
         onDismissOverlay: @escaping () -> Void,
         onFinish: @escaping (Bool) -> Void
     ) {
         self.model = OnboardingModel(permission: permission)
+        self.drawHotkey = drawHotkey
         self.onDismissOverlay = onDismissOverlay
         self.onFinish = onFinish
         super.init()
@@ -52,7 +61,10 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Showing
 
-    func show() {
+    /// Opens the guide at `step`: `.welcome` on a first run, `.permission`
+    /// (the default) when the guide is reopened from the menu bar or Settings.
+    func show(startingAt step: OnboardingFlow.Step = .permission) {
+        flow.start(at: step)
         onDismissOverlay()
 
         let window = self.window ?? makeWindow()
@@ -66,11 +78,13 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
+        clearInitialFocus(in: window)
         reassertActivationAfterShow(window: window)
+        observeStepChanges()
 
         startObserving()
         refreshPermission()
-        Diag.log("onboarding opened state=\(model.access)")
+        Diag.log("onboarding opened step=\(flow.step) state=\(model.access)")
     }
 
     /// A titled window in an accessory app already becomes key; the self test
@@ -79,8 +93,10 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private func makeWindow() -> NSWindow {
         // Fixed content size: the guide is one card of copy and buttons.
         let size = CGSize(width: 460, height: 430)
-        let hosting = NSHostingView(rootView: OnboardingView(
+        let hosting = NSHostingView(rootView: OnboardingStepsView(
+            flow: flow,
             model: model,
+            drawHotkey: drawHotkey,
             onContinue: { [weak self] in self?.continueToSettings() },
             onRestart: { [weak self] in self?.restartApp() },
             onNotNow: { [weak self] in self?.window?.close() }
@@ -216,9 +232,39 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
+            self.clearInitialFocus(in: window)
         }
         queuedReassert = work
         DispatchQueue.main.async(execute: work)
+    }
+
+    // MARK: Initial focus
+
+    private var stepObserver: AnyCancellable?
+
+    /// No control of the guide holds keyboard focus when a step appears: the
+    /// focus ring shows only after the user's first Tab. AppKit hands the
+    /// first key view focus when a window is first made key, and SwiftUI
+    /// gives it to the first focusable control of a new step, so the window
+    /// takes first responder back after each. Return and Escape keep working,
+    /// because they are key equivalents of the window.
+    private func clearInitialFocus(in window: NSWindow) {
+        window.makeFirstResponder(nil)
+    }
+
+    /// A new step replaces every control on screen, so it starts unfocused
+    /// too. Cleared on the next turn, after SwiftUI has inserted the step.
+    private func observeStepChanges() {
+        guard stepObserver == nil else { return }
+        stepObserver = flow.$step
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self, let window = self.window, window.isVisible else { return }
+                    self.clearInitialFocus(in: window)
+                }
+            }
     }
 
     private func cancelQueuedReassert() {

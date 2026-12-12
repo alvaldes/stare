@@ -3075,6 +3075,26 @@ enum SelfTest {
         return (try? png.write(to: URL(fileURLWithPath: path))) != nil
     }
 
+    /// Renders the first-run welcome with a fixed appearance and the default
+    /// hotkey, at the guide window's content size.
+    private static func renderWelcome(appearanceName: NSAppearance.Name, to path: String) -> Bool {
+        let hosting = NSHostingView(rootView: WelcomeView(
+            drawHotkey: HotkeyAction.drawOverlay.defaultBinding,
+            onContinue: {}
+        ))
+        hosting.appearance = NSAppearance(named: appearanceName)
+        hosting.frame = CGRect(origin: .zero, size: CGSize(width: 460, height: 430))
+        hosting.layoutSubtreeIfNeeded()
+        guard let representation = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+            return false
+        }
+        hosting.cacheDisplay(in: hosting.bounds, to: representation)
+        guard let png = representation.representation(using: .png, properties: [:]) else {
+            return false
+        }
+        return (try? png.write(to: URL(fileURLWithPath: path))) != nil
+    }
+
     /// Opens the guide through its real controller: renders both appearances
     /// offscreen, then asserts the window can become key, has a non-zero
     /// frame, reports a permission state, and that closing it reports the
@@ -3086,6 +3106,8 @@ enum SelfTest {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let rendered = renderOnboarding(appearanceName: appearance, to: "/tmp/stare-onboarding-\(name).png")
             report.append("onboarding \(name) rendered=\(rendered) png=/tmp/stare-onboarding-\(name).png")
+            let welcome = renderWelcome(appearanceName: appearance, to: "/tmp/stare-welcome-\(name).png")
+            report.append("welcome \(name) rendered=\(welcome) png=/tmp/stare-welcome-\(name).png")
         }
 
         var finishes: [Bool] = []
