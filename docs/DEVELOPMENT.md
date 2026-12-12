@@ -109,7 +109,8 @@ background and page count, and the System background resolves to
 dark one); `marker styles … presets=5` (all five pointer presets drawn through
 the Settings preview, with painted-pixel checks, plus one dashed-border and
 one rotated-click render reported as `dashed=1 rotated=1`); and
-`onboarding` (the guide's window can become key from the accessory app, and
+`onboarding` (the guide and its first-run welcome render in both appearances to
+`/tmp/stare-onboarding-*.png` and `/tmp/stare-welcome-*.png`; the guide's window can become key from the accessory app, and
 any close marks the guide as seen). The scratch directories the capture and
 whiteboard sections create are removed before the report returns.
 
@@ -142,6 +143,8 @@ Sources/Stare/            AppKit and SwiftUI
   CaptureCard             the corner card with drag-out
   CaptureEditor           editor window, canvas, crop, copy, save
   OnboardingWindow/View   the first-run guide and its handoff to Settings
+  WelcomeView             the guide's first-run step: what Stare is and its three keys
+  OnboardingChrome        the header, card and footer layout both guide steps share
   SettingsView/Controller the settings window: a sidebar of areas, panes of cards
   PreferencesModel        the one persisted preferences blob, saved whole on every change
   GlobalHotkey            Carbon hotkeys, no Accessibility permission

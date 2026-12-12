@@ -208,6 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     @MainActor private lazy var onboarding: OnboardingWindowController = OnboardingWindowController(
         permission: screenRecording,
+        drawHotkey: { [weak self] in
+            self?.preferences.hotkeys[.drawOverlay] ?? HotkeyAction.drawOverlay.defaultBinding
+        },
         onDismissOverlay: { [weak self] in
             guard let self else { return }
             // The guide replaces whatever drawing surface is armed, through
@@ -361,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // missing, so it never surfaces as a system prompt on the S key.
         if !preferences.hasCompletedOnboarding {
             Diag.log("first launch, showing setup guide")
-            onboarding.show()
+            onboarding.show(startingAt: OnboardingFlow.initialStep(isFirstRun: true))
         } else if !captureService.hasPermission {
             Diag.log("screen recording missing, asking at launch")
             captureService.requestPermission()
