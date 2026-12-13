@@ -38,6 +38,8 @@ public enum PathBuilder {
             return ellipsePath(from: first, to: points.last ?? first)
         case .pen, .highlighter, .laser:
             return freehandPath(points: points)
+        case .pressurePen:
+            return pressurePath(points: points, pressures: stroke.pressures)
         }
     }
 
@@ -52,7 +54,8 @@ public enum PathBuilder {
         // a real horizontal line and must keep its position, or marks like a
         // horizontal pen stroke would report bounds at the origin.
         if box.isNull { box = .zero }
-        let padding = stroke.lineWidth / 2 + 1
+        // The pressure pen's path already is its inked outline.
+        let padding = stroke.tool == .pressurePen ? 1 : stroke.lineWidth / 2 + 1
         // A numbered badge is drawn at its own stored size, so the padding that
         // keeps the selection and hit box over the rendered badge scales with
         // it — the same way the text box grows with `textSize`.

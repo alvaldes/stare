@@ -91,7 +91,7 @@ public struct ToolShortcutMap: Codable, Equatable, Sendable {
     static let supersededDefaults: [Tool: Character] = [.number: "C"]
 
     private enum ToolKey: String, CodingKey {
-        case select, pen, highlighter, arrow, line, rectangle, ellipse
+        case select, pen, pressurePen, highlighter, arrow, line, rectangle, ellipse
         case text, number, laser, eraser, blur, spotlight
     }
 

@@ -154,7 +154,7 @@ final class ToolCursorGlyphTests: XCTestCase {
         // role fails the count, and a new role fails to compile the pins
         // below until it is pinned to one half.
         XCTAssertEqual(ToolCursor.allCases.count, Tool.allCases.count, "one role per tool")
-        XCTAssertEqual(ToolCursor.allCases.count, 13, "the vocabulary is exactly the tool set")
+        XCTAssertEqual(ToolCursor.allCases.count, 14, "the vocabulary is exactly the tool set")
 
         // Identity-served (8): the exact system cursor, by pointer identity.
         XCTAssertTrue(OverlayView.cursor(for: .editArrow) === NSCursor.arrow, "editArrow must be the system arrow")
@@ -166,11 +166,12 @@ final class ToolCursorGlyphTests: XCTestCase {
         XCTAssertTrue(OverlayView.cursor(for: .blurCrosshair) === NSCursor.crosshair, "S1: blurCrosshair must be the system crosshair")
         XCTAssertTrue(OverlayView.cursor(for: .spotlightCrosshair) === NSCursor.crosshair, "S1: spotlightCrosshair must be the system crosshair")
 
-        // Drawn-served (5): a 16-pt glyph centred on the hotspot, never a
+        // Drawn-served (6): a 16-pt glyph centred on the hotspot, never a
         // silent fallback onto a system cursor. The cursors are built from
         // literal roles and then checked as VALUES, so no equality on the
         // enum is ever consulted.
         for (name, cursor) in [("penDot", OverlayView.cursor(for: .penDot)),
+            ("pressurePenDot", OverlayView.cursor(for: .pressurePenDot)),
             ("markerBeam", OverlayView.cursor(for: .markerBeam)),
             ("numberRings", OverlayView.cursor(for: .numberRings)),
             ("laserSpark", OverlayView.cursor(for: .laserSpark)),

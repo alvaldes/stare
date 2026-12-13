@@ -35,6 +35,10 @@ public struct PersistedStroke: Codable, Equatable, Sendable {
     /// documents written before the field existed — they decode as today's
     /// ellipse, the exact look the field had never carried.
     public var spotlightShape: String?
+    /// The pressure-pen mark's per-point stylus pressure (pressure-pen S3).
+    /// Nil for every other tool and in documents written before the field
+    /// existed.
+    public var pressures: [CGFloat]? = nil
 }
 
 /// The persisted form of one mark (see `PersistedStroke`).
@@ -55,7 +59,8 @@ extension Stroke {
             fill: isFilled ? true : nil,
             arrowHead: isFilledHead ? arrowHead.rawValue : nil,
             redactionStyle: redactionStyle.rawValue,
-            spotlightShape: spotlightShape.rawValue
+            spotlightShape: spotlightShape.rawValue,
+            pressures: pressures
         )
     }
 
@@ -86,7 +91,10 @@ extension Stroke {
             // The same leniency for the spotlight's shape: a document that
             // never named it (and every legacy mark) decodes as the shipped
             // ellipse — the look the field never carried explicitly.
-            spotlightShape: stroke.spotlightShape.flatMap(SpotlightShape.init(rawValue:)) ?? .ellipse  // legacy: a mark saved before shapes were offered was an ellipse
+            spotlightShape: stroke.spotlightShape.flatMap(SpotlightShape.init(rawValue:)) ?? .ellipse,  // legacy: a mark saved before shapes were offered was an ellipse
+            // Only a list that matches the points one to one is kept: a
+            // mismatched one draws at full width instead of misaligning.
+            pressures: stroke.pressures.flatMap { $0.count == stroke.points.count ? $0 : nil }
         )
     }
 
@@ -236,7 +244,8 @@ public struct DrawingSession: Equatable, Sendable {
         arrowHead: ArrowHeadStyle = .open,
         now: Date = Date(),
         redactionStyle: RedactionStyle = .blur,
-        spotlightShape: SpotlightShape = .roundedRectangle
+        spotlightShape: SpotlightShape = .roundedRectangle,
+        pressure: CGFloat = 1
     ) -> Stroke {
         guard !tool.isSelection else {
             return Stroke(tool: tool, ink: ink, points: [point])
@@ -253,6 +262,7 @@ public struct DrawingSession: Equatable, Sendable {
         case .rectangle, .ellipse: stroke.isFilled = fill
         case .arrow: stroke.arrowHead = arrowHead
         case .spotlight: stroke.spotlightShape = spotlightShape
+        case .pressurePen: stroke.pressures = [PressureInk.clamped(pressure)]
         default: break
         }
 
@@ -331,13 +341,18 @@ public struct DrawingSession: Equatable, Sendable {
     /// Extends the mark in progress. Ignored for click tools and when idle.
     /// With `straight`, the mark collapses to a straight line from its start to
     /// the current point, which is what holding Shift means while drawing.
-    public mutating func extend(to point: CGPoint, straight: Bool = false) {
+    /// `pressure` is the stylus pressure at `point`; only the pressure pen
+    /// records it, one value per point, kept aligned through the Shift
+    /// collapse.
+    public mutating func extend(to point: CGPoint, straight: Bool = false, pressure: CGFloat = 1) {
         guard var current = active, !current.tool.isClickTool else { return }
 
         if straight, let first = current.points.first {
             current.points = [first, point]
+            if let start = current.pressures?.first { current.pressures = [start, PressureInk.clamped(pressure)] }
         } else {
             current.points.append(point)
+            current.pressures?.append(PressureInk.clamped(pressure))
         }
         active = current
     }

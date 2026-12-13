@@ -173,6 +173,15 @@ public enum MarkRenderer {
             return
         }
 
+        // The pressure pen's path is its inked outline, so it is filled, not
+        // stroked; overlapping pieces share one winding, so they union.
+        if stroke.tool == .pressurePen {
+            context.setFillColor(stroke.ink.cgColor(alpha: opacity ?? stroke.opacity))
+            context.addPath(path)
+            context.fillPath(using: .winding)
+            return
+        }
+
         // A click with a freehand tool has no direction, so it must show as a
         // dot instead of a zero-length line.
         if stroke.tool == .pen, stroke.points.count == 1, let point = stroke.points.first {

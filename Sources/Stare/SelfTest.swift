@@ -548,7 +548,7 @@ enum SelfTest {
             case .textIBeam: .iBeam
             case .lineCrosshair, .arrowCrosshair, .rectangleCrosshair,
                 .ellipseCrosshair, .blurCrosshair, .spotlightCrosshair: .crosshair
-            case .penDot, .markerBeam, .numberRings, .laserSpark, .eraserRing: nil
+            case .penDot, .pressurePenDot, .markerBeam, .numberRings, .laserSpark, .eraserRing: nil
             }
         }
         var systemOK = true
