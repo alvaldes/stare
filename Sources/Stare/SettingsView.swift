@@ -1964,16 +1964,16 @@ internal struct ShortcutsPane: View {
     static let whileDrawingCardTitle = "While drawing"
 
     static let toolGridOrder: [Tool] = [
-        .select, .pen, .highlighter, .arrow, .line, .rectangle, .ellipse,
-        .text, .number, .eraser, .blur, .spotlight, .laser,
+        .select, .pen, .pressurePen, .highlighter, .arrow, .line, .rectangle,
+        .ellipse, .text, .number, .eraser, .blur, .spotlight, .laser,
     ]
 
     /// The tool grid's two columns: the first seven tools of the grid order,
-    /// then the last six — together every tool exactly once, reading
-    /// V P H A L R O | T N E B D F.
+    /// then the last seven — together every tool exactly once, reading
+    /// V P I H A L R | O T N E B D F.
     static let toolColumns: [[Tool]] = [
         Array(toolGridOrder.prefix(7)),
-        Array(toolGridOrder.suffix(6)),
+        Array(toolGridOrder.suffix(7)),
     ]
 
     static let restoreDefaultsButtonTitle = "Restore defaults"

@@ -4630,7 +4630,8 @@ final class CaptureEditorCanvas: NSView {
             fill: state.shapesFilled,
             arrowHead: state.arrowHeadStyle,
             redactionStyle: state.redactionStyle,
-            spotlightShape: state.spotlightShape)
+            spotlightShape: state.spotlightShape,
+            pressure: event.stylusPressure)
         spaces[stroke.id] = drawingSpace
         needsDisplay = true
     }
@@ -4768,7 +4769,7 @@ final class CaptureEditorCanvas: NSView {
             return
         }
 
-        session.extend(to: point)
+        session.extend(to: point, pressure: event.stylusPressure)
         if point != drawingStart {
             drawingMoved = true
         }
@@ -4818,7 +4819,8 @@ final class CaptureEditorCanvas: NSView {
         // keep the zero-length mark, a mark that paints nothing. Skipping the
         // extend lets `commit` judge it and throw it away instead (S7).
         if drawingMoved || point != drawingStart {
-            session.extend(to: point)
+            // A release reports no pressure; the last point keeps the drag's.
+            session.extend(to: point, pressure: session.active?.pressures?.last ?? 1)
         }
         session.commit()
         // The journal keys off the session's COMMITTED MARKS — what the

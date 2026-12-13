@@ -100,7 +100,7 @@ reopen it any time from Settings → General → **Open the Guide**.
 | `⌘⇧1` | Capture a whole display without entering any mode: one display and it captures it straight away, several and every display is marked with a blue border, hovering one says “Click to capture” and a click captures that display. `Esc` cancels, and nothing from Stare is ever in the picture |
 | `⌘⇧2` | Capture one window: the pointer highlights the window under it and a click captures that one — only what is on screen can be chosen, and clicking where nothing is leaves the picker up. `Esc` cancels |
 | `⌘⇧4` | Drag an area to capture, exactly the gesture `⇧S` gives you inside drawing mode — frozen frame, magnifier, `Esc` to cancel — reached without entering the overlay first |
-| `V` `P` `H` `A` `L` `R` `O` | Select, pen, highlighter, arrow, line, rectangle, ellipse |
+| `V` `P` `I` `H` `A` `L` `R` `O` | Select, pen, pressure pen (its width follows a graphics tablet stylus), highlighter, arrow, line, rectangle, ellipse |
 | `T` `N` `B` `D` `F` `E` | Text, numbered step, blur, spotlight, laser, eraser |
 | `C` | Crop, in the capture editor |
 | `1`–`8` | Red, orange, yellow, green, blue, purple, white, black |
@@ -120,7 +120,7 @@ button.
 
 | Where | Keys |
 | --- | --- |
-| Drawing | Hold `⇧` for a straight line with the pen or highlighter, or a square or circle with the rectangle or ellipse · with the select tool, drag a box to select everything under it, `⇧` adds to the selection |
+| Drawing | Hold `⇧` for a straight line with the pen, pressure pen or highlighter, or a square or circle with the rectangle or ellipse · with the select tool, drag a box to select everything under it, `⇧` adds to the selection |
 | Area capture | `⇧S` runs on a frozen frame of the screen, so what you frame is exactly what is captured · a magnifier shows the pixel edge (it needs Screen Recording) · hold `⇧` for a square · `⇧S` again reframes the last area, `Return` captures it as is · `Esc` cancels |
 | Drawing | `Esc` clears the marks, and `⌘Z` brings back everything it cleared |
 | Drawing | Click Blur, Arrow, Rectangle or Ellipse and a style strip slides out beside the bar with that tool's choices: the four blur modes, an open or filled arrow head, an outline or filled shape. It sets the next mark's style, and a blur mode picked there also becomes the default in Settings → Drawing. Moving the pointer away or a second click closes it |

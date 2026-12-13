@@ -134,6 +134,11 @@ public struct Stroke: Identifiable, Equatable, Sendable {
     /// rectangle, but a mark drawn with it before the withdrawal keeps
     /// decoding and rendering as the rectangle it was drawn as.
     public var spotlightShape: SpotlightShape = .roundedRectangle
+    /// The stylus pressure of each point, 0...1, aligned one to one with
+    /// `points` (odd/tasks/pressure-pen.md S1). Only a pressure-pen mark
+    /// carries it; nil draws at full pressure everywhere, which is what a
+    /// mouse or a trackpad gives.
+    public var pressures: [CGFloat]?
 
     public init(
         id: UUID = UUID(),
@@ -149,7 +154,8 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         fill: Bool = false,
         arrowHead: ArrowHeadStyle = .open,
         redactionStyle: RedactionStyle = .blur,
-        spotlightShape: SpotlightShape = .ellipse
+        spotlightShape: SpotlightShape = .ellipse,
+        pressures: [CGFloat]? = nil
     ) {
         self.id = id
         self.tool = tool
@@ -165,6 +171,7 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         self.arrowHead = arrowHead
         self.redactionStyle = redactionStyle
         self.spotlightShape = spotlightShape
+        self.pressures = pressures
     }
 
     /// The mark's own badge diameter, falling back to the default.
@@ -184,6 +191,8 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         case .highlighter: 18
         case .number: 2
         case .text, .select, .eraser, .blur, .spotlight: 0
+        // The outline already is the ink; this is its widest reach.
+        case .pressurePen: PressureInk.maxWidth
         case .pen, .arrow, .line, .rectangle, .ellipse, .laser: 3
         }
     }
@@ -271,6 +280,12 @@ public struct Stroke: Identifiable, Equatable, Sendable {
             // mark.
             guard let first = points.first, let last = points.last else { return false }
             return PathBuilder.normalizedRect(from: first, to: last).contains(local)
+        case .pressurePen:
+            // The path IS the inked area (a filled outline), so the mark is
+            // touched inside it or within `radius` of its edge.
+            let ink = PathBuilder.path(for: self)
+            let reach = ink.copy(strokingWithWidth: max(radius * 2, 2), lineCap: .round, lineJoin: .round, miterLimit: 10)
+            return ink.contains(local, using: .winding) || reach.contains(local, using: .winding)
         case .pen, .highlighter, .arrow, .line, .rectangle, .ellipse, .laser:
             let outline = PathBuilder.path(for: self).copy(
                 strokingWithWidth: max(lineWidth, 2) + radius * 2,
@@ -291,7 +306,7 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         switch tool {
         case .rectangle, .ellipse, .blur, .spotlight, .text, .number:
             return displayBounds.insetBy(dx: -radius, dy: -radius).contains(point)
-        case .select, .eraser, .pen, .highlighter, .arrow, .line, .laser:
+        case .select, .eraser, .pen, .pressurePen, .highlighter, .arrow, .line, .laser:
             return false
         }
     }

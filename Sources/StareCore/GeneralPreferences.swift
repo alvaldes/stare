@@ -450,8 +450,15 @@ public struct ToolbarToolLayout: Codable, Equatable, Sendable {
     /// blob that differs only by an unknown identifier or a doubled separator
     /// upgrades too. No organiser path can produce one, and the result is the
     /// shipped bar either way.
+    ///
+    /// "Nothing behind the `⁞`" is judged against the tools v0.5 knew: a tool
+    /// added since (the pressure pen) was never on that bar, so normalisation
+    /// puts it in the pool, and its presence there says nothing about the
+    /// user's choice.
     static func upgradingUncustomised(_ layout: ToolbarToolLayout) -> ToolbarToolLayout {
-        guard layout.pool.isEmpty, layout.items == legacyStandardItems else { return layout }
+        let legacyTools = Set(legacyStandardItems.compactMap(\.tool))
+        guard layout.items == legacyStandardItems, !layout.pool.contains(where: legacyTools.contains)
+        else { return layout }
         return .standard
     }
 

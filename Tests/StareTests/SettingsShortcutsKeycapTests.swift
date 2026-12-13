@@ -63,7 +63,7 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
         XCTAssertNotNil(pane.rowDetail(for: .recognizeText))
     }
 
-    func testWhileDrawingCarriesTheThirteenToolKeysInTwoColumns() {
+    func testWhileDrawingCarriesEveryToolKeyInTwoColumns() {
         XCTAssertEqual(ShortcutsPane.whileDrawingCardTitle, "While drawing")
         XCTAssertEqual(ShortcutsPane.toolColumns.count, 2, "S9: the tool keys draw in two columns")
         XCTAssertEqual(
@@ -74,12 +74,12 @@ final class SettingsShortcutsKeycapTests: XCTestCase {
         XCTAssertEqual(
             Set(ShortcutsPane.toolColumns.flatMap { $0 }),
             Set(Tool.allCases),
-            "the grid is the 13 tools, none dropped, none doubled"
+            "the grid is every tool, none dropped, none doubled"
         )
         XCTAssertEqual(
             ShortcutsPane.toolColumns.flatMap { $0 }.map { String($0.shortcut) },
-            ["V", "P", "H", "A", "L", "R", "O", "T", "N", "E", "B", "D", "F"],
-            "S9: the shipped defaults read V P H A L R O T N E B D F"
+            ["V", "P", "I", "H", "A", "L", "R", "O", "T", "N", "E", "B", "D", "F"],
+            "S9: the shipped defaults read V P I H A L R O T N E B D F (the pressure pen joined after the pen)"
         )
     }
 

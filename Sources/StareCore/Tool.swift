@@ -6,6 +6,8 @@ import Foundation
 public enum Tool: String, CaseIterable, Identifiable, Sendable {
     case select
     case pen
+    /// Freehand ink whose width follows the stylus pressure, point by point.
+    case pressurePen
     case highlighter
     case arrow
     case line
@@ -25,6 +27,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .select: "V"
         case .pen: "P"
+        case .pressurePen: "I"
         case .highlighter: "H"
         case .arrow: "A"
         case .line: "L"
@@ -43,6 +46,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .select: "Cursor"
         case .pen: "Pen"
+        case .pressurePen: "Pressure pen"
         case .highlighter: "Highlighter"
         case .arrow: "Arrow"
         case .line: "Line"
@@ -64,6 +68,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .select: .editArrow
         case .pen: .penDot
+        case .pressurePen: .pressurePenDot
         case .highlighter: .markerBeam
         case .arrow: .arrowCrosshair
         case .line: .lineCrosshair
@@ -82,6 +87,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .select: "cursorarrow"
         case .pen: "pencil.tip"
+        case .pressurePen: "signature"
         case .highlighter: "highlighter"
         case .arrow: "arrow.up.right"
         case .line: "line.diagonal"
@@ -101,7 +107,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
     public var usesEndpointsOnly: Bool {
         switch self {
         case .line, .arrow, .rectangle, .ellipse, .blur, .spotlight: true
-        case .select, .pen, .highlighter, .text, .number, .laser, .eraser: false
+        case .select, .pen, .pressurePen, .highlighter, .text, .number, .laser, .eraser: false
         }
     }
 
@@ -109,7 +115,9 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
     public var isClickTool: Bool {
         switch self {
         case .number, .text: true
-        case .select, .pen, .highlighter, .arrow, .line, .rectangle, .ellipse, .laser, .eraser, .blur, .spotlight: false
+        case .select, .pen, .pressurePen, .highlighter, .arrow, .line, .rectangle, .ellipse, .laser, .eraser, .blur,
+            .spotlight:
+            false
         }
     }
 
@@ -118,7 +126,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
     /// its own family group, because editing what is already painted comes first.
     public static let toolbarGroups: [[Tool]] = [
         [.select],
-        [.pen, .highlighter],
+        [.pen, .pressurePen, .highlighter],
         [.line, .arrow, .rectangle, .ellipse],
         [.text, .number],
         [.blur, .spotlight, .laser],
@@ -203,6 +211,9 @@ public enum ToolCursor: Equatable, CaseIterable, Sendable {
     /// A drawn filled dot at the hotspot, for freehand ink (the owner's pen
     /// shape).
     case penDot
+    /// The pen's dot inside a thin ring, for the pressure pen: the same
+    /// freehand ink, told apart from the plain pen at a glance.
+    case pressurePenDot
     /// A drawn filled beam — a tall block with flat edges — for the flat
     /// highlighter swab (the owner's highlighter shape; S7 turns it vertical).
     case markerBeam
