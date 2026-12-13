@@ -4632,7 +4632,8 @@ final class CaptureEditorCanvas: NSView {
             redactionStyle: state.redactionStyle,
             spotlightShape: state.spotlightShape,
             pressureInk: state.penPressure,
-            pressure: event.stylusPressure)
+            pressure: event.stylusPressure,
+            weight: state.sizeWeight(for: state.tool))
         spaces[stroke.id] = drawingSpace
         needsDisplay = true
     }
@@ -5692,7 +5693,34 @@ final class CaptureEditorCanvas: NSView {
             Diag.log("editor arrow head \(state.arrowHeadStyle.rawValue)")
             return true
         }
+        // tool-size-keys S1/S4: `[`/`]` resize the selected marks, or step
+        // the armed tool's own size. A focused field keeps the character.
+        if character == "[" || character == "]" {
+            guard !(window?.firstResponder is NSTextView) else { return false }
+            stepSize(by: character == "]" ? 1 : -1)
+            return true
+        }
         return false
+    }
+
+    /// `[`/`]` in the editor: the selection resized one step as one undo
+    /// step, or the armed tool's own size stepped (tool-size-keys S2).
+    func stepSize(by delta: Int) {
+        guard let state else { return }
+        let resized = selectedMarkIDs
+            .compactMap { id in session.strokes.first { $0.id == id } }
+            .compactMap { MarkSize.resized($0, by: delta) }
+        if !selectedMarkIDs.isEmpty {
+            guard !resized.isEmpty else { return }
+            let changed = resized.count == 1 ? session.replace(resized[0]) : session.replaceBatch(resized)
+            guard changed else { return }
+            record.noteMark(named: resized[0].tool.displayName)
+            publishHistoryAvailability()
+            needsDisplay = true
+            return
+        }
+        let step = state.stepSize(of: state.tool, by: delta)
+        Diag.log("editor size \(EditorState.sizeHint(for: state.tool, step: step))")
     }
 
     /// The window-facing key route (S4): one character, no ⌘ modifier, and

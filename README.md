@@ -104,6 +104,7 @@ reopen it any time from Settings → General → **Open the Guide**.
 | `T` `N` `B` `D` `F` `E` | Text, numbered step, blur, spotlight, laser, eraser |
 | `C` | Crop, in the capture editor |
 | `1`–`8` | Red, orange, yellow, green, blue, purple, white, black |
+| `[` · `]` | Smaller · larger: each tool keeps its own size (six steps, the middle one is the default); with marks selected, resizes them in one undoable step |
 | `9` · `0` | Toggle whether the next shape is filled · cycle the next arrow's head (plain open, then filled) |
 | The tool's key again | With Pen, Blur, Arrow, Rectangle or Ellipse armed, its key again cycles its style: plain, pressure (the width follows a graphics tablet stylus) · Pixelate, Secure, Smooth, Black Out · open head, filled head · outline, filled |
 | `S` · `⇧S` · `⌥S` | Capture the display · drag to capture an area · capture the front window |

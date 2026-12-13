@@ -111,6 +111,10 @@ final class EditorState: ObservableObject {
     /// pressure. The pen's style (its strip, or `P` pressed again), armed
     /// state like the fill and the head: nothing persisted.
     @Published var penPressure: Bool = false
+    /// tool-size-keys S2: each tool's own size step (`MarkSize.weights`), so
+    /// the pen and the highlighter keep separate sizes. A tool missing here
+    /// is at the default step. Armed state like the styles: nothing persisted.
+    @Published var toolSizeSteps: [Tool: Int] = [:]
     /// S2/S3 with S4's revision: the shape the next spotlight draws. One tool
     /// — the spotlight keeps its one button — and the shape is picked from a
     /// context menu on that button itself, exactly the two shapes the owner
@@ -879,6 +883,32 @@ final class EditorState: ObservableObject {
     func chooseStyle(_ choice: ToolStyleChoice, for candidate: Tool) {
         toolStyles = ToolStyleStrip.applying(choice, to: toolStyles)
         select(candidate)
+    }
+
+    /// The size step `tool` draws at (tool-size-keys S2).
+    func sizeStep(for tool: Tool) -> Int {
+        toolSizeSteps[tool] ?? MarkSize.defaultStep
+    }
+
+    /// The multiplier the next mark of `tool` is minted with.
+    func sizeWeight(for tool: Tool) -> CGFloat {
+        MarkSize.isSized(tool) ? MarkSize.weights[sizeStep(for: tool)] : 1
+    }
+
+    /// `[`/`]` (tool-size-keys S1): `tool`'s size one step smaller or larger,
+    /// clamped. Returns the new step, or nil for a tool without a size.
+    @discardableResult
+    func stepSize(of tool: Tool, by delta: Int) -> Int? {
+        guard MarkSize.isSized(tool) else { return nil }
+        let step = MarkSize.step(sizeStep(for: tool), by: delta)
+        if toolSizeSteps[tool] != step { toolSizeSteps[tool] = step }
+        return step
+    }
+
+    /// The hint a size key shows (tool-size-keys S5): "Pen size 4/6".
+    static func sizeHint(for tool: Tool, step: Int?) -> String {
+        guard let step else { return "\(tool.displayName) has no size" }
+        return "\(tool.displayName) size \(step + 1)/\(MarkSize.weights.count)"
     }
 
     /// A tool's key (S2): the first press arms the tool; pressing it again

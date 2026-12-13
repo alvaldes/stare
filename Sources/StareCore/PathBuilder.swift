@@ -29,7 +29,7 @@ public enum PathBuilder {
         case .line:
             return linePath(from: first, to: points.last ?? first)
         case .arrow:
-            return arrowPath(from: first, to: points.last ?? first)
+            return arrowPath(from: first, to: points.last ?? first, headScale: stroke.weight)
         case .rectangle, .blur:
             return rectanglePath(from: first, to: points.last ?? first)
         case .spotlight:
@@ -37,7 +37,7 @@ public enum PathBuilder {
         case .ellipse:
             return ellipsePath(from: first, to: points.last ?? first)
         case .pen where stroke.isPressureInk:
-            return pressurePath(points: points, pressures: stroke.pressures)
+            return pressurePath(points: points, pressures: stroke.pressures, weight: stroke.weight)
         case .pen, .highlighter, .laser:
             return freehandPath(points: points)
         }
@@ -72,12 +72,14 @@ public enum PathBuilder {
         return path
     }
 
-    public static func arrowPath(from start: CGPoint, to end: CGPoint) -> CGPath {
+    /// `headScale` is the mark's size (tool-size-keys S1): a heavier shaft
+    /// gets a proportionally larger head.
+    public static func arrowPath(from start: CGPoint, to end: CGPoint, headScale: CGFloat = 1) -> CGPath {
         let path = CGMutablePath()
         path.move(to: start)
         path.addLine(to: end)
 
-        let barbs = arrowHeadBarbs(from: start, to: end)
+        let barbs = arrowHeadBarbs(from: start, to: end, scale: headScale)
         for barb in barbs {
             path.move(to: end)
             path.addLine(to: barb)
@@ -86,7 +88,7 @@ public enum PathBuilder {
     }
 
     /// The two barbs of the arrow head, ordered left then right of the shaft.
-    public static func arrowHeadBarbs(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+    public static func arrowHeadBarbs(from start: CGPoint, to end: CGPoint, scale: CGFloat = 1) -> [CGPoint] {
         let dx = end.x - start.x
         let dy = end.y - start.y
         let length = (dx * dx + dy * dy).squareRoot()
@@ -94,7 +96,7 @@ public enum PathBuilder {
 
         let shaft = atan2(dy, dx)
         // A short stroke must not grow barbs longer than itself.
-        let barbLength = min(arrowHeadLength, length * 0.6)
+        let barbLength = min(arrowHeadLength * scale, length * 0.6)
 
         return [arrowHeadHalfAngle, -arrowHeadHalfAngle].map { offset in
             let angle = shaft + offset

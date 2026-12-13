@@ -139,6 +139,12 @@ public struct Stroke: Identifiable, Equatable, Sendable {
     /// pressure style carries it, and that alone makes it pressure ink: its
     /// width follows the list. Nil is the plain pen.
     public var pressures: [CGFloat]?
+    /// The size the mark was drawn at (odd/tasks/tool-size-keys.md S1): a
+    /// multiplier of the tool's line width and arrow head, one of
+    /// `MarkSize.weights`. 1 is today's look, and every mark drawn before the
+    /// field existed reads as 1. A numbered badge and a text carry their size
+    /// in their own geometry (`badgeSize`, `textSize`) instead.
+    public var weight: CGFloat = 1
 
     public init(
         id: UUID = UUID(),
@@ -155,7 +161,8 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         arrowHead: ArrowHeadStyle = .open,
         redactionStyle: RedactionStyle = .blur,
         spotlightShape: SpotlightShape = .ellipse,
-        pressures: [CGFloat]? = nil
+        pressures: [CGFloat]? = nil,
+        weight: CGFloat = 1
     ) {
         self.id = id
         self.tool = tool
@@ -172,6 +179,7 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         self.redactionStyle = redactionStyle
         self.spotlightShape = spotlightShape
         self.pressures = pressures
+        self.weight = weight
     }
 
     /// The mark's own badge diameter, falling back to the default.
@@ -185,8 +193,13 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         badgeDiameter / PathBuilder.badgeDiameter
     }
 
-    /// Stroke width in points, excluding badges.
+    /// Stroke width in points, excluding badges: the tool's own width at the
+    /// mark's size.
     public var lineWidth: CGFloat {
+        baseLineWidth * weight
+    }
+
+    private var baseLineWidth: CGFloat {
         switch tool {
         case .highlighter: 18
         case .number: 2

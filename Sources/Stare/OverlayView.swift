@@ -919,7 +919,8 @@ class OverlayView: NSView {
             redactionStyle: state.redactionStyle,
             spotlightShape: state.spotlightShape,
             pressureInk: state.penPressure,
-            pressure: event.stylusPressure
+            pressure: event.stylusPressure,
+            weight: state.sizeWeight(for: state.tool)
         )
         if state.tool.isTransient { startLaserTimer() }
         noteBlurInterestChanged()
@@ -2116,6 +2117,16 @@ class OverlayView: NSView {
             return
         }
 
+        // tool-size-keys S1: `[` and `]` step the size. ⌘-carrying presses
+        // are the board's layer order (⌘[ / ⌘]). ⌥ is allowed on purpose: on
+        // Spanish and other layouts the brackets are typed with it, and
+        // `characters` is already the layout's answer (US ⌥[ types “).
+        if characters == "[" || characters == "]",
+            event.modifierFlags.intersection([.command, .control]).isEmpty {
+            stepSize(by: characters == "]" ? 1 : -1)
+            return
+        }
+
         if let character = characters.first {
             // Routing goes through the live tool-shortcut map (T8/S6): a
             // shortcut edited in Settings routes here too.
@@ -2161,6 +2172,51 @@ class OverlayView: NSView {
         }
 
         super.keyDown(with: event)
+    }
+
+    // MARK: - Size keys (tool-size-keys S1/S4/S5)
+
+    /// `[`/`]`: with marks selected they are resized one step, as one undo
+    /// step (S4); otherwise the armed tool's own size steps (S2) — the text
+    /// tool's is the remembered size its next field opens at (S15).
+    func stepSize(by delta: Int) {
+        if !selectedMarkIDs.isEmpty {
+            resizeSelection(by: delta)
+            return
+        }
+        let tool = state.tool
+        let step: Int?
+        if tool == .text {
+            let current = (session.lastTextStyle?.fontSize ?? OverlayStyle.textSize) / OverlayStyle.textSize
+            let next = MarkSize.step(MarkSize.nearestStep(to: current), by: delta)
+            session.rememberTextStyle(.init(fontSize: OverlayStyle.textSize * MarkSize.weights[next]))
+            step = next
+        } else {
+            step = state.stepSize(of: tool, by: delta)
+        }
+        showHint(EditorState.sizeHint(for: tool, step: step), seconds: 1.2)
+    }
+
+    /// The selected marks one size step larger or smaller, through the same
+    /// session ops and history callbacks a selection drag commits with.
+    private func resizeSelection(by delta: Int) {
+        let resized = selectedMarkIDs
+            .compactMap { id in session.strokes.first { $0.id == id } }
+            .compactMap { MarkSize.resized($0, by: delta) }
+        guard !resized.isEmpty else { return }
+        if resized.count == 1, let mark = resized.first {
+            guard session.replace(mark) else { return }
+            committedBounds[mark.id] = mark.displayBounds
+            onTransform?(mark)
+        } else {
+            guard session.replaceBatch(resized) else { return }
+            for mark in resized { committedBounds[mark.id] = mark.displayBounds }
+            noteBatchCommitted(resized)
+        }
+        noteBlurInterestChanged()
+        noteSessionChanged()
+        needsDisplay = true
+        Diag.log("resize selection count=\(resized.count) delta=\(delta)")
     }
 
     // MARK: - Drawing mode hint

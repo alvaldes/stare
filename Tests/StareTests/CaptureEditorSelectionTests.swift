@@ -135,6 +135,27 @@ final class CaptureEditorSelectionTests: XCTestCase {
         return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
+    // MARK: - tool-size-keys S1/S4: `[` and `]` in the editor
+
+    func testTheBracketKeysSizeTheNextMarkAndResizeTheSelection() throws {
+        let image = try XCTUnwrap(Self.solidImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        editor.state.tool = .pen
+        XCTAssertTrue(editor.canvas.resolvesArmedKey("]"))
+        try drawPen(editor, from: centreStart, to: centreEnd)
+        let mark = try XCTUnwrap(editor.canvas.marks.first)
+        XCTAssertEqual(mark.weight, 1.5, "the pen's next mark is one step larger")
+
+        editor.state.tool = .select
+        try down(editor, at: centreStart)
+        try up(editor, at: centreStart)
+        XCTAssertTrue(editor.canvas.resolvesArmedKey("["))
+        XCTAssertEqual(editor.canvas.marks.first?.weight, 1, "the selected mark is one step smaller")
+
+        editor.canvas.undo()
+        XCTAssertEqual(editor.canvas.marks.first?.weight, 1.5, "one undo step takes the resize back")
+    }
+
     // MARK: - S3: the select tool selects
 
     /// A select-tool click ON a committed mark picks it: the selection is
