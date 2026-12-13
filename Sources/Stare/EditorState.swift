@@ -107,6 +107,10 @@ final class EditorState: ObservableObject {
     /// `shapesFilled` for why this stays out of the persistence plumbing).
     /// The capture editor adopts it too, armed state like the fill (S6).
     @Published var arrowHeadStyle: ArrowHeadStyle = .open
+    /// pressure-pen S1: whether the next pen mark follows the stylus
+    /// pressure. The pen's style (its strip, or `P` pressed again), armed
+    /// state like the fill and the head: nothing persisted.
+    @Published var penPressure: Bool = false
     /// S2/S3 with S4's revision: the shape the next spotlight draws. One tool
     /// — the spotlight keeps its one button — and the shape is picked from a
     /// context menu on that button itself, exactly the two shapes the owner
@@ -763,11 +767,14 @@ final class EditorState: ObservableObject {
     /// head and the shapes' shared fill. Setting it writes only what changed,
     /// so the redaction's preference mirror is not touched by a head pick.
     var toolStyles: ToolStyles {
-        get { ToolStyles(redaction: redactionStyle, head: arrowHeadStyle, filled: shapesFilled) }
+        get {
+            ToolStyles(redaction: redactionStyle, head: arrowHeadStyle, filled: shapesFilled, pressure: penPressure)
+        }
         set {
             if newValue.redaction != redactionStyle { redactionStyle = newValue.redaction }
             if newValue.head != arrowHeadStyle { arrowHeadStyle = newValue.head }
             if newValue.filled != shapesFilled { shapesFilled = newValue.filled }
+            if newValue.pressure != penPressure { penPressure = newValue.pressure }
         }
     }
 

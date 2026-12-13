@@ -992,13 +992,15 @@ struct ToolbarView: View {
 
     /// The icon a styled tool's cell draws, read off the live armed state:
     /// both shape icons draw filled when the ONE shared fill is on, the arrow
-    /// shows the chosen head and the blur its mode. `nil` on every other
-    /// tool: those keep `tool.symbolName`.
+    /// shows the chosen head, the blur its mode and the pen its pressure
+    /// ink. `nil` on every other tool (and the plain pen): those keep
+    /// `tool.symbolName`.
     static func styleGlyph(
         for tool: Tool, shapesFilled: Bool, arrowHeadStyle: ArrowHeadStyle,
-        redactionStyle: RedactionStyle
+        redactionStyle: RedactionStyle, penPressure: Bool = false
     ) -> StyleGlyph? {
         switch tool {
+        case .pen where penPressure: .symbol(pressurePenSymbol)
         case .rectangle: .symbol(shapesFilled ? "rectangle.fill" : "rectangle")
         case .ellipse: .symbol(shapesFilled ? "circle.fill" : "circle")
         case .arrow: .arrow(filledHead: arrowHeadStyle == .filled)
@@ -1011,8 +1013,11 @@ struct ToolbarView: View {
     static func cellGlyph(for tool: Tool, state: EditorState) -> StyleGlyph {
         styleGlyph(
             for: tool, shapesFilled: state.shapesFilled, arrowHeadStyle: state.arrowHeadStyle,
-            redactionStyle: state.redactionStyle) ?? .symbol(tool.symbolName)
+            redactionStyle: state.redactionStyle, penPressure: state.penPressure) ?? .symbol(tool.symbolName)
     }
+
+    /// The pen's cell while its pressure ink is armed.
+    static let pressurePenSymbol = "signature"
 
     /// One SF Symbol per redaction mode: Smooth keeps the blur tool's own.
     static func redactionSymbol(_ style: RedactionStyle) -> String {
@@ -1031,6 +1036,7 @@ struct ToolbarView: View {
         case .redaction(let style): .symbol(redactionSymbol(style))
         case .head(let head): .arrow(filledHead: head == .filled)
         case .fill(let filled): .symbol(filled ? "rectangle.fill" : "rectangle")
+        case .pressure(let pressure): .symbol(pressure ? pressurePenSymbol : Tool.pen.symbolName)
         }
     }
 

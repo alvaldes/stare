@@ -99,10 +99,25 @@ final class ToolStyleStripStateTests: XCTestCase {
 
     // MARK: - S1: the state the strip reads and writes
 
+    /// pressure-pen S4: "al presionar 'p' se pase de uno al otro como en el
+    /// blur" — the first P arms the pen, each next P toggles its pressure ink.
+    func testPressingPAgainTogglesThePensPressureInk() {
+        let state = EditorState()
+        state.select(.arrow)
+        state.pressToolKey(.pen)
+        XCTAssertEqual(state.tool, .pen)
+        XCTAssertFalse(state.penPressure, "the first press only arms the pen")
+        state.pressToolKey(.pen)
+        XCTAssertTrue(state.penPressure, "the second press switches to pressure ink")
+        state.pressToolKey(.pen)
+        XCTAssertFalse(state.penPressure, "and the third back to the plain pen")
+        XCTAssertEqual(state.tool, .pen)
+    }
+
     func testTheStripFollowsTheArmedTool() {
         let state = EditorState()
-        state.select(.pen)
-        XCTAssertNil(state.styleStripTool, "Pen has no style: no strip")
+        state.select(.highlighter)
+        XCTAssertNil(state.styleStripTool, "Highlighter has no style: no strip")
         state.select(.blur)
         XCTAssertEqual(state.styleStripTool, .blur)
         state.selectCrop()
@@ -193,8 +208,8 @@ final class ToolStyleStripStateTests: XCTestCase {
 
     func testAToolWithoutAStyleNeverOpensTheStrip() {
         let state = EditorState()
-        state.select(.pen)
-        state.revealStyleStrip(for: .pen)
+        state.select(.highlighter)
+        state.revealStyleStrip(for: .highlighter)
         XCTAssertNil(state.visibleStyleStripTool)
     }
 

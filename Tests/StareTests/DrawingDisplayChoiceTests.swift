@@ -298,6 +298,28 @@ final class DrawingDisplayChoiceTests: XCTestCase {
             "the marks come back on the canvas that exists — the archive still saves and restores")
     }
 
+    // MARK: - The pen's pressure style (pressure-pen S1/S2)
+
+    /// A drag with the pressure style armed mints pressure ink; a mouse
+    /// reports full pressure on every point, so it draws evenly.
+    func testAPenDragWithThePressureStyleDrawsPressureInk() throws {
+        let controller = makeController()
+        controller.activate()
+        defer { controller.deactivate(restoringFocus: false) }
+        let view = try XCTUnwrap(controller.selfTestViews.first)
+        guard let panel = view.window else { throw XCTSkip("canvas window could not be created") }
+        view.state.tool = .pen
+        view.state.penPressure = true
+
+        DrawingDisplayChoiceTests.sendDrag(
+            to: panel, from: CGPoint(x: 200, y: 200), to: CGPoint(x: 320, y: 240))
+
+        let stroke = try XCTUnwrap(view.session.strokes.last)
+        XCTAssertTrue(stroke.isPressureInk)
+        XCTAssertEqual(stroke.pressures?.count, stroke.points.count)
+        XCTAssertEqual(Set(stroke.pressures ?? []), [1], "a mouse draws at full pressure")
+    }
+
     // MARK: - One drawing for every display (board-single-display L2)
 
     /// "una sola pizarra y dibujo": marks drawn while the canvas covered

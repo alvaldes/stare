@@ -19,10 +19,10 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
             EditorAccessibility.toolLabel(.arrow), "Arrow",
             "S1: the tool's label is its name, readably — not the SF Symbol's")
         XCTAssertEqual(
-            EditorAccessibility.toolHint(for: .pen, shortcuts: .standard), "Key P.",
+            EditorAccessibility.toolHint(for: .highlighter, shortcuts: .standard), "Key H.",
             "S1: the key lives in the hint")
         XCTAssertEqual(
-            EditorAccessibility.toolHint(for: .pen, shortcuts: Self.rebound("w", to: .pen)),
+            EditorAccessibility.toolHint(for: .highlighter, shortcuts: Self.rebound("w", to: .highlighter)),
             "Key W.",
             "S1: the hint names the USER's key (editor-redesign S5), not the shipped one")
     }
@@ -49,7 +49,11 @@ final class EditorAccessibilityLabelsTests: XCTestCase {
             "toolbar-style-strip S2: a styled tool's key cycles its style")
         XCTAssertEqual(
             EditorAccessibility.toolHint(for: .pen, shortcuts: .standard),
-            "Key P.",
+            "Key P. Press it again to change the style.",
+            "pressure-pen S4: the pen's key toggles its pressure ink")
+        XCTAssertEqual(
+            EditorAccessibility.toolHint(for: .highlighter, shortcuts: .standard),
+            "Key H.",
             "S1: without a style the hint is only the key")
     }
 

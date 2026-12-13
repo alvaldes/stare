@@ -70,7 +70,10 @@ extension Stroke {
     /// refused here too: a stored mark that would have faded anyway must not
     /// resurrect.
     public init?(persisted stroke: PersistedStroke) {
-        guard let tool = Tool(rawValue: stroke.tool), !tool.isTransient else { return nil }
+        // "pressurePen" was briefly a tool of its own before the pressure
+        // became the pen's style; such a mark comes back as the pen it is.
+        let rawTool = stroke.tool == "pressurePen" ? Tool.pen.rawValue : stroke.tool
+        guard let tool = Tool(rawValue: rawTool), !tool.isTransient else { return nil }
         self.init(
             id: stroke.id,
             tool: tool,
@@ -234,7 +237,9 @@ public struct DrawingSession: Equatable, Sendable {
     /// transforms existing ones, so a stray drag must leave nothing behind.
     /// `redactionStyle` (T6b/S13) is what the mark redacts with — today's blur
     /// unless the calling surface names the persisted choice; every existing
-    /// caller compiles against the default.
+    /// caller compiles against the default. `pressureInk` is the pen's
+    /// pressure style (pressure-pen S1): a pen mark then records `pressure`
+    /// for its first point and every point `extend` adds.
     @discardableResult
     public mutating func begin(
         at point: CGPoint,
@@ -245,6 +250,7 @@ public struct DrawingSession: Equatable, Sendable {
         now: Date = Date(),
         redactionStyle: RedactionStyle = .blur,
         spotlightShape: SpotlightShape = .roundedRectangle,
+        pressureInk: Bool = false,
         pressure: CGFloat = 1
     ) -> Stroke {
         guard !tool.isSelection else {
@@ -262,7 +268,8 @@ public struct DrawingSession: Equatable, Sendable {
         case .rectangle, .ellipse: stroke.isFilled = fill
         case .arrow: stroke.arrowHead = arrowHead
         case .spotlight: stroke.spotlightShape = spotlightShape
-        case .pressurePen: stroke.pressures = [PressureInk.clamped(pressure)]
+        // The pen's pressure style records one pressure per point.
+        case .pen where pressureInk: stroke.pressures = [PressureInk.clamped(pressure)]
         default: break
         }
 
@@ -341,7 +348,7 @@ public struct DrawingSession: Equatable, Sendable {
     /// Extends the mark in progress. Ignored for click tools and when idle.
     /// With `straight`, the mark collapses to a straight line from its start to
     /// the current point, which is what holding Shift means while drawing.
-    /// `pressure` is the stylus pressure at `point`; only the pressure pen
+    /// `pressure` is the stylus pressure at `point`; only a pressure-ink mark
     /// records it, one value per point, kept aligned through the Shift
     /// collapse.
     public mutating func extend(to point: CGPoint, straight: Bool = false, pressure: CGFloat = 1) {

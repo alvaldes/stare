@@ -1,17 +1,20 @@
 import Foundation
 
-/// The armed style of the three tools that have one (toolbar-style-strip S1):
-/// the blur's redaction mode, the arrow's head, and fill or outline for the
-/// shapes (one value Rectangle and Ellipse share).
+/// The armed style of the tools that have one (toolbar-style-strip S1): the
+/// blur's redaction mode, the arrow's head, fill or outline for the shapes
+/// (one value Rectangle and Ellipse share), and the pen's plain or pressure
+/// ink (pressure-pen S1).
 public struct ToolStyles: Equatable, Sendable {
     public var redaction: RedactionStyle
     public var head: ArrowHeadStyle
     public var filled: Bool
+    public var pressure: Bool
 
-    public init(redaction: RedactionStyle, head: ArrowHeadStyle, filled: Bool) {
+    public init(redaction: RedactionStyle, head: ArrowHeadStyle, filled: Bool, pressure: Bool = false) {
         self.redaction = redaction
         self.head = head
         self.filled = filled
+        self.pressure = pressure
     }
 }
 
@@ -20,6 +23,8 @@ public enum ToolStyleChoice: Hashable, Sendable {
     case redaction(RedactionStyle)
     case head(ArrowHeadStyle)
     case fill(Bool)
+    /// The pen's ink: plain, or following the stylus pressure.
+    case pressure(Bool)
 
     /// The strip's short label.
     public var title: String {
@@ -32,6 +37,8 @@ public enum ToolStyleChoice: Hashable, Sendable {
         case .head(.filled): "Filled head"
         case .fill(false): "Outline"
         case .fill(true): "Filled"
+        case .pressure(false): "Plain"
+        case .pressure(true): "Pressure"
         }
     }
 
@@ -39,6 +46,7 @@ public enum ToolStyleChoice: Hashable, Sendable {
     public var help: String {
         switch self {
         case .redaction(let style): style.title
+        case .pressure(true): "Pressure: the width follows a tablet stylus"
         default: title
         }
     }
@@ -54,6 +62,7 @@ public enum ToolStyleStrip {
         case .blur: RedactionStyle.menuOrder.map { .redaction($0) }
         case .arrow: [.head(.open), .head(.filled)]
         case .rectangle, .ellipse: [.fill(false), .fill(true)]
+        case .pen: [.pressure(false), .pressure(true)]
         default: []
         }
     }
@@ -64,17 +73,19 @@ public enum ToolStyleStrip {
         case .blur: .redaction(styles.redaction)
         case .arrow: .head(styles.head)
         case .rectangle, .ellipse: .fill(styles.filled)
+        case .pen: .pressure(styles.pressure)
         default: nil
         }
     }
 
-    /// `styles` with `choice` armed; the other two styles are untouched.
+    /// `styles` with `choice` armed; the other styles are untouched.
     public static func applying(_ choice: ToolStyleChoice, to styles: ToolStyles) -> ToolStyles {
         var result = styles
         switch choice {
         case .redaction(let style): result.redaction = style
         case .head(let head): result.head = head
         case .fill(let filled): result.filled = filled
+        case .pressure(let pressure): result.pressure = pressure
         }
         return result
     }

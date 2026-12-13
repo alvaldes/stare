@@ -38,8 +38,8 @@ final class ToolbarOverflowMigrationTests: XCTestCase {
     /// loading it back — the next launch — has to leave it exactly as it was.
     func testAFullBarTheUserRebuiltSurvivesASave() throws {
         let rebuilt = ToolbarToolLayout(items: Self.v05Items, pool: [])
-        XCTAssertEqual(rebuilt.visibleTools.count, Tool.allCases.count - 1, "every tool v0.5 knew")
-        XCTAssertEqual(rebuilt.pool, [.pressurePen], "the tool added since v0.5 waits in the pool")
+        XCTAssertEqual(rebuilt.visibleTools.count, Tool.allCases.count)
+        XCTAssertTrue(rebuilt.pool.isEmpty)
         // Pre-condition: this arrangement is exactly the old shipped one, which
         // is what made it vulnerable.
         XCTAssertEqual(rebuilt.items, ToolbarToolLayout.legacyStandardItems)
@@ -66,8 +66,8 @@ final class ToolbarOverflowMigrationTests: XCTestCase {
         swapped.swapAt(2, 3)
         let json = #"{"items":["# + swapped.map { "\"" + $0.identifier + "\"" }.joined(separator: ",") + #"],"pool":[]}"#
         let layout = try decode(json)
-        XCTAssertEqual(layout.visibleTools.count, Tool.allCases.count - 1, "every tool v0.5 knew")
-        XCTAssertEqual(layout.pool, [.pressurePen], "the tool added since v0.5 waits in the pool")
+        XCTAssertEqual(layout.visibleTools.count, Tool.allCases.count)
+        XCTAssertTrue(layout.pool.isEmpty)
         XCTAssertEqual(layout.items.prefix(4), [.tool(.select), .separator, .tool(.highlighter), .tool(.pen)])
     }
 

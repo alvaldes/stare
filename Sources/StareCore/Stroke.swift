@@ -135,9 +135,9 @@ public struct Stroke: Identifiable, Equatable, Sendable {
     /// decoding and rendering as the rectangle it was drawn as.
     public var spotlightShape: SpotlightShape = .roundedRectangle
     /// The stylus pressure of each point, 0...1, aligned one to one with
-    /// `points` (odd/tasks/pressure-pen.md S1). Only a pressure-pen mark
-    /// carries it; nil draws at full pressure everywhere, which is what a
-    /// mouse or a trackpad gives.
+    /// `points` (odd/tasks/pressure-pen.md S1). Only a pen mark drawn with the
+    /// pressure style carries it, and that alone makes it pressure ink: its
+    /// width follows the list. Nil is the plain pen.
     public var pressures: [CGFloat]?
 
     public init(
@@ -191,10 +191,16 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         case .highlighter: 18
         case .number: 2
         case .text, .select, .eraser, .blur, .spotlight: 0
-        // The outline already is the ink; this is its widest reach.
-        case .pressurePen: PressureInk.maxWidth
+        // Pressure ink: its outline already is the ink; this is its widest reach.
+        case .pen where isPressureInk: PressureInk.maxWidth
         case .pen, .arrow, .line, .rectangle, .ellipse, .laser: 3
         }
+    }
+
+    /// A pen mark drawn with the pressure style: its path is a filled
+    /// outline whose width follows `pressures`.
+    public var isPressureInk: Bool {
+        tool == .pen && pressures != nil
     }
 
     /// Highlighter is translucent so text underneath stays readable.
@@ -280,7 +286,7 @@ public struct Stroke: Identifiable, Equatable, Sendable {
             // mark.
             guard let first = points.first, let last = points.last else { return false }
             return PathBuilder.normalizedRect(from: first, to: last).contains(local)
-        case .pressurePen:
+        case .pen where isPressureInk:
             // The path IS the inked area (a filled outline), so the mark is
             // touched inside it or within `radius` of its edge.
             let ink = PathBuilder.path(for: self)
@@ -306,7 +312,7 @@ public struct Stroke: Identifiable, Equatable, Sendable {
         switch tool {
         case .rectangle, .ellipse, .blur, .spotlight, .text, .number:
             return displayBounds.insetBy(dx: -radius, dy: -radius).contains(point)
-        case .select, .eraser, .pen, .pressurePen, .highlighter, .arrow, .line, .laser:
+        case .select, .eraser, .pen, .highlighter, .arrow, .line, .laser:
             return false
         }
     }
