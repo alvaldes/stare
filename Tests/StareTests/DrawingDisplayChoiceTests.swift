@@ -297,4 +297,28 @@ final class DrawingDisplayChoiceTests: XCTestCase {
             restored,
             "the marks come back on the canvas that exists — the archive still saves and restores")
     }
+
+    // MARK: - One drawing for every display (board-single-display L2)
+
+    /// "una sola pizarra y dibujo": marks drawn while the canvas covered
+    /// ANOTHER display (an older build's per-display entry) come back on the
+    /// display the drawing mode opens on now, and the next save keeps them as
+    /// the one shared drawing, never under a display id again.
+    func testADrawingMadeOnAnotherDisplayOpensOnThisOne() throws {
+        let controller = makeController()
+        let drawn = Stroke(tool: .pen, ink: .red, points: [CGPoint(x: 10, y: 10), CGPoint(x: 60, y: 40)])
+        let elsewhere = String(DrawingDisplayChoiceTests.deadDisplayID)
+        let sessionStore = BootSessionStore(store: archiveStore, bootTime: { [boot] in boot })
+        sessionStore.save(SessionArchive(displays: [elsewhere: [drawn.persisted]], boards: [:]))
+
+        controller.activate()
+        let reopened = controller.selfTestViews.first?.session.strokes.map(\.id)
+        controller.saveSession()
+        controller.deactivate(restoringFocus: false)
+
+        XCTAssertEqual(reopened, [drawn.id], "the other display's drawing is shown here")
+        XCTAssertEqual(
+            sessionStore.load()?.displays.keys.sorted(), [SessionArchive.drawingStorageKey],
+            "the save stores the one drawing under its stable key only")
+    }
 }
