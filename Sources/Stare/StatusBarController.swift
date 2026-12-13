@@ -27,6 +27,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     /// in Settings reaches the menu without a relaunch. Recognise Text's row
     /// reads its live binding here like the rest since S7.
     private let hotkeyBinding: (HotkeyAction) -> HotkeyBinding
+    /// The newer release the last update check found, if any: re-read on
+    /// every open, so the menu names it as soon as a check does.
+    private let availableUpdate: () -> UpdateRelease?
     /// The menu's rows mapped onto AppKit items: one lookup by command, built
     /// once from `StatusBarMenuSpec`, which owns the order, the titles and the
     /// shortcuts.
@@ -42,7 +45,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         onCaptureApp: @escaping () -> Void = {},
         onCaptureArea: @escaping () -> Void = {},
         onCaptureHistory: @escaping () -> Void = {},
-        hotkeyBinding: @escaping (HotkeyAction) -> HotkeyBinding = { $0.defaultBinding }
+        hotkeyBinding: @escaping (HotkeyAction) -> HotkeyBinding = { $0.defaultBinding },
+        availableUpdate: @escaping () -> UpdateRelease? = { nil }
     ) {
         self.onDraw = onDraw
         self.onPointerToggle = onPointerToggle
@@ -54,6 +58,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.onCaptureArea = onCaptureArea
         self.onCaptureHistory = onCaptureHistory
         self.hotkeyBinding = hotkeyBinding
+        self.availableUpdate = availableUpdate
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
@@ -62,7 +67,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             button.image?.isTemplate = true
         }
 
-        let menu = buildMenu()
+        let menu = NSMenu()
+        fill(menu)
         menu.delegate = self
         statusItem.menu = menu
 
@@ -95,16 +101,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     /// The shortcuts are re-read when the menu opens: they are rebindable, and a
     /// menu that showed the launch-time binding would lie after a rebind.
+    /// The update row comes and goes with the last check, so the rows are
+    /// rebuilt rather than patched.
     func menuWillOpen(_ menu: NSMenu) {
-        refreshShortcuts()
+        fill(menu)
     }
 
     /// Maps `StatusBarMenuSpec`'s rows onto the menu: one item per row, one
     /// selector per command, and every shortcut a real key equivalent so
     /// AppKit draws it right-aligned the way `Delete Page`'s `⌘⌫` reads.
-    private func buildMenu() -> NSMenu {
-        let menu = NSMenu()
-        for row in StatusBarMenuSpec.rows(hotkeys: hotkeyBinding) {
+    private func fill(_ menu: NSMenu) {
+        menu.removeAllItems()
+        items.removeAll()
+        for row in StatusBarMenuSpec.rows(hotkeys: hotkeyBinding, availableUpdate: availableUpdate()) {
             switch row {
             case .separator:
                 menu.addItem(.separator())
@@ -119,18 +128,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 items[spec.command] = item
                 menu.addItem(item)
             }
-        }
-        return menu
-    }
-
-    /// Re-applies the current rows to the items already on screen, so the
-    /// shortcut a row draws is the one that is live.
-    private func refreshShortcuts() {
-        for row in StatusBarMenuSpec.rows(hotkeys: hotkeyBinding) {
-            guard case .item(let spec) = row, let item = items[spec.command] else { continue }
-            item.title = spec.title
-            item.keyEquivalent = spec.keyEquivalent
-            item.keyEquivalentModifierMask = spec.modifiers
         }
     }
 
@@ -148,6 +145,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         case .captureHistory: #selector(StatusBarController.toggleCaptureHistory)
         case .settings: #selector(StatusBarController.openSettings)
         case .quit: #selector(StatusBarController.quit)
+        case .update: #selector(StatusBarController.openUpdate)
         }
     }
 
@@ -298,4 +296,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func toggleBoard() { onBoardToggle() }
     @objc private func openSettings() { onOpenSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
+
+    /// The update row: the newer release's page. Stare is not notarized, so
+    /// the page is where the download is; nothing installs from here.
+    @objc private func openUpdate() {
+        guard let release = availableUpdate() else { return }
+        NSWorkspace.shared.open(release.pageURL)
+    }
 }

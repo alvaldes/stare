@@ -270,6 +270,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // binding that is live instead of a string.
             hotkeyBinding: { [weak self] action in
                 self?.preferences.hotkeys[action] ?? action.defaultBinding
+            },
+            // The newer release the last update check found: the menu names
+            // it in its first row.
+            availableUpdate: { [weak self] in
+                MainActor.assumeIsolated { self?.preferences.updateStatus.available }
             }
         )
 
@@ -350,11 +355,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Updates (T10/S6): the persisted schedule decides whether a check is
-        // due at launch. The app is not notarized, so a check only informs and
-        // links to the release page; nothing is ever installed, and a result
-        // only lands in the pane's status plus the persisted lastCheck.
-        if preferences.updateSchedule != .never {
-            Task { @MainActor in await UpdateFlow.checkIfDue(model: preferences) }
+        // due at launch, and again every hour, so a Stare that stays open for
+        // weeks (or a Mac that slept) still checks on schedule. The app is not
+        // notarized, so a check only informs and links to the release page;
+        // nothing is ever installed. A newer version found by these automatic
+        // checks posts one system notification per version.
+        UpdateNotifier.install()
+        runScheduledUpdateCheck()
+        updateCheckTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.runScheduledUpdateCheck() }
         }
 
         // First run (T5/S3): the setup guide is the one asking for Screen
@@ -778,6 +787,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             olderThan: CaptureFileDragSource.quitGrace,
             log: { Diag.log($0) }
         )
+    }
+
+    /// The hourly tick behind the automatic update check; a check that is
+    /// not due never reaches the network.
+    @MainActor private var updateCheckTimer: Timer?
+
+    /// One automatic update check, when checks are on.
+    @MainActor
+    private func runScheduledUpdateCheck() {
+        guard preferences.updateSchedule != .never else { return }
+        Task { @MainActor in await UpdateFlow.checkIfDue(model: preferences) }
     }
 
     /// Marks the guide as seen, once. Idempotent, so reopening it from Settings

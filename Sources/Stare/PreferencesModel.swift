@@ -144,6 +144,12 @@ final class PreferencesModel: ObservableObject {
     @Published var updateLastCheck: Date? {
         didSet { persist() }
     }
+    /// Mirror of the newest version an update notification announced: nil
+    /// until one does, stamped by `noteUpdateNotified`, so a relaunch never
+    /// announces the same version twice.
+    @Published private(set) var updateLastNotifiedVersion: SemanticVersion? {
+        didSet { persist() }
+    }
     /// Runtime outcome of the last update check in this session (T10/S6):
     /// the release to offer if any, whether the last attempt failed — never
     /// persisted; the blob only stores the schedule and `lastCheck`. Starts
@@ -182,6 +188,7 @@ final class PreferencesModel: ObservableObject {
         self.whiteboard = loaded.whiteboard
         self.updateSchedule = loaded.updates.schedule
         self.updateLastCheck = loaded.updates.lastCheck
+        self.updateLastNotifiedVersion = loaded.updates.lastNotifiedVersion
         self.redactionStyle = loaded.redactionStyle
         self.history = loaded.history
         self.card = loaded.card
@@ -211,7 +218,11 @@ final class PreferencesModel: ObservableObject {
         preferences.editorSave = editorSave
         preferences.capture = capture
         preferences.whiteboard = whiteboard
-        preferences.updates = UpdateSchedulePreference(schedule: updateSchedule, lastCheck: updateLastCheck)
+        preferences.updates = UpdateSchedulePreference(
+            schedule: updateSchedule,
+            lastCheck: updateLastCheck,
+            lastNotifiedVersion: updateLastNotifiedVersion
+        )
         preferences.redactionStyle = redactionStyle
         preferences.history = history
         preferences.card = card
@@ -227,5 +238,11 @@ final class PreferencesModel: ObservableObject {
         if let lastCheck = status.lastCheck {
             updateLastCheck = lastCheck
         }
+    }
+
+    /// Records that a notification announced `version`, so no later check
+    /// announces it again.
+    func noteUpdateNotified(_ version: SemanticVersion) {
+        updateLastNotifiedVersion = version
     }
 }

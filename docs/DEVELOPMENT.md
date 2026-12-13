@@ -146,6 +146,8 @@ Sources/Stare/            AppKit and SwiftUI
   WelcomeView             the guide's first-run step: what Stare is and its three keys
   OnboardingChrome        the header, card and footer layout both guide steps share
   SettingsView/Controller the settings window: a sidebar of areas, panes of cards
+  GitHubUpdateFeed        the release feed and UpdateFlow, the scheduled and Check Now update checks
+  UpdateNotifier          the once-per-version notification a scheduled check posts
   PreferencesModel        the one persisted preferences blob, saved whole on every change
   GlobalHotkey            Carbon hotkeys, no Accessibility permission
   EditorState             current tool/ink and mirrors, written through PreferencesModel

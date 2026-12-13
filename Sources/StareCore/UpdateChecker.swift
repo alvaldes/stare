@@ -215,3 +215,47 @@ public actor UpdateChecker {
         }
     }
 }
+
+/// The system notification an automatic update check posts when it finds a
+/// newer Stare: once per version, with what the release brings, opening the
+/// release page when clicked. Stare is not notarized, so the notification
+/// only informs and links; nothing is installed.
+///
+/// A check the owner asked for (Settings' Check Now, or the pane opening)
+/// shows its answer in the pane instead, so only the automatic checks ask
+/// this type.
+public struct UpdateNotification: Equatable, Sendable {
+    /// A later notification with this identifier replaces an earlier one, so
+    /// two releases never stack two banners.
+    public static let identifier = "update-available"
+
+    public let version: SemanticVersion
+    public let title: String
+    public let body: String
+    public let identifier: String
+    /// Opened when the notification is clicked.
+    public let url: URL
+
+    /// The notification to post after a check, or nil: nothing newer was
+    /// found, the check failed, or this version was already announced.
+    /// `lastNotified` is the version announced last, persisted so a relaunch
+    /// stays quiet about it.
+    public static func toPost(after status: UpdateStatus, lastNotified: SemanticVersion?) -> UpdateNotification? {
+        guard !status.lastCheckFailed, let release = status.available else { return nil }
+        if let lastNotified, release.version <= lastNotified { return nil }
+        return UpdateNotification(
+            version: release.version,
+            title: "Stare \(release.version.displayString) is available",
+            body: summary(of: release.highlights),
+            identifier: identifier,
+            url: release.pageURL
+        )
+    }
+
+    /// The release's highlights as bullets, or a pointer to the release page
+    /// when its notes have none.
+    static func summary(of highlights: [String]) -> String {
+        guard !highlights.isEmpty else { return "Click to see what's new and download it." }
+        return highlights.map { "• \($0)" }.joined(separator: "\n")
+    }
+}
