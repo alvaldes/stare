@@ -107,7 +107,9 @@ public struct SessionArchive: Codable, Equatable, Sendable {
     /// The boot the archive was written in. `BootSessionStore.save` stamps
     /// this; readers discard an archive whose stamp is not the running boot.
     public var bootTime: Date
-    /// Drawing marks per display, keyed by the display's decimal id.
+    /// The drawing's marks. Current builds keep ONE entry under
+    /// `drawingStorageKey`; older builds wrote one entry per display id, read
+    /// once through `sharedDrawing(preferring:)` and retired on the next save.
     public var displays: [String: [PersistedStroke]]
     /// The board's pages. Since the single-board rule (board-single-display)
     /// one board entry sat under `boardStorageKey`, and older builds wrote one
@@ -127,6 +129,27 @@ public struct SessionArchive: Codable, Equatable, Sendable {
         self.bootTime = bootTime
         self.displays = displays
         self.boards = boards
+    }
+
+    /// The stable key the one drawing is stored under in `displays` — never a
+    /// display id, so the drawing mode shows the same marks whatever display
+    /// it opens on (board-single-display L2: "una sola pizarra y dibujo").
+    public static let drawingStorageKey = "drawing"
+
+    /// The one drawing: the stable entry when there is one (an emptied
+    /// drawing stays empty), else a legacy per-display entry an older build
+    /// wrote — the opening display's own first, else the first non-empty one
+    /// in key order. nil when the archive holds no drawing at all.
+    public func sharedDrawing(preferring displayKey: String?) -> [PersistedStroke]? {
+        if let shared = displays[Self.drawingStorageKey] { return shared }
+        if let displayKey, let own = displays[displayKey], !own.isEmpty { return own }
+        return displays.keys.sorted().lazy.compactMap { displays[$0] }.first { !$0.isEmpty }
+    }
+
+    /// Stores the one drawing under the stable key and retires every legacy
+    /// per-display entry it supersedes.
+    public mutating func storeSharedDrawing(_ strokes: [PersistedStroke]) {
+        displays = [Self.drawingStorageKey: strokes]
     }
 }
 

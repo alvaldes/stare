@@ -1699,15 +1699,17 @@ final class OverlayController {
             boardStore?.drop()
             return
         }
-        // The stored display map is carried forward, so a save taken while a
-        // mode is closed (termination) never wipes a drawing an earlier mode
-        // exit already stored; a canvas that exists now overwrites its own
-        // display's entry, so cleared marks really are gone.
+        // The stored drawing is carried forward, so a save taken while a mode
+        // is closed (termination) never wipes a drawing an earlier mode exit
+        // already stored; the drawing canvas that exists now overwrites the
+        // ONE shared drawing (whatever display it covers), so cleared marks
+        // really are gone and every display opens on the same marks.
         let previous = sessionStore.load()
-        var displays = previous?.displays ?? [:]
-        for canvas in canvases.values {
-            displays[String(canvas.displayID)] = canvas.view.session.persistedStrokes.map(\.persisted)
+        var drawing = SessionArchive(displays: previous?.displays ?? [:], boards: [:])
+        if let canvas = canvases.values.first {
+            drawing.storeSharedDrawing(canvas.view.session.persistedStrokes.map(\.persisted))
         }
+        let displays = drawing.displays
         var storedBoards = previous?.boards ?? [:]
         if let board = boardPages {
             // T7/S10: the board's real home is its OWN durable key — where it
@@ -1758,7 +1760,11 @@ final class OverlayController {
     private func restoreDrawingSessions() {
         guard sessionPersistenceEnabled, let archive = sessionStore?.load() else { return }
         for canvas in canvases.values {
-            guard let stored = archive.displays[String(canvas.displayID)], !stored.isEmpty else { continue }
+            // One drawing for every display: the shared entry, whatever
+            // display this canvas covers (a legacy per-display archive is
+            // adopted here, its own display's entry first).
+            guard let stored = archive.sharedDrawing(preferring: String(canvas.displayID)), !stored.isEmpty
+            else { continue }
             let restored = DrawingSession.restoredUndoable(strokes: stored.compactMap(Stroke.init(persisted:)))
             guard !restored.isEmpty else { continue }
             canvas.view.session = restored
@@ -3312,8 +3318,8 @@ final class OverlayController {
         // rebuild — remaps its entries onto the display it now covers instead
         // of stranding them under a display the canvas no longer answers. A
         // fresh session start resolves here with a nil `keeping` and does not
-        // remap: the previous session's entries under another display's id
-        // are that display's stored session, not a strand.
+        // remap: its restore reads the one shared drawing, whatever display
+        // the canvas covers.
         if case let .drawing(kept) = plan, let kept, let displayID = canvases.keys.first,
             kept != displayID {
             remapOverlayHistory(from: kept, to: displayID)
