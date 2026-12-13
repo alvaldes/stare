@@ -113,11 +113,21 @@ enum UpdateFlow {
     /// Runs a check only when the persisted schedule says one is due against
     /// the persisted `lastCheck`; otherwise the feed is never contacted and
     /// the stored state stays exactly as it was.
-    static func checkIfDue(model: PreferencesModel) async {
+    ///
+    /// `notifies`: an automatic check (launch, the hourly tick) announces a
+    /// newer version with a system notification, once per version. The
+    /// Settings pane opening passes false: its answer shows in the pane.
+    static func checkIfDue(model: PreferencesModel, notifies: Bool = true) async {
         let now = Date()
         guard model.updateSchedule.isDue(lastCheck: model.updateLastCheck, now: now) else { return }
         let checker = UpdateChecker(feed: feed, currentVersion: currentVersion)
         await checker.checkNow(at: now)
-        model.noteUpdateCheck(await checker.status)
+        let status = await checker.status
+        model.noteUpdateCheck(status)
+        guard notifies,
+              let notification = UpdateNotification.toPost(after: status, lastNotified: model.updateLastNotifiedVersion)
+        else { return }
+        model.noteUpdateNotified(notification.version)
+        await UpdateNotifier.post(notification)
     }
 }

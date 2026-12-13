@@ -26,6 +26,8 @@ struct StatusBarMenuItem: Equatable {
         case recogniseText
         case settings
         case quit
+        /// A newer Stare is out: opens its release page.
+        case update
     }
 
     let command: Command
@@ -57,10 +59,17 @@ struct StatusBarMenuItem: Equatable {
 /// The setup guide has no row either: it opens itself on the first launch and
 /// Settings reopens it, so a permanent entry only cluttered the menu.
 enum StatusBarMenuSpec {
+    /// `availableUpdate`: a newer release found by the last update check. It
+    /// takes the first row, above a separator — the one thing in the menu
+    /// that is news — and the row opens its release page.
     static func rows(
-        hotkeys: (HotkeyAction) -> HotkeyBinding = { $0.defaultBinding }
+        hotkeys: (HotkeyAction) -> HotkeyBinding = { $0.defaultBinding },
+        availableUpdate: UpdateRelease? = nil
     ) -> [StatusBarMenuRow] {
-        [
+        let update: [StatusBarMenuRow] = availableUpdate.map { release in
+            [.item(item(.update, "Stare \(release.version.displayString) Is Available…")), .separator]
+        } ?? []
+        return update + [
             .item(item(.draw, "Draw Over Screen", from: hotkeys(.drawOverlay))),
             .item(item(.pointerHighlight, "Pointer Highlight", from: hotkeys(.pointerHighlight))),
             .item(item(.whiteboard, "Whiteboard", from: hotkeys(.whiteboard))),

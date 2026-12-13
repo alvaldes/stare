@@ -252,26 +252,32 @@ public struct UpdateSchedulePreference: Codable, Equatable, Sendable {
     /// When the last successful check ran; nil until one does.
     public var lastCheck: Date?
 
+    /// The newest version an update notification announced; nil until one
+    /// does. Kept so a relaunch never announces the same version twice.
+    public var lastNotifiedVersion: SemanticVersion?
+
     /// The update settings a fresh install gets.
     public static let standard = UpdateSchedulePreference()
 
     /// Creates the update settings.
-    public init(schedule: UpdateCheckSchedule = .weekly, lastCheck: Date? = nil) {
+    public init(schedule: UpdateCheckSchedule = .weekly, lastCheck: Date? = nil, lastNotifiedVersion: SemanticVersion? = nil) {
         self.schedule = schedule
         self.lastCheck = lastCheck
+        self.lastNotifiedVersion = lastNotifiedVersion
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schedule, lastCheck
+        case schedule, lastCheck, lastNotifiedVersion
     }
 
     /// Lenient decoding: a missing or unknown schedule falls back to the
-    /// standard one, and a missing timestamp stays nil.
+    /// standard one, and a missing timestamp or announced version stays nil.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawSchedule = try? container.decode(String.self, forKey: .schedule)
         self.schedule = rawSchedule.flatMap(UpdateCheckSchedule.init(rawValue:)) ?? UpdateSchedulePreference.standard.schedule
         self.lastCheck = try? container.decodeIfPresent(Date.self, forKey: .lastCheck)
+        self.lastNotifiedVersion = try? container.decodeIfPresent(SemanticVersion.self, forKey: .lastNotifiedVersion)
     }
 }
 

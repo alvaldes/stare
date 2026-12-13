@@ -1479,6 +1479,65 @@ struct GeneralPane: View {
     static let updatesCardCaption =
         "Stare is not notarized — checking never installs anything; Download names the latest release."
 
+    /// The pane's cards, top to bottom: how Stare starts, then what it needs
+    /// from macOS, then how it keeps itself current. Pinned by
+    /// `GeneralPaneUpdatesTests`.
+    enum Card: CaseIterable {
+        case startup, permissions, updates
+    }
+
+    static let cardOrder: [Card] = [.startup, .permissions, .updates]
+
+    /// The Updates card's one status line and the tone it is drawn in.
+    struct UpdateStatusLine: Equatable {
+        enum Tone: Equatable { case available, upToDate, failed, unchecked }
+        let text: String
+        let tone: Tone
+
+        /// The symbol drawn before the line.
+        var symbol: String {
+            switch tone {
+            case .available: "arrow.down.circle.fill"
+            case .upToDate: "checkmark.circle.fill"
+            case .failed: "exclamationmark.triangle.fill"
+            case .unchecked: "clock"
+            }
+        }
+
+        var color: Color {
+            switch tone {
+            case .available: .accentColor
+            case .upToDate: .green
+            case .failed: .orange
+            case .unchecked: .secondary
+            }
+        }
+    }
+
+    /// The status line for a check: the release when one is out, else the
+    /// checker's own message (`UpdateStatus.message`, pinned by its tests).
+    static func updateStatusLine(for status: UpdateStatus) -> UpdateStatusLine {
+        let tone: UpdateStatusLine.Tone
+        if status.available != nil {
+            tone = .available
+        } else if status.lastCheckFailed {
+            tone = .failed
+        } else if status.lastCheck == nil {
+            tone = .unchecked
+        } else {
+            tone = .upToDate
+        }
+        return UpdateStatusLine(text: status.message, tone: tone)
+    }
+
+    /// The Updates card's link to what a newer release brings: shown only
+    /// while one is available, and opening the very page the sidebar's
+    /// What's new link opens for it (`SettingsView.whatsNewURL(for:)`).
+    static func whatsNewLink(for status: UpdateStatus) -> (title: String, url: URL)? {
+        guard status.available != nil else { return nil }
+        return (SettingsView.whatsNewLinkTitle, SettingsView.whatsNewURL(for: status))
+    }
+
     @ObservedObject var model: PreferencesModel
     let cardsWidth: CGFloat
     /// The shared permission probe: the banner, the Permissions card and the
@@ -1492,11 +1551,10 @@ struct GeneralPane: View {
     @StateObject private var login = LaunchAtLogin()
 
     var body: some View {
-        SettingsPane(title: "General", subtitle: "How Stare starts, keeps itself current, and what it needs from macOS.") {
+        SettingsPane(title: "General", subtitle: "How Stare starts, what it needs from macOS, and how it keeps itself current.") {
             VStack(spacing: SettingsMetrics.cardSpacing) {
                 // S3: while Screen Recording is missing, the banner tops the
-                // pane — above Startup, above Updates, above everything
-                // else on it.
+                // pane — above every card on it.
                 if SettingsPermissionBanner.isNeeded(for: permission.access) {
                     SettingsPermissionBanner(
                         access: permission.access,
@@ -1504,9 +1562,13 @@ struct GeneralPane: View {
                         onRefresh: { permission.probe() }
                     )
                 }
-                startupCard
-                updatesCard
-                permissionsCard
+                ForEach(Self.cardOrder, id: \.self) { card in
+                    switch card {
+                    case .permissions: permissionsCard
+                    case .updates: updatesCard
+                    case .startup: startupCard
+                    }
+                }
                 // S2: the Setup Guide card is a development door — the owner
                 // can reach the guide that is otherwise lost after the first
                 // launch, and a shipped build never shows it. The guide
@@ -1581,50 +1643,92 @@ struct GeneralPane: View {
 
     // MARK: Updates (T10/S6)
 
-    /// The schedule decides when a check runs; Check Now runs one at once.
-    /// An available newer release is named with its version and a link to
-    /// the release page — Stare is not notarized, so it never installs.
+    /// Three rows, one job each, so nothing piles up: the schedule with
+    /// Check Now beside it and when the last check ran; the status of the
+    /// last check; and, while a newer release is out, its own panel with
+    /// what it brings and its two links. Stare is not notarized, so it never
+    /// installs anything.
     private var updatesCard: some View {
         SettingsCard(title: "Updates", symbol: "arrow.down.circle") {
             SettingRow(
                 title: "Check for updates",
-                content: Picker("", selection: $model.updateSchedule) {
-                    ForEach(UpdateCheckSchedule.allCases, id: \.self) { schedule in
-                        Text(schedule.title).tag(schedule)
+                detail: lastCheckDetail,
+                content: HStack(spacing: 8) {
+                    Picker("", selection: $model.updateSchedule) {
+                        ForEach(UpdateCheckSchedule.allCases, id: \.self) { schedule in
+                            Text(schedule.title).tag(schedule)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerCompactWidth()
+                    Button("Check Now") {
+                        Task { await UpdateFlow.checkNow(model: model) }
                     }
                 }
-                .labelsHidden()
-                .pickerCompactWidth()
             )
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.updateStatus.message)
-                    if let release = model.updateStatus.available {
-                        Text("Version \(release.version.displayString) is ready to download.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let lastCheck = model.updateLastCheck {
-                        Text("Last checked: \(lastCheck.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            if let release = model.updateStatus.available {
+                releasePanel(release)
+            } else {
+                let line = Self.updateStatusLine(for: model.updateStatus)
+                Label {
+                    Text(line.text)
+                } icon: {
+                    Image(systemName: line.symbol)
+                        .foregroundStyle(line.color)
                 }
-                Spacer()
-                Button("Check Now") {
-                    Task { await UpdateFlow.checkNow(model: model) }
-                }
-                if let release = model.updateStatus.available {
-                    Link("Download", destination: release.pageURL)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text(Self.updatesCardCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .onAppear {
-            Task { await UpdateFlow.checkIfDue(model: model) }
+            Task { await UpdateFlow.checkIfDue(model: model, notifies: false) }
         }
+    }
+
+    /// When the last check ran, under the schedule row.
+    private var lastCheckDetail: String {
+        guard let lastCheck = model.updateLastCheck else { return "Not checked yet." }
+        return "Last checked \(lastCheck.formatted(date: .abbreviated, time: .shortened))."
+    }
+
+    /// The newer release, set apart from the rows: its version, what it
+    /// brings, and its two links with Download as the prominent one.
+    private func releasePanel(_ release: UpdateRelease) -> some View {
+        let line = Self.updateStatusLine(for: model.updateStatus)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: line.symbol)
+                .font(.system(size: 22))
+                .foregroundStyle(line.color)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.text)
+                    .font(.headline)
+                ForEach(Array(release.highlights.enumerated()), id: \.offset) { _, highlight in
+                    Text("• \(highlight)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 8) {
+                if let whatsNew = Self.whatsNewLink(for: model.updateStatus) {
+                    Button(whatsNew.title) { NSWorkspace.shared.open(whatsNew.url) }
+                }
+                Button("Download") { NSWorkspace.shared.open(release.pageURL) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.accentColor.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(Color.accentColor.opacity(0.25))
+        )
+        .accessibilityElement(children: .contain)
     }
 
     // MARK: Permissions (the removed pane's controls, S3/S12)

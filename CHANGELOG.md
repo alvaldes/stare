@@ -6,6 +6,10 @@ user gets.
 
 ## 0.5.0
 
+- First launch: Stare opens on a welcome that shows what it does and its three keys, then asks for Screen Recording
+- Updates: when a scheduled check finds a newer Stare, a notification says so once per version, with what it brings; click it to open the release page
+- Settings → General: Startup, then Permissions, then Updates; a newer release gets its own panel in the Updates card, with what it brings, What's new and Download
+- Menu bar: when a newer Stare is out, the menu's first row names it and opens its release page
 - Editor: the crop opens with the whole picture already framed — a white frame with a thin border, capsule edge handles and a rule-of-thirds grid; drag an edge in, or draw a new frame over the picture
 - Editor: while cropping, the bar becomes a crop toolbar — aspect presets (Freeform, Original, Square, 4:3, 3:2, 16:9), W × H fields in pixels with a ⇄ swap, a live "Image size: W × H px", Cancel and Crop (`↵` and `Esc` still work); the "Hit ↵ to crop" pill is gone
 - Editor: under the cropped picture, "Snap to edges" (or hold ⌘) pulls a dragged edge onto the picture's edges and thirds, and "Revert to Original" removes the applied crop in one undoable step
