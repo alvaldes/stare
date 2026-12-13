@@ -15,10 +15,16 @@ public enum PressureInk {
     /// enough that the width changes smoothly between them.
     static let sampleSpacing: CGFloat = 1.5
 
+    /// A pressure as the mark stores it: 0...1, and full pressure for one that
+    /// is not a number — a NaN would make the whole archive's JSON encode throw.
+    public static func clamped(_ pressure: CGFloat) -> CGFloat {
+        pressure.isFinite ? min(max(pressure, 0), 1) : 1
+    }
+
     /// The ink width at a pressure, clamped to 0...1. A pressure that is not a
     /// number reads as full pressure.
     public static func width(forPressure pressure: CGFloat) -> CGFloat {
-        let clamped = pressure.isFinite ? min(max(pressure, 0), 1) : 1
+        let clamped = clamped(pressure)
         return maxWidth * (minimumWidthFraction + (1 - minimumWidthFraction) * clamped)
     }
 }

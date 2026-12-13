@@ -262,7 +262,7 @@ public struct DrawingSession: Equatable, Sendable {
         case .rectangle, .ellipse: stroke.isFilled = fill
         case .arrow: stroke.arrowHead = arrowHead
         case .spotlight: stroke.spotlightShape = spotlightShape
-        case .pressurePen: stroke.pressures = [pressure]
+        case .pressurePen: stroke.pressures = [PressureInk.clamped(pressure)]
         default: break
         }
 
@@ -349,10 +349,10 @@ public struct DrawingSession: Equatable, Sendable {
 
         if straight, let first = current.points.first {
             current.points = [first, point]
-            if let start = current.pressures?.first { current.pressures = [start, pressure] }
+            if let start = current.pressures?.first { current.pressures = [start, PressureInk.clamped(pressure)] }
         } else {
             current.points.append(point)
-            current.pressures?.append(pressure)
+            current.pressures?.append(PressureInk.clamped(pressure))
         }
         active = current
     }
