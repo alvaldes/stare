@@ -177,7 +177,7 @@ final class GeneralPreferencesTests: XCTestCase {
 
     /// The tools that ship behind the `⁞`, in the order the pool lists them
     /// (the documented default order, minus whatever is on the bar).
-    private static let standardPool: [Tool] = [.pressurePen, .line, .number, .blur, .spotlight, .laser]
+    private static let standardPool: [Tool] = [.line, .number, .blur, .spotlight, .laser]
 
     /// The bar v0.5 shipped, pinned literally: every tool on the bar and
     /// nothing behind the `⁞`. It is kept as a fixture because the saved
@@ -185,7 +185,7 @@ final class GeneralPreferencesTests: XCTestCase {
     /// that is the one saved bar the overflow batch upgrades.
     private static let fullBarItems: [ToolbarLayoutItem] = [
         .tool(.select), .separator,
-        .tool(.pen), .tool(.pressurePen), .tool(.highlighter), .separator,
+        .tool(.pen), .tool(.highlighter), .separator,
         .tool(.line), .tool(.arrow), .tool(.rectangle), .tool(.ellipse), .separator,
         .tool(.text), .tool(.number), .separator,
         .tool(.blur), .tool(.spotlight), .tool(.laser), .separator,
@@ -226,9 +226,7 @@ final class GeneralPreferencesTests: XCTestCase {
     func testACustomisedSavedBarIsLeftExactlyAsSaved() throws {
         let saved = #"{"items":["tool:select","separator","tool:pen","tool:highlighter","separator","tool:line","tool:arrow","tool:rectangle","tool:ellipse","separator","tool:text","tool:number","separator","tool:blur","tool:laser","separator","tool:eraser"],"pool":["spotlight"]}"#
         let layout = try Self.decodeLayout(saved)
-        // The pressure pen arrived after that bar was saved: it waits in the
-        // pool behind the user's own pick.
-        XCTAssertEqual(layout.pool, [.spotlight, .pressurePen])
+        XCTAssertEqual(layout.pool, [.spotlight])
         XCTAssertEqual(layout.visibleTools.count, 12)
         XCTAssertFalse(layout.visibleTools.contains(.spotlight))
     }
@@ -314,7 +312,7 @@ final class GeneralPreferencesTests: XCTestCase {
         // placed waits in the pool, it does not push itself in.
         XCTAssertEqual(
             layout.visibleTools,
-            ToolbarToolLayout.defaultOrder.filter { $0 != .number && $0 != .spotlight && $0 != .pressurePen }
+            ToolbarToolLayout.defaultOrder.filter { $0 != .number && $0 != .spotlight }
         )
         XCTAssertEqual(layout.items, [
             .tool(.select), .separator,
@@ -325,7 +323,7 @@ final class GeneralPreferencesTests: XCTestCase {
         ])
         // ...and the hidden tool lands in the pool instead of the old
         // hidden set.
-        XCTAssertEqual(layout.pool, [.number, .pressurePen, .spotlight])
+        XCTAssertEqual(layout.pool, [.number, .spotlight])
     }
 
     func testV0_4StoredLayoutKeepsToolOrderAcrossFamiliesWithDividersWhereTheOldBarDrewThem() throws {

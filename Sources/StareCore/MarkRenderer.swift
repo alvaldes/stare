@@ -173,9 +173,9 @@ public enum MarkRenderer {
             return
         }
 
-        // The pressure pen's path is its inked outline, so it is filled, not
+        // Pressure ink's path is its inked outline, so it is filled, not
         // stroked; overlapping pieces share one winding, so they union.
-        if stroke.tool == .pressurePen {
+        if stroke.isPressureInk {
             context.setFillColor(stroke.ink.cgColor(alpha: opacity ?? stroke.opacity))
             context.addPath(path)
             context.fillPath(using: .winding)

@@ -5,13 +5,12 @@ Feature branch: `feat/pressure-pen`. Delivery: ask-on-risk. Runner:
 
 ## Specs
 
-**S1 — A new pen tool, sensitive to stylus pressure.** Owner: *"estoy usando
-ahora una tableta grafica y quiero darle soporte a stare a este tipo de objetos.
-No se bien que hay que tener en cuenta pero si agregar otro tipo de pen sensible a
-la presion de pen de la tablet."* A new `Tool` case (`pressurePen`, "Pressure
-pen") sits beside the pen and the highlighter. Its line gets thicker as the
-stylus presses harder and thinner as it lifts, point by point. The existing pen
-is unchanged.
+**S1 — The pen gets a pressure style.** Owner: *"estoy usando ahora una tableta
+grafica y quiero darle soporte a stare a este tipo de objetos. No se bien que hay
+que tener en cuenta pero si agregar otro tipo de pen sensible a la presion de pen
+de la tablet."* With the pressure style armed, the pen's line gets thicker as
+the stylus presses harder and thinner as it lifts, point by point. The plain
+pen is unchanged. (Revised by L4: a style of the pen, not a tool of its own.)
 
 **S2 — A mouse or trackpad still draws.** Without a tablet, the event pressure
 is a constant 1, so the stroke draws at the tool's full width, evenly.
@@ -22,9 +21,11 @@ the mark (the drawing archive, the board, the capture editor's marks), and a
 document saved before the field existed still decodes. Move, scale, rotate,
 undo/redo and the eraser keep working on the new mark.
 
-**S4 — It is a real tool everywhere tools are listed.** The toolbar, the
-shortcut map (default key `I`, rebindable), the cursor, the capture editor
-palette.
+**S4 — `P` toggles it, like the blur's modes.** Owner (L4): *"no quiero que sea
+con 'I' sino que al presionar 'p' se pase de uno al otro como en el blur"*. The
+first `P` arms the pen; each next `P` toggles plain/pressure. A click on the
+pen opens its style strip (Plain, Pressure); the pen's cell shows the
+pressure glyph while it is armed. No tool and no key of its own.
 
 ## Tasks
 
@@ -32,6 +33,7 @@ palette.
 | --- | --- | --- | --- | --- |
 | T1 | S1, S2, S3 | inline | done | PressurePenTests RED (no API) → GREEN |
 | T2 | S1, S2, S4 | inline | done | full suite green (1371 UI + 1289 core) |
+| T3 | S1, S4 | inline | done | headless green; toggle + overlay drag tests |
 
 T1: StareCore — model, pressure capture in `DrawingSession`, variable-width
 geometry, renderer, persistence. T2: the surfaces — event pressure from the
@@ -58,3 +60,16 @@ new tool there, so an untouched v0.5 bar would have stopped upgrading; the
 check now ignores tools v0.5 never knew. The tool ships behind the `⁞` on a
 fresh install (the lean bar stays as it was) and on any saved bar; key `I`
 arms it anywhere.
+
+**L4 (2026-12-13, owner, verbatim):** "funciona pero un detalle es que no quiero
+que sea con 'I' sino que al presionar 'p' se pase de uno al otro como en el
+blur"
+
+**L5 (2026-12-13):** T3 reworks S1/S4: `Tool.pressurePen` is gone; the
+pressure is `ToolStyles.pressure` (the pen's strip and its key pressed again,
+through `EditorState.pressToolKey`, the blur's path). A pen mark with
+`pressures` is pressure ink (`Stroke.isPressureInk`). The toolbar layout, the
+shortcut map and the cursor set are back to their pre-feature state, so the
+upgrade-check change of L3 is reverted too. A mark stored under the brief
+`"pressurePen"` tool restores as pressure ink. The style is armed state like
+the fill and the head: not persisted across launches.

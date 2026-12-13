@@ -14,7 +14,7 @@ final class ToolStyleStripTests: XCTestCase {
     }
 
     func testToolsWithoutAStyleOfferNothing() {
-        for tool in Tool.allCases where ![.blur, .arrow, .rectangle, .ellipse].contains(tool) {
+        for tool in Tool.allCases where ![.blur, .arrow, .rectangle, .ellipse, .pen].contains(tool) {
             XCTAssertTrue(ToolStyleStrip.choices(for: tool).isEmpty, "\(tool) has no strip")
         }
     }
@@ -30,7 +30,7 @@ final class ToolStyleStripTests: XCTestCase {
         XCTAssertEqual(ToolStyleStrip.chosen(for: .blur, in: styles), .redaction(.secureBlur))
         XCTAssertEqual(ToolStyleStrip.chosen(for: .arrow, in: styles), .head(.filled))
         XCTAssertEqual(ToolStyleStrip.chosen(for: .ellipse, in: styles), .fill(true))
-        XCTAssertNil(ToolStyleStrip.chosen(for: .pen, in: styles))
+        XCTAssertNil(ToolStyleStrip.chosen(for: .highlighter, in: styles))
     }
 
     func testApplyingAChoiceChangesOnlyItsOwnStyle() {
@@ -69,6 +69,6 @@ final class ToolStyleStripTests: XCTestCase {
 
     func testCyclingAToolWithoutAStyleChangesNothing() {
         let styles = ToolStyles(redaction: .blur, head: .open, filled: false)
-        XCTAssertEqual(ToolStyleStrip.cycled(.pen, in: styles), styles)
+        XCTAssertEqual(ToolStyleStrip.cycled(.highlighter, in: styles), styles)
     }
 }

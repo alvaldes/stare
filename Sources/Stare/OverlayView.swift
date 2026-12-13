@@ -544,7 +544,6 @@ class OverlayView: NSView {
         case .lineCrosshair, .arrowCrosshair, .rectangleCrosshair, .ellipseCrosshair,
             .blurCrosshair, .spotlightCrosshair: .crosshair
         case .penDot: penDotCursor
-        case .pressurePenDot: pressurePenDotCursor
         case .markerBeam: markerNibCursor(ink)
         case .numberRings: numberRingsCursor
         case .laserSpark: laserSparkCursor
@@ -559,7 +558,6 @@ class OverlayView: NSView {
     /// mapping stays a switch — the compiler enforces coverage, the runtime
     /// compares nothing. The `?? .crosshair` guards a builder change only.
     private static let penDotCursor = ToolGlyphCursor.cursor(for: .penDot) ?? .crosshair
-    private static let pressurePenDotCursor = ToolGlyphCursor.cursor(for: .pressurePenDot) ?? .crosshair
     /// One highlighter nib per ink, built once each, picked by the ink's
     /// position in `Ink.allCases` (no hash lookup, for the same reason).
     private static let markerNibCursors: [NSCursor] = Ink.allCases.map {
@@ -578,7 +576,7 @@ class OverlayView: NSView {
     /// role exactly once, so the contract cannot silently lose one.
     static func isGlyphServed(_ role: ToolCursor) -> Bool {
         switch role {
-        case .penDot, .pressurePenDot, .markerBeam, .numberRings, .laserSpark, .eraserRing: true
+        case .penDot, .markerBeam, .numberRings, .laserSpark, .eraserRing: true
         case .editArrow, .textIBeam, .lineCrosshair,
             .arrowCrosshair, .rectangleCrosshair, .ellipseCrosshair,
             .blurCrosshair, .spotlightCrosshair: false
@@ -920,6 +918,7 @@ class OverlayView: NSView {
             arrowHead: state.arrowHeadStyle,
             redactionStyle: state.redactionStyle,
             spotlightShape: state.spotlightShape,
+            pressureInk: state.penPressure,
             pressure: event.stylusPressure
         )
         if state.tool.isTransient { startLaserTimer() }
@@ -1017,7 +1016,7 @@ class OverlayView: NSView {
 
     private func straightConstraint(_ shift: Bool) -> Bool {
         guard shift else { return false }
-        return state.tool == .pen || state.tool == .pressurePen || state.tool == .highlighter
+        return state.tool == .pen || state.tool == .highlighter
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -2804,7 +2803,7 @@ private enum ToolGlyphCursor {
     static func cursor(for role: ToolCursor, ink: Ink = .yellow) -> NSCursor? {
         let image: NSImage
         switch role {
-        case .penDot, .pressurePenDot, .markerBeam, .numberRings, .laserSpark, .eraserRing:
+        case .penDot, .markerBeam, .numberRings, .laserSpark, .eraserRing:
             image = NSImage(size: NSSize(width: canvasSide, height: canvasSide), flipped: true) { _ in
                 draw(role, ink: ink)
                 return true
@@ -2818,7 +2817,7 @@ private enum ToolGlyphCursor {
         let hotSpot: CGPoint
         switch role {
         case .markerBeam: hotSpot = markerNibHotSpot
-        case .penDot, .pressurePenDot, .numberRings, .laserSpark, .eraserRing, .editArrow, .textIBeam,
+        case .penDot, .numberRings, .laserSpark, .eraserRing, .editArrow, .textIBeam,
             .lineCrosshair, .arrowCrosshair, .rectangleCrosshair, .ellipseCrosshair,
             .blurCrosshair, .spotlightCrosshair:
             hotSpot = CGPoint(x: centre, y: centre)
@@ -2829,7 +2828,6 @@ private enum ToolGlyphCursor {
     private static func draw(_ role: ToolCursor, ink: Ink) {
         switch role {
         case .penDot: drawPenDot()
-        case .pressurePenDot: drawPressurePenDot()
         case .markerBeam: drawMarkerNib(ink: ink)
         case .numberRings: drawNumberRings()
         case .laserSpark: drawSpark()
@@ -2884,13 +2882,6 @@ private enum ToolGlyphCursor {
 
     /// Freehand ink: a filled dot sitting exactly on the hotspot (the owner's
     /// pen shape) — the pointer's own tip is the point the stroke starts from.
-    private static func drawPressurePenDot() {
-        // The pen's dot, smaller, inside a thin ring: freehand ink whose
-        // reach varies with the press.
-        outline(circle(centre: NSPoint(x: 8, y: 8), radius: 5), darkWidth: 2.2, lightWidth: 0.9)
-        dot(centre: NSPoint(x: 8, y: 8), radius: 1.5)
-    }
-
     private static func drawPenDot() {
         dot(centre: NSPoint(x: 8, y: 8), radius: 2.0)
     }

@@ -248,7 +248,6 @@ final class ToolAndInkTests: XCTestCase {
             .number: .numberRings,
             .line: .lineCrosshair,
             .pen: .penDot,
-            .pressurePen: .pressurePenDot,
             .highlighter: .markerBeam,
             .arrow: .arrowCrosshair,
             .rectangle: .rectangleCrosshair,

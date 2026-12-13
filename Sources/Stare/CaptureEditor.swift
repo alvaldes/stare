@@ -990,10 +990,10 @@ final class CaptureEditorContent: NSView {
         // Every later change of the three armed styles — a strip pick or a
         // key pressed again — goes out as one value (the publishers hand in
         // the new values, so nothing reads a half-set state).
-        toolStylesCancellable = Publishers.CombineLatest3(
-            state.$redactionStyle, state.$arrowHeadStyle, state.$shapesFilled
+        toolStylesCancellable = Publishers.CombineLatest4(
+            state.$redactionStyle, state.$arrowHeadStyle, state.$shapesFilled, state.$penPressure
         )
-        .map { ToolStyles(redaction: $0, head: $1, filled: $2) }
+        .map { ToolStyles(redaction: $0, head: $1, filled: $2, pressure: $3) }
         .removeDuplicates()
         .dropFirst()
         .sink { [weak self] styles in self?.persistToolStyles?(styles) }
@@ -4631,6 +4631,7 @@ final class CaptureEditorCanvas: NSView {
             arrowHead: state.arrowHeadStyle,
             redactionStyle: state.redactionStyle,
             spotlightShape: state.spotlightShape,
+            pressureInk: state.penPressure,
             pressure: event.stylusPressure)
         spaces[stroke.id] = drawingSpace
         needsDisplay = true
