@@ -65,7 +65,9 @@ final class CaptureHistorySectionNavigationTests: XCTestCase {
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let image = context.makeImage()!
         let now = Date()
-        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now)!
+        // Noon yesterday: the minutes taken off below never cross into the day
+        // before, whatever the clock says when the test runs.
+        let yesterday = Calendar.current.startOfDay(for: now).addingTimeInterval(-12 * 60 * 60)
         for minute in 0..<7 {
             _ = store.add(image, date: yesterday.addingTimeInterval(TimeInterval(-60 * minute)))
         }
