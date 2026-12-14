@@ -110,6 +110,32 @@ export interface MarkStyle {
 /** A fresh install's styles (AppPreferences: Pixelate). */
 export const DEFAULT_STYLE: MarkStyle = { filled: false, arrowHead: 'open', redaction: 'pixelate' }
 
+/** The size steps `[` and `]` walk (StareCore MarkSize), smallest first; ×1 is the default look. */
+export const SIZE_WEIGHTS = [0.5, 0.75, 1, 1.5, 2, 3] as const
+/** The step every tool starts at: the default look. */
+export const DEFAULT_SIZE_STEP = 2
+
+/** The tools that draw a line, a badge or text have a size; areas and the eraser don't. */
+export function isSized(tool: ToolId): boolean {
+  return tool !== 'eraser' && tool !== 'blur' && tool !== 'spotlight'
+}
+
+/** `step` moved by `delta`, clamped to the steps. */
+export function stepSize(step: number, delta: number): number {
+  return Math.min(Math.max(step + delta, 0), SIZE_WEIGHTS.length - 1)
+}
+
+/** The multiplier `tool` draws at on `step`; 1 for a tool without a size. */
+export function sizeWeight(tool: ToolId, step: number): number {
+  return isSized(tool) ? SIZE_WEIGHTS[step] : 1
+}
+
+/** The overlay's hint after `[` or `]` (EditorState.sizeHint). */
+export function sizeHint(tool: ToolId, step: number): string {
+  const name = TOOLS.find((t) => t.id === tool)!.name
+  return isSized(tool) ? `${name} size ${step + 1}/${SIZE_WEIGHTS.length}` : `${name} has no size`
+}
+
 /** Stroke width in points, as in the app. */
 export function lineWidth(tool: ToolId): number {
   if (tool === 'highlighter') return 18

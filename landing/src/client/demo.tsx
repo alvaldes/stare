@@ -5,10 +5,11 @@ import { useCallback, useEffect, useRef, useState } from 'hono/jsx'
 import { createPortal, render } from 'hono/jsx/dom'
 import { copyImage, renderCapture } from '../demo/capture'
 import { CARD_SIZE, type CardAction, evictOverflow, STACK_MARGIN, stackBottoms } from '../demo/card'
-import { ACTION_SYMBOLS, symbolStyle, TOOL_SYMBOLS } from '../demo/icons'
+import { ACTION_SYMBOLS, symbolStyle, toolGlyph } from '../demo/icons'
 import { type DemoAction, resolveKey } from '../demo/keymap'
 import { normalizedRect } from '../demo/geometry'
 import {
+  DEFAULT_SIZE_STEP,
   DEFAULT_STYLE,
   ERASER_RADIUS,
   INKS,
@@ -18,6 +19,9 @@ import {
   type Point,
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
+  sizeHint,
+  sizeWeight,
+  stepSize,
   TEXT_SIZE,
   TOOLS,
   type ToolId,
@@ -121,6 +125,11 @@ function Demo({ elements }: { elements: DemoElements }) {
   const toolRef = useRef<ToolId>('pen')
   const inkRef = useRef<InkId>('red')
   const styleRef = useRef<MarkStyle>(style)
+  // Each tool's own size step ([ and ]), and the overlay's brief hint naming it.
+  const sizesRef = useRef<Partial<Record<ToolId, number>>>({})
+  const sizeOf = (t: ToolId) => sizeWeight(t, sizesRef.current![t] ?? DEFAULT_SIZE_STEP)
+  const [hint, setHint] = useState<string | null>(null)
+  const hintTimer = useRef(0)
   toolRef.current = tool
   inkRef.current = ink
   styleRef.current = style
@@ -212,6 +221,15 @@ function Demo({ elements }: { elements: DemoElements }) {
       case 'redo':
         session.redo()
         return redraw()
+      case 'size': {
+        const t = toolRef.current!
+        const step = stepSize(sizesRef.current![t] ?? DEFAULT_SIZE_STEP, action.delta)
+        sizesRef.current![t] = step
+        setHint(sizeHint(t, step))
+        clearTimeout(hintTimer.current!)
+        hintTimer.current = window.setTimeout(() => setHint(null), 1200)
+        return
+      }
       case 'fill':
         return setStyle((s) => ({ ...s, filled: !s.filled }))
       case 'arrowHead':
@@ -275,7 +293,7 @@ function Demo({ elements }: { elements: DemoElements }) {
     }
 
     const startText = (origin: Point) => {
-      const weight = strokeWeight()
+      const weight = strokeWeight() * sizeOf('text')
       const scale = canvas.getBoundingClientRect().width / SCREEN_WIDTH
       const input = document.createElement('input')
       input.type = 'text'
@@ -326,7 +344,7 @@ function Demo({ elements }: { elements: DemoElements }) {
         return
       }
       mode = 'draw'
-      session.begin(toScreen(event), toolRef.current!, inkRef.current!, strokeWeight(), performance.now(), styleRef.current!)
+      session.begin(toScreen(event), toolRef.current!, inkRef.current!, strokeWeight() * sizeOf(toolRef.current!), performance.now(), styleRef.current!)
       scheduleRedraw()
     }
     const move = (event: PointerEvent) => {
@@ -516,14 +534,14 @@ function Demo({ elements }: { elements: DemoElements }) {
         {BAR_LAYOUT.map((item) => {
           if (item === '|') return <Divider />
           const t = TOOLS.find((info) => info.id === item)!
-          return <ToolbarButton label={`${t.name} (${t.key})`} pressed={tool === t.id} symbol={TOOL_SYMBOLS[t.id]} onClick={() => setTool(t.id)} />
+          return <ToolbarButton label={`${t.name} (${t.key})`} pressed={tool === t.id} symbol={toolGlyph(t.id, style)} onClick={() => setTool(t.id)} />
         })}
         <div ref={moreRef} class="relative">
           <ToolbarButton
             label={moreButton(tool).label}
             pressed={HIDDEN_TOOLS.includes(tool)}
             expanded={moreOpen}
-            symbol={moreButton(tool).icon === 'more' ? ACTION_SYMBOLS.more : TOOL_SYMBOLS[tool]}
+            symbol={moreButton(tool).icon === 'more' ? ACTION_SYMBOLS.more : toolGlyph(tool, style)}
             onClick={() => setMoreOpen((open) => !open)}
           />
           {moreOpen && (
@@ -539,7 +557,7 @@ function Demo({ elements }: { elements: DemoElements }) {
                   <ToolbarButton
                     label={`${t.name} (${t.key})`}
                     pressed={tool === id}
-                    symbol={TOOL_SYMBOLS[id]}
+                    symbol={toolGlyph(id, style)}
                     onClick={() => {
                       setTool(id)
                       setMoreOpen(false)
@@ -632,6 +650,7 @@ function Demo({ elements }: { elements: DemoElements }) {
             This browser blocked the capture. Try the latest Chrome, Safari or Firefox.
           </p>
         )}
+        {hint && <span class="sr-only">{hint}</span>}
         {copied > 0 && <span class="sr-only">Capture {copied} copied to the clipboard.</span>}
       </div>
 
@@ -654,6 +673,11 @@ function Demo({ elements }: { elements: DemoElements }) {
               />
             )
           })}
+          {hint && drawing && (
+            <p aria-hidden="true" class="absolute top-[42%] left-1/2 -translate-x-1/2 rounded-full bg-chrome/85 px-4 py-2 font-mac text-[13px] text-white shadow-toolbar backdrop-blur-xl">
+              {hint}
+            </p>
+          )}
           {!drawing && (
             <button
               type="button"

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'hono/jsx'
 import { render } from 'hono/jsx/dom'
 import { type DemoAction, resolveKey } from '../demo/keymap'
-import { INKS, type InkId, type MarkStyle, TOOLS, type ToolId } from '../demo/model'
+import { DEFAULT_SIZE_STEP, INKS, type InkId, type MarkStyle, sizeHint, sizeWeight, stepSize, TOOLS, type ToolId } from '../demo/model'
 import { drawMark } from '../demo/render'
 import { SAMPLE_HEIGHT, SAMPLE_WIDTH, sampleMarks } from '../demo/samples'
 
@@ -13,7 +13,7 @@ const DRAW_MS = 520
 const FLASH_MS = 160
 
 const TOOL_NOTES: Record<ToolId, string> = {
-  pen: 'Freehand ink, smoothed as you draw. Circle anything.',
+  pen: 'Freehand ink, smoothed as you draw. In the app, press P again for pressure ink that follows a tablet stylus.',
   highlighter: 'A translucent stroke. The text underneath stays readable.',
   arrow: 'Point at the thing. The head scales with the arrow. Press A again for a solid head.',
   line: 'Straight underlines and connectors.',
@@ -49,6 +49,10 @@ function describe(action: DemoAction): Shown {
       return { key: '⇧⌘Z', title: 'Redo', note: 'Puts back what undo took.' }
     case 'fill':
       return { key: '9', title: 'Fill', note: 'The next rectangle or ellipse gets a wash of its ink. Press again for an outline.' }
+    case 'size':
+      return action.delta < 0
+        ? { key: '[', title: 'Smaller', note: 'Each tool keeps its own size, six steps. In the app, selected marks shrink too.' }
+        : { key: ']', title: 'Larger', note: 'Each tool keeps its own size, six steps. In the app, selected marks grow too.' }
     case 'arrowHead':
       return { key: '0', title: 'Arrow head', note: 'Switches the next arrow between an open head and a solid one.' }
     case 'clear':
@@ -96,6 +100,7 @@ function Panel({ keyboard }: { keyboard: HTMLElement }) {
     tool: 'pen' as ToolId,
     ink: 'red' as InkId,
     style: { filled: false, arrowHead: 'open' } as MarkStyle,
+    sizes: {} as Partial<Record<ToolId, number>>,
     t: 1,
     frame: 0,
     page: null as HTMLCanvasElement | null,
@@ -128,6 +133,8 @@ function Panel({ keyboard }: { keyboard: HTMLElement }) {
       const styled = { ...mark }
       if (state.style.filled && (mark.tool === 'rectangle' || mark.tool === 'ellipse')) styled.filled = true
       if (state.style.arrowHead === 'filled' && mark.tool === 'arrow') styled.arrowHead = 'filled'
+      const weight = sizeWeight(mark.tool, state.sizes[mark.tool] ?? DEFAULT_SIZE_STEP)
+      if (weight !== 1) styled.weight = (mark.weight ?? 1) * weight
       drawMark(ctx, styled, mark.tool === 'number' ? i + 1 : null, undefined, surface)
     })
   }
@@ -161,11 +168,17 @@ function Panel({ keyboard }: { keyboard: HTMLElement }) {
       state.style.arrowHead = state.style.arrowHead === 'open' ? 'filled' : 'open'
       state.tool = 'arrow'
     }
+    let shownNow = describe(action)
+    if (action.type === 'size') {
+      const step = stepSize(state.sizes[state.tool] ?? DEFAULT_SIZE_STEP, action.delta)
+      state.sizes[state.tool] = step
+      shownNow = { ...shownNow, title: `${shownNow.title}: ${sizeHint(state.tool, step)}` }
+    }
     if (action.type === 'ink') {
       state.ink = action.ink
       setInk(action.ink)
     }
-    setShown(describe(action))
+    setShown(shownNow)
 
     if (action.type === 'undo' || action.type === 'clear') {
       animate(state.t, 0)

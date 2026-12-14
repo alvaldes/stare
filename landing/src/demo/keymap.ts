@@ -7,6 +7,8 @@ export type DemoAction =
   | { type: 'redo' }
   | { type: 'fill' }
   | { type: 'arrowHead' }
+  /** `[` and `]`: the armed tool's size one step down or up. */
+  | { type: 'size'; delta: -1 | 1 }
   | { type: 'clear' }
   | { type: 'capture' }
   /** ⌥⇧A: back into drawing mode after Done. */
@@ -37,6 +39,9 @@ export function resolveKey(input: KeyInput): DemoAction | null {
   if ((metaKey || ctrlKey) && shiftKey && !altKey && key.toLowerCase() === 'z') {
     return { type: 'redo' }
   }
+
+  // ⌥ is allowed, as in the app: Spanish and other layouts type the brackets with it.
+  if (!metaKey && !ctrlKey && (key === '[' || key === ']')) return { type: 'size', delta: key === ']' ? 1 : -1 }
 
   // Everything else is a bare key; leave modified keys to the browser.
   if (metaKey || ctrlKey || shiftKey || altKey) return null

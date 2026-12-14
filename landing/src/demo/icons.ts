@@ -3,7 +3,7 @@
 // AppKit at the app's size and weight into public/sf/<name>.png (4×, black
 // on transparent), and the page uses it as a mask filled with currentColor,
 // so it takes the button's colour like the app's template images do.
-import type { ToolId } from './model'
+import type { MarkStyle, RedactionStyle, ToolId } from './model'
 
 export const TOOL_SYMBOLS: Record<ToolId, string> = {
   pen: 'pencil.tip',
@@ -32,6 +32,40 @@ export const ACTION_SYMBOLS = {
   fill: 'square.lefthalf.filled',
   arrowHead: 'arrowtriangle.right.fill',
 } as const
+
+/** One symbol per redaction mode (ToolbarView.redactionSymbol): Smooth keeps the blur tool's own. */
+export const REDACTION_SYMBOLS: Record<RedactionStyle, string> = {
+  pixelate: 'square.grid.3x3.fill',
+  secure: 'eye.slash',
+  smooth: TOOL_SYMBOLS.blur,
+  blackOut: 'rectangle.inset.filled',
+}
+
+/**
+ * The arrow's own glyph (ToolbarArrowGlyph): the app draws the shaft and the
+ * armed head itself, since the symbol set has no filled-head arrow.
+ */
+export const ARROW_HEAD_SYMBOLS = { open: 'arrow.head.open', filled: 'arrow.head.filled' } as const
+
+/**
+ * The symbol a tool's cell on the bar draws under the armed styles
+ * (ToolbarView.styleGlyph): both shapes filled while the shared fill is on, the
+ * arrow with its head, the blur as its mode. Every other tool keeps its own.
+ */
+export function toolGlyph(tool: ToolId, style: MarkStyle): string {
+  switch (tool) {
+    case 'rectangle':
+      return style.filled ? 'rectangle.fill' : TOOL_SYMBOLS.rectangle
+    case 'ellipse':
+      return style.filled ? 'circle.fill' : TOOL_SYMBOLS.ellipse
+    case 'arrow':
+      return ARROW_HEAD_SYMBOLS[style.arrowHead]
+    case 'blur':
+      return REDACTION_SYMBOLS[style.redaction]
+    default:
+      return TOOL_SYMBOLS[tool]
+  }
+}
 
 /**
  * The capture card's symbols, rendered like the app draws them: the corner
@@ -64,6 +98,10 @@ export const CARD_ACTION_SYMBOLS: Record<string, string> = {
 export const ALL_SYMBOLS: readonly string[] = [
   ...Object.values(TOOL_SYMBOLS),
   ...Object.values(ACTION_SYMBOLS),
+  ...Object.values(REDACTION_SYMBOLS),
+  ...Object.values(ARROW_HEAD_SYMBOLS),
+  'rectangle.fill',
+  'circle.fill',
   ...Object.values(CARD_SYMBOLS),
   ...Object.values(PILL_SYMBOLS),
 ]
