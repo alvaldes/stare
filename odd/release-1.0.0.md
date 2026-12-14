@@ -23,18 +23,19 @@ Tuesday 15 December 2026, 9:00 PST (17:00 UTC, 11:00 in Mexico City), the moment
 1. Deploy the landing from `main`, so the countdown is live and flips by itself:
    `git switch main && git pull && cd landing && pnpm run deploy`
 2. Check <https://stare.alvaldes.workers.dev>: countdown visible, "Get notified" button.
-3. Dry run: `Scripts/ship.sh --dry-run`. It runs every check, then builds and packs the DMG
+3. Dry run: `docs/release/ship.sh --dry-run`. It runs every check, then builds and packs the DMG
    without publishing; it must print `signed by: Apple Development…`. If macOS asks for
    keychain access while signing, choose Always Allow. Open `dist/Stare.dmg`, drag Stare
    to Applications, launch it, grant Screen Recording, draw and capture once.
 
 ## At 9:00 PT (11:00 in Mexico City)
 
-4. `Scripts/ship.sh`. In order it: checks everything again (main, clean tree, gh, signing
+4. `docs/release/ship.sh` (local, in the git-ignored kit). In order it: checks everything again (main, clean tree, gh, signing
    identity, CHANGELOG section, cask in the tap, tag not taken), restores the README's
-   Download link (reverts `0b7ad70`), tags `v1.0.0` and pushes `main` and the tag, runs
+   Download link (reverts `0b7ad70`), links the demo video from the README, tags `v1.0.0` and pushes `main` and the tag, runs
    `Scripts/release.sh --upload` (GitHub release + DMG + Homebrew cask), swaps in the launch
-   kit's release notes, redeploys the landing, checks the DMG URL and the cask version, and
+   kit's release notes, redeploys the landing (its demo video section shows once the release
+   exists), merges `feat/stare-video` into the portfolio's main and pushes it, checks the DMG URL and the cask version, and
    posts a macOS notification. Safe to re-run after a failure.
 
 The rest of launch day (Show HN 9:05, X/LinkedIn/Instagram 9:15, Reddit 10:00, Product Hunt
