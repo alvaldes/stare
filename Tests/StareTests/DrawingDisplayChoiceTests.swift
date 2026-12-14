@@ -374,6 +374,35 @@ final class DrawingDisplayChoiceTests: XCTestCase {
         XCTAssertEqual(view.session.strokes.first { $0.id == id }?.weight, 1, "⌘Z takes the resize back")
     }
 
+    func testNineAndZeroRestyleTheSelectedShapeAndArrow() throws {
+        let controller = makeController()
+        controller.activate()
+        defer { controller.deactivate(restoringFocus: false) }
+        let view = try XCTUnwrap(controller.selfTestViews.first)
+        guard let panel = view.window else { throw XCTSkip("canvas window could not be created") }
+        panel.makeFirstResponder(view)
+        view.state.tool = .rectangle
+        DrawingDisplayChoiceTests.sendDrag(
+            to: panel, from: CGPoint(x: 200, y: 200), to: CGPoint(x: 320, y: 280))
+        view.state.tool = .arrow
+        DrawingDisplayChoiceTests.sendDrag(
+            to: panel, from: CGPoint(x: 400, y: 200), to: CGPoint(x: 520, y: 260))
+        let ids = view.session.strokes.map(\.id)
+        view.state.tool = .select
+        view.restoreSelection(ids)
+
+        DrawingDisplayChoiceTests.sendKey("9", to: panel)
+        DrawingDisplayChoiceTests.sendKey("0", to: panel)
+        XCTAssertEqual(view.session.strokes.first { $0.tool == .rectangle }?.isFilled, true)
+        XCTAssertEqual(view.session.strokes.first { $0.tool == .arrow }?.arrowHead, .filled)
+        XCTAssertFalse(view.state.shapesFilled, "restyling marks does not arm the next shape's fill")
+        XCTAssertEqual(view.state.arrowHeadStyle, .open)
+
+        controller.undo()
+        XCTAssertEqual(view.session.strokes.first { $0.tool == .arrow }?.arrowHead, .open, "⌘Z takes the head back")
+        XCTAssertEqual(view.session.strokes.first { $0.tool == .rectangle }?.isFilled, true, "one key, one undo step")
+    }
+
     // MARK: - One drawing for every display (board-single-display L2)
 
     /// "una sola pizarra y dibujo": marks drawn while the canvas covered

@@ -5683,6 +5683,14 @@ final class CaptureEditorCanvas: NSView {
         // arrow's head. Style of the coming mark, armed from anywhere the
         // way the ink digits are; it goes back to the overlay's session
         // state (A5 revised), never to Settings.
+        // With marks selected the keys restyle those marks (one undo step);
+        // a selection without a shape (or an arrow) arms as before.
+        if character == "9", restyleSelection(SelectionStyle.toggledFill) {
+            return true
+        }
+        if character == "0", restyleSelection(SelectionStyle.cycledArrowHead) {
+            return true
+        }
         if character == "9" {
             state.shapesFilled.toggle()
             Diag.log("editor shapes filled \(state.shapesFilled)")
@@ -5707,20 +5715,35 @@ final class CaptureEditorCanvas: NSView {
     /// step, or the armed tool's own size stepped (tool-size-keys S2).
     func stepSize(by delta: Int) {
         guard let state else { return }
-        let resized = selectedMarkIDs
-            .compactMap { id in session.strokes.first { $0.id == id } }
-            .compactMap { MarkSize.resized($0, by: delta) }
         if !selectedMarkIDs.isEmpty {
-            guard !resized.isEmpty else { return }
-            let changed = resized.count == 1 ? session.replace(resized[0]) : session.replaceBatch(resized)
-            guard changed else { return }
-            record.noteMark(named: resized[0].tool.displayName)
-            publishHistoryAvailability()
-            needsDisplay = true
+            commitSelectionEdit(selectedMarks.compactMap { MarkSize.resized($0, by: delta) })
             return
         }
         let step = state.stepSize(of: state.tool, by: delta)
         Diag.log("editor size \(EditorState.sizeHint(for: state.tool, step: step))")
+    }
+
+    /// `9`/`0` over a selection: true when the selection held marks of the
+    /// kind `restyle` answers for, so the key is spent.
+    private func restyleSelection(_ restyle: ([Stroke]) -> [Stroke]?) -> Bool {
+        guard !selectedMarkIDs.isEmpty, let changed = restyle(selectedMarks) else { return false }
+        commitSelectionEdit(changed)
+        return true
+    }
+
+    private var selectedMarks: [Stroke] {
+        selectedMarkIDs.compactMap { id in session.strokes.first { $0.id == id } }
+    }
+
+    /// Edited selected marks committed as one undo step, journalled the way a
+    /// selection drag is.
+    private func commitSelectionEdit(_ edited: [Stroke]) {
+        guard let first = edited.first else { return }
+        let changed = edited.count == 1 ? session.replace(first) : session.replaceBatch(edited)
+        guard changed else { return }
+        record.noteMark(named: first.tool.displayName)
+        publishHistoryAvailability()
+        needsDisplay = true
     }
 
     /// The window-facing key route (S4): one character, no ⌘ modifier, and

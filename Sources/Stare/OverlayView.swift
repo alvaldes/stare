@@ -2159,6 +2159,14 @@ class OverlayView: NSView {
             // `9` toggles whether the next shape is filled; `0` cycles the
             // next arrow's head. Style of the coming mark, nothing persisted,
             // armed from anywhere the way the ink digits are.
+            // With marks selected the keys restyle THOSE marks, one undo step
+            // each; a selection without a shape (or an arrow) arms as before.
+            if character == "9", restyleSelection(SelectionStyle.toggledFill) {
+                return
+            }
+            if character == "0", restyleSelection(SelectionStyle.cycledArrowHead) {
+                return
+            }
             if character == "9" {
                 state.shapesFilled.toggle()
                 Diag.log("shapes filled \(state.shapesFilled)")
@@ -2200,9 +2208,25 @@ class OverlayView: NSView {
     /// The selected marks one size step larger or smaller, through the same
     /// session ops and history callbacks a selection drag commits with.
     private func resizeSelection(by delta: Int) {
-        let resized = selectedMarkIDs
-            .compactMap { id in session.strokes.first { $0.id == id } }
-            .compactMap { MarkSize.resized($0, by: delta) }
+        commitSelectionEdit(selectedMarks.compactMap { MarkSize.resized($0, by: delta) })
+    }
+
+    /// `9`/`0` over a selection: true when the selection held marks of the
+    /// kind `restyle` answers for (even if none needed to change), so the
+    /// key is spent; false lets the key arm the next mark's style.
+    private func restyleSelection(_ restyle: ([Stroke]) -> [Stroke]?) -> Bool {
+        guard !selectedMarkIDs.isEmpty, let changed = restyle(selectedMarks) else { return false }
+        commitSelectionEdit(changed)
+        return true
+    }
+
+    private var selectedMarks: [Stroke] {
+        selectedMarkIDs.compactMap { id in session.strokes.first { $0.id == id } }
+    }
+
+    /// Commits edited selected marks as one undo step, through the same
+    /// session ops and history callbacks a selection drag commits with.
+    private func commitSelectionEdit(_ resized: [Stroke]) {
         guard !resized.isEmpty else { return }
         if resized.count == 1, let mark = resized.first {
             guard session.replace(mark) else { return }
@@ -2216,7 +2240,7 @@ class OverlayView: NSView {
         noteBlurInterestChanged()
         noteSessionChanged()
         needsDisplay = true
-        Diag.log("resize selection count=\(resized.count) delta=\(delta)")
+        Diag.log("edit selection count=\(resized.count)")
     }
 
     // MARK: - Drawing mode hint
