@@ -251,7 +251,78 @@ final class CaptureHistoryPanel: NSPanel {
     /// never animated.
     func repositionIfVisible() {
         guard isVisible, !isSlideClosing else { return }
-        setFrame(Self.frame(on: screenUnderPointer()), display: true)
+        let anchored = Self.frame(on: screenUnderPointer())
+        if isPeekingForDrag {
+            frameBeforePeek = anchored
+            setFrame(Self.peekFrame(from: anchored), display: true)
+            return
+        }
+        setFrame(anchored, display: true)
+    }
+
+    // MARK: The drag peek
+
+    /// How much of the sheet stays on screen while a row's drag is out of it:
+    /// a strip that reads as "still here, only stepped aside", not closed.
+    static let peekVisibleHeight: CGFloat = 28
+
+    /// The peek's sink: quick, so the drop target behind is free before the
+    /// pointer gets there.
+    static var peekDuration: TimeInterval { 0.2 }
+
+    /// The peek's rise back once the drop is done: the entrance's own feel.
+    static var unpeekDuration: TimeInterval { openDuration }
+
+    /// The frame the sheet sinks to while a drag is out of it: same size,
+    /// lowered so only `peekVisibleHeight` stays above its anchored bottom.
+    static func peekFrame(from anchored: CGRect) -> CGRect {
+        CGRect(
+            origin: CGPoint(x: anchored.minX, y: anchored.minY - anchored.height + peekVisibleHeight),
+            size: anchored.size
+        )
+    }
+
+    /// True from the moment a row's drag leaves the sheet until that drag ends.
+    private(set) var isPeekingForDrag = false
+
+    /// The frame the sheet had before it peeked: the one it rises back to.
+    private var frameBeforePeek: CGRect?
+
+    /// A row's drag has left the sheet: step mostly out of the way so the
+    /// drop can land on whatever sits behind it (another app, the desktop).
+    /// The sheet stays open — its monitors and its selection are untouched.
+    func beginDragPeek() {
+        guard isVisible, !isPeekingForDrag, !isSlideClosing else { return }
+        isPeekingForDrag = true
+        let anchored = frame
+        frameBeforePeek = anchored
+        Diag.log("history peeks for a drag")
+        moveForPeek(to: Self.peekFrame(from: anchored), duration: Self.peekDuration, timing: .easeIn)
+    }
+
+    /// The drag ended (dropped or cancelled): rise back to where the sheet was.
+    /// A sheet that closed meanwhile stays closed.
+    func endDragPeek() {
+        guard isPeekingForDrag else { return }
+        isPeekingForDrag = false
+        let restore = frameBeforePeek
+        frameBeforePeek = nil
+        guard isVisible, !isSlideClosing, let restore else { return }
+        Diag.log("history rises back after the drag")
+        moveForPeek(to: restore, duration: Self.unpeekDuration, timing: .easeOut)
+    }
+
+    private func moveForPeek(to target: CGRect, duration: TimeInterval, timing: CAMediaTimingFunctionName) {
+        guard Self.animates else {
+            setFrame(target, display: true)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: timing)
+            context.allowsImplicitAnimation = true
+            self.animator().setFrame(target, display: true)
+        }
     }
 
     func hide() {
@@ -268,6 +339,8 @@ final class CaptureHistoryPanel: NSPanel {
     /// condition, not the user's: the Esc, the pick and the toggle-off close
     /// slide as they always did.
     func hide(suppressingAnimation: Bool) {
+        isPeekingForDrag = false
+        frameBeforePeek = nil
         removeKeyMonitor()
         removeOutsideClickMonitors()
         model.endObservingDateStyle()
@@ -1694,6 +1767,32 @@ final class CaptureHistoryDragView: NSView, NSDraggingSource {
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
         .copy
+    }
+
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        dragMoved(to: screenPoint)
+    }
+
+    func draggingSession(
+        _ session: NSDraggingSession,
+        endedAt screenPoint: NSPoint,
+        operation: NSDragOperation
+    ) {
+        dragEnded()
+    }
+
+    /// The drag's pointer, in screen coordinates: once it leaves the sheet the
+    /// sheet peeks, so the drop reaches what is behind it. Coming back over
+    /// the peeked strip does not raise it — only the drag's end does.
+    func dragMoved(to screenPoint: CGPoint) {
+        guard let panel = window as? CaptureHistoryPanel, !panel.isPeekingForDrag else { return }
+        guard !panel.frame.contains(screenPoint) else { return }
+        panel.beginDragPeek()
+    }
+
+    /// The drop landed (or the drag was cancelled): the sheet rises back.
+    func dragEnded() {
+        (window as? CaptureHistoryPanel)?.endDragPeek()
     }
 }
 

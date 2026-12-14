@@ -306,6 +306,52 @@ final class CaptureHistoryPanelRedesignTests: XCTestCase {
         XCTAssertEqual(store.entries.count, 2)
     }
 
+    // MARK: The drag peek
+
+    /// The peek leaves a thin strip of the sheet on screen, flush to the
+    /// bottom it was anchored to, so the drop can land on what sits behind.
+    func testPeekFrameLeavesOnlyTheStripAboveTheAnchoredBottom() {
+        let anchored = CGRect(x: 0, y: 40, width: 1200, height: 400)
+        let peek = CaptureHistoryPanel.peekFrame(from: anchored)
+        XCTAssertEqual(peek.size, anchored.size)
+        XCTAssertEqual(peek.minX, anchored.minX)
+        XCTAssertEqual(peek.maxY, anchored.minY + CaptureHistoryPanel.peekVisibleHeight)
+    }
+
+    /// A drag that leaves the sheet sinks it to the peek; the drag's end
+    /// raises it back to the frame it had, still open.
+    func testADragLeavingTheSheetPeeksAndItsEndRestoresTheSheet() {
+        let panel = CaptureHistoryPanel(store: makeStore(entries: 1), onPick: { _ in })
+        panel.showPanel()
+        let anchored = panel.frame
+        let row = CaptureHistoryDragView(image: makeImage(), onPick: {})
+        panel.contentView?.addSubview(row)
+
+        row.dragMoved(to: CGPoint(x: anchored.midX, y: anchored.midY))
+        XCTAssertEqual(panel.frame, anchored, "a drag still over the sheet does not peek")
+
+        row.dragMoved(to: CGPoint(x: anchored.midX, y: anchored.maxY + 50))
+        XCTAssertEqual(panel.frame, CaptureHistoryPanel.peekFrame(from: anchored))
+        XCTAssertTrue(panel.isPeekingForDrag)
+        XCTAssertTrue(panel.isVisible, "the peek hides the sheet only partly")
+
+        row.dragEnded()
+        XCTAssertEqual(panel.frame, anchored)
+        XCTAssertFalse(panel.isPeekingForDrag)
+        XCTAssertTrue(panel.isVisible)
+    }
+
+    /// A sheet closed while it peeked stays closed when the drag ends.
+    func testADragEndAfterTheSheetClosedDoesNotReopenIt() {
+        let panel = CaptureHistoryPanel(store: makeStore(entries: 1), onPick: { _ in })
+        panel.showPanel()
+        panel.beginDragPeek()
+        panel.hide()
+        panel.endDragPeek()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isPeekingForDrag)
+    }
+
     private static func escapeEvent(for panel: CaptureHistoryPanel) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown,
