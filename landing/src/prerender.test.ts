@@ -149,6 +149,27 @@ describe('static prerender', () => {
     expect(html).toContain('aria-label="Copy the Homebrew command"')
   })
 
+  it('keeps the demo video section hidden until the release (the video premieres the same day)', async () => {
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toMatch(/<section id="watch" data-video="" hidden=""/)
+  })
+
+  it('shows the demo video once the release is out, as a poster that loads nothing from YouTube until played', async () => {
+    vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
+    const { files, fs } = memoryFs()
+    await toSSG(app, fs, { dir: 'out' })
+    const html = files.get('out/index.html') ?? ''
+
+    expect(html).toMatch(/<section id="watch" data-video=""(?! hidden)/)
+    expect(html).toContain('data-video-play="OJK-qtUS_uY"')
+    expect(html).toContain('src="/demo-poster.webp"')
+    expect(html).not.toContain('<iframe src="https://www.youtube')
+    expect(html).not.toContain('i.ytimg.com')
+  })
+
   it('shows the Homebrew command once the release is out', async () => {
     vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
     const { files, fs } = memoryFs()

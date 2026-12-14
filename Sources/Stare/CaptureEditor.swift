@@ -2251,7 +2251,15 @@ struct EditorCropRecord: Equatable {
         /// region and the layers move together, so the step keeps all three
         /// as they were.
         case frame(previous: EditorCropFrame)
+        /// One background step (editor-canvas-tools S5): a dial, a pick, a
+        /// whole slider drag or a preset — every dial as it was before.
+        case backdrop(previous: EditorBackdropSnapshot)
     }
+
+    /// The newest journal state of the background dials, exactly as
+    /// `canvasLayers` is the newest layer list. nil until the canvas hands
+    /// the journal the look the editor opened with.
+    private(set) var backdrop: EditorBackdropSnapshot?
 
     private(set) var region: CGRect?
     /// The newest journal state of the picture's orientation (A2), kept
@@ -2286,6 +2294,7 @@ struct EditorCropRecord: Equatable {
         static let mark = "Mark"
         static let clearAll = "Clear All"
         static let orientation = "Orientation"
+        static let backdrop = "Background"
     }
 
     /// The name of the step the next undo reverses (S3), or nil when there is
@@ -2301,6 +2310,7 @@ struct EditorCropRecord: Equatable {
         case crop(CGRect?)
         case canvas([CanvasLayer])
         case frame(EditorCropFrame)
+        case backdrop(EditorBackdropSnapshot)
     }
 
     /// The three things an orientation step moves, as they stand now.
@@ -2357,6 +2367,26 @@ struct EditorCropRecord: Equatable {
         adopt(next)
     }
 
+    /// The look the editor opened with: the first background state, no step.
+    mutating func adoptBackdropBaseline(_ baseline: EditorBackdropSnapshot) {
+        backdrop = baseline
+    }
+
+    /// Journals one background change (S5): `current` replaces the newest
+    /// background state, and undo restores the one before it.
+    mutating func changeBackdrop(to current: EditorBackdropSnapshot) {
+        guard let previous = backdrop, previous != current else {
+            backdrop = current
+            return
+        }
+        applied.append(.backdrop(previous: previous))
+        appliedTitles.append(StepTitle.backdrop)
+        undone.removeAll()
+        undoneTitles.removeAll()
+        redoTargets.removeAll()
+        backdrop = current
+    }
+
     private mutating func adopt(_ next: EditorCropFrame) {
         orientation = next.orientation
         region = next.region
@@ -2394,6 +2424,9 @@ struct EditorCropRecord: Equatable {
         case let .frame(previous):
             redoTargets.append(.frame(frame))
             adopt(previous)
+        case let .backdrop(previous):
+            if let backdrop { redoTargets.append(.backdrop(backdrop)) }
+            backdrop = previous
         }
         return step
     }
@@ -2420,6 +2453,11 @@ struct EditorCropRecord: Equatable {
             if case let .frame(target) = redoTargets.last {
                 redoTargets.removeLast()
                 adopt(target)
+            }
+        case .backdrop:
+            if case let .backdrop(target) = redoTargets.last {
+                redoTargets.removeLast()
+                backdrop = target
             }
         }
         return step
@@ -2482,6 +2520,7 @@ struct EditorCropRecord: Equatable {
         case .crop: return StepTitle.crop
         case .canvas: return StepTitle.canvas
         case .frame: return StepTitle.orientation
+        case .backdrop: return StepTitle.backdrop
         }
     }
 }
@@ -2598,6 +2637,9 @@ final class CaptureEditorCanvas: NSView {
         didSet {
             observeSelection()
             observeBackdrop()
+            // S5: the look the editor opened with is the background's first
+            // journal state — the seed is not a step.
+            if let state { record.adoptBackdropBaseline(state.backdropSnapshot) }
             // S3: the bar reflects THIS journal from the first frame, so a
             // fresh editor opens with Undo and Redo visibly disabled instead
             // of offering two commands that would do nothing.
@@ -2746,7 +2788,10 @@ final class CaptureEditorCanvas: NSView {
                 // is what `flushPendingDocumentChange()` uses to publish NOW
                 // when a close arrives first.
                 self.documentChangePending = true
-                DispatchQueue.main.async { self.flushPendingDocumentChange() }
+                DispatchQueue.main.async {
+                    self.journalBackdropIfChanged()
+                    self.flushPendingDocumentChange()
+                }
             }
         }
         backdropObservations = [
@@ -2785,6 +2830,11 @@ final class CaptureEditorCanvas: NSView {
                 ? (self.groundPreviewScaleMeasurement?() ?? self.measuredGroundPreviewScale())
                 : nil
             self.needsDisplay = true
+            // S5: the release journals the whole drag as one step, once the
+            // flag itself has landed (willSet fires first).
+            if !tuning {
+                DispatchQueue.main.async { self.journalBackdropIfChanged() }
+            }
         }
     }
 
@@ -3284,8 +3334,10 @@ final class CaptureEditorCanvas: NSView {
 
         // Every mark is placed through the space it was recorded in, so the
         // crop refitting or the window moving never dislocates it (S7). The
-        // marks never reach the backdrop's padding either: the compositor
-        // draws them over the capture before the backdrop wraps it (S5).
+        // marks reach the whole composed canvas, the backdrop's padding
+        // included (editor-canvas-tools S1/S2): the save composites them over
+        // the composed canvas, so the clip is the ground's surface, not the
+        // capture. With no backdrop the surface IS the picture.
         // Round four S2: a selection drag replaces its committed mark with
         // the ONE preview on the drawn set, so the dashed chrome (which
         // already tracked the preview) and the ink land together — the frame
@@ -3296,7 +3348,7 @@ final class CaptureEditorCanvas: NSView {
         // live through the ONE dispatch (`drawLiveMark` below, whose blur
         // branch is `drawLiveBlur` — the compositor's own crop rule).
         context.saveGState()
-        context.clip(to: space.display.intersection(space.viewRect(fromPixel: shownPictureBounds)))
+        context.clip(to: space.display.intersection(space.viewRect(fromPixel: surfaceCoverage(shownPictureBounds))))
         let livePreview = selectionPreview
         let liveGroup = groupPreviews
         var marks = session.visibleStrokes
@@ -4934,8 +4986,16 @@ final class CaptureEditorCanvas: NSView {
     /// them waits for Redo. What was done before arming stays.
     private func rollBackCropMode() {
         guard let floor = cropArmedDepth, record.depth > floor else { return }
+        // editor-canvas-tools S5: a background change made while armed is not
+        // the crop mode's to give up — it survives the rollback and comes
+        // back as one fresh step, still one undo away.
+        let keptBackdrop = state?.backdropSnapshot
         while record.depth > floor { undo() }
         record.discardRedo()
+        if let keptBackdrop, keptBackdrop != record.backdrop {
+            record.changeBackdrop(to: keptBackdrop)
+            state?.backdropSnapshot = keptBackdrop
+        }
         session.forkRedoHistory()
         publishHistoryAvailability()
         Diag.log("editor crop cancelled, journal rolled back to \(floor)")
@@ -5782,6 +5842,7 @@ final class CaptureEditorCanvas: NSView {
             case .frame:
                 adoptFrame(from: orientation)
                 restageAfterFrameChange()
+            case .backdrop: adoptBackdropFromJournal()
             }
         } else {
             _ = session.undo()
@@ -5800,12 +5861,33 @@ final class CaptureEditorCanvas: NSView {
             case .frame:
                 adoptFrame(from: orientation)
                 restageAfterFrameChange()
+            case .backdrop: adoptBackdropFromJournal()
             }
         } else {
             _ = session.redo()
         }
         publishHistoryAvailability()
         needsDisplay = true
+    }
+
+    /// Copies the journal's background restore into the dials (S5). The
+    /// dials publish as usual — the canvas repaints and the document change
+    /// is announced — and the journal hears its own value back, so the
+    /// restore is never journalled again.
+    private func adoptBackdropFromJournal() {
+        guard let state, let restored = record.backdrop else { return }
+        state.backdropSnapshot = restored
+    }
+
+    /// Journals the background as the dials now stand (S5), once the value
+    /// has landed. A slider drag is one step: nothing is journalled while
+    /// the drag runs, and its release journals the whole move.
+    private func journalBackdropIfChanged() {
+        guard let state, !state.isTuningBackdrop else { return }
+        let current = state.backdropSnapshot
+        guard current != record.backdrop else { return }
+        record.changeBackdrop(to: current)
+        publishHistoryAvailability()
     }
 
     /// Copies the journal's layer restore into the live composition: the ONE
@@ -5975,24 +6057,6 @@ final class CaptureEditorCanvas: NSView {
         // the file. Applied over that mapping, the crop only cuts the base:
         // it never shifts the marks a second time, because the converted
         // coordinates are already region-relative.
-        // The zoomed-out letterboxing note above still holds, but the target's
-        // coverage stays anchored to the BASE's own frame — the crop region
-        // or the whole capture (S5): the compositor places marks from the
-        // base's top-left corner, so the composed ground's backdrop margin
-        // must not shift them. This is exactly the coverage `displaySpace`
-        // names when the background composes nothing, so an inactive
-        // backdrop keeps today's bytes exactly.
-        let baseCoverage = record.region ?? fullBounds
-        let fitted = EditorCropSpace.fitted(coverage: baseCoverage, inCanvas: bounds)
-        let target = EditorCropSpace(
-            display: CGRect(origin: .zero, size: fitted.display.size),
-            coverage: baseCoverage
-        )
-        let marks = session.strokes.map { target.convert($0, from: spaces[$0.id] ?? space) }
-        guard
-            let marked = MarkCompositor.composite(
-                marks: marks, over: base, scale: target.pixelsPerPoint, blockScale: pictureBlockScale)
-        else { return nil }
         // The capture's background (T2/S2), composed at exactly this ONE
         // point: copy, the save panel and the history delivery all take their
         // pixels from here, so the three can no longer disagree — and the
@@ -6008,7 +6072,36 @@ final class CaptureEditorCanvas: NSView {
         let wallpaper =
             style.background.kind == .wallpaper
             ? wallpaperVaulted(style.background.path) : nil
-        return CaptureBackdrop.composed(marked, style: style, wallpaper: wallpaper) ?? marked
+        // editor-canvas-tools S1/S2: the backdrop composes FIRST and the
+        // marks land over the whole composed canvas, so a mark drawn on the
+        // padding is delivered where the canvas showed it (the live draw
+        // composes the same way: ground first, marks over it). The target's
+        // coverage is the base's frame grown by the ONE layout's margins —
+        // the coverage `surfaceCoverage` gives the live canvas — so a mark is
+        // still anchored to the capture (S4) and the margins only extend the
+        // frame it can reach. With no backdrop the canvas IS the base and the
+        // coverage IS the base's frame, so an inactive backdrop keeps today's
+        // bytes exactly.
+        let baseCoverage = record.region ?? fullBounds
+        let canvas = CaptureBackdrop.composed(base, style: style, wallpaper: wallpaper) ?? base
+        var coverage = baseCoverage
+        if canvas !== base {
+            let layout = CaptureBackdrop.layout(
+                for: CGSize(width: base.width, height: base.height), style: style)
+            coverage = CGRect(
+                x: baseCoverage.minX - CGFloat(layout.leftMargin),
+                y: baseCoverage.minY - CGFloat(layout.topMargin),
+                width: baseCoverage.width + CGFloat(layout.leftMargin + layout.rightMargin),
+                height: baseCoverage.height + CGFloat(layout.topMargin + layout.bottomMargin))
+        }
+        let fitted = EditorCropSpace.fitted(coverage: coverage, inCanvas: bounds)
+        let target = EditorCropSpace(
+            display: CGRect(origin: .zero, size: fitted.display.size),
+            coverage: coverage
+        )
+        let marks = session.strokes.map { target.convert($0, from: spaces[$0.id] ?? space) }
+        return MarkCompositor.composite(
+            marks: marks, over: canvas, scale: target.pixelsPerPoint, blockScale: pictureBlockScale)
     }
 
     /// The image the save panel encodes for `format` (T2/S2): the same

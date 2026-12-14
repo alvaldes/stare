@@ -9,6 +9,7 @@ import { mountPointer } from './pointer'
 import { startCountdown } from './countdown'
 import { enableCopyButtons } from './copy'
 import { enableDownloads } from './download'
+import { enableVideos } from './video'
 import { mountFeedback } from './feedback'
 import { lightUpShortcuts, revealOnScroll, trackSpotlights } from './effects'
 
@@ -37,6 +38,7 @@ trackSpotlights()
 lightUpShortcuts()
 void enableDownloads()
 enableCopyButtons()
+enableVideos()
 // At the release moment, look for the download again: the page may have
 // loaded before the release was published.
 startCountdown(() => void enableDownloads())

@@ -2,6 +2,7 @@ import { HeroBackdrop } from '../components/Backdrop'
 import { BackdropSection } from '../components/CaptureBackdrop'
 import { Captures } from '../components/Captures'
 import { Demo } from '../components/Demo'
+import { DemoVideo } from '../components/DemoVideo'
 import { Feedback } from '../components/Feedback'
 import { Shortcuts } from '../components/Keyboard'
 import { PointerSection } from '../components/Pointer'
@@ -18,6 +19,7 @@ export function Home() {
         <Hero />
         <Demo />
         <Steps />
+        <DemoVideo />
         <Shortcuts />
         <Captures />
         <BackdropSection />

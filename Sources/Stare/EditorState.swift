@@ -335,6 +335,45 @@ final class EditorState: ObservableObject {
             alignment: backdropAlignment
         )
     }
+    /// Every per-capture background dial as one value (editor-canvas-tools
+    /// S5): what one undo step restores. Wider than `backdropStyle` on
+    /// purpose — the shadow's switch and its dial are kept apart, so an
+    /// undo brings back a dial the switch had turned off.
+    var backdropSnapshot: EditorBackdropSnapshot {
+        get {
+            EditorBackdropSnapshot(
+                background: backdropBackground,
+                padding: backdropPadding,
+                inset: backdropInset,
+                autoBalance: backdropAutoBalance,
+                cornerRadius: backdropCornerRadius,
+                shadow: backdropShadow,
+                shadowStrength: backdropShadowStrength,
+                shadowAngle: backdropShadowAngle,
+                shadowDistance: backdropShadowDistance,
+                shadowDiffusion: backdropShadowDiffusion,
+                blur: backdropBlur,
+                ratio: backdropRatio,
+                alignment: backdropAlignment)
+        }
+        set {
+            // Only what differs is written: each write publishes, and an
+            // unchanged dial must not ask for a repaint.
+            if backdropBackground != newValue.background { backdropBackground = newValue.background }
+            if backdropPadding != newValue.padding { backdropPadding = newValue.padding }
+            if backdropInset != newValue.inset { backdropInset = newValue.inset }
+            if backdropAutoBalance != newValue.autoBalance { backdropAutoBalance = newValue.autoBalance }
+            if backdropCornerRadius != newValue.cornerRadius { backdropCornerRadius = newValue.cornerRadius }
+            if backdropShadowStrength != newValue.shadowStrength { backdropShadowStrength = newValue.shadowStrength }
+            if backdropShadow != newValue.shadow { backdropShadow = newValue.shadow }
+            if backdropShadowAngle != newValue.shadowAngle { backdropShadowAngle = newValue.shadowAngle }
+            if backdropShadowDistance != newValue.shadowDistance { backdropShadowDistance = newValue.shadowDistance }
+            if backdropShadowDiffusion != newValue.shadowDiffusion { backdropShadowDiffusion = newValue.shadowDiffusion }
+            if backdropBlur != newValue.blur { backdropBlur = newValue.blur }
+            if backdropRatio != newValue.ratio { backdropRatio = newValue.ratio }
+            if backdropAlignment != newValue.alignment { backdropAlignment = newValue.alignment }
+        }
+    }
     /// Whether the per-capture background composes anything at all with the
     /// current values — the same guard `CaptureBackdrop.composed` applies to
     /// its own parameters. The save path consults it to know whether the
@@ -936,4 +975,22 @@ final class EditorState: ObservableObject {
     func endCropSelection() {
         captureSelection = .tool(tool)
     }
+}
+
+/// The per-capture background dials as one value (editor-canvas-tools S5):
+/// what a background step of the editor's journal restores.
+struct EditorBackdropSnapshot: Equatable {
+    var background: CaptureBackdropBackground
+    var padding: Int
+    var inset: Int
+    var autoBalance: Bool
+    var cornerRadius: Int
+    var shadow: Bool
+    var shadowStrength: Double
+    var shadowAngle: Double
+    var shadowDistance: Double
+    var shadowDiffusion: Double
+    var blur: CaptureBackdropBlur
+    var ratio: CaptureBackdropRatio
+    var alignment: CaptureBackdropAlignment
 }
