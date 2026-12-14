@@ -862,6 +862,9 @@ class OverlayView: NSView {
     // MARK: - Mouse
 
     override func mouseDown(with event: NSEvent) {
+        // A press without Shift is believed: a stuck modifier only ever adds
+        // Shift, never takes it away.
+        if !event.modifierFlags.contains(.shift) { keyboardShift = false }
         // The window under the pointer owns the keyboard so tool keys always
         // apply to the display being drawn on.
         window?.makeKey()
@@ -990,7 +993,12 @@ class OverlayView: NSView {
         // A shape or a line is defined by its endpoints, so its whole preview
         // changes on every move: invalidating only the last segment leaves the
         // previous previews painted, which is what looked like a dashed trail.
-        let previousShapeBounds = state.tool.usesEndpointsOnly ? session.active?.bounds : nil
+        // A Shift-straight pen or highlighter line is the same: the line from
+        // the start to the pointer changes whole on every move, so it repaints
+        // like a shape — repainting only around the pointer left pieces of the
+        // old lines behind and the new one half drawn.
+        let previousShapeBounds = state.tool.usesEndpointsOnly || (straight && lastStraight)
+            ? session.active?.bounds : nil
 
         lastDragPoint = point
         lastInputTimestamp = event.timestamp
@@ -1016,8 +1024,47 @@ class OverlayView: NSView {
     }
 
     private func straightConstraint(_ shift: Bool) -> Bool {
-        guard shift else { return false }
-        return state.tool == .pen || state.tool == .highlighter
+        guard state.tool == .pen || state.tool == .highlighter else { return false }
+        return keyboardShift ?? shift
+    }
+
+    /// Shift as the keyboard's own flagsChanged events last said, nil while
+    /// none has reached this view since it took the keyboard. The straight
+    /// line trusts it over a mouse event's flags: those come from the HID
+    /// system state, which was seen holding a phantom right Shift (with a
+    /// remapper's virtual keyboard) after the keyboard had reported the key
+    /// released, and every mark kept coming out straight.
+    private var keyboardShift: Bool?
+    private var resignKeyObserver: NSObjectProtocol?
+
+    /// Shift pressed or released while another window has the keyboard never
+    /// reaches this view, so what it last heard goes stale the moment its
+    /// window loses the keyboard.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let resignKeyObserver { NotificationCenter.default.removeObserver(resignKeyObserver) }
+        resignKeyObserver = nil
+        keyboardShift = nil
+        guard let window else { return }
+        resignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keyboardShift = nil }
+        }
+    }
+
+    /// Shift pressed or released mid-drag, without a move: a pen or
+    /// highlighter mark switches between its straight line and its freehand
+    /// path at once. The line lasts exactly as long as Shift is held.
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        keyboardShift = event.modifierFlags.contains(.shift)
+        guard let active = session.active, active.tool == .pen || active.tool == .highlighter else { return }
+        let straight = straightConstraint(event.modifierFlags.contains(.shift))
+        guard straight != lastStraight else { return }
+        session.setStraight(straight)
+        lastStraight = straight
+        needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {

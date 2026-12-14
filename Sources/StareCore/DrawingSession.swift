@@ -139,7 +139,14 @@ public struct DrawingSession: Equatable, Sendable {
         }
     }
     /// The mark currently being dragged, not yet committed.
-    public private(set) var active: Stroke?
+    public private(set) var active: Stroke? {
+        didSet { if active == nil { freehandTrail = nil } }
+    }
+    /// Every point the mark in progress has moved through, with its pressures
+    /// (pressure ink only), kept while a Shift preview shows the mark as one
+    /// straight line: releasing Shift brings the whole path back. nil before
+    /// the first move and once the mark ends.
+    private var freehandTrail: (points: [CGPoint], pressures: [CGFloat]?)?
     public private(set) var nextStepNumber: Int = 1
     /// How long laser marks live before they are pruned.
     public var laserLifetime: TimeInterval = 1.2
@@ -288,6 +295,7 @@ public struct DrawingSession: Equatable, Sendable {
             nextStepNumber += 1
         }
 
+        freehandTrail = nil
         active = stroke
         if tool.commitsImmediately { commit() }
         return stroke
@@ -356,20 +364,41 @@ public struct DrawingSession: Equatable, Sendable {
     }
 
     /// Extends the mark in progress. Ignored for click tools and when idle.
-    /// With `straight`, the mark collapses to a straight line from its start to
+    /// With `straight`, the mark shows as one straight line from its start to
     /// the current point, which is what holding Shift means while drawing.
-    /// `pressure` is the stylus pressure at `point`; only a pressure-ink mark
-    /// records it, one value per point, kept aligned through the Shift
-    /// collapse.
+    /// The line is only a preview: every point moved through is kept, so the
+    /// next move without `straight` — or `setStraight(false)` — shows the
+    /// whole freehand path again, curves and all. `pressure` is the stylus
+    /// pressure at `point`; only a pressure-ink mark records it, one value per
+    /// point, kept aligned through the preview.
     public mutating func extend(to point: CGPoint, straight: Bool = false, pressure: CGFloat = 1) {
-        guard var current = active, !current.tool.isClickTool else { return }
+        guard let current = active, !current.tool.isClickTool else { return }
+        var trail = freehandTrail ?? (current.points, current.pressures)
+        trail.points.append(point)
+        trail.pressures?.append(PressureInk.clamped(pressure))
+        freehandTrail = trail
+        present(trail, straight: straight)
+    }
 
-        if straight, let first = current.points.first {
-            current.points = [first, point]
-            if let start = current.pressures?.first { current.pressures = [start, PressureInk.clamped(pressure)] }
+    /// Shift pressed or released mid-drag without a move: the mark switches
+    /// between its straight-line preview and its freehand path at once.
+    public mutating func setStraight(_ straight: Bool) {
+        guard let trail = freehandTrail else { return }
+        present(trail, straight: straight)
+    }
+
+    /// Shows the trail as the mark in progress: whole, or collapsed to its
+    /// first and last points.
+    private mutating func present(_ trail: (points: [CGPoint], pressures: [CGFloat]?), straight: Bool) {
+        guard var current = active else { return }
+        if straight, let first = trail.points.first, let last = trail.points.last {
+            current.points = [first, last]
+            if let pressures = trail.pressures, let start = pressures.first, let end = pressures.last {
+                current.pressures = [start, end]
+            }
         } else {
-            current.points.append(point)
-            current.pressures?.append(PressureInk.clamped(pressure))
+            current.points = trail.points
+            current.pressures = trail.pressures
         }
         active = current
     }

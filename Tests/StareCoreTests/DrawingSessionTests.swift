@@ -225,6 +225,67 @@ final class DrawingSessionTests: XCTestCase {
         XCTAssertEqual(session.active?.points.last, CGPoint(x: 20, y: 30))
     }
 
+    /// The owner: "con el shift presionado es una línea y cuando sueltas el
+    /// shift continúa la línea como estaba antes con todas las curvas". The
+    /// straight line is only a preview over the freehand path: releasing
+    /// Shift brings back every point drawn, the ones moved through while the
+    /// line showed included.
+    func testReleasingShiftBringsBackEveryCurveOfTheFreehandPath() {
+        var session = DrawingSession()
+        session.begin(at: CGPoint(x: 0, y: 0), tool: .pen, ink: .red)
+        session.extend(to: CGPoint(x: 10, y: 5))
+        session.extend(to: CGPoint(x: 20, y: -5))
+        session.extend(to: CGPoint(x: 30, y: 0), straight: true)
+        XCTAssertEqual(session.active?.points, [CGPoint(x: 0, y: 0), CGPoint(x: 30, y: 0)])
+
+        session.extend(to: CGPoint(x: 40, y: 10))
+        XCTAssertEqual(session.active?.points, [
+            CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 5), CGPoint(x: 20, y: -5),
+            CGPoint(x: 30, y: 0), CGPoint(x: 40, y: 10),
+        ])
+    }
+
+    /// Pressing or releasing Shift without moving switches the preview at once.
+    func testShiftSwitchesThePreviewWithoutAMove() {
+        var session = DrawingSession()
+        session.begin(at: CGPoint(x: 0, y: 0), tool: .highlighter, ink: .yellow)
+        session.extend(to: CGPoint(x: 10, y: 5))
+        session.extend(to: CGPoint(x: 20, y: -5))
+
+        session.setStraight(true)
+        XCTAssertEqual(session.active?.points, [CGPoint(x: 0, y: 0), CGPoint(x: 20, y: -5)])
+        session.setStraight(false)
+        XCTAssertEqual(session.active?.points.count, 3)
+    }
+
+    /// A straight mark never leaves the next one straight: the next mark is
+    /// freehand unless Shift is held while it is drawn.
+    func testTheMarkAfterAStraightOneIsFreehand() {
+        var session = DrawingSession()
+        session.begin(at: CGPoint(x: 0, y: 0), tool: .pen, ink: .red)
+        session.extend(to: CGPoint(x: 10, y: 40))
+        session.extend(to: CGPoint(x: 30, y: 20), straight: true)
+        session.commit()
+
+        session.begin(at: CGPoint(x: 100, y: 100), tool: .pen, ink: .red)
+        session.extend(to: CGPoint(x: 110, y: 120))
+        session.extend(to: CGPoint(x: 130, y: 90))
+        session.commit()
+        XCTAssertEqual(session.strokes.last?.points.count, 3)
+    }
+
+    /// A pressure-ink mark keeps one pressure per point through the preview.
+    func testThePressuresStayAlignedThroughTheStraightPreview() {
+        var session = DrawingSession()
+        session.begin(at: CGPoint(x: 0, y: 0), tool: .pen, ink: .red, pressureInk: true, pressure: 0.2)
+        session.extend(to: CGPoint(x: 10, y: 5), pressure: 0.4)
+        session.extend(to: CGPoint(x: 20, y: 0), straight: true, pressure: 0.6)
+        XCTAssertEqual(session.active?.pressures?.count, 2)
+        session.extend(to: CGPoint(x: 30, y: 5), pressure: 0.8)
+        XCTAssertEqual(session.active?.points.count, 4)
+        XCTAssertEqual(session.active?.pressures?.count, 4)
+    }
+
     // S21: the eraser removes whole marks it touches.
     func testEraserRemovesTheMarkUnderThePointer() {
         var session = DrawingSession()
