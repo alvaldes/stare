@@ -40,8 +40,9 @@ describe('shortcuts keyboard', () => {
 
   it('keeps every Stare key on the full keyboard, from medium screens up', () => {
     const full = keycaps('keyboard')
-    expect(full).toHaveLength(25)
-    expect(new Set(full)).toEqual(new Set(keycaps('keypad')))
+    // The size keys [ and ] would leave the keypad's 5×5 grid a ragged row, so only the keyboard has them.
+    expect(full).toHaveLength(27)
+    expect(new Set(full)).toEqual(new Set([...keycaps('keypad'), '[', ']']))
     expect(html).toMatch(/id="keyboard" class="[^"]*hidden[^"]*md:block/)
   })
 })

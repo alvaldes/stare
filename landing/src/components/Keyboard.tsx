@@ -36,6 +36,8 @@ const plain = (label: string, w = 1): KeySpec => ({ label, w })
 const esc: KeySpec = { label: 'esc', w: 1.5, press: 'Escape', flash: 'Esc', kind: 'action', hint: 'Clear' }
 const fill: KeySpec = { label: '9', press: '9', flash: '9', kind: 'action', icon: ACTION_SYMBOLS.fill, hint: 'Fill' }
 const arrowHead: KeySpec = { label: '0', press: '0', flash: '0', kind: 'action', icon: ACTION_SYMBOLS.arrowHead, hint: 'Arrow head' }
+const smaller: KeySpec = { label: '[', press: '[', flash: '[', kind: 'action', hint: 'Smaller' }
+const larger: KeySpec = { label: ']', press: ']', flash: ']', kind: 'action', hint: 'Larger' }
 const capture: KeySpec = { label: 'S', press: 's', flash: 'S', kind: 'action', icon: ACTION_SYMBOLS.capture, hint: 'Capture' }
 const undo: KeySpec = { label: 'Z', press: 'z', meta: true, flash: '⌘Z', kind: 'action', icon: ACTION_SYMBOLS.undo, hint: '⌘ Undo' }
 
@@ -61,8 +63,8 @@ const rows: KeySpec[][] = [
     plain('I'),
     tool('O'),
     tool('P'),
-    plain('['),
-    plain(']'),
+    smaller,
+    larger,
     plain('\\', 1.5),
   ],
   [
