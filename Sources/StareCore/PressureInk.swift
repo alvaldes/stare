@@ -36,13 +36,17 @@ extension PathBuilder {
     /// tangents) between consecutive samples. Every piece winds the same way,
     /// so the nonzero fill unions them. A missing or mismatched pressure list
     /// draws at full pressure.
-    public static func pressurePath(points rawPoints: [CGPoint], pressures rawPressures: [CGFloat]?) -> CGPath {
+    /// `weight` is the mark's size: it scales every width.
+    public static func pressurePath(
+        points rawPoints: [CGPoint], pressures rawPressures: [CGFloat]?, weight: CGFloat = 1
+    ) -> CGPath {
         let pressures = rawPressures?.count == rawPoints.count ? rawPressures! : Array(repeating: 1, count: rawPoints.count)
         let kept = simplifiedSamples(Array(zip(rawPoints, pressures)))
         let path = CGMutablePath()
         guard let first = kept.first else { return path }
 
-        var samples: [(point: CGPoint, radius: CGFloat)] = [(first.0, PressureInk.width(forPressure: first.1) / 2)]
+        let radius = { (pressure: CGFloat) in PressureInk.width(forPressure: pressure) * weight / 2 }
+        var samples: [(point: CGPoint, radius: CGFloat)] = [(first.0, radius(first.1))]
         for index in 0..<max(kept.count - 1, 0) {
             let p0 = kept[max(index - 1, 0)].0
             let (p1, start) = kept[index]
@@ -57,7 +61,7 @@ extension PathBuilder {
                 let t = CGFloat(step) / CGFloat(steps)
                 let point = cubicPoint(p1, control1, control2, p2, at: t)
                 let pressure = start + (end - start) * t
-                samples.append((point, PressureInk.width(forPressure: pressure) / 2))
+                samples.append((point, radius(pressure)))
             }
         }
 

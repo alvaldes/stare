@@ -217,11 +217,11 @@ public enum MarkRenderer {
         // nothing here and renders exactly as it always did.
         if stroke.tool == .arrow, stroke.arrowHead == .filled,
             let start = stroke.startPoint, let end = stroke.endPoint,
-            !PathBuilder.arrowHeadBarbs(from: start, to: end).isEmpty
+            !PathBuilder.arrowHeadBarbs(from: start, to: end, scale: stroke.weight).isEmpty
         {
             let head = CGMutablePath()
             head.move(to: end)
-            for barb in PathBuilder.arrowHeadBarbs(from: start, to: end) {
+            for barb in PathBuilder.arrowHeadBarbs(from: start, to: end, scale: stroke.weight) {
                 head.addLine(to: barb)
             }
             head.closeSubpath()

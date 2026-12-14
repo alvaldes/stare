@@ -320,6 +320,60 @@ final class DrawingDisplayChoiceTests: XCTestCase {
         XCTAssertEqual(Set(stroke.pressures ?? []), [1], "a mouse draws at full pressure")
     }
 
+    // MARK: - The size keys (tool-size-keys S1/S2/S4)
+
+    private static func sendKey(_ characters: String, to panel: NSWindow, option: Bool = false) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: option ? [.option] : [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: 30
+        ) else { return }
+        panel.sendEvent(event)
+    }
+
+    func testTheBracketKeysSizeTheArmedToolsNextMark() throws {
+        let controller = makeController()
+        controller.activate()
+        defer { controller.deactivate(restoringFocus: false) }
+        let view = try XCTUnwrap(controller.selfTestViews.first)
+        guard let panel = view.window else { throw XCTSkip("canvas window could not be created") }
+        panel.makeFirstResponder(view)
+        view.state.tool = .pen
+
+        DrawingDisplayChoiceTests.sendKey("]", to: panel)
+        // A Spanish layout types the bracket with ⌥: it still steps.
+        DrawingDisplayChoiceTests.sendKey("]", to: panel, option: true)
+        DrawingDisplayChoiceTests.sendKey("[", to: panel)
+        DrawingDisplayChoiceTests.sendDrag(
+            to: panel, from: CGPoint(x: 200, y: 200), to: CGPoint(x: 320, y: 240))
+
+        XCTAssertEqual(try XCTUnwrap(view.session.strokes.last).weight, 1.5, "two up, one down: ×1.5")
+        XCTAssertEqual(view.state.sizeWeight(for: .highlighter), 1, "the highlighter keeps its own size")
+    }
+
+    func testTheBracketKeysResizeTheSelectionAsOneUndoStep() throws {
+        let controller = makeController()
+        controller.activate()
+        defer { controller.deactivate(restoringFocus: false) }
+        let view = try XCTUnwrap(controller.selfTestViews.first)
+        guard let panel = view.window else { throw XCTSkip("canvas window could not be created") }
+        panel.makeFirstResponder(view)
+        view.state.tool = .pen
+        DrawingDisplayChoiceTests.sendDrag(
+            to: panel, from: CGPoint(x: 200, y: 200), to: CGPoint(x: 320, y: 240))
+        let id = try XCTUnwrap(view.session.strokes.last?.id)
+        view.state.tool = .select
+        view.restoreSelection([id])
+
+        DrawingDisplayChoiceTests.sendKey("]", to: panel)
+        XCTAssertEqual(view.session.strokes.first { $0.id == id }?.weight, 1.5)
+        XCTAssertEqual(view.state.sizeWeight(for: .pen), 1, "resizing a mark does not arm a new size")
+
+        controller.undo()
+        XCTAssertEqual(view.session.strokes.first { $0.id == id }?.weight, 1, "⌘Z takes the resize back")
+    }
+
     // MARK: - One drawing for every display (board-single-display L2)
 
     /// "una sola pizarra y dibujo": marks drawn while the canvas covered

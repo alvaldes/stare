@@ -39,6 +39,9 @@ public struct PersistedStroke: Codable, Equatable, Sendable {
     /// Nil for every other tool and in documents written before the field
     /// existed.
     public var pressures: [CGFloat]? = nil
+    /// The mark's size (tool-size-keys S3). Nil at today's size and in
+    /// documents written before the field existed.
+    public var weight: CGFloat? = nil
 }
 
 /// The persisted form of one mark (see `PersistedStroke`).
@@ -60,7 +63,8 @@ extension Stroke {
             arrowHead: isFilledHead ? arrowHead.rawValue : nil,
             redactionStyle: redactionStyle.rawValue,
             spotlightShape: spotlightShape.rawValue,
-            pressures: pressures
+            pressures: pressures,
+            weight: weight == 1 ? nil : weight
         )
     }
 
@@ -97,7 +101,9 @@ extension Stroke {
             spotlightShape: stroke.spotlightShape.flatMap(SpotlightShape.init(rawValue:)) ?? .ellipse,  // legacy: a mark saved before shapes were offered was an ellipse
             // Only a list that matches the points one to one is kept: a
             // mismatched one draws at full width instead of misaligning.
-            pressures: stroke.pressures.flatMap { $0.count == stroke.points.count ? $0 : nil }
+            pressures: stroke.pressures.flatMap { $0.count == stroke.points.count ? $0 : nil },
+            // A size that is not a positive number reads as today's.
+            weight: stroke.weight.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1
         )
     }
 
@@ -251,7 +257,8 @@ public struct DrawingSession: Equatable, Sendable {
         redactionStyle: RedactionStyle = .blur,
         spotlightShape: SpotlightShape = .roundedRectangle,
         pressureInk: Bool = false,
-        pressure: CGFloat = 1
+        pressure: CGFloat = 1,
+        weight: CGFloat = 1
     ) -> Stroke {
         guard !tool.isSelection else {
             return Stroke(tool: tool, ink: ink, points: [point])
@@ -260,7 +267,10 @@ public struct DrawingSession: Equatable, Sendable {
         if tool.isTransient { stroke.createdAt = now }
         // The badge stores the size it is drawn at, so a later scale — uniform
         // or a deform — scales the badge and its digit with it (advisory A).
-        if tool == .number { stroke.badgeSize = PathBuilder.badgeDiameter }
+        // tool-size-keys S1: the armed size. A line draws it as its weight; a
+        // badge carries it in its own diameter.
+        if MarkSize.carriesWeight(tool) { stroke.weight = weight }
+        if tool == .number { stroke.badgeSize = PathBuilder.badgeDiameter * (MarkSize.isSized(tool) ? weight : 1) }
         // S15: the style keys arm properties of the next mark. Only the tool
         // a property belongs to stores it, so a mark never carries a style it
         // never shows.

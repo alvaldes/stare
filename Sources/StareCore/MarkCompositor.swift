@@ -247,7 +247,7 @@ public enum MarkCompositor {
     /// the size that renders the text at that box's width scales with it.
     /// Unscaled marks measure back out to `OverlayStyle.textSize`, so their
     /// rendering is unchanged. The box's width is the widest line's.
-    private static func textFontSize(for stroke: Stroke) -> CGFloat {
+    static func textFontSize(for stroke: Stroke) -> CGFloat {
         let base = OverlayStyle.textSize
         guard let text = stroke.text, !text.isEmpty,
               let size = stroke.textSize, size.width > 0
