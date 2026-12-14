@@ -110,6 +110,22 @@ final class CaptureBackdropShadowLookTests: XCTestCase {
 
     /// A blob written before the shadow dials existed keeps the shipped
     /// geometry, and one written with them keeps its own numbers.
+    /// A hard shadow (Diffusion 0) thrown diagonally must read as ONE shape:
+    /// the sweep fills the whole band between the capture and where the
+    /// offset throws it, never a staircase of copies with notches between.
+    func testTheSweptSilhouetteFillsTheDiagonalBandWithoutSteps() {
+        let shape = CGPath(rect: CGRect(x: 0, y: 0, width: 100, height: 60), transform: nil)
+        let swept = CaptureBackdrop.sweptSilhouette(shape, by: CGSize(width: 60, height: -60))
+        // Just inside the band's lower-left edge, from (0,0) to (60,-60):
+        // the stepped copies at 1/3 and 2/3 of the way left it uncovered.
+        XCTAssertTrue(swept.contains(CGPoint(x: 25, y: -24)))
+        XCTAssertTrue(swept.contains(CGPoint(x: 130, y: 25)), "the far side of the band too")
+        XCTAssertTrue(swept.contains(CGPoint(x: 150, y: -50)), "the thrown copy itself")
+        XCTAssertTrue(swept.contains(CGPoint(x: 10, y: 50)), "the capture's own place")
+        XCTAssertFalse(swept.contains(CGPoint(x: 5, y: -20)), "nothing outside the band")
+        XCTAssertFalse(swept.contains(CGPoint(x: 150, y: 50)), "nothing outside the band")
+    }
+
     func testASavedLookKeepsItsGeometry() throws {
         let old = try JSONDecoder().decode(
             CaptureBackdropStyle.self,
