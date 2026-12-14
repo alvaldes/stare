@@ -729,24 +729,60 @@ public enum CaptureBackdrop {
         context.draw(halo, in: canvas)
     }
 
-    /// The capture's silhouette swept along the shadow's offset: copies of
-    /// the shape from where it sits to where the offset throws it, close
-    /// enough (half the shape's smaller side apart) that they always overlap,
-    /// filled as one shape. With no offset it is the silhouette itself.
+    /// The capture's silhouette swept along the shadow's offset: every place
+    /// the shape passes through on its way from where it sits to where the
+    /// offset throws it, filled as one shape. The shadow casts a convex
+    /// shape (the capture's rounded rect), and a convex shape swept along a
+    /// straight line is exactly the convex hull of its two ends — so the band
+    /// between them is solid. Copies stepped along the way left notches
+    /// between them that a hard shadow (Diffusion 0) showed as a staircase.
+    /// With no offset it is the silhouette itself.
     static func sweptSilhouette(_ path: CGPath, by offset: CGSize) -> CGPath {
-        let reach = hypot(offset.width, offset.height)
         let box = path.boundingBox
-        guard reach > 0, box.width > 0, box.height > 0 else {
+        guard hypot(offset.width, offset.height) > 0, box.width > 0, box.height > 0 else {
             var displaced = CGAffineTransform(translationX: offset.width, y: offset.height)
             return path.copy(using: &displaced) ?? path
         }
-        let stride = max(1, min(box.width, box.height) / 2)
-        let steps = max(1, Int((reach / stride).rounded(.up)))
-        let swept = CGMutablePath()
-        for step in 0...steps {
-            let t = CGFloat(step) / CGFloat(steps)
-            swept.addPath(path, transform: CGAffineTransform(translationX: offset.width * t, y: offset.height * t))
+        // A tenth of a point keeps the flattened corner arcs closer to the
+        // curve than a pixel can show.
+        var points: [CGPoint] = []
+        path.flattened(threshold: 0.1).applyWithBlock { element in
+            let kind = element.pointee.type
+            guard kind == .moveToPoint || kind == .addLineToPoint else { return }
+            let point = element.pointee.points[0]
+            points.append(point)
+            points.append(CGPoint(x: point.x + offset.width, y: point.y + offset.height))
         }
+        let hull = convexHull(points)
+        guard hull.count >= 3 else { return path }
+        let swept = CGMutablePath()
+        swept.addLines(between: hull)
+        swept.closeSubpath()
         return swept
+    }
+
+    /// The convex hull of a point set, counter-clockwise (Andrew's monotone
+    /// chain).
+    private static func convexHull(_ points: [CGPoint]) -> [CGPoint] {
+        let sorted = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        guard sorted.count >= 3 else { return sorted }
+        func cross(_ o: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+        }
+        var lower: [CGPoint] = []
+        for point in sorted {
+            while lower.count >= 2, cross(lower[lower.count - 2], lower[lower.count - 1], point) <= 0 {
+                lower.removeLast()
+            }
+            lower.append(point)
+        }
+        var upper: [CGPoint] = []
+        for point in sorted.reversed() {
+            while upper.count >= 2, cross(upper[upper.count - 2], upper[upper.count - 1], point) <= 0 {
+                upper.removeLast()
+            }
+            upper.append(point)
+        }
+        return Array(lower.dropLast() + upper.dropLast())
     }
 }
