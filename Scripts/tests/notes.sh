@@ -4,9 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-out="$(Scripts/release-notes.sh 0.2.0)"
+out="$(Scripts/release-notes.sh 1.0.0)"
 if [[ -z "$out" ]]; then
-    echo "FAIL: 0.2.0 produced no notes" >&2
+    echo "FAIL: 1.0.0 produced no notes" >&2
     exit 1
 fi
 if ! head -1 <<<"$out" | grep -q '^[-*+] '; then
@@ -18,8 +18,8 @@ if grep -q '^## ' <<<"$out"; then
     echo "FAIL: the notes still contain a ## heading" >&2
     exit 1
 fi
-if ! grep -q 'New logo' <<<"$out"; then
-    echo "FAIL: the 0.2.0 bullets are not all there" >&2
+if ! grep -q 'Draw over any app' <<<"$out"; then
+    echo "FAIL: the 1.0.0 bullets are not all there" >&2
     exit 1
 fi
 
@@ -28,4 +28,4 @@ if Scripts/release-notes.sh 0.0.0 >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "PASS: 0.2.0 yields the changelog bullets without headings; an unknown version exits non-zero"
+echo "PASS: 1.0.0 yields the changelog bullets without headings; an unknown version exits non-zero"
