@@ -9,3 +9,6 @@ dist/
 
 # Launch marketing kit, local only
 docs/release/
+
+# Local release script, not published
+Scripts/ship.sh
