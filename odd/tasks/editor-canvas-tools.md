@@ -21,12 +21,18 @@ capture. Branch `feat/editor-canvas-tools`, merged into local main with
 - **S4** (owner's choice, option 1): every mark follows the capture. A mark on
   the padding moves with the capture when padding, inset, ratio or alignment
   change; if the canvas shrinks under it, it is clipped at the canvas edge.
+- **S5** (verbatim, the owner): "los cambios en background no se puden deshacer
+  con undo/redo que eso no debe ser". A background change is one step of the
+  editor's one journal; a slider drag or a preset is a single step; undoing back
+  to the opened look leaves no unsaved change; cancelling a crop keeps a
+  background change made while it was armed.
 - Reverses the rule in `odd/tasks/editor-bar-parity.md:164` ("Layers and marks
   clip to the picture's own rect…") for marks only.
 
 ## Tasks
 
 - [x] T1 — S2, S4: marks over the composed canvas (export order + live clip). Route: inline. RED: 3 tests in EditorCropDisplayTests failed (ink absent); GREEN after the change; full suite 1390 + 1319 green.
+- [x] T3 — S5: background changes in undo/redo. Route: inline. RED: 6 tests in EditorBackdropUndoTests failed; GREEN; full suite 1396 + 1319 green.
 - [x] T2 — S3: dropped by the owner (L8); the crop keeps today's behaviour, no change.
 
 ## Log
@@ -63,3 +69,11 @@ capture. Branch `feat/editor-canvas-tools`, merged into local main with
   instead, so cropping inside the capture would leave no padding around it.
 - **L8** (2026-12-13, the owner, verbatim): "deja el recorte como esta que
   recorte solo la captura a ver que tal asi"
+- **L9** (2026-12-13, the owner, verbatim): "perfecto todo funciona pero antes de
+  terminar y poder mergear un detalles es que los cambios en background no se
+  puden deshacer con undo/redo que eso no debe ser."
+- **L10** T3: `EditorCropRecord.Step.backdrop(previous:)` holds an
+  `EditorBackdropSnapshot` of every dial (the shadow switch and its dial kept
+  apart). The canvas journals in the observers' one-hop deferral, skips while
+  `isTuningBackdrop` and journals the whole drag on release. The crop's Cancel
+  re-journals a background change made while armed instead of rolling it back.

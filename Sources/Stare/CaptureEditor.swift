@@ -2251,7 +2251,15 @@ struct EditorCropRecord: Equatable {
         /// region and the layers move together, so the step keeps all three
         /// as they were.
         case frame(previous: EditorCropFrame)
+        /// One background step (editor-canvas-tools S5): a dial, a pick, a
+        /// whole slider drag or a preset — every dial as it was before.
+        case backdrop(previous: EditorBackdropSnapshot)
     }
+
+    /// The newest journal state of the background dials, exactly as
+    /// `canvasLayers` is the newest layer list. nil until the canvas hands
+    /// the journal the look the editor opened with.
+    private(set) var backdrop: EditorBackdropSnapshot?
 
     private(set) var region: CGRect?
     /// The newest journal state of the picture's orientation (A2), kept
@@ -2286,6 +2294,7 @@ struct EditorCropRecord: Equatable {
         static let mark = "Mark"
         static let clearAll = "Clear All"
         static let orientation = "Orientation"
+        static let backdrop = "Background"
     }
 
     /// The name of the step the next undo reverses (S3), or nil when there is
@@ -2301,6 +2310,7 @@ struct EditorCropRecord: Equatable {
         case crop(CGRect?)
         case canvas([CanvasLayer])
         case frame(EditorCropFrame)
+        case backdrop(EditorBackdropSnapshot)
     }
 
     /// The three things an orientation step moves, as they stand now.
@@ -2357,6 +2367,26 @@ struct EditorCropRecord: Equatable {
         adopt(next)
     }
 
+    /// The look the editor opened with: the first background state, no step.
+    mutating func adoptBackdropBaseline(_ baseline: EditorBackdropSnapshot) {
+        backdrop = baseline
+    }
+
+    /// Journals one background change (S5): `current` replaces the newest
+    /// background state, and undo restores the one before it.
+    mutating func changeBackdrop(to current: EditorBackdropSnapshot) {
+        guard let previous = backdrop, previous != current else {
+            backdrop = current
+            return
+        }
+        applied.append(.backdrop(previous: previous))
+        appliedTitles.append(StepTitle.backdrop)
+        undone.removeAll()
+        undoneTitles.removeAll()
+        redoTargets.removeAll()
+        backdrop = current
+    }
+
     private mutating func adopt(_ next: EditorCropFrame) {
         orientation = next.orientation
         region = next.region
@@ -2394,6 +2424,9 @@ struct EditorCropRecord: Equatable {
         case let .frame(previous):
             redoTargets.append(.frame(frame))
             adopt(previous)
+        case let .backdrop(previous):
+            if let backdrop { redoTargets.append(.backdrop(backdrop)) }
+            backdrop = previous
         }
         return step
     }
@@ -2420,6 +2453,11 @@ struct EditorCropRecord: Equatable {
             if case let .frame(target) = redoTargets.last {
                 redoTargets.removeLast()
                 adopt(target)
+            }
+        case .backdrop:
+            if case let .backdrop(target) = redoTargets.last {
+                redoTargets.removeLast()
+                backdrop = target
             }
         }
         return step
@@ -2482,6 +2520,7 @@ struct EditorCropRecord: Equatable {
         case .crop: return StepTitle.crop
         case .canvas: return StepTitle.canvas
         case .frame: return StepTitle.orientation
+        case .backdrop: return StepTitle.backdrop
         }
     }
 }
@@ -2598,6 +2637,9 @@ final class CaptureEditorCanvas: NSView {
         didSet {
             observeSelection()
             observeBackdrop()
+            // S5: the look the editor opened with is the background's first
+            // journal state — the seed is not a step.
+            if let state { record.adoptBackdropBaseline(state.backdropSnapshot) }
             // S3: the bar reflects THIS journal from the first frame, so a
             // fresh editor opens with Undo and Redo visibly disabled instead
             // of offering two commands that would do nothing.
@@ -2746,7 +2788,10 @@ final class CaptureEditorCanvas: NSView {
                 // is what `flushPendingDocumentChange()` uses to publish NOW
                 // when a close arrives first.
                 self.documentChangePending = true
-                DispatchQueue.main.async { self.flushPendingDocumentChange() }
+                DispatchQueue.main.async {
+                    self.journalBackdropIfChanged()
+                    self.flushPendingDocumentChange()
+                }
             }
         }
         backdropObservations = [
@@ -2785,6 +2830,11 @@ final class CaptureEditorCanvas: NSView {
                 ? (self.groundPreviewScaleMeasurement?() ?? self.measuredGroundPreviewScale())
                 : nil
             self.needsDisplay = true
+            // S5: the release journals the whole drag as one step, once the
+            // flag itself has landed (willSet fires first).
+            if !tuning {
+                DispatchQueue.main.async { self.journalBackdropIfChanged() }
+            }
         }
     }
 
@@ -4936,8 +4986,16 @@ final class CaptureEditorCanvas: NSView {
     /// them waits for Redo. What was done before arming stays.
     private func rollBackCropMode() {
         guard let floor = cropArmedDepth, record.depth > floor else { return }
+        // editor-canvas-tools S5: a background change made while armed is not
+        // the crop mode's to give up — it survives the rollback and comes
+        // back as one fresh step, still one undo away.
+        let keptBackdrop = state?.backdropSnapshot
         while record.depth > floor { undo() }
         record.discardRedo()
+        if let keptBackdrop, keptBackdrop != record.backdrop {
+            record.changeBackdrop(to: keptBackdrop)
+            state?.backdropSnapshot = keptBackdrop
+        }
         session.forkRedoHistory()
         publishHistoryAvailability()
         Diag.log("editor crop cancelled, journal rolled back to \(floor)")
@@ -5784,6 +5842,7 @@ final class CaptureEditorCanvas: NSView {
             case .frame:
                 adoptFrame(from: orientation)
                 restageAfterFrameChange()
+            case .backdrop: adoptBackdropFromJournal()
             }
         } else {
             _ = session.undo()
@@ -5802,12 +5861,33 @@ final class CaptureEditorCanvas: NSView {
             case .frame:
                 adoptFrame(from: orientation)
                 restageAfterFrameChange()
+            case .backdrop: adoptBackdropFromJournal()
             }
         } else {
             _ = session.redo()
         }
         publishHistoryAvailability()
         needsDisplay = true
+    }
+
+    /// Copies the journal's background restore into the dials (S5). The
+    /// dials publish as usual — the canvas repaints and the document change
+    /// is announced — and the journal hears its own value back, so the
+    /// restore is never journalled again.
+    private func adoptBackdropFromJournal() {
+        guard let state, let restored = record.backdrop else { return }
+        state.backdropSnapshot = restored
+    }
+
+    /// Journals the background as the dials now stand (S5), once the value
+    /// has landed. A slider drag is one step: nothing is journalled while
+    /// the drag runs, and its release journals the whole move.
+    private func journalBackdropIfChanged() {
+        guard let state, !state.isTuningBackdrop else { return }
+        let current = state.backdropSnapshot
+        guard current != record.backdrop else { return }
+        record.changeBackdrop(to: current)
+        publishHistoryAvailability()
     }
 
     /// Copies the journal's layer restore into the live composition: the ONE
