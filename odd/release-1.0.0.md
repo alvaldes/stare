@@ -8,9 +8,11 @@ Tuesday 15 December 2026, 9:00 PST (17:00 UTC, 11:00 in Mexico City), the moment
 
 - `main` pushed to `origin`, version 1.0.0 in `Resources/Info.plist`, `CHANGELOG.md`'s top
   section is `## 1.0.0` (it becomes the release notes).
-- PENDING: remove the old tags from `origin` (`v0.3.0`, `v0.4.0`) and locally (also
-  `archive/v08-loupe-wip`, `backup/pre-rebase-capture-*`); see the backlog entry "The first
-  release is 1.0.0, on a clean slate of tags". No GitHub releases exist, only tags.
+- Old tags deleted from `origin` and locally; no GitHub releases existed. Their commits, if
+  ever needed: `v0.3.0` 0a54716, `v0.4.0` cd88a20, `archive/v08-loupe-wip` 3c6d623,
+  `backup/pre-rebase-capture-extras` be3690d, `backup/pre-rebase-capture-filenames` 4a0a152.
+- `CHANGELOG.md` rewritten as one `## 1.0.0` section describing the whole app; the old
+  version sections live in git history only.
 - `Casks/stare.rb` exists in `alvaldes/homebrew-tap` at version 1.0.0 with a placeholder
   sha256. `Scripts/release.sh --upload` refuses to publish without it, and rewrites its
   version and sha256 lines.
