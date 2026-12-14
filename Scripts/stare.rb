@@ -1,5 +1,5 @@
 cask "stare" do
-  version "0.2.0"
+  version "1.0.0"
   # Placeholder: Scripts/release.sh --upload replaces this line with the real
   # sha256 of dist/Stare.dmg. Until then this seed file is not installable.
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
@@ -30,7 +30,7 @@ cask "stare" do
     Stare needs Screen Recording to capture the screen (drawing itself needs no
     permission). Grant it once; macOS keys the grant to the code signature, and
     releases are signed with the same Apple Development identity — but that
-    certificate expires (2026-04-15) and renewing it resets the grant.
+    certificate expires (2027-10-24) and renewing it resets the grant.
   EOS
 
   zap trash: [

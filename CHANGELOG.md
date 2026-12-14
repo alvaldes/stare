@@ -4,7 +4,7 @@ Each `## <version>` section becomes that version's GitHub release notes
 (`Scripts/release.sh --upload`). Keep each bullet one short line about what a
 user gets.
 
-## 0.5.0
+## 1.0.0
 
 - First launch: Stare opens on a welcome that shows what it does and its three keys, then asks for Screen Recording
 - Updates: when a scheduled check finds a newer Stare, a notification says so once per version, with what it brings; click it to open the release page
