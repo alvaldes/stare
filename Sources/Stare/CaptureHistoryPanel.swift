@@ -487,11 +487,11 @@ final class CaptureHistoryPanel: NSPanel {
         case 124: // →: one entry older
             model.moveSelection(1)
             return true
-        case 126: // ↑: one ROW newer — the cell directly above
-            model.moveSelection(-model.columnCount)
+        case 126: // ↑: one ROW newer — the cell directly above, as the grid draws it
+            model.moveSelection(rows: -1)
             return true
-        case 125: // ↓: one ROW older — the cell directly below, in a grid of N columns that is N entries along
-            model.moveSelection(model.columnCount)
+        case 125: // ↓: one ROW older — the cell directly below, as the grid draws it
+            model.moveSelection(rows: 1)
             return true
         case 36, 76: // Return, keypad Enter
             model.pickSelected()
@@ -794,6 +794,23 @@ final class CaptureHistoryPanelModel: ObservableObject {
         armedForClear = false
         selectedIndex = next
         Diag.log("history move delta=\(delta) from=\(current) to=\(next) entries=\(entries.count)")
+    }
+
+    /// ↑/↓: the selection one row up or down in the grid as it is drawn.
+    /// Grouped by day every section starts a new row, so the row is found
+    /// through the sections; the ungrouped grid is one section, where this is
+    /// exactly `moveSelection(±columnCount)`.
+    func moveSelection(rows: Int) {
+        guard let current = selectedIndex else {
+            Diag.log("history move ignored: nothing selected")
+            return
+        }
+        let target = CaptureHistoryGridNavigation.index(
+            from: current,
+            movingRows: rows,
+            sectionSizes: sections().map(\.items.count),
+            columns: columnCount)
+        moveSelection(target - current)
     }
 
     /// Picks `index`: the capture's image goes through the identity seam
@@ -1197,6 +1214,37 @@ struct CaptureHistoryPanelContent: View {
         Binding(get: { model.dateStyle }, set: { model.setDateStyle($0) })
     }
 
+    // MARK: The scroll that keeps the focus on screen
+
+    /// The grid's visible area: the selected cell's frame is read in it.
+    private static let viewportSpace = "capture-history-viewport"
+    /// The visible area's height.
+    @State private var viewportHeight: CGFloat = 0
+    /// The selected cell's frame in the visible area, with the index it
+    /// belongs to; nil while the lazy grid has not laid that cell out.
+    @State private var selectedFrame: CaptureHistorySelectedFrame?
+    /// A move whose scroll is still to be decided: the index moved to and
+    /// whether the move went down.
+    @State private var pendingScroll: (index: Int, movingDown: Bool)?
+
+    /// Scrolls the selection into view once its frame is known — or, when the
+    /// lazy grid never lays it out, toward the move (`force`).
+    private func settleScroll(_ proxy: ScrollViewProxy, force: Bool) {
+        guard let pending = pendingScroll, model.entries.indices.contains(pending.index) else {
+            pendingScroll = nil
+            return
+        }
+        let frame = selectedFrame?.index == pending.index ? selectedFrame?.frame : nil
+        guard frame != nil || force else { return }
+        pendingScroll = nil
+        guard let anchor = CaptureHistoryScrollRule.anchor(
+            for: frame, viewportHeight: viewportHeight, movingDown: pending.movingDown)
+        else { return }
+        withAnimation(.easeOut(duration: 0.12)) {
+            proxy.scrollTo(model.entries[pending.index].id, anchor: anchor)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -1268,11 +1316,26 @@ struct CaptureHistoryPanelContent: View {
                                     }
                                     LazyVGrid(columns: columns, spacing: 10) {
                                         ForEach(section.items) { item in
+                                            let isSelected = model.selectedEntry?.id == item.entry.id
                                             CaptureHistoryCell(
                                                 model: model,
                                                 index: item.index,
                                                 entry: item.entry,
-                                                isSelected: model.selectedEntry?.id == item.entry.id
+                                                isSelected: isSelected
+                                            )
+                                            // The selected cell reports where it
+                                            // sits in the visible area, so the
+                                            // scroll knows whether it is cut off.
+                                            .background(
+                                                GeometryReader { cell in
+                                                    Color.clear.preference(
+                                                        key: CaptureHistorySelectedFrameKey.self,
+                                                        value: isSelected
+                                                            ? CaptureHistorySelectedFrame(
+                                                                index: item.index,
+                                                                frame: cell.frame(in: .named(Self.viewportSpace)))
+                                                            : nil)
+                                                }
                                             )
                                         }
                                     }
@@ -1307,14 +1370,30 @@ struct CaptureHistoryPanelContent: View {
                             }
                         )
                     }
+                    .coordinateSpace(name: Self.viewportSpace)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
                     // Minimal scroll, not `anchor: .center`: centring on every
                     // move pins the selected cell to the middle of the panel, so
                     // the highlight stays put and the captures slide under it —
                     // the keys read as scrolling without moving the focus (B10).
-                    .onChange(of: model.selectedIndex) { _, selected in
+                    // The scroll is decided from the selected cell's own frame,
+                    // not left to `scrollTo` without an anchor: inside the
+                    // per-section lazy grids that call sometimes did nothing, and
+                    // a move onto a short row at a section's end left the focus
+                    // below the edge (the owner: "no se puede estar bajando y que
+                    // no se muestre el foco").
+                    .onPreferenceChange(CaptureHistorySelectedFrameKey.self) { frame in
+                        selectedFrame = frame
+                        settleScroll(proxy, force: false)
+                    }
+                    .onChange(of: model.selectedIndex) { old, selected in
                         guard let selected, model.entries.indices.contains(selected) else { return }
-                        withAnimation(.easeOut(duration: 0.12)) {
-                            proxy.scrollTo(model.entries[selected].id)
+                        pendingScroll = (selected, selected > (old ?? selected))
+                        settleScroll(proxy, force: false)
+                        // A cell the lazy grid has not laid out reports no
+                        // frame: the scroll then goes toward the move anyway.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            settleScroll(proxy, force: true)
                         }
                     }
                 }
@@ -1501,6 +1580,69 @@ enum CaptureHistoryGrouping {
             sections.append(CaptureHistorySection(title: currentTitle, items: currentItems))
         }
         return sections
+    }
+}
+
+/// The selected cell's frame in the history's visible area, with the index
+/// of the entry it shows.
+struct CaptureHistorySelectedFrame: Equatable {
+    let index: Int
+    let frame: CGRect
+}
+
+/// Carries the selected cell's frame up to the scroll view.
+struct CaptureHistorySelectedFrameKey: PreferenceKey {
+    static let defaultValue: CaptureHistorySelectedFrame? = nil
+    static func reduce(value: inout CaptureHistorySelectedFrame?, nextValue: () -> CaptureHistorySelectedFrame?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// Whether the focus needs a scroll to be on screen, and which way. Pure, so
+/// the rule is testable without a scroll view.
+enum CaptureHistoryScrollRule {
+    /// The anchor to scroll the selected cell to, or nil when it is already
+    /// fully visible. Cut off at the bottom: its bottom edge goes to the
+    /// bottom. Cut off at the top: its top edge to the top. With no frame yet
+    /// (a cell the lazy grid has not laid out): toward the move.
+    static func anchor(for frame: CGRect?, viewportHeight: CGFloat, movingDown: Bool) -> UnitPoint? {
+        guard let frame else { return movingDown ? .bottom : .top }
+        if frame.maxY > viewportHeight + 0.5 { return .bottom }
+        if frame.minY < -0.5 { return .top }
+        return nil
+    }
+}
+
+/// The vertical arrows' walk through the grid as it is drawn: each section
+/// lays its entries out in rows of `columns`, a new section starts a new row.
+/// Pure, so the rule is testable without a grid or a window.
+enum CaptureHistoryGridNavigation {
+    /// The entry one row up (`rows` -1) or down (1) from `index`, keeping its
+    /// column, clamped to the end of a shorter row. Past the top row it is the
+    /// first entry, past the bottom row the last — the flat list's clamp.
+    static func index(from index: Int, movingRows rows: Int, sectionSizes: [Int], columns: Int) -> Int {
+        let columns = max(1, columns)
+        // Every drawn row as (first entry, length), top to bottom.
+        var rowsDrawn: [(start: Int, count: Int)] = []
+        var start = 0
+        for size in sectionSizes where size > 0 {
+            var offset = 0
+            while offset < size {
+                rowsDrawn.append((start + offset, min(columns, size - offset)))
+                offset += columns
+            }
+            start += size
+        }
+        let total = start
+        guard total > 0 else { return index }
+        guard let row = rowsDrawn.firstIndex(where: { index >= $0.start && index < $0.start + $0.count }) else {
+            return min(max(index, 0), total - 1)
+        }
+        let target = row + rows
+        if target < 0 { return 0 }
+        if target >= rowsDrawn.count { return total - 1 }
+        let column = index - rowsDrawn[row].start
+        return rowsDrawn[target].start + min(column, rowsDrawn[target].count - 1)
     }
 }
 

@@ -45,4 +45,26 @@ final class ToolSizeStateTests: XCTestCase {
         XCTAssertEqual(EditorState.sizeHint(for: .pen, step: 3), "Pen size 4/6")
         XCTAssertEqual(EditorState.sizeHint(for: .blur, step: nil), "Blur has no size")
     }
+
+    /// tool-size-keys S5/S6 in the capture editor: `[`/`]` show the same hint
+    /// the overlay shows, on the canvas, instead of changing silently.
+    func testTheEditorShowsTheSizeHint() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 20, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let canvas = CaptureEditorCanvas(image: try XCTUnwrap(context.makeImage()))
+        let state = EditorState()
+        canvas.state = state
+        state.tool = .pen
+        XCTAssertFalse(canvas.isHintShowing)
+
+        canvas.stepSize(by: 1)
+        XCTAssertTrue(canvas.isHintShowing)
+        XCTAssertEqual(canvas.hintMessage, "Pen size 4/6")
+
+        state.tool = .eraser
+        canvas.stepSize(by: -1)
+        XCTAssertEqual(canvas.hintMessage, "Eraser has no size")
+    }
 }

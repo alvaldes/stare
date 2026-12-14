@@ -2347,35 +2347,7 @@ class OverlayView: NSView {
         guard let until = hintUntil, Date() < until else { return }
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
-        let text = hintMessage as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white,
-        ]
-        let textSize = text.size(withAttributes: attributes)
-        let padding = CGSize(width: 18, height: 10)
-        let pill = CGRect(
-            x: (bounds.midX - (textSize.width + padding.width * 2) / 2).rounded(),
-            y: 28,
-            width: textSize.width + padding.width * 2,
-            height: textSize.height + padding.height * 2
-        )
-
-        context.setFillColor(CGColor(gray: 0, alpha: 0.74))
-        context.addPath(
-            CGPath(
-                roundedRect: pill,
-                cornerWidth: pill.height / 2,
-                cornerHeight: pill.height / 2,
-                transform: nil
-            )
-        )
-        context.fillPath()
-
-        text.draw(
-            at: CGPoint(x: pill.minX + padding.width, y: pill.minY + padding.height),
-            withAttributes: attributes
-        )
+        HintPill.draw(hintMessage, in: HintPill.frame(for: hintMessage, in: bounds, top: 28), context: context)
     }
 
     // MARK: - Drawing

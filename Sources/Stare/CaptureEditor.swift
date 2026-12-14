@@ -3417,6 +3417,7 @@ final class CaptureEditorCanvas: NSView {
         if !isCropping {
             drawZoomControl(in: context)
         }
+        drawHint(in: context)
 
         // The transient hint (editor-save-in-place S4): what a chrome action
         // just did — a save — in the pill the crop hint and the overlay's
@@ -5772,7 +5773,8 @@ final class CaptureEditorCanvas: NSView {
     }
 
     /// `[`/`]` in the editor: the selection resized one step as one undo
-    /// step, or the armed tool's own size stepped (tool-size-keys S2).
+    /// step, or the armed tool's own size stepped (tool-size-keys S2) and
+    /// named in the hint pill, as the overlay names it (S5).
     func stepSize(by delta: Int) {
         guard let state else { return }
         if !selectedMarkIDs.isEmpty {
@@ -5780,7 +5782,43 @@ final class CaptureEditorCanvas: NSView {
             return
         }
         let step = state.stepSize(of: state.tool, by: delta)
-        Diag.log("editor size \(EditorState.sizeHint(for: state.tool, step: step))")
+        showHint(EditorState.sizeHint(for: state.tool, step: step), seconds: 1.2)
+    }
+
+    // MARK: - The hint pill (tool-size-keys S5)
+
+    private var hintUntil: Date?
+    /// The message the pill shows, read by the tests.
+    private(set) var hintMessage = ""
+
+    /// Shows `message` in the hint pill for `seconds`, over the canvas's
+    /// bottom edge — the top is the bar's.
+    func showHint(_ message: String, seconds: TimeInterval) {
+        hintMessage = message
+        let until = Date().addingTimeInterval(seconds)
+        hintUntil = until
+        needsDisplay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.hintUntil == until else { return }
+            self.hintUntil = nil
+            self.needsDisplay = true
+        }
+        Diag.log("editor hint: \(message)")
+    }
+
+    /// Whether the hint pill is up right now.
+    var isHintShowing: Bool {
+        guard let until = hintUntil else { return false }
+        return Date() < until
+    }
+
+    private func drawHint(in context: CGContext) {
+        guard isHintShowing else { return }
+        let height = HintPill.frame(for: hintMessage, in: bounds, top: 0).height
+        HintPill.draw(
+            hintMessage,
+            in: HintPill.frame(for: hintMessage, in: bounds, top: bounds.maxY - 28 - height),
+            context: context)
     }
 
     /// `9`/`0` over a selection: true when the selection held marks of the
