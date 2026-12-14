@@ -33,17 +33,23 @@ Tuesday 15 December 2026, 9:00 PST (17:00 UTC, 11:00 in Mexico City), the moment
    `git status` (empty), `git tag v1.0.0 && git push origin v1.0.0`
 5. Publish: `Scripts/release.sh --upload`. It builds, creates the GitHub release with the
    `## 1.0.0` notes and `Stare.dmg`, and rewrites the cask's version and sha256.
+6. Swap in the launch kit's fuller notes (install, Gatekeeper, privacy):
+   `gh release edit v1.0.0 --notes-file docs/release/github/release-notes.md`
+7. Drop the README's "Out December 15" note: `git revert 0b7ad70 && git push`.
+
+The rest of launch day (Show HN 9:05, X/LinkedIn/Instagram 9:15, Reddit 10:00, Product Hunt
+Dec 16 00:01 PT) is in the local launch kit, `docs/release/README.md` (ignored by git).
 
 ## Verify
 
-6. <https://github.com/alvaldes/stare/releases/latest/download/Stare.dmg> downloads 1.0.0.
-7. Landing: reload; the countdown is gone, the pill says "Out now", the button says
+8. <https://github.com/alvaldes/stare/releases/latest/download/Stare.dmg> downloads 1.0.0.
+9. Landing: reload; the countdown is gone, the pill says "Out now", the button says
    Download 1.0.0, and the Homebrew command with its copy button shows.
-8. Browser download: the first launch is stopped by Gatekeeper; Privacy & Security →
+10. Browser download: the first launch is stopped by Gatekeeper; Privacy & Security →
    Open Anyway works (the cask caveat describes this path).
-9. Homebrew from scratch (remove the local copy first):
+11. Homebrew from scratch (remove the local copy first):
    `brew update && brew install --cask alvaldes/tap/stare`, then launch it.
-10. Mark the backlog's 1.0.0 entry as shipped in `odd/backlog.md`.
+12. Mark the backlog's 1.0.0 entry as shipped in `odd/backlog.md`.
 
 ## If something fails
 
