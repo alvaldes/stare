@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'hono/jsx'
 import { createPortal, render } from 'hono/jsx/dom'
 import { copyImage, renderCapture } from '../demo/capture'
 import { CARD_SIZE, type CardAction, evictOverflow, STACK_MARGIN, stackBottoms } from '../demo/card'
-import { ACTION_SYMBOLS, symbolStyle, TOOL_SYMBOLS } from '../demo/icons'
+import { ACTION_SYMBOLS, symbolStyle, toolGlyph } from '../demo/icons'
 import { type DemoAction, resolveKey } from '../demo/keymap'
 import { normalizedRect } from '../demo/geometry'
 import {
@@ -534,14 +534,14 @@ function Demo({ elements }: { elements: DemoElements }) {
         {BAR_LAYOUT.map((item) => {
           if (item === '|') return <Divider />
           const t = TOOLS.find((info) => info.id === item)!
-          return <ToolbarButton label={`${t.name} (${t.key})`} pressed={tool === t.id} symbol={TOOL_SYMBOLS[t.id]} onClick={() => setTool(t.id)} />
+          return <ToolbarButton label={`${t.name} (${t.key})`} pressed={tool === t.id} symbol={toolGlyph(t.id, style)} onClick={() => setTool(t.id)} />
         })}
         <div ref={moreRef} class="relative">
           <ToolbarButton
             label={moreButton(tool).label}
             pressed={HIDDEN_TOOLS.includes(tool)}
             expanded={moreOpen}
-            symbol={moreButton(tool).icon === 'more' ? ACTION_SYMBOLS.more : TOOL_SYMBOLS[tool]}
+            symbol={moreButton(tool).icon === 'more' ? ACTION_SYMBOLS.more : toolGlyph(tool, style)}
             onClick={() => setMoreOpen((open) => !open)}
           />
           {moreOpen && (
@@ -557,7 +557,7 @@ function Demo({ elements }: { elements: DemoElements }) {
                   <ToolbarButton
                     label={`${t.name} (${t.key})`}
                     pressed={tool === id}
-                    symbol={TOOL_SYMBOLS[id]}
+                    symbol={toolGlyph(id, style)}
                     onClick={() => {
                       setTool(id)
                       setMoreOpen(false)
