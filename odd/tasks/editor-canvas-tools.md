@@ -16,18 +16,18 @@ capture. Branch `feat/editor-canvas-tools`, merged into local main with
 - **S2** Marks drawn on the padding show in the editor and land in what copy,
   Save and history deliver, at the same place. With the backdrop off, the output
   keeps today's bytes.
-- **S3** The crop acts over the whole composed canvas: its handles reach the
-  padding, and a crop may cut into the padding.
+- **S3** (rewritten by L8) The crop stays as it is: it cuts the capture only,
+  and the backdrop wraps the cropped picture.
 - **S4** (owner's choice, option 1): every mark follows the capture. A mark on
   the padding moves with the capture when padding, inset, ratio or alignment
   change; if the canvas shrinks under it, it is clipped at the canvas edge.
 - Reverses the rule in `odd/tasks/editor-bar-parity.md:164` ("Layers and marks
-  clip to the picture's own rect…") for marks and the crop.
+  clip to the picture's own rect…") for marks only.
 
 ## Tasks
 
 - [x] T1 — S2, S4: marks over the composed canvas (export order + live clip). Route: inline. RED: 3 tests in EditorCropDisplayTests failed (ink absent); GREEN after the change; full suite 1390 + 1319 green.
-- [ ] T2 — S3: the crop over the composed canvas. Route: inline.
+- [x] T2 — S3: dropped by the owner (L8); the crop keeps today's behaviour, no change.
 
 ## Log
 
@@ -54,3 +54,12 @@ capture. Branch `feat/editor-canvas-tools`, merged into local main with
   `surfaceCoverage(shownPictureBounds)`. Side effect, intended: a backdrop that
   blurs the capture now blurs the unmarked capture, which is what the live
   canvas already showed.
+- **L6** T1 committed as `4873ac2`. Native review: assessed high risk, the
+  owner granted it (lineage review-7583ca4bc9492508, lenses readability +
+  reliability); both lens captures failed before starting — the reviewer model
+  needs usage credits. Review pending, nothing captured.
+- **L7** Open product decision before T2: today the padding wraps the cropped
+  picture (crop, then pad). A crop over the composed canvas cuts the padding
+  instead, so cropping inside the capture would leave no padding around it.
+- **L8** (2026-12-13, the owner, verbatim): "deja el recorte como esta que
+  recorte solo la captura a ver que tal asi"
