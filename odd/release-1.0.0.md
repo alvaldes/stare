@@ -23,33 +23,33 @@ Tuesday 15 December 2026, 9:00 PST (17:00 UTC, 11:00 in Mexico City), the moment
 1. Deploy the landing from `main`, so the countdown is live and flips by itself:
    `git switch main && git pull && cd landing && pnpm run deploy`
 2. Check <https://stare.alvaldes.workers.dev>: countdown visible, "Get notified" button.
-3. Dry run, no upload: `Scripts/release.sh`. It must print `signed by: Apple Development…`.
-   Open `dist/Stare.dmg`, drag Stare to Applications, launch it, grant Screen Recording,
-   draw and capture once.
+3. Dry run: `Scripts/ship.sh --dry-run`. It runs every check, then builds and packs the DMG
+   without publishing; it must print `signed by: Apple Development…`. If macOS asks for
+   keychain access while signing, choose Always Allow. Open `dist/Stare.dmg`, drag Stare
+   to Applications, launch it, grant Screen Recording, draw and capture once.
 
-## At 9:00 PST
+## At 9:00 PT (11:00 in Mexico City)
 
-4. Clean tree on `main`, then tag and push the tag:
-   `git status` (empty), `git tag v1.0.0 && git push origin v1.0.0`
-5. Publish: `Scripts/release.sh --upload`. It builds, creates the GitHub release with the
-   `## 1.0.0` notes and `Stare.dmg`, and rewrites the cask's version and sha256.
-6. Swap in the launch kit's fuller notes (install, Gatekeeper, privacy):
-   `gh release edit v1.0.0 --notes-file docs/release/github/release-notes.md`
-7. Drop the README's "Out December 15" note: `git revert 0b7ad70 && git push`.
+4. `Scripts/ship.sh`. In order it: checks everything again (main, clean tree, gh, signing
+   identity, CHANGELOG section, cask in the tap, tag not taken), restores the README's
+   Download link (reverts `0b7ad70`), tags `v1.0.0` and pushes `main` and the tag, runs
+   `Scripts/release.sh --upload` (GitHub release + DMG + Homebrew cask), swaps in the launch
+   kit's release notes, redeploys the landing, checks the DMG URL and the cask version, and
+   posts a macOS notification. Safe to re-run after a failure.
 
 The rest of launch day (Show HN 9:05, X/LinkedIn/Instagram 9:15, Reddit 10:00, Product Hunt
 Dec 16 00:01 PT) is in the local launch kit, `docs/release/README.md` (ignored by git).
 
 ## Verify
 
-8. <https://github.com/alvaldes/stare/releases/latest/download/Stare.dmg> downloads 1.0.0.
-9. Landing: reload; the countdown is gone, the pill says "Out now", the button says
+5. <https://github.com/alvaldes/stare/releases/latest/download/Stare.dmg> downloads 1.0.0.
+6. Landing: reload; the countdown is gone, the pill says "Out now", the button says
    Download 1.0.0, and the Homebrew command with its copy button shows.
-10. Browser download: the first launch is stopped by Gatekeeper; Privacy & Security →
+7. Browser download: the first launch is stopped by Gatekeeper; Privacy & Security →
    Open Anyway works (the cask caveat describes this path).
-11. Homebrew from scratch (remove the local copy first):
+8. Homebrew from scratch (remove the local copy first):
    `brew update && brew install --cask alvaldes/tap/stare`, then launch it.
-12. Mark the backlog's 1.0.0 entry as shipped in `odd/backlog.md`.
+9. Mark the backlog's 1.0.0 entry as shipped in `odd/backlog.md`.
 
 ## If something fails
 
