@@ -1,0 +1,56 @@
+# Editor tools over the whole backdrop canvas
+
+Objective: once the backdrop enlarges the canvas (padding, inset, ratio), every
+editor tool — marks and the crop — acts over the whole canvas, not only the
+capture. Branch `feat/editor-canvas-tools`, merged into local main with
+`--no-ff`. Runner: `Scripts/tests/serial-test.sh`.
+
+## Specs
+
+- **S1** (verbatim, the owner): "a la vez que se le agrega padding, insert, algo
+  que agrande como tal el canvas de la imagen ya el tanto el recorte como las
+  marcas no se limitan solamente a la captura sino a todo el canvas en general
+  esto para permitir entre otras cosas que si se quiere hacer alguna anotación
+  fuera de la captura se le puede agregar un fondo blanco negro o lo que sea y se
+  puedan anotar fuera de esto"
+- **S2** Marks drawn on the padding show in the editor and land in what copy,
+  Save and history deliver, at the same place. With the backdrop off, the output
+  keeps today's bytes.
+- **S3** The crop acts over the whole composed canvas: its handles reach the
+  padding, and a crop may cut into the padding.
+- **S4** (owner's choice, option 1): every mark follows the capture. A mark on
+  the padding moves with the capture when padding, inset, ratio or alignment
+  change; if the canvas shrinks under it, it is clipped at the canvas edge.
+- Reverses the rule in `odd/tasks/editor-bar-parity.md:164` ("Layers and marks
+  clip to the picture's own rect…") for marks and the crop.
+
+## Tasks
+
+- [x] T1 — S2, S4: marks over the composed canvas (export order + live clip). Route: inline. RED: 3 tests in EditorCropDisplayTests failed (ink absent); GREEN after the change; full suite 1390 + 1319 green.
+- [ ] T2 — S3: the crop over the composed canvas. Route: inline.
+
+## Log
+
+- **L1** (2026-12-13, the owner, verbatim): "Otro tema del background en el
+  editor es que a la vez que se le agrega padding, insert, algo que agrande como
+  tal el canvas de la imagen ya el tanto el recorte como las marcas no se limitan
+  solamente a la captura sino a todo el canvas en general esto para permitir entre
+  otras cosas que si se quiere hacer alguna anotación fuera de la captura se le
+  puede agregar un fondo blanco negro o lo que sea y se puedan anotar fuera de
+  esto por eso es que una vez que se le agrega todo este tema de padding y demás
+  ya se le agranda el resto de elementos se amplía lo que viene siendo el canvas y
+  todos los tools actúan sobre esta parte"
+- **L2** Today: `composedImage()` composites marks over the capture-sized base,
+  then wraps the backdrop around it; the live draw clips marks to
+  `shownPictureBounds`; every crop clamp is `fullBounds`. A stroke started on the
+  padding is stored but invisible and dropped on export.
+- **L3** (2026-12-13, the owner, verbatim): "a ver probemos 1. y trabajemos sobre
+  esto a ver que tal queda" — option 1: every mark follows the capture.
+- **L4** Canvas layers (pasted images) still flatten onto the capture first; out
+  of scope until the owner asks.
+- **L5** T1 done. `composedImage()` now composes the backdrop first and
+  composites the marks over the composed canvas (target coverage = base frame
+  grown by the layout margins); the live draw clips marks to
+  `surfaceCoverage(shownPictureBounds)`. Side effect, intended: a backdrop that
+  blurs the capture now blurs the unmarked capture, which is what the live
+  canvas already showed.

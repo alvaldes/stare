@@ -3284,8 +3284,10 @@ final class CaptureEditorCanvas: NSView {
 
         // Every mark is placed through the space it was recorded in, so the
         // crop refitting or the window moving never dislocates it (S7). The
-        // marks never reach the backdrop's padding either: the compositor
-        // draws them over the capture before the backdrop wraps it (S5).
+        // marks reach the whole composed canvas, the backdrop's padding
+        // included (editor-canvas-tools S1/S2): the save composites them over
+        // the composed canvas, so the clip is the ground's surface, not the
+        // capture. With no backdrop the surface IS the picture.
         // Round four S2: a selection drag replaces its committed mark with
         // the ONE preview on the drawn set, so the dashed chrome (which
         // already tracked the preview) and the ink land together — the frame
@@ -3296,7 +3298,7 @@ final class CaptureEditorCanvas: NSView {
         // live through the ONE dispatch (`drawLiveMark` below, whose blur
         // branch is `drawLiveBlur` — the compositor's own crop rule).
         context.saveGState()
-        context.clip(to: space.display.intersection(space.viewRect(fromPixel: shownPictureBounds)))
+        context.clip(to: space.display.intersection(space.viewRect(fromPixel: surfaceCoverage(shownPictureBounds))))
         let livePreview = selectionPreview
         let liveGroup = groupPreviews
         var marks = session.visibleStrokes
@@ -5975,24 +5977,6 @@ final class CaptureEditorCanvas: NSView {
         // the file. Applied over that mapping, the crop only cuts the base:
         // it never shifts the marks a second time, because the converted
         // coordinates are already region-relative.
-        // The zoomed-out letterboxing note above still holds, but the target's
-        // coverage stays anchored to the BASE's own frame — the crop region
-        // or the whole capture (S5): the compositor places marks from the
-        // base's top-left corner, so the composed ground's backdrop margin
-        // must not shift them. This is exactly the coverage `displaySpace`
-        // names when the background composes nothing, so an inactive
-        // backdrop keeps today's bytes exactly.
-        let baseCoverage = record.region ?? fullBounds
-        let fitted = EditorCropSpace.fitted(coverage: baseCoverage, inCanvas: bounds)
-        let target = EditorCropSpace(
-            display: CGRect(origin: .zero, size: fitted.display.size),
-            coverage: baseCoverage
-        )
-        let marks = session.strokes.map { target.convert($0, from: spaces[$0.id] ?? space) }
-        guard
-            let marked = MarkCompositor.composite(
-                marks: marks, over: base, scale: target.pixelsPerPoint, blockScale: pictureBlockScale)
-        else { return nil }
         // The capture's background (T2/S2), composed at exactly this ONE
         // point: copy, the save panel and the history delivery all take their
         // pixels from here, so the three can no longer disagree — and the
@@ -6008,7 +5992,36 @@ final class CaptureEditorCanvas: NSView {
         let wallpaper =
             style.background.kind == .wallpaper
             ? wallpaperVaulted(style.background.path) : nil
-        return CaptureBackdrop.composed(marked, style: style, wallpaper: wallpaper) ?? marked
+        // editor-canvas-tools S1/S2: the backdrop composes FIRST and the
+        // marks land over the whole composed canvas, so a mark drawn on the
+        // padding is delivered where the canvas showed it (the live draw
+        // composes the same way: ground first, marks over it). The target's
+        // coverage is the base's frame grown by the ONE layout's margins —
+        // the coverage `surfaceCoverage` gives the live canvas — so a mark is
+        // still anchored to the capture (S4) and the margins only extend the
+        // frame it can reach. With no backdrop the canvas IS the base and the
+        // coverage IS the base's frame, so an inactive backdrop keeps today's
+        // bytes exactly.
+        let baseCoverage = record.region ?? fullBounds
+        let canvas = CaptureBackdrop.composed(base, style: style, wallpaper: wallpaper) ?? base
+        var coverage = baseCoverage
+        if canvas !== base {
+            let layout = CaptureBackdrop.layout(
+                for: CGSize(width: base.width, height: base.height), style: style)
+            coverage = CGRect(
+                x: baseCoverage.minX - CGFloat(layout.leftMargin),
+                y: baseCoverage.minY - CGFloat(layout.topMargin),
+                width: baseCoverage.width + CGFloat(layout.leftMargin + layout.rightMargin),
+                height: baseCoverage.height + CGFloat(layout.topMargin + layout.bottomMargin))
+        }
+        let fitted = EditorCropSpace.fitted(coverage: coverage, inCanvas: bounds)
+        let target = EditorCropSpace(
+            display: CGRect(origin: .zero, size: fitted.display.size),
+            coverage: coverage
+        )
+        let marks = session.strokes.map { target.convert($0, from: spaces[$0.id] ?? space) }
+        return MarkCompositor.composite(
+            marks: marks, over: canvas, scale: target.pixelsPerPoint, blockScale: pictureBlockScale)
     }
 
     /// The image the save panel encodes for `format` (T2/S2): the same

@@ -105,4 +105,72 @@ final class EditorCropDisplayTests: XCTestCase {
         XCTAssertGreaterThan(padding.redComponent, 0.8, "below the picture is the red padding")
         XCTAssertLessThan(padding.greenComponent, 0.2, "not the white rest of the capture")
     }
+
+    // MARK: Marks over the whole canvas (editor-canvas-tools T1)
+
+    /// A green 40 px padding around the 100×100 capture: the 180×180 ground
+    /// fits the 300×200 canvas at (50, 0, 200, 200), 10/9 pt a pixel, the
+    /// picture at view x 94.4...205.6. View x 70 is the left padding.
+    private func padInGreen(_ editor: Editor, padding: Int = 40) throws {
+        editor.state.backdropBackground = try XCTUnwrap(CaptureBackdropBackground(token: "colour:#00FF00"))
+        editor.state.backdropPadding = padding
+    }
+
+    /// A pen stroke straight down the left padding, at view x 70.
+    private func penDownTheLeftPadding(_ editor: Editor) throws {
+        editor.state.tool = .pen
+        editor.canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 70, y: 20), editor))
+        for y in stride(from: 30, through: 180, by: 10) {
+            editor.canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 70, y: CGFloat(y)), editor))
+        }
+        editor.canvas.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 70, y: 180), editor))
+    }
+
+    private func pixel(_ image: CGImage, x: Int, y: Int) throws -> NSColor {
+        let rep = NSBitmapImageRep(cgImage: image)
+        return try XCTUnwrap(rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+    }
+
+    /// S1/S2: "se puedan anotar fuera de esto" — a mark drawn on the padding
+    /// shows on the canvas, not only on the capture.
+    func testAMarkOnThePaddingShowsOnTheCanvas() throws {
+        let editor = try makeEditor()
+        defer { editor.window.orderOut(nil) }
+        try padInGreen(editor)
+        try penDownTheLeftPadding(editor)
+        XCTAssertEqual(editor.canvas.marks.count, 1)
+        let shown = try colour(editor, at: CGPoint(x: 70, y: 100))
+        XCTAssertLessThan(shown.greenComponent, 0.5, "the ink covers the green padding")
+        let untouched = try colour(editor, at: CGPoint(x: 60, y: 100))
+        XCTAssertGreaterThan(untouched.greenComponent, 0.8, "the padding beside the stroke stays green")
+    }
+
+    /// S2: the same mark lands in what copy, Save and history deliver, at the
+    /// pixel the canvas showed it on — view x 70 is ground pixel 18.
+    func testAMarkOnThePaddingLandsInTheDeliveredImage() throws {
+        let editor = try makeEditor()
+        defer { editor.window.orderOut(nil) }
+        try padInGreen(editor)
+        try penDownTheLeftPadding(editor)
+        let saved = try XCTUnwrap(editor.canvas.composedImage())
+        XCTAssertEqual(saved.width, 180)
+        XCTAssertEqual(saved.height, 180)
+        XCTAssertLessThan(try pixel(saved, x: 18, y: 90).greenComponent, 0.5, "the ink is in the file")
+        XCTAssertGreaterThan(try pixel(saved, x: 8, y: 90).greenComponent, 0.8, "beside it, the padding")
+    }
+
+    /// S4 (option 1): every mark follows the capture. Growing the padding
+    /// from 40 to 60 moves the capture 20 px right and down in the file, and
+    /// the padding's stroke 26 px left of it moves with it, to pixel 34.
+    func testAMarkOnThePaddingFollowsTheCaptureWhenThePaddingChanges() throws {
+        let editor = try makeEditor()
+        defer { editor.window.orderOut(nil) }
+        try padInGreen(editor)
+        try penDownTheLeftPadding(editor)
+        editor.state.backdropPadding = 60
+        let saved = try XCTUnwrap(editor.canvas.composedImage())
+        XCTAssertEqual(saved.width, 220)
+        XCTAssertLessThan(try pixel(saved, x: 38, y: 110).greenComponent, 0.5, "the ink moved with the capture")
+        XCTAssertGreaterThan(try pixel(saved, x: 18, y: 110).greenComponent, 0.8, "not left behind")
+    }
 }
