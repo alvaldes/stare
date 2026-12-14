@@ -156,6 +156,25 @@ final class CaptureEditorSelectionTests: XCTestCase {
         XCTAssertEqual(editor.canvas.marks.first?.weight, 1.5, "one undo step takes the resize back")
     }
 
+    func testNineFillsTheSelectedShapeInTheEditor() throws {
+        let image = try XCTUnwrap(Self.solidImage(width: 100, height: 100))
+        let editor = Self.makeEditor(image: image)
+        editor.state.tool = .rectangle
+        try drag(editor, from: CGPoint(x: 120, y: 60), to: CGPoint(x: 180, y: 140))
+        let mark = try XCTUnwrap(editor.canvas.marks.first)
+        editor.state.tool = .select
+        try down(editor, at: CGPoint(x: 120, y: 100))
+        try up(editor, at: CGPoint(x: 120, y: 100))
+        XCTAssertEqual(editor.canvas.selectedMarkID, mark.id)
+
+        XCTAssertTrue(editor.canvas.resolvesArmedKey("9"))
+        XCTAssertEqual(editor.canvas.marks.first?.isFilled, true)
+        XCTAssertFalse(editor.state.shapesFilled, "the next shape's fill stays as armed")
+
+        editor.canvas.undo()
+        XCTAssertEqual(editor.canvas.marks.first?.isFilled, false)
+    }
+
     // MARK: - S3: the select tool selects
 
     /// A select-tool click ON a committed mark picks it: the selection is
