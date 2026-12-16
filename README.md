@@ -12,6 +12,7 @@ chat, an issue or a doc.
 
 [**Website**](https://stare.alvaldes.workers.dev) ·
 [**Try it in your browser**](https://stare.alvaldes.workers.dev/#try) ·
+[**Watch the demo**](https://youtu.be/OJK-qtUS_uY) ·
 [**Download**](https://github.com/alvaldes/stare/releases/latest)
 
 <a href="https://stare.alvaldes.workers.dev">
