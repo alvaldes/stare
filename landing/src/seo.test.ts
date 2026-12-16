@@ -40,7 +40,7 @@ describe('search engines', () => {
       name: 'Stare',
       description: site.description,
       url: `${site.url}/`,
-      image: `${site.url}/og.png`,
+      image: `${site.url}/og.png?v=1`,
       operatingSystem: site.minimumMacOS,
       applicationCategory: 'DesignApplication',
       downloadUrl: releasesUrl,

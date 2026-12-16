@@ -1,4 +1,4 @@
-import { releasesUrl, site } from './site'
+import { ogImageUrl, releasesUrl, site } from './site'
 
 /** Paths search engines should index; the sitemap lists exactly these. */
 export const indexedPaths = ['/'] as const
@@ -10,7 +10,7 @@ export const softwareApplication = {
   name: site.name,
   description: site.description,
   url: `${site.url}/`,
-  image: `${site.url}/og.png`,
+  image: ogImageUrl,
   operatingSystem: site.minimumMacOS,
   applicationCategory: 'DesignApplication',
   downloadUrl: releasesUrl,
