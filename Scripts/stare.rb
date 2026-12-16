@@ -19,12 +19,9 @@ cask "stare" do
   app "Stare.app"
 
   caveats <<~EOS
-    Stare is not notarized (no Apple Developer account behind it). What you see
-    depends on how you install it: Homebrew does not quarantine the download,
-    so `brew install --cask` opens Stare without a Gatekeeper prompt, while a
-    browser download of Stare.dmg is quarantined and macOS stops the first
-    launch — choose Done, then open System Settings → Privacy & Security and
-    click Open Anyway, or run
+    Stare is not notarized (no Apple Developer account behind it), so macOS
+    stops the first launch, from Homebrew as from the DMG. Choose Done, then
+    open System Settings → Privacy & Security and click Open Anyway, or run
     xattr -d com.apple.quarantine /Applications/Stare.app
 
     Stare needs Screen Recording to capture the screen (drawing itself needs no
