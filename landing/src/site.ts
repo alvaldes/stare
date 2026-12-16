@@ -29,3 +29,6 @@ export const turnstileSiteKey: string = import.meta.env.DEV ? TURNSTILE_TEST_KEY
 export const repoUrl = `https://github.com/${site.repo}`
 export const releasesUrl = `${repoUrl}/releases/latest`
 export const latestReleaseApi = `https://api.github.com/repos/${site.repo}/releases/latest`
+
+/** The link-preview image. Bump `v` when the image changes: X, LinkedIn and chat apps cache a preview by its URL for days. */
+export const ogImageUrl = `${site.url}/og.png?v=1`

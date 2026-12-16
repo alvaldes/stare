@@ -40,12 +40,12 @@ describe('static prerender', () => {
     await toSSG(app, fs, { dir: 'out' })
     const html = files.get('out/index.html') ?? ''
 
-    expect(html).toContain('<meta property="og:image" content="https://stare.alvaldes.workers.dev/og.png"/>')
+    expect(html).toContain('<meta property="og:image" content="https://stare.alvaldes.workers.dev/og.png?v=1"/>')
     expect(html).toContain('<meta property="og:image:width" content="1200"/>')
     expect(html).toContain('<meta property="og:image:height" content="630"/>')
     expect(html).toContain('<meta property="og:url" content="https://stare.alvaldes.workers.dev/"/>')
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image"/>')
-    expect(html).toContain('<meta name="twitter:image" content="https://stare.alvaldes.workers.dev/og.png"/>')
+    expect(html).toContain('<meta name="twitter:image" content="https://stare.alvaldes.workers.dev/og.png?v=1"/>')
   })
   it("names the app's four redaction modes, not only pixelation", async () => {
     const { files, fs } = memoryFs()
