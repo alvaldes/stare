@@ -2029,12 +2029,23 @@ class OverlayView: NSView {
     /// Small rect covering the last input segment, so a drag never rebuilds the
     /// whole path of the mark in progress.
     private func dirtyRect(around point: CGPoint, other: CGPoint?) -> CGRect {
-        let padding = state.tool == .highlighter ? 14.0 : 6.0
+        let padding = session.active.map { Self.liveDirtyPadding(for: $0, zoom: zoom) }
+            ?? (state.tool == .highlighter ? 14.0 : 6.0)
         var rect = CGRect(x: point.x, y: point.y, width: 0, height: 0)
         if let other {
             rect = rect.union(CGRect(x: other.x, y: other.y, width: 0, height: 0))
         }
         return rect.insetBy(dx: -padding, dy: -padding)
+    }
+
+    /// How far, in view points, the drag's dirty band reaches past its last
+    /// segment: half the ink's width at its size and zoom plus an antialiasing
+    /// margin, never less than the fixed band the default sizes always had
+    /// (it also absorbs the smoothing curve bending past the segment). A fixed
+    /// band alone clipped the two largest highlighter sizes into squares.
+    static func liveDirtyPadding(for stroke: Stroke, zoom: CGFloat) -> CGFloat {
+        let floor: CGFloat = stroke.tool == .highlighter ? 14 : 6
+        return max(floor, stroke.lineWidth * zoom / 2 + 2)
     }
 
     /// Milliseconds between the input event and the frame that paints it.
