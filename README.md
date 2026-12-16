@@ -51,10 +51,11 @@ Or download [Stare.dmg](https://github.com/alvaldes/stare/releases/latest/downlo
 open it and drag Stare to Applications.
 
 <details>
-<summary>First launch from a browser download</summary>
+<summary>First launch</summary>
 
-Stare is not notarized (there is no Apple Developer account behind it), so a
-DMG downloaded in a browser is stopped the first time you open it. Choose
+Stare is not notarized (there is no Apple Developer account behind it), so
+macOS stops it the first time you open it, whether it came from the DMG or
+from Homebrew. Choose
 **Done**, then open **System Settings → Privacy & Security** and click
 **Open Anyway** next to "Stare.app" was blocked. Removing the quarantine flag
 also works:
@@ -62,9 +63,6 @@ also works:
 ```sh
 xattr -d com.apple.quarantine /Applications/Stare.app
 ```
-
-Homebrew does not quarantine its downloads, so `brew install --cask` opens
-Stare without this step.
 
 </details>
 
