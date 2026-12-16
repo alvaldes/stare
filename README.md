@@ -12,7 +12,7 @@ chat, an issue or a doc.
 
 [**Website**](https://stare.alvaldes.workers.dev) ·
 [**Try it in your browser**](https://stare.alvaldes.workers.dev/#try) ·
-**Out December 15**
+[**Download**](https://github.com/alvaldes/stare/releases/latest)
 
 <a href="https://stare.alvaldes.workers.dev">
   <img src="docs/assets/landing-hero.png" alt="Stare: draw on your screen, then paste it anywhere" width="860">
@@ -39,12 +39,6 @@ the app you're presenting.
 Lives in the menu bar · No account to create · Captures stay on your Mac · Open source
 
 ## Install
-
-> [!NOTE]
-> Stare 1.0 comes out on **Tuesday, December 15, 2026, at 9:00 AM PT**. Until
-> then there is no release to download and the commands below won't work yet.
-> You can [try it in your browser](https://stare.alvaldes.workers.dev/#try)
-> in the meantime.
 
 Stare runs on **macOS 26 or later**.
 
